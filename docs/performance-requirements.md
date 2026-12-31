@@ -2604,6 +2604,16 @@ separately on a populated profile.
 
 ## Design and review rules
 
+For private account access, project only records for the current account
+before releasing the roster lock and checking certified membership. With no
+eligible route, arm no timer. After a successful exchange, require zero
+timer wakes in 25 quiet seconds of the 30-second retry interval. A changed
+privacy generation must immediately admit a new check. Exercise
+`access_worker_parks_until_an_observed_sibling_is_certified` with a counting
+waker and two loopback revisions. Preserve transient failure recovery in
+`essential_exchange_retries_transient_close_without_five_minute_stall`.
+Count timer wakes separately from database connection visits.
+
 Count presentation-only notifications at the sending boundary. Discarding a
 hint in a hidden renderer still incurs delivery and JavaScript work. Require
 zero WebView roster events for 30 hidden renewals and a batch interrupted by
@@ -3257,8 +3267,14 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    15-second cap). Ordinary wakes can be less frequent. Silent availability
    changes can wait up to 285 seconds longer for eligibility at the cap. Explicit pull, fresh demand, progress and
    route recovery bypass it. Selection of a new revision, author or retained
-   count must require zero database reads from the pacing check. Exercise
-   `empty_signed_window_paces_only_the_unchanged_background_source` and
+   count must require zero database reads from the pacing check. A fresh
+   handshake observed between selection and the request can queue a recovery
+   wake. Require one source attempt across the initial turn and that immediate
+   wake, then a second after the publication grace. Verify that a fallback
+   address and a route arriving during the exchange remain distinct without
+   additional database reads. Exercise
+   `empty_signed_window_paces_only_the_unchanged_background_source`,
+   `empty_file_source_covers_only_the_route_used_before_the_request` and
    `empty_file_source_skips_do_not_slide_the_deadline_or_block_new_work`.
    Measure receiving and serving hosts separately when assessing live traffic.
    Peers running older downloaders can still issue repeated requests.

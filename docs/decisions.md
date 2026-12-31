@@ -761,8 +761,12 @@ A peer with a valid offer can have no retained chunks in the requested
 window. The participant receive worker may defer that peer after an empty
 reply and a completed fallback with no progress. Keep only a bounded retry
 deadline keyed by the file and peer, qualified by the revision, author,
-retained count, file-specific demand, network and route. Continue to select eligible sources
-and check current consent. Explicit pulls bypass pacing. See the
+retained count, file-specific demand, network and route. A fresh connection
+may itself publish a recovery notice. Include the authenticated observation
+of the selected endpoint made before the probe, preserving the original
+demand and network generations. Other routes and later recoveries still
+wake the worker. Continue to select eligible sources and check current
+consent. Explicit pulls bypass pacing. See the
 [receive worker schedule](architecture/scheduled-work.md).
 
 Commit an explicit decision and its file ticket together. The publication
@@ -3628,6 +3632,14 @@ previews. See [notification help](help/topics/notifications.md#mute-a-group) and
 [module ownership](architecture/module-boundaries.md#group-notification-attention). Focused
 policy and persistence regressions cover the contract; physical macOS/Windows
 notification and resource acceptance remain pending.
+
+## Wake private account access on privacy changes
+
+The [account access worker](architecture/scheduled-work.md) waits for
+its earliest peer deadline and for roster, membership or policy changes.
+Privacy generation writers publish a coalesced wake to that single worker.
+The atomic revision still qualifies each attempt, including after an
+in-flight change. No periodic scan is needed to detect policy changes.
 
 ## Optional account authentication policy uses private account access
 

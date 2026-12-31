@@ -98,9 +98,33 @@ pub(super) struct RepairSource {
     revision: i64,
     exchange_key: [u8; 32],
     account: Option<String>,
+    route: RepairRoute,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct RepairRoute {
     endpoints: crate::discovery::roster::SchedulingEndpoints,
     available: bool,
     recovered: Option<std::time::Instant>,
+}
+
+impl RepairRoute {
+    fn capture(
+        peer: &PeerRecord,
+        recovered: Option<std::time::Instant>,
+        now: std::time::Instant,
+    ) -> Self {
+        Self {
+            endpoints: peer.scheduling_endpoints(),
+            available: peer.scheduling_deadline(now).is_some(),
+            recovered,
+        }
+    }
+}
+
+struct EmptyFileSource {
+    key: RepairKey,
+    authenticated: Option<RepairRoute>,
 }
 
 struct RepairAttempt {
@@ -2679,18 +2703,17 @@ impl Node {
         // at three peers. Snapshot recovery before taking the schedule lock.
         candidates.retain(|peer| {
             let key = (work.file, peer.public.ed25519_pub);
+            let recovered = self
+                .roster
+                .lock()
+                .expect("roster lock")
+                .last_direct_repair(&peer.public.user_id());
             let source = RepairSource {
                 input,
                 revision: work.revision,
                 exchange_key: peer.public.x25519_pub,
                 account: peer.account_id.clone(),
-                endpoints: peer.scheduling_endpoints(),
-                available: peer.scheduling_deadline(now).is_some(),
-                recovered: self
-                    .roster
-                    .lock()
-                    .expect("roster lock")
-                    .last_direct_repair(&peer.public.user_id()),
+                route: RepairRoute::capture(peer, recovered, now),
             };
             let mut retries = self
                 .file_source_retries
@@ -2823,10 +2846,13 @@ impl Node {
             while let Some(result) = pulls.next().await {
                 // A failed, cancelled, or unpolled lane gives no evidence about
                 // its chunks. A concurrent advance is checked after every lane.
-                if let Ok(Some(key)) = result
-                    && let Some(attempt) = attempts.iter_mut().find(|a| a.key == key)
+                if let Ok(Some(empty)) = result
+                    && let Some(attempt) = attempts.iter_mut().find(|a| a.key == empty.key)
                 {
                     attempt.confirmed_empty = true;
+                    if let Some(route) = empty.authenticated {
+                        attempt.source.route = route;
+                    }
                 } else {
                     // A returning route may be busy or temporarily unavailable.
                     // Keep its prompt follow-up unless the round proves empty.
@@ -2900,6 +2926,47 @@ impl Node {
         })
     }
 
+    // A fresh handshake can publish its own recovery wake. Cover only the
+    // endpoint we actually reached and only observations before the probe.
+    fn authenticated_file_route(
+        &self,
+        selected: &PeerRecord,
+        connected: std::net::SocketAddr,
+    ) -> Option<RepairRoute> {
+        if connected != selected.addr {
+            return None;
+        }
+        let id = selected.public.user_id();
+        let roster = self.roster.lock().expect("roster lock");
+        let peer = roster.get(&id)?;
+        if peer.public != selected.public
+            || peer.account_id != selected.account_id
+            || peer.post_office
+            || peer.addr != connected
+        {
+            return None;
+        }
+        let recovered = roster.last_direct_repair(&id);
+        // Fold in only this handshake's extra provenance. A different route
+        // learned during the dial must still compare unequal at the next wake.
+        let confirmed = peer
+            .routes
+            .iter()
+            .find(|route| {
+                route.addr == connected
+                    && route.source == crate::discovery::roster::RouteSource::Authenticated
+            })?
+            .clone();
+        drop(roster);
+        let mut observed = selected.clone();
+        observed.routes.push(confirmed);
+        Some(RepairRoute::capture(
+            &observed,
+            recovered,
+            std::time::Instant::now(),
+        ))
+    }
+
     async fn pull_encrypted_attachment_source(
         &self,
         peer: PeerRecord,
@@ -2908,16 +2975,12 @@ impl Node {
         lane: (u32, &ChunkRound),
         range_required: bool,
         admission: super::session_pool::AuthenticationAdmission,
-    ) -> Option<RepairKey> {
+    ) -> Option<EmptyFileSource> {
         #[cfg(test)]
         self.trace_account_client(&peer.public, || "signed_attachment_source".into());
-        let dial = || async {
-            self.privacy_sync_dial_with_admission(peer.addr, &peer.public, admission)
-                .await
-                .map(|(channel, _)| channel)
-        };
+        let dial = || self.privacy_sync_dial_with_admission(peer.addr, &peer.public, admission);
         let (source_count, _) = lane;
-        let Ok(mut channel) = dial().await else {
+        let Ok((mut channel, mut reused)) = dial().await else {
             return None;
         };
         use super::attachment_consent::AttachmentPeerRole;
@@ -2941,7 +3004,7 @@ impl Node {
             let Ok(reconnected) = dial().await else {
                 return None;
             };
-            channel = reconnected;
+            (channel, reused) = reconnected;
         }
         let sticker_offer = match self.sticker_recovery_offer(fc, &peer.public) {
             Ok(offer) => offer,
@@ -2982,7 +3045,7 @@ impl Node {
                     let Ok(reconnected) = dial().await else {
                         return None;
                     };
-                    channel = reconnected;
+                    (channel, reused) = reconnected;
                     if !matches!(
                         self.attachment_consent_status(fc),
                         Ok(Some(super::attachment_consent::ReceiveDecision::Accepted))
@@ -2992,6 +3055,14 @@ impl Node {
                 }
             }
         }
+        let authenticated = if !range_required && !reused {
+            channel
+                .tcp_peer_addr()
+                .ok()
+                .and_then(|addr| self.authenticated_file_route(&peer, addr))
+        } else {
+            None
+        };
         let mut empty_window = false;
         if !range_required || source_count > 1 {
             match self
@@ -3007,7 +3078,7 @@ impl Node {
                 Err(error) => {
                     log::debug!("signed chunk request deferred: {error}");
                     drop(channel);
-                    let Ok(reconnected) = dial().await else {
+                    let Ok((reconnected, _)) = dial().await else {
                         return None;
                     };
                     channel = reconnected;
@@ -3044,7 +3115,10 @@ impl Node {
             .await
             .ok()?;
         self.recycle_sync_channel(channel);
-        (empty_window && report.applied == 0).then_some((fc, peer.public.ed25519_pub))
+        (empty_window && report.applied == 0).then_some(EmptyFileSource {
+            key: (fc, peer.public.ed25519_pub),
+            authenticated,
+        })
     }
 
     async fn pull_signed_file_turn(
@@ -5906,6 +5980,64 @@ mod file_recovery_tests {
         assert_eq!(demand.recent.len(), super::FileDownloadDemand::CAPACITY);
         assert!(demand.for_pass(file, demand.generation) > pass);
         assert_eq!(demand.for_pass(file, pass), pass);
+    }
+
+    #[test]
+    fn empty_file_source_covers_only_the_route_used_before_the_request() {
+        use crate::storage::database::observations::READ_GUARDS;
+        use std::time::Instant;
+        let dir = tempfile::tempdir().unwrap();
+        let node = recovery_node(dir.path());
+        let selected = node.roster.lock().unwrap().peers().pop().unwrap();
+        let public = &selected.public;
+        let proof = node
+            .roster
+            .lock()
+            .unwrap()
+            .announcement(public)
+            .unwrap()
+            .clone();
+        let mut other = selected.addr;
+        other.set_port(10);
+        node.remember_peer(public, Some(&proof), selected.addr.ip())
+            .unwrap();
+        let before = READ_GUARDS.get();
+        let route = node
+            .authenticated_file_route(&selected, selected.addr)
+            .unwrap();
+        assert!(node.authenticated_file_route(&selected, other).is_none());
+        let current = || {
+            let roster = node.roster.lock().unwrap();
+            let id = public.user_id();
+            super::RepairRoute::capture(
+                roster.get(&id).unwrap(),
+                roster.last_direct_repair(&id),
+                Instant::now(),
+            )
+        };
+        assert!(route == current());
+        // The reply to the first request must leave a newer endpoint eligible.
+        node.roster
+            .lock()
+            .unwrap()
+            .mark_authenticated(public, other);
+        assert!(route != current());
+        assert!(
+            node.authenticated_file_route(&selected, selected.addr)
+                .is_none()
+        );
+        // Even if the original address wins again, a second address learned
+        // during the dial is outside that handshake's coverage.
+        node.roster
+            .lock()
+            .unwrap()
+            .mark_authenticated(public, selected.addr);
+        assert!(
+            node.authenticated_file_route(&selected, selected.addr)
+                .unwrap()
+                != current()
+        );
+        assert_eq!(READ_GUARDS.get(), before);
     }
 
     #[test]

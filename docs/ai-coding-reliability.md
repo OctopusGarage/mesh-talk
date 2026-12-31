@@ -426,6 +426,14 @@ Exercise `account_maintenance_unrelated_route_preserves_successful_inventory_dea
 Separate an event's immediate pass from its effect on the next timer.
 Test repeated events during a blocked workload against the same clock
 without events. Verify both immediate wakes and the exact repair times.
+When an atomic revision invalidates a sleeping worker's retry, publish
+the wake at the revision owner. Cover writes during an exchange and
+count wakeups in the eligible but idle state, even when no request leaves
+the process. See `access_worker_parks_until_an_observed_sibling_is_certified`.
+An operation can generate its own recovery event. Exercise the first
+connection with a queued wake as well as a warm connection. Cover only
+the evidence used by that request and retain changes during the response
+wait. See `empty_signed_window_paces_only_the_unchanged_background_source`.
 A bounded page can only claim coverage after checking its lookahead and
 source limits. Keep a prompt retry for incomplete scans and preserve an
 earlier deadline across interruptions. Advance only the next deadline when

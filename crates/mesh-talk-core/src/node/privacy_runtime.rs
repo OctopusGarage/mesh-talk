@@ -25,7 +25,7 @@ use tokio::net::TcpStream;
 /// Captured before operation guards, so even a later error/cancellation retires
 /// those guards before publishing an actual policy-generation dependency change.
 pub(super) struct ProfilePolicyWake<'a> {
-    generation: &'a AtomicU64,
+    generation: &'a PrivacyGeneration,
     before: u64,
     wake: crate::storage::database::MaintenanceWake,
 }
@@ -105,10 +105,35 @@ pub(in crate::node) struct StoredManifestScope {
     pub(in crate::node) author: crate::eventlog::Author,
     pub(in crate::node) event: crate::eventlog::EventId,
 }
+/// Keep the atomic revision as the admission fence. The sole account-access
+/// worker also needs a coalesced wake, including changes during its exchange.
+/// No writer can advance the revision without notifying that worker.
+#[derive(Default)]
+pub(super) struct PrivacyGeneration {
+    value: AtomicU64,
+    access_changed: tokio::sync::Notify,
+}
+
+impl PrivacyGeneration {
+    pub(super) fn load(&self, order: Ordering) -> u64 {
+        self.value.load(order)
+    }
+
+    pub(super) fn fetch_add(&self, amount: u64, order: Ordering) -> u64 {
+        let previous = self.value.fetch_add(amount, order);
+        self.access_changed.notify_one();
+        previous
+    }
+
+    pub(super) async fn access_changed(&self) {
+        self.access_changed.notified().await;
+    }
+}
+
 pub(in crate::node) struct PrivacyControl {
     pub state: RwLock<Option<PrivacyState>>,
     pub gate: Arc<tokio::sync::RwLock<()>>,
-    pub generation: AtomicU64,
+    pub generation: PrivacyGeneration,
     pub projection_revision: AtomicU64,
     pub route_probe_cursor: AtomicU64,
     pub route_probe_work: Arc<tokio::sync::Notify>,
@@ -121,7 +146,7 @@ impl Default for PrivacyControl {
         Self {
             state: RwLock::default(),
             gate: Arc::default(),
-            generation: AtomicU64::default(),
+            generation: PrivacyGeneration::default(),
             projection_revision: AtomicU64::default(),
             route_probe_cursor: AtomicU64::default(),
             route_probe_work: Arc::default(),

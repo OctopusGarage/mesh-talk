@@ -373,16 +373,21 @@ impl Node {
             .expect("account devices mutex")
             .subscribe_membership_changes();
         let account = self.account_id();
-        let mut reconcile = None;
         loop {
             if self.runtime_work.is_closed() {
                 return;
             }
-            let mut peers = self.roster.lock().expect("roster mutex").peers();
-            peers.retain(|peer| {
-                peer.account_id.as_deref() == Some(account.as_str())
-                    && self.certified_sibling(&peer.public)
-            });
+            // Project this account under the roster lock. Check membership
+            // after releasing it so the two owners are never nested.
+            let mut peers: Vec<_> = self
+                .roster
+                .lock()
+                .expect("roster mutex")
+                .peer_records()
+                .filter(|peer| peer.account_id.as_deref() == Some(account.as_str()))
+                .cloned()
+                .collect();
+            peers.retain(|peer| self.certified_sibling(&peer.public));
             attempts.retain(|_, state| peers.iter().any(|peer| peer.public == state.peer.public));
             for peer in peers {
                 if self.runtime_work.is_closed() {
@@ -476,25 +481,19 @@ impl Node {
                     retry_delay_ms: delay * 1000,
                 });
             }
-            // Preserve short policy-generation reconciliation while a sibling
-            // is reachable. With no eligible sibling, only roster or persisted
-            // membership changes can add a target, so leave no timer armed.
-            if attempts.is_empty() {
-                reconcile = None;
-            } else {
-                reconcile.get_or_insert_with(|| {
-                    tokio::time::Instant::now() + std::time::Duration::from_secs(1)
-                });
-            }
+            // A policy change during I/O leaves one permit. Read the generation
+            // again on the next pass. Unrelated observations keep absolute due times.
+            let retry = attempts.values().map(|state| state.next).min();
             tokio::select! {
                 result = observations.changed() => { if result.is_err() { return; } }
                 result = membership.changed() => { if result.is_err() { return; } }
+                _ = self.privacy.generation.access_changed(), if retry.is_some() => {}
                 _ = async {
-                    match reconcile {
+                    match retry {
                         Some(deadline) => tokio::time::sleep_until(deadline).await,
                         None => std::future::pending::<()>().await,
                     }
-                } => { reconcile = None; }
+                } => {}
             }
         }
     }
@@ -736,13 +735,50 @@ mod tests {
         certify_pair(&target, &source, &account);
         assert!(wakes.0.load(Ordering::Relaxed) > 0);
         tokio::time::resume();
-        let worker = tokio::spawn(worker);
-        tokio::time::timeout(Duration::from_secs(3), listener.accept())
-            .await
-            .expect("certification wakes access work without a new roster announcement")
-            .unwrap();
-        worker.abort();
-        let _ = worker.await;
+        let mut updates = target.subscribe_account_access();
+        let serving = source.clone();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut channel =
+                    crate::transport::SecureChannel::accept(socket, &serving.identity)
+                        .await
+                        .unwrap();
+                let request = AccessRequest::decode(&channel.recv().await.unwrap()).unwrap();
+                serving.serve_account_access(&mut channel, request).await;
+            }
+        });
+        for revision in 1..=2 {
+            let expected = source
+                .publish_account_access_if(vec![revision], |commit| commit())
+                .unwrap();
+            tokio::select! {
+                _ = worker.as_mut() => panic!("access worker exited"),
+                result = tokio::time::timeout(Duration::from_secs(3), updates.changed()) => {
+                    result.expect("membership and policy changes wake access without another announcement").unwrap();
+                }
+            }
+            assert_eq!(target.account_access_snapshot(), Some(expected));
+            if revision == 1 {
+                // With a certified sibling the next successful retry is 30 s away.
+                // Poll the worker directly so even a wake without a dial is visible.
+                tokio::time::pause();
+                wakes.0.store(0, Ordering::Relaxed);
+                assert!(
+                    worker
+                        .as_mut()
+                        .poll(&mut Context::from_waker(&waker))
+                        .is_pending()
+                );
+                tokio::time::advance(Duration::from_secs(25)).await;
+                tokio::task::yield_now().await;
+                assert_eq!(wakes.0.load(Ordering::Relaxed), 0, "idle policy polling");
+                target.privacy.generation.fetch_add(1, Ordering::SeqCst);
+                assert!(wakes.0.load(Ordering::Relaxed) > 0);
+                tokio::time::resume();
+            }
+        }
+        server.await.unwrap();
     }
 
     #[tokio::test]

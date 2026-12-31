@@ -939,13 +939,54 @@ async fn empty_signed_window_paces_only_the_unchanged_background_source() {
         "Recovery source",
         address.port(),
     );
-    f.b.roster
-        .lock()
-        .unwrap()
-        .update(&current, address.ip(), &f.b.user_id());
+    {
+        let mut roster = f.b.roster.lock().unwrap();
+        roster.forget(&f.a.identity.public());
+        roster.update(&current, address.ip(), &f.b.user_id());
+    }
     f.tasks
         .push(tokio::spawn(f.a.clone().run_accept_loop(listener)));
     let original = f.a.identity.public();
+    let repairs = f.b.roster.lock().unwrap().subscribe_direct_repairs();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let observed = attempts.clone();
+    let source = original.clone();
+    let receiver = Arc::downgrade(&f.b);
+    *f.b.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, stage| {
+        if peer == source
+            && stage == "signed_attachment_source"
+            && observed.fetch_add(1, Ordering::Relaxed) == 0
+        {
+            // This SDK fixture has no public presence exchange. Deliver the
+            // signed announcement through the real handshake observer between
+            // source selection and the first loopback request.
+            receiver
+                .upgrade()
+                .unwrap()
+                .remember_peer(&peer, Some(&current), address.ip())
+                .unwrap();
+        }
+    }));
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(attempts.load(Ordering::Relaxed), 1);
+    assert!(
+        repairs.has_changed().unwrap(),
+        "the authenticated announcement recovered the route"
+    );
+    assert!(
+        f.b.file_source_retries
+            .lock()
+            .unwrap()
+            .status(&(file, original.ed25519_pub))
+            .is_some(),
+        "the empty bitmap and fallback must have completed"
+    );
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(
+        attempts.load(Ordering::Relaxed),
+        1,
+        "a queued notification for the route just used must not redial the empty source"
+    );
     let mut channel = f.b.privacy_sync_dial(address, &original).await.unwrap();
     let author = crate::eventlog::Author::from_ed25519(original.ed25519_pub);
     assert_eq!(
@@ -955,16 +996,6 @@ async fn empty_signed_window_paces_only_the_unchanged_background_source() {
         Some(vec![false; 3]),
     );
     drop(channel);
-
-    let attempts = Arc::new(AtomicUsize::new(0));
-    let observed = attempts.clone();
-    *f.b.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, stage| {
-        if peer == original && stage == "signed_attachment_source" {
-            observed.fetch_add(1, Ordering::Relaxed);
-        }
-    }));
-    f.b.pull_pending_files_in_runtime().await;
-    assert_eq!(attempts.load(Ordering::Relaxed), 1);
     tokio::time::sleep(Duration::from_millis(550)).await;
     f.b.pull_pending_files_in_runtime().await;
     assert_eq!(
