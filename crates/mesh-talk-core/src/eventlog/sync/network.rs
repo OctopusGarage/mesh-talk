@@ -653,7 +653,7 @@ mod tests {
 
     #[test]
     fn minimal_adapter_opts_out_of_extensions_without_collecting_or_acknowledging_history() {
-        use crate::eventlog::sync::range::{RangeProgress, RangeReceiverProgress};
+        use crate::eventlog::sync::range::RangeReceiverProgress;
         let mut adapter = MinimalAdapter::default();
         let scope = ConversationId::new([1; 32]);
         let view = adapter.open_view(&scope).unwrap();
@@ -673,10 +673,6 @@ mod tests {
         assert!(!adapter.reusable_export(&view, &have).unwrap());
         assert!(adapter.export_preparation_needs_have(&view).unwrap());
         assert!(adapter.take_custody_view(&scope).unwrap().is_none());
-        assert!(matches!(
-            adapter.range_prepare(&view).unwrap(),
-            RangeProgress::Unsupported
-        ));
         assert!(matches!(
             adapter.range_receiver_prepare(&view).unwrap(),
             RangeReceiverProgress::Unsupported
@@ -748,6 +744,28 @@ mod tests {
         assert_eq!(adapter.drops.load(std::sync::atomic::Ordering::SeqCst), 0);
         drop(returned);
         assert_eq!(adapter.drops.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn default_range_preparation_validates_once_even_without_range_support() {
+        use crate::eventlog::sync::range::RangeProgress;
+
+        let adapter = MinimalAdapter::default();
+        let view = adapter.open_view(&ConversationId::new([1; 32])).unwrap();
+        assert_eq!(adapter.validations.get(), 0);
+        assert!(matches!(
+            adapter.range_prepare(&view).unwrap(),
+            RangeProgress::Unsupported
+        ));
+        assert_eq!(adapter.validations.get(), 1);
+
+        adapter.revoked.set(true);
+        assert!(matches!(
+            adapter.range_prepare(&view),
+            Err(LogError::StaleCursor)
+        ));
+        assert_eq!(adapter.validations.get(), 2);
+        assert_eq!(adapter.probes.get(), 0);
     }
 
     #[test]

@@ -315,7 +315,10 @@ A partial range preparation on either side validates its view once on entry
 and checks the resulting observation and policy again after preparation.
 An ordered repair page on a completed export validates before and after
 reading. Exercise `range_preparation_reuses_entry_check_and_revalidates_after_work`
-including retirement after a successful read.
+including retirement after a successful read. Even an adapter without
+range support must validate the view once before declining preparation.
+A revoked view fails before fallback, with no custody probe. Exercise
+`default_range_preparation_validates_once_even_without_range_support`.
 At the end of a forward range turn, check the owned participant view once
 to read the ordered cursor and offer the same view for retention. Move the
 checkpoint into the view without copying its pending IDs. A stale checkpoint
