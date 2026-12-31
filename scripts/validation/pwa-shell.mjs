@@ -52,6 +52,8 @@ async function verifyFirstFrame(browser, options, home) {
       const mark = page.locator("#launch > svg");
       await mark.waitFor();
       const brand = mark.locator(".launch-brand");
+      // A streamed HTML response can expose the outer SVG before its paths.
+      await brand.locator(".wordmark").waitFor({ state: "attached" });
       // Inspect the first frame and a fast return without timing the runner.
       assert.deepEqual(await brand.evaluate((el) => {
         const text = el.querySelector(".wordmark");

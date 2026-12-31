@@ -2362,7 +2362,9 @@ them on exit or suspension. Highlight at most 64 matches in the active
 result. A back gesture reuses the rendered directory while inert and
 starts no reads or observers until committed. Verify drag, cancellation,
 selection and recovery in the enrollment fixture. Keep blur on small
-controls and provide opaque and reduced-motion fallbacks.
+controls and provide opaque and reduced-motion fallbacks. On viewport
+changes reuse the existing coalesced callback to constrain open controls
+to the visible area, including pinch zoom. No polling is needed.
 
 Keep each mandatory offline shell, including development icons, within its
 1 MiB regression budget and

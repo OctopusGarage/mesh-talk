@@ -2547,6 +2547,28 @@ try {
     await holdMessage("touchend");
     assert.ok(await page.locator("#selection").isHidden());
     assert.ok(await page.locator("#bubble-more").isHidden());
+    if (!useWebKit) {
+      // Pinch changes visualViewport while 100vw stays at layout width.
+      const originalWidth = await page.locator("#message-actions").evaluate((el) => el.offsetWidth);
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+        await page.waitForFunction(() => {
+          const view = visualViewport;
+          const menu = document.querySelector("#message-actions");
+          const rect = menu.getBoundingClientRect();
+          return view.scale >= 1.9 && rect.left >= view.offsetLeft &&
+            rect.right <= view.offsetLeft + view.width &&
+            rect.bottom <= view.offsetTop + view.height &&
+            menu.scrollWidth <= menu.clientWidth;
+        });
+      } finally {
+        await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+        await cdp.detach();
+      }
+      await page.waitForFunction((width) => visualViewport.scale === 1 &&
+        document.querySelector("#message-actions").offsetWidth === width, originalWidth);
+    }
     await page.locator("#select-text").click();
     const selectPart = () => page.locator("#selection").evaluate((field) => {
       field.focus();

@@ -36,10 +36,22 @@ export function messageActions(
   function position(node: HTMLElement, bubble: HTMLElement) {
     const rect = bubble.getBoundingClientRect();
     const view = window.visualViewport;
-    const top = (view?.offsetTop ?? 0) + 10;
-    const left = (view?.offsetLeft ?? 0) + 10;
-    const right = left + (view?.width ?? innerWidth) - 20;
-    const bottom = top + (view?.height ?? innerHeight) - 20;
+    // A pinch changes the visible area without changing 100vw. Use the
+    // same bounds for sizing and positioning, including landscape cutouts.
+    const style = getComputedStyle(node);
+    const padding = (edge: string) =>
+      Math.max(10, parseFloat(style.getPropertyValue("--inset-" + edge)) || 0) /
+      (view?.scale || 1);
+    const x0 = view?.offsetLeft ?? 0,
+      y0 = view?.offsetTop ?? 0;
+    const left = x0 + padding("left"),
+      top = y0 + padding("top");
+    const right = x0 + (view?.width ?? innerWidth) - padding("right");
+    const bottom = y0 + (view?.height ?? innerHeight) - padding("bottom");
+    if (node === menu) {
+      menu.style.maxWidth = Math.floor(right - left) + "px";
+      menu.style.maxHeight = Math.floor(bottom - top) + "px";
+    }
     const w = node.offsetWidth,
       h = node.offsetHeight;
     const own = bubble.closest(".own");
@@ -55,6 +67,7 @@ export function messageActions(
     node.style.top = Math.max(top, Math.min(bottom - h, y)) + "px";
   }
   function reposition() {
+    if (tapped && list.contains(tapped)) position(more, tapped);
     if (!owner || !menu.open) return;
     const bubble = original(owner);
     if (bubble) position(menu, bubble);

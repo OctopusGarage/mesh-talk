@@ -3167,6 +3167,10 @@ denied copy must preserve that range or a newer user selection. Closing and
 reopening the same message invalidates the previous request, including its
 focus and status updates. Exercise both outcomes in the phone enrollment
 fixture (`MT-PWA-004`).
+
+For anchored controls, measure and constrain the same visible viewport.
+During pinch zoom, layout width can stay constant while actions overflow.
+Recheck the menu after zooming in and restoring scale in `MT-PWA-004`.
 Do not turn failed readback into an empty successful save or resend an accepted
 message because optional roster, preview or notification work failed.
 For browser device enrollment, read the committed identity back through the

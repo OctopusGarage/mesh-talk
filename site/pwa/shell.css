@@ -1620,6 +1620,14 @@ main[data-view="chat"]:has(#lookup:not([hidden])) header {
 
 /* Compact actions stay near their message. Text selection and delivery
    details are opt-in, with the command row first even in landscape. */
+#message-actions,
+#bubble-more,
+#copy-notice {
+  --inset-left: env(safe-area-inset-left, 0px);
+  --inset-top: env(safe-area-inset-top, 0px);
+  --inset-right: env(safe-area-inset-right, 0px);
+  --inset-bottom: env(safe-area-inset-bottom, 0px);
+}
 #bubble-more,
 #copy-notice {
   position: fixed;
@@ -1639,6 +1647,7 @@ main[data-view="chat"]:has(#lookup:not([hidden])) header {
 }
 #message-actions[open] {
   position: fixed;
+  container-type: inline-size;
   inset: auto;
   width: min(310px, 100vw - 24px);
   max-width: none;
@@ -1706,6 +1715,49 @@ main[data-view="chat"]:has(#lookup:not([hidden])) header {
 #message-actions .icon svg {
   width: 20px;
   height: 20px;
+}
+/* A magnified page can have a very narrow visible viewport despite an
+   unchanged layout viewport. Keep Copy and Close accessible without panning. */
+@container (max-width: 216px) {
+  #message-actions .action-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #message-actions .action-options button {
+    flex-direction: row;
+    padding: 6px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  #message-actions .action-bar {
+    position: static;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+  }
+  #actions-title {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  #selection {
+    min-width: 0;
+  }
+}
+@container (max-width: 143px) {
+  #message-actions .action-options svg {
+    display: none;
+  }
+  #actions-title {
+    position: absolute;
+    width: 1px;
+    clip-path: inset(50%);
+  }
+  #message-actions .action-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  #cancel-action {
+    order: -1;
+  }
 }
 #message-actions #selection,
 #message-times {
