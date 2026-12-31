@@ -103,20 +103,27 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
         source_device: owner.user_id(),
     };
     owner.publish_account_group_access(&mut None);
-    let initial_revision = {
+    // Keep document keys, names and revisions out of captured test output.
+    let inventory_named = |payload: &[u8], expected: &str| {
+        let Ok(inventory) = serde_json::from_slice::<
+            crate::node::account_documents::GroupInventoryReference,
+        >(payload) else {
+            panic!("the signed Inventory must decode");
+        };
+        inventory.name == expected
+    };
+    {
         let original =
             crate::node::account_documents::tests::group_inventory_source_document(&owner, group);
-        assert_eq!(original.meta.key, inventory_key);
-        assert_eq!(
-            serde_json::from_slice::<crate::node::account_documents::GroupInventoryReference>(
-                original.payload(),
-            )
-            .unwrap()
-            .name,
-            "Before directory hold"
+        assert!(
+            original.meta.key == inventory_key,
+            "the initial Inventory must belong to the expected owner and group"
         );
-        original.meta.revision
-    };
+        assert!(
+            inventory_named(original.payload(), "Before directory hold"),
+            "the initial Inventory must contain the original name"
+        );
+    }
 
     // Observe both peers before any startup negotiation. The held response
     // below invalidates the unrelated peer's initial Control completion.
@@ -174,16 +181,13 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
     );
     assert!(reference.channel_members(group).is_empty());
 
-    let inventory_revisions = || {
-        [&owner, &reference].map(|node| {
-            node.account_document_meta(&inventory_key)
-                .map(|meta| meta.revision)
-        })
-    };
     let inventory_matches = |name: &str| {
-        reference.account_document(&inventory_key).unwrap().is_some_and(|document| {
+        let Ok(received) = reference.account_document(&inventory_key) else {
+            panic!("the reference must be able to read its Inventory");
+        };
+        received.is_some_and(|document| {
             owner.account_document_meta(&inventory_key).as_ref() == Some(&document.meta)
-                && serde_json::from_slice::<serde_json::Value>(document.payload()).unwrap()["name"] == name
+                && inventory_named(document.payload(), name)
         })
     };
     // A Control role page alone says nothing about the owner's Inventory.
@@ -195,12 +199,7 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
         inventory_matches("Before directory hold")
     }))
     .await
-    .unwrap_or_else(|_| {
-        panic!(
-            "missing original Inventory before the hold, initial={initial_revision}, owner/reference={:?}",
-            inventory_revisions()
-        )
-    });
+    .expect("the reference must receive the original owner Inventory before the hold");
 
     let release = Arc::new(Semaphore::new(0));
     let _release_on_drop = ReleaseDirectoryOnDrop(release.clone());
@@ -357,7 +356,6 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
     )
     .await;
     let recovery_snapshot = recovery.lock().unwrap().clone();
-    let revisions = inventory_revisions();
     let sync_snapshot = super::capture_account_sync_before_cleanup(&reference, async {
         for node in [&owner, &reference, &external, &other] {
             node.runtime_work.close();
@@ -372,8 +370,7 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
     .await;
     assert!(
         resumed.is_ok(),
-        "Inventory and peer recovery must complete, owner/reference revisions={revisions:?}, recovery={:?}",
-        recovery_snapshot
+        "Inventory and peer recovery must complete after the hold"
     );
     assert!(
         control_resumed.is_ok(),

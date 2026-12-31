@@ -4807,8 +4807,11 @@ to finish pending Directory preparation and read back the signed document
 before starting readers. The [selected-source Control
 fixture](../crates/mesh-talk-core/src/node/account_group/tests/selected_source_control_latency.rs)
 checks the external member's cached proof and compares the exact owner and
-receiver metadata and name before and after the operation. If the baseline
-is missing after role setup, request one receiver pull before the hold.
+receiver metadata and name before and after the operation. Compare private
+documents in memory and use fixed failure messages. CI captures panic output,
+including the operands printed by equality assertions. Keep document keys,
+names and revisions out of that output.
+If the baseline is missing after role setup, request one receiver pull before the hold.
 Republishing an unchanged head need not schedule another read.
 An inbound-only source cannot converge a bidirectional union digest through
 one-way reads. Keep the required receiver owners live during preparation, or
