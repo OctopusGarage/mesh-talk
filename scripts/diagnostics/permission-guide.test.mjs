@@ -55,6 +55,13 @@ static void recordRequest(int kind) {
 #define CGPreflightPostEventAccess() false
 static bool trusted;
 #define AXIsProcessTrusted() trusted
+static bool scoped;
+@implementation NSProcessInfo (FixtureVersion)
+- (BOOL)meshGuideVersion:(NSOperatingSystemVersion)version {
+    return scoped && version.majorVersion == 27 && version.minorVersion == 3;
+}
+@end
+#define isOperatingSystemAtLeastVersion meshGuideVersion
 #import "src-tauri/macos/PermissionGuide.m"
 #include <assert.h>
 static int repairs, drags;
@@ -102,7 +109,7 @@ int main(int argc, char **argv) {
         }
         assert(languageIndex(@"zh-TW")==6 && languageIndex(@"pt-BR")==2 && languageIndex(@"yue")==7);
         for (int lang=0;lang<8;lang++) {
-            for (int key=0;key<=GuideAgain;key++) assert(guideText(lang,key).length);
+            for (int key=0;key<=GuideScope;key++) assert(guideText(lang,key).length);
             for (int k=1;k<=9;k++) assert(permissionName(lang,k).length);
         }
         assert(NSMinY(card) == NSMinY(settings)+14);
@@ -161,11 +168,15 @@ int main(int argc, char **argv) {
         guide.seenMissing=YES;
         [guide instructions];
         assert(!guide.dropped && !guide.repair.hidden && !repairTask);
+        assert(![guide.hint.stringValue isEqual:guideText(guide.language,GuideDragRepair)]);
         assert([guide.contentView hitTest:NSMakePoint(50,32)]==guide.row);
         assert([guide.contentView hitTest:NSMakePoint(width-80,32)]==guide.repair);
         guide.row.destination=NSMakeRect(0,0,800,650);
         [guide.row finishDrag:NSMakePoint(300,300) operation:NSDragOperationNone];
         assert(guide.dropped && !guide.repair.hidden && !guide.completed && !repairTask);
+        assert([guide.hint.stringValue isEqual:guideText(guide.language,GuideDragRepair)]);
+        [guide.row finishDrag:NSMakePoint(-200,300) operation:NSDragOperationCopy];
+        assert(!guide.dropped && !repairTask);
         [guide.row finishDrag:NSMakePoint(-20,10) operation:NSDragOperationNone];
         assert(!guide.dropped && !guide.repair.hidden && !guide.completed && !repairTask);
         assert(guide.row.menu.numberOfItems==2);
@@ -241,9 +252,11 @@ int main(int argc, char **argv) {
             [guide.repair mouseDragged:mouse(NSEventTypeLeftMouseDragged,x,48)];
             [guide.repair mouseDragged:mouse(NSEventTypeLeftMouseDragged,x,80)];
             assert(repairs==mode+1);
+            assert([guide.hint.stringValue isEqual:guideText(guide.language,GuideHold)]);
             if (mode==1) [guide.repair mouseUp:mouse(NSEventTypeLeftMouseUp,x,80)];
             [guide finishRepair:mode!=2 buttons:mode==3?0:1 foreground:mode==4?43:42];
             assert(drags==1 && !guide.repair.press && !guide.repair.motion);
+            if (mode==1) assert([guide.hint.stringValue isEqual:guideText(guide.language,GuideContinue)]);
         }
         guide.resetDone=NO;
         [guide instructions];
@@ -251,6 +264,20 @@ int main(int argc, char **argv) {
         [guide.repair mouseUp:mouse(NSEventTypeLeftMouseUp,x,32)];
         assert(repairs==6 && !guide.repairDrag && drags==1);
         [guide close];
+        scoped=true;
+        assert(dragTarget(1) && !dragTarget(2) && !dragTarget(3));
+        for (int kind=2;kind<=3;kind++) {
+            assert(!repairArguments(kind,@"com.mesh-talk.desktop"));
+            guide = [[MeshPermissionPanel alloc] initWithContentRect:NSMakeRect(0,0,width,height)
+                styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                backing:NSBackingStoreBuffered defer:NO];
+            guide.kind=kind;
+            [guide build];
+            assert(guide.row.switchOnly && !guide.repair && !guide.row.menu);
+            assert([guide.hint.stringValue isEqual:guideText(guide.language,GuideScope)]);
+            [guide close];
+        }
+        scoped=false;
         trusted = true;
         for (int kind=2; kind<=9; kind++) {
             if (kind == 3) continue;

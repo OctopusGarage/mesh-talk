@@ -2697,6 +2697,23 @@
     "external": "Abre {{host}} no navegador"
   },
   "permissions": {
+    "signing": {
+      "title": "Manter permissões ao atualizar",
+      "off": "Use a mesma assinatura local para reduzir os pedidos de permissão ao atualizar pelo app.",
+      "on": "Ativado · As atualizações pelo app reutilizam a assinatura deste Mac.",
+      "repair": "Atualizações pausadas. Desbloqueie as chaves de início de sessão e confira o certificado ou remova-o e ative a opção de novo.",
+      "restart": "Reinicie o Mesh Talk para concluir a mudança de assinatura.",
+      "cleanup": "Confira no Acesso às Chaves se ainda há um certificado e uma chave privada de Mesh Talk Local Signer.",
+      "remove": "Remover certificado",
+      "enableHelp": "O Mesh Talk criará um certificado nas chaves de início de sessão e pedirá sua confiança apenas para assinar código. A chave privada fica neste Mac. Talvez seja preciso autorizar novamente após reiniciar. A instalação manual substitui a assinatura.",
+      "removeHelp": "O certificado e a chave privada serão removidos deste Mac e a assinatura ad hoc será restaurada. O macOS pode pedir permissões novamente ao reiniciar ou atualizar.",
+      "enableAction": "Ativar e reiniciar",
+      "removeAction": "Remover e reiniciar",
+      "restartAction": "Reiniciar app",
+      "busy": "Atualização em andamento. Tente mais tarde.",
+      "working": "Processando…",
+      "failed": "Não foi possível concluir. Confira as chaves de início de sessão e a permissão de escrita na pasta do app."
+    },
     "more": "Mais opções",
     "remoteInput": "Entrada remota",
     "review": "Revisar permissões",

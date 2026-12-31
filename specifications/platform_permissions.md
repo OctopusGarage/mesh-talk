@@ -111,6 +111,9 @@ fall back to the screen bottom without an arrow. A missing sample after
 docking leaves the card in place. Move the card by its heading if needed.
 
 Drag the Mesh Talk row at least two points or turn on the existing entry.
+Lead with these instructions. A drop inside the Settings list can surface
+the replacement hint even if macOS rejects a duplicate. Dropping over
+another app with known Settings bounds keeps the initial guidance.
 Right-click to reveal the app in Finder. If Mesh Talk is already on but
 access is missing, drag **Replace old entry ↑** upward. Moving at least six
 points primarily upward from that control explicitly starts a reset of
@@ -118,13 +121,17 @@ only this bundle and service. This step cannot be undone by cancelling
 the drag. Hold until the app preview appears, then drop it into the list.
 Only continue a successful reset with the original press still held in
 the same foreground Settings visit. An early release leaves the ordinary
-row available. No new timer or synthetic input is used.
+row available with a continuation hint. No new timer or synthetic input is used.
 
 Clicking **Replace old entry** still works separately. Only a standalone
 Screen Recording replacement issues a new system request. Accessibility
 is shared by selection and input. The OS owns approval. If reset fails,
 remove the old entry with the minus button and drag again. Never infer a
 stale entry from a drop, access another app's decisions or reset on ordinary drag or drop.
+On macOS 27.3 and later, guide users to choose the scope of app control.
+Suppress drag and reset for both Accessibility and remote input so a partial
+grant or an ask-every-time choice is preserved. See
+[Apple's granular control changes](https://developer.apple.com/news?id=oqng0zjk).
 Cross-app selection explicitly opens this guide before reading text if
 Accessibility is missing. Select the text again after granting access.
 Review pending permissions in Settings one at a time. Skipping and moving
@@ -146,6 +153,29 @@ terminate after five seconds and remains admitted until it exits.
 No idle polling or persisted permission cache. Verify with a signed bundle on each supported macOS release, including
 cancelled drags, existing entries, removal and restart. Recheck remote
 approval independently after any interruption.
+
+### Keep permissions after updates
+
+On a user-owned, updater-enabled Mac installation, **Settings → Permissions →
+Keep permissions after updates** offers an optional machine-local signature.
+Enable before granting permissions when possible. Changing signing identity
+may require granting access again. macOS decides each grant and may still
+prompt periodically. The status describes the signature only. Device rows
+always use their own native probes.
+
+Enabling or removing requires confirmation, an unlocked main window and
+device-owner authentication. Enabling requests user trust for code signing
+only. The private key stays in the login keychain. Removing returns the app
+to ad hoc signing and targets only its own certificate and private key.
+Check Keychain Access if cleanup is interrupted. A missing key, revoked
+trust or locked keychain pauses local installation. Unlock the keychain
+and retry, or remove and enable again to start with a new identity.
+
+Use the [in-app updater](../docs/updates.md#local-macos-signing) to retain
+the signature. A manual replacement supplies its own signature. Remove the
+local certificate before a planned manual replacement. This choice belongs
+to the Mac installation and OS user, independent of the WebView and chat
+account. It never resets a privacy entry or grants access to a device.
 
 ### Permissions and Configurations
 

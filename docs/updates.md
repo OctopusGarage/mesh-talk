@@ -103,6 +103,39 @@ an artificial biometric prompt. Restart resumes a session only according to the 
 signed in** and app-lock settings; updating never silently enables persistent login. Native
 replacement recovery does not imply rollback of an incompatible storage migration.
 
+### Local macOS signing
+
+The optional [permission setting](../specifications/platform_permissions.md#keep-permissions-after-updates)
+uses a free, per-installation RSA code signing identity. The running bundle's
+embedded certificate pins the identity across restarts. No signing secret is
+distributed with releases. The Mac generates the private key in a pipe and
+imports it as non-exportable into the login keychain with a signing ACL for
+the system codesign tool. Trust is limited to code signing in the user domain.
+The certificate lasts ten years. Changing or losing it can require a new grant.
+Local trust can allow other code signed with this key to be trusted by this
+user. Protect the login keychain and approve only expected prompts.
+
+An enabled installation rechecks the original archive and full logical version
+with the embedded updater key immediately before extraction. The host accepts
+only the product bundle root with ordinary files and directories, up to 512
+entries and 256 MiB expanded. It signs the dock tile first, then the main app.
+Require the expected identifiers and executables, unchanged entitlements,
+hardened runtime on the app, strict nested validation, the exact original
+certificate and mutual [designated requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)
+acceptance across versions. Never silently downgrade or create a replacement
+identity on update. A rejected signature, missing key, read-only folder or
+unsupported atomic exchange leaves the current bundle in place.
+
+Only an explicit signing change or install acquires the existing updater
+lock for replacement. One private same-volume staging directory holds the
+candidate and is discarded after the exchange or failure. Signing runs off
+the main thread. The visible settings page admits one signature probe, with
+no startup scan or idle timer. A signing change rechecks session and lock
+authority at exchange. The UI checks calls, transfers and drafts again
+before restart. If interrupted, restart later from the same setting.
+Verify consent, cancellation, a locked or missing key, real grants across two
+updates, removal and restart in an isolated Mac user profile before release.
+
 ### Incremental download preparation
 
 On macOS and Windows, patch-capable clients first look for an optional signed delta catalog
@@ -120,7 +153,11 @@ Release tooling reads at most 100 releases in 16 MiB of metadata and examines at
 matching older candidates to find eligible authenticated bases. Prior payload downloads are bounded
 to 256 MiB and signatures to 16 KiB. Only a cryptographically valid legacy signature lacking
 a signed logical version is skipped as ineligible; other authentication failures stop the build.
-The host snapshots its own executable once; the renderer cannot select a base or a URL.
+The host snapshots its own executable once. For local macOS signing it instead
+streams the original executable from the existing disposable archive cache,
+with the same base size limit and authenticated tag, size and digest checks.
+No additional cache slot is created. A miss selects the signed full fallback.
+The renderer cannot select a base or a URL.
 A zstd prefix patch reconstructs exact published native installer bytes in private staging.
 The patch and reconstructed target must match their signed sizes and SHA-256 values, and the
 target must additionally pass the unchanged SDK signed-version check before installation.

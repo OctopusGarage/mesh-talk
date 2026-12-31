@@ -2697,6 +2697,23 @@
     "external": "Abre {{host}} en tu navegador"
   },
   "permissions": {
+    "signing": {
+      "title": "Conservar permisos al actualizar",
+      "off": "Usa la misma firma local para reducir las solicitudes de permisos tras actualizar desde la app.",
+      "on": "Activado · Las actualizaciones desde la app reutilizan la firma de este Mac.",
+      "repair": "Actualizaciones en pausa. Desbloquea el llavero de inicio de sesión y comprueba el certificado, o elimínalo y vuelve a activar la opción.",
+      "restart": "Reinicia Mesh Talk para aplicar el cambio de firma.",
+      "cleanup": "Comprueba en Acceso a Llaveros si quedan el certificado y la clave privada de Mesh Talk Local Signer.",
+      "remove": "Eliminar certificado",
+      "enableHelp": "Mesh Talk creará un certificado en el llavero de inicio de sesión y te pedirá que confíes en él solo para firmar código. La clave privada queda en este Mac. Quizá debas volver a dar permisos al reiniciar. Una instalación manual reemplazará la firma.",
+      "removeHelp": "Se eliminarán el certificado y la clave privada de este Mac y se restaurará la firma ad hoc. macOS puede volver a pedir permisos al reiniciar o actualizar.",
+      "enableAction": "Activar y reiniciar",
+      "removeAction": "Eliminar y reiniciar",
+      "restartAction": "Reiniciar app",
+      "busy": "Hay una actualización en curso. Inténtalo más tarde.",
+      "working": "Procesando…",
+      "failed": "No se pudo completar. Revisa el llavero de inicio de sesión y el permiso de escritura en la carpeta de la app."
+    },
     "more": "Más opciones",
     "remoteInput": "Entrada remota",
     "review": "Revisar permisos",

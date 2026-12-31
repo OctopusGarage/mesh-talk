@@ -2697,6 +2697,23 @@
     "external": "喺瀏覽器開啟 {{host}}"
   },
   "permissions": {
+    "signing": {
+      "title": "更新後保留權限",
+      "off": "喺 App 入面更新時沿用本機簽署，減少重複授權。",
+      "on": "已開啟 · 喺 App 入面更新會沿用本機簽署。",
+      "repair": "原有簽署用唔到，更新已暫停。請解鎖登入鑰匙圈同檢查憑證，或者移除再開啟。",
+      "restart": "重新啟動 Mesh Talk 完成簽署變更。",
+      "cleanup": "請喺「鑰匙圈存取」檢查仲有冇 Mesh Talk Local Signer 憑證同私密金鑰。",
+      "remove": "移除憑證",
+      "enableHelp": "Mesh Talk 會喺登入鑰匙圈建立本機憑證，並請你信任佢，只用作程式碼簽署。私密金鑰會留喺呢部 Mac。重新啟動後可能要再授權。手動覆蓋安裝會取代本機簽署。",
+      "removeHelp": "會喺呢部 Mac 移除憑證同私密金鑰，恢復臨時簽署。重新啟動或者日後更新，macOS 可能再要求授權。",
+      "enableAction": "開啟並重新啟動",
+      "removeAction": "移除並重新啟動",
+      "restartAction": "重新啟動 App",
+      "busy": "更新緊，請稍後再試。",
+      "working": "處理緊…",
+      "failed": "未能完成。請檢查登入鑰匙圈同 App 資料夾嘅寫入權限再試。"
+    },
     "more": "更多選項",
     "remoteInput": "遙距控制輸入",
     "review": "逐項檢查權限",

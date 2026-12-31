@@ -3141,6 +3141,9 @@
         "frontend/src/features/chat/SpeechSetup.tsx",
         "frontend/src/features/chat/settings/loadSettingsPage.ts",
         "frontend/src/features/chat/DevicePermissions.test.ts",
+        "frontend/src/features/chat/PermissionSigning.tsx",
+        "frontend/src/features/chat/PermissionSigning.test.ts",
+        "frontend/src/lib/api/permissionSigning.ts",
         "frontend/src/features/chat/settings/ScreenshotShortcutSettings.tsx",
         "frontend/src/features/chat/settings/ScreenshotShortcutSettings.test.ts",
         "frontend/src/features/chat/settings/GeneralSettings.tsx",
@@ -3168,6 +3171,8 @@
         "src/features/chat/screenshot/useScreenshotShortcuts.test.ts",
         "src/features/chat/DevicePermissions.test.ts",
         "src/features/chat/settings/ScreenshotShortcutSettings.test.ts",
+        "src/features/chat/PermissionSigning.test.ts",
+        "src/store/updateRestart.test.ts",
         "src/features/chat/settings/useSettingsController.test.ts",
         "src/features/chat/ScreenshotEditor.test.ts",
         "src/features/chat/ComposerScreenshot.test.ts",
@@ -3180,6 +3185,10 @@
           {
             "name": "Accessibility and remote input share a searchable review step with independent probes. Only the native draggable row offers a drag handle. Review and skip move focus only, including notifications. Visible device controls share a current observation until the last control closes. Background grant events refresh visible views without capturing media or starting a call.",
             "reference": "specifications/platform_permissions.md#device-permissions"
+          },
+          {
+            "name": "Local Mac signing requires explicit consent and stays separate from device grants. Share pending changes across settings visits and recheck active work and drafts before restart.",
+            "reference": "specifications/platform_permissions.md#keep-permissions-after-updates"
           },
           {
             "name": "Native registration is transactional and scoped to the unlocked session; retired cleanup cannot release a newer registration.",

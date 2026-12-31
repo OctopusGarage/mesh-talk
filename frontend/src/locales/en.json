@@ -2707,6 +2707,23 @@
     "external": "Opens {{host}} in your browser"
   },
   "permissions": {
+    "signing": {
+      "title": "Keep permissions after updates",
+      "off": "Reuse a local signature to reduce permission requests after in-app updates.",
+      "on": "Enabled · In-app updates reuse this Mac’s signature.",
+      "repair": "Updates paused. Unlock the login keychain and check the certificate, or remove it and enable again.",
+      "restart": "Restart Mesh Talk to finish changing the signature.",
+      "cleanup": "Check Keychain Access for any remaining Mesh Talk Local Signer certificate and private key.",
+      "remove": "Remove certificate",
+      "enableHelp": "Mesh Talk will create a certificate in your login keychain and ask you to trust it for code signing only. The private key stays on this Mac. You may need to grant access again after restart. Manual installs replace this signature.",
+      "removeHelp": "Remove the certificate and private key from this Mac and restore ad hoc signing. macOS may ask for permissions again after restart or future updates.",
+      "enableAction": "Enable and restart",
+      "removeAction": "Remove and restart",
+      "restartAction": "Restart app",
+      "busy": "An update is in progress. Try again later.",
+      "working": "Working…",
+      "failed": "Couldn’t finish. Check the login keychain and write access to the app folder, then try again."
+    },
     "more": "More options",
     "remoteInput": "Remote input",
     "review": "Review permissions",

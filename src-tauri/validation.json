@@ -1632,7 +1632,10 @@
     {
       "id": "desktop-updates",
       "consumers": ["frontend-updates"],
+      "node": ["scripts/diagnostics/permission-signing.test.mjs"],
       "paths": [
+        "src-tauri/macos/PermissionSigning.m",
+        "scripts/diagnostics/permission-signing.test.mjs",
         "src-tauri/src/updates.rs",
         ".github/release-notes.md",
         "src-tauri/src/updates/",
@@ -1657,6 +1660,10 @@
         "summary": "Discover explicit update channels and verify device-matching downloads, with version-bound signed native installation and restart when supported.",
         "guide": "docs/updates.md",
         "invariants": [
+          {
+            "name": "Local signing pins the running Mac certificate. Verify original signed bytes and full version, allow only expected code, preserve entitlements and mutual designated requirements, and atomically swap only after validation. A missing identity never triggers an ad hoc fallback. A cached original executable still requires the signed base digest.",
+            "reference": "docs/updates.md#local-macos-signing"
+          },
           {
             "name": "Stable is the default and rejects drafts and all prereleases. Nightly accepts only published canonical Nightly identities or Stable; use standard SemVer ordering for BASE-dev, BASE-nightly.RUN.ATTEMPT and tagged BASE, preserving OS/architecture and never silently downgrading.",
             "reference": "docs/updates.md"

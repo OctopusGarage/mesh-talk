@@ -2646,6 +2646,12 @@ Local and distributed desktop builds sign the complete bundle using its configur
 Verify the app inside both installer and updater payloads before publication. Keep the
 existing direct-install storage location. See [macOS permissions](../specifications/platform_permissions.md#macos).
 
+An ad hoc signature can change its designated requirement on each rebuild.
+Offer [local macOS signing](updates.md#local-macos-signing) as an explicit
+per-installation choice. Pin the certificate in the signed app, keep each
+grant under macOS control and require the original release signature before
+any local signing of an update. Keep manual permission repair separate.
+
 ## Scope scanner configuration acceptance on pull requests
 
 Use the exact PR merge delta to select scanner acceptance for an isolated

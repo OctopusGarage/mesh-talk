@@ -474,6 +474,12 @@ pub fn run_tauri_configured(
                 speech::open_speech_settings,
                 permissions::permission_guide_language,
                 permissions::device_permissions,
+                #[cfg(target_os = "macos")]
+                updates::native::permission_signing::permission_signing_status,
+                #[cfg(target_os = "macos")]
+                updates::native::permission_signing::change_permission_signing,
+                #[cfg(target_os = "macos")]
+                updates::native::permission_signing::restart_after_signing,
                 permissions::open_device_permission,
                 translation::conversation_translation,
                 translation::relay::configure_translation_relay,

@@ -112,7 +112,8 @@ static NSUInteger languageIndex(NSString *tag) {
 }
 
 typedef NS_ENUM(NSUInteger, GuideText) {
-    GuideDrop, GuideEnable, GuideDrag, GuideAllow, GuideRestart, GuideInstructions, GuideBack, GuideClose, GuideFinder, GuideShort, GuideLimitedToast, GuideSuccessToast, GuideRepair, GuideManual, GuideDragRepair, GuideAgain, GuideInputRetry
+    GuideDrop, GuideEnable, GuideDrag, GuideAllow, GuideRestart, GuideInstructions, GuideBack, GuideClose, GuideFinder, GuideShort, GuideLimitedToast, GuideSuccessToast, GuideRepair, GuideManual, GuideDragRepair, GuideAgain, GuideInputRetry,
+    GuideReplacing, GuideHold, GuideContinue, GuideScope
 };
 
 static NSString *guideText(NSUInteger language, GuideText key) {
@@ -137,6 +138,10 @@ static NSString *guideText(NSUInteger language, GuideText key) {
             @[@"Already on? Drag Replace old entry ↑", @"¿Ya está activo? Arrastra Reemplazar ↑", @"Já ativo? Arraste Substituir ↑", @"オンでも使えない場合は「古い項目を置換」を上へ ↑", @"이미 켜져 있나요? 기존 항목 교체를 위로 드래그 ↑", @"开关已开仍不可用？向上拖动「替换旧项」", @"已開啟仍無法使用？向上拖移「替換舊項目」", @"開咗都用唔到？向上拖「替換舊項目」"],
             @[@"Allow Mesh Talk", @"Permite Mesh Talk", @"Permita o Mesh Talk", @"Mesh Talk を許可", @"Mesh Talk 허용", @"请允许 Mesh Talk", @"請允許 Mesh Talk", @"請允許 Mesh Talk"],
             @[@"Accessibility is on. Try restarting Mesh Talk.", @"Accesibilidad activa. Reinicia Mesh Talk.", @"Acessibilidade ativa. Reinicie o Mesh Talk.", @"アクセシビリティは許可済みです。Mesh Talk を再起動してください。", @"손쉬운 사용이 켜져 있습니다. Mesh Talk을 재시작하세요.", @"辅助功能已开启，请尝试重启 Mesh Talk", @"輔助使用已開啟，請嘗試重新啟動 Mesh Talk", @"輔助使用已開啟，試下重新啟動 Mesh Talk"],
+            @[@"Replacing…", @"Reemplazando…", @"Substituindo…", @"置換中…", @"교체 중…", @"正在替换…", @"正在替換…", @"替換緊…"],
+            @[@"Keep holding until the app icon appears", @"Mantén pulsado hasta ver el icono", @"Segure até o ícone aparecer", @"アイコンが出るまで押したままにしてください", @"앱 아이콘이 나타날 때까지 누르세요", @"按住别松手，等应用图标出现后拖入列表", @"按住直到出現 App 圖示，再拖入列表", @"撳住等圖示出現，再拖入列表"],
+            @[@"Old entry removed. Drag Mesh Talk up ↑", @"Entrada eliminada. Arrastra Mesh Talk ↑", @"Entrada removida. Arraste Mesh Talk ↑", @"古い項目を削除しました。Mesh Talk を上へ ↑", @"기존 항목을 지웠습니다. Mesh Talk을 위로 드래그 ↑", @"旧项已移除，向上拖动 Mesh Talk 即可", @"已移除舊項目，請向上拖移 Mesh Talk", @"舊項目已移除，將 Mesh Talk 向上拖"],
+            @[@"Choose which apps Mesh Talk may control", @"Elige qué apps puede controlar Mesh Talk", @"Escolha quais apps o Mesh Talk pode controlar", @"Mesh Talk で操作できるアプリを選択してください", @"Mesh Talk이 제어할 앱을 선택하세요", @"选择允许 Mesh Talk 控制的应用", @"選擇允許 Mesh Talk 控制的 App", @"揀選准許 Mesh Talk 控制嘅 App"],
         ];
     });
     return strings[key][language];
@@ -216,10 +221,13 @@ static NSRect shiftedFrame(NSRect frame, NSRect area, NSPoint offset) {
 static BOOL packagedApp(void) {
     return [NSBundle.mainBundle.bundleURL.pathExtension isEqualToString:@"app"];
 }
+static BOOL granularControl(void) {
+    return [NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){27,3,0}];
+}
 static BOOL dragTarget(int kind) {
     // Input shares the Accessibility entry. Never suggest adding or replacing
     // it when AX is already trusted, even if event posting still fails.
-    return kind == 1 || kind == 3 || (kind == 2 && statusFor(3) != Allowed);
+    return kind == 1 || (!granularControl() && (kind == 3 || (kind == 2 && statusFor(3) != Allowed)));
 }
 bool mesh_can_drag_permission(int kind) {
     return dragTarget(kind) && packagedApp();
@@ -367,7 +375,7 @@ static BOOL shouldDrag(NSPoint start, NSPoint current) {
     // A duplicate bundle may be refused by Settings. Offer the same recovery
     // when released over the list, without treating this as proof of access.
     BOOL overList = NSPointInRect(point,self.destination) && point.y > NSMaxY(self.window.frame);
-    self.dragChanged(NO, op != NSDragOperationNone || overList);
+    self.dragChanged(NO, overList || (NSIsEmptyRect(self.destination) && op != NSDragOperationNone));
 }
 @end
 
@@ -462,6 +470,7 @@ static NSTask *repairTask;
 // Never issue a system-wide reset or modify the privacy database directly.
 static NSArray *repairArguments(int kind, NSString *bundle) {
     if (![bundle isEqualToString:@"com.mesh-talk.desktop"] || kind < 1 || kind > 3) return nil;
+    if (kind != 1 && granularControl()) return nil;
     return @[@"reset", kind == 1 ? @"ScreenCapture" : @"Accessibility", bundle];
 }
 
@@ -514,22 +523,26 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
         self.repair.enabled = !self.row.repairing;
         [self invalidateCursorRectsForView:self.repair];
     }
-    self.repair.title = self.row.repairing ? @"…" :
+    self.repair.title = self.row.repairing ? guideText(self.language,GuideReplacing) :
         [guideText(self.language,GuideRepair) stringByAppendingString:@" ↑"];
     self.row.hasRepair = self.repair && !self.repair.hidden;
     self.row.needsDisplay = YES;
     BOOL screenRequest = self.resetDone && self.kind == 1 && !self.repairDrag;
     GuideText key = self.manual ? GuideManual :
+        self.row.repairing ? (self.repairDrag ? GuideHold : GuideReplacing) :
         screenRequest ? GuideAgain :
+        self.resetDone && !self.dropped && !self.row.dragging ? GuideContinue :
+        (self.kind == 2 || self.kind == 3) && granularControl() ? GuideScope :
         self.row.inputRetry ? GuideInputRetry :
         self.row.switchOnly ? GuideAllow :
-        self.row.hasRepair && !self.row.repairing ? GuideDragRepair :
+        self.row.hasRepair && self.dropped ? GuideDragRepair :
         self.dropped ? GuideRestart : GuideInstructions;
     self.hint.stringValue = [guideText(self.language,key) stringByReplacingOccurrencesOfString:@"%@" withString:permissionName(self.language,self.kind)];
     self.hint.toolTip = self.hint.stringValue;
     CGFloat textHeight = [self.hint.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(self.hint.frame),36)].height;
     self.hint.frame = NSMakeRect(40,round(78-MIN(36,textHeight)/2),NSWidth(self.hint.frame),MIN(36,textHeight));
-    if (!self.manual && !screenRequest && key != GuideDragRepair && key != GuideInputRetry && self.hint.intrinsicContentSize.width > NSWidth(self.hint.frame))
+    if ((key == GuideInstructions || key == GuideAllow || key == GuideRestart) &&
+        self.hint.intrinsicContentSize.width > NSWidth(self.hint.frame))
         self.hint.stringValue = self.row.switchOnly ? permissionName(self.language,self.kind) :
             guideText(self.language,self.dropped ? GuideEnable : GuideShort);
 }
@@ -670,7 +683,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     self.row.autoresizingMask = NSViewWidthSizable;
     self.row.language = self.language;
     self.row.switchOnly = !dragTarget(self.kind);
-    self.row.inputRetry = self.row.switchOnly && self.kind == 2;
+    self.row.inputRetry = self.row.switchOnly && self.kind == 2 && !granularControl();
     [self instructions];
     if (!self.row.switchOnly) {
         NSMenu *menu = [[NSMenu alloc] init];
