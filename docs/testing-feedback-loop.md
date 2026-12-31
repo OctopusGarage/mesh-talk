@@ -1301,6 +1301,14 @@ An immediate continuation still owns the pass. A deferred retry does not.
 Keep this check inside the existing cold budget. No idle condition applies
 to the held read, operation admission, private receipt or recovery.
 
+In the selected executor pair-retirement control, publish each of the two
+requester revisions once through the normal Wake loop. For each revision,
+require B's committed receipt and the requester's validated acknowledgement
+of the same revision, including when a batch covers the publication. Retire
+the post-receipt setup work before requesting the natural read. The held
+replacement must be a live paired child dispatched after B receives the
+second Wake. Keep B intent absent throughout this control.
+
 In the held-History custody fixture, cache only the two siblings' proofs
 before advertising the offline external member. Use independent reactors for
 all three hosts. Start both siblings together, gating only the source's

@@ -122,6 +122,9 @@ certified sibling's next Wake directly over a fresh authenticated socket.
 The selected executor fixture lets both directions finish unrelated setup
 pages before the Wake and the natural read. Both spend the same peer socket
 budget, even when only one direction owns the Control comparison.
+Its pair-retirement control uses the [normal Wake publisher](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress)
+for both setup and replacement. A direct duplicate can finish while that
+publisher still owes the same revision.
 An unsuccessful startup Wake can also leave the same route cooling down
 across a later measurement. The held-History custody and held-peer inventory
 fixtures share the same startup rule. Both directions must finish their

@@ -4428,7 +4428,13 @@ executor fixture, both directions share the peer socket budget. Observe both
 before publishing the setup Wake and again before holding the natural read,
 all within the same cold setup deadline. Keep the hold free of unrelated waits.
 `executor_setup_waits_for_both_directions_before_the_natural_hold` covers
-an immediate continuation and a deferred retry. Retain strict A setup
+an immediate continuation and a deferred retry. When the normal publisher
+owns a setup revision, a second direct send competes for the same sockets
+and can acknowledge the hint while the publisher still has work pending.
+Observe the receiver commit and the publisher's matching acknowledgement
+for that peer. Use the commit time to order the resulting comparison, which
+can start before the acknowledgement returns. See
+`executor_setup_requires_the_publishers_matching_wake_ack`. Retain strict A setup
 and the later measured A-to-B result and checkpoint ordering. If the resumed
 read cannot obtain local admission, verify its protected retry and unchanged
 deadline with `interrupted_control_keeps_resume_priority_only_through_local_deferral`.
