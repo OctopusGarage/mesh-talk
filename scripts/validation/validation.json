@@ -577,7 +577,7 @@
         "guide": "docs/ci-maintenance.md",
         "invariants": [
           {
-            "name": "Defer draft matrices without producing protected results. Change concurrency without changing the inventory, coverage or runner trust.",
+            "name": "Defer draft matrices without producing protected results. Exclude only expired untouched first-attempt CI branch pushes from queued capacity. Keep protected work and incomplete snapshots conservative. Change concurrency without changing the inventory, coverage or runner trust.",
             "reference": "docs/ci-maintenance.md#pull-request-admission-and-capacity"
           },
           {
