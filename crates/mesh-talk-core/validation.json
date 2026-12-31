@@ -5261,7 +5261,7 @@
             "reference": "docs/performance-requirements.md#group-evidence-and-direct-offer-reads"
           },
           {
-            "name": "A ready ordinary selection and scalar probe may retain work across proven unrelated device refreshes only. Reconstruct the complete prior stamp, keep live authority checks and reject a journal gap, endpoint refresh, new event, role change or policy edit. A late probe cannot replace newer metadata.",
+            "name": "A ready ordinary selection, complete history plan and scalar probe may retain work across proven unrelated device refreshes only. Check both return and checkout without transferring custody, an interrupted cursor or priority across offices. Reconstruct the complete prior stamp, keep live authority checks and reject a journal gap, endpoint refresh, new event, role change or policy edit. A late probe cannot replace newer metadata.",
             "reference": "docs/performance-requirements.md#preserve-interactive-send-and-receive-capacity"
           },
           {

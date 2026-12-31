@@ -252,6 +252,22 @@ and activation. Validate the participant and captured order together once
 after checkout. The settled fixture uses six connection reads, including
 both pairs of stamp observations. Exercise
 `ready_history_upload_owner_retirement_reuses_exact_principal_selection`.
+
+On return and on exclusive checkout, a complete local history plan can
+also survive a proven unrelated directory update. Check the original
+binding with both source observations before activating the selection.
+Repeat the exact stamp after activation and validate the live order and
+participant before using the plan. Never transfer remote acknowledgements
+or priority between offices. Keep interrupted cursors on their own path.
+In `ready_history_retention_rechecks_only_unrelated_device_refreshes`,
+alternate eight updates across return and checkout. Require the original
+selection, six checkout reads, nine reads through readiness, no rebuilt
+rows and no commits on each pass. Reject a gap of 33 changes. In
+`history_publication_relay_eviction_reuses_the_exact_ready_selection`,
+rotate six offices through four hot slots. The fifth and sixth use the
+same local identities, including across a rename. Verify each new office
+still checks and stores every previously uploaded wrapper.
+
 Validate the participant view once before and once after each history upload
 preparation step. Keep the captured logical order check at both boundaries
 and compare policy and source observations across the work.
@@ -388,12 +404,12 @@ Keep the directory revision paired with its exact stamp on the existing
 64 prepared selections and 128 scalar cache entries. A finite view with
 a known stamp owns one boxed pair and updates it in place. Scalar entries
 keep it inline. This requires no independent timer, stored index or extra
-database observation. On a changed
-stamp, check at most 32 committed proof changes and compare the entire
-original stamp with only its directory revision restored. A gap, either
-endpoint, new binding, role change, policy edit or append cannot qualify
-as an unrelated refresh. An exclusive ready checkout may adopt the new
-stamp before its usual live checks. Never promote a partial selection.
+database observation. On a changed stamp, check at most 32 committed
+proof changes and compare the entire original stamp with only its directory
+revision restored. A gap, either endpoint, new binding, role change,
+policy edit or append cannot qualify as an unrelated refresh. An exclusive
+ordinary checkout may adopt the new stamp before its usual live checks.
+Never promote a partial selection.
 For a scalar probe, copy the candidate before validation and advance only
 the same entry without replacing newer metadata or changing FIFO order.
 Exercise `participant_probe_metadata_rechecks_only_proven_unrelated_refreshes`
@@ -1028,8 +1044,12 @@ require no additional database read guards compared with an unchanged
 retry, no replacement checks or SQL changes and no metadata or HAVE
 probes on a completed warm retry after an unrelated port change. In the
 55-message fixture this removes 12 guards, one replacement check and two
-SQL changes. These counts do not measure physical I/O. A cold retry must still
-requalify the selection. Exercise a new device, an overflowed journal, an
+SQL changes. These counts do not measure physical I/O. On a cold
+receipt mismatch require a fresh replacement check and persisted update,
+even if requalifying the parked SQL plan costs zero metadata rows.
+Reload with both caches empty and require no replacement on the same cut.
+After another change without either cache, require at least 55 metadata
+rows and another independent check. Exercise a new device, a journal gap, an
 append and an explicit ordinary mailbox target in
 `control_history_replay_keeps_confirmation_and_authority_checks_after_a_route_change`.
 

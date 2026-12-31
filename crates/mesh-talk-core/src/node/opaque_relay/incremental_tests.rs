@@ -3980,6 +3980,21 @@ async fn history_publication_relay_eviction_reuses_the_exact_ready_selection() {
         Account::generate(),
         &proof,
     );
+    node.configure_privacy(
+        directory.path(),
+        "pw",
+        &node.own_group_proof(),
+        std::sync::Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
+    )
+    .unwrap();
+    let other = DeviceIdentity::generate();
+    let account = Account::generate();
+    let refresh = |name| {
+        let proof = Announce::new_with_account(&other, &account, name, 7);
+        node.remember_peer(&proof.public(), Some(&proof), "127.0.0.2".parse().unwrap())
+            .unwrap();
+    };
+    refresh("original");
     node.set_bridge_discovery_enabled(true);
     node.cached_peer_snapshot_async().await.unwrap();
     let conversation = node
@@ -4012,7 +4027,7 @@ async fn history_publication_relay_eviction_reuses_the_exact_ready_selection() {
             })
             .unwrap()
     };
-    let roots: Vec<_> = (0..5).map(|_| tempfile::tempdir().unwrap()).collect();
+    let roots: Vec<_> = (0..6).map(|_| tempfile::tempdir().unwrap()).collect();
     let relays: Vec<_> = roots
         .iter()
         .map(|root| {
@@ -4037,6 +4052,13 @@ async fn history_publication_relay_eviction_reuses_the_exact_ready_selection() {
                 4,
                 "actual hot history budget is four"
             );
+        }
+        if index == 5 {
+            // The fifth office exercises an unchanged eviction. Rotate again
+            // after a third device changes its proof. Even with the same
+            // local SQL selection, every remote wrapper needs fresh custody.
+            assert_eq!(selection_ids(), before_eviction);
+            refresh("renamed");
         }
         let mailbox = RelayMailbox::federated(&node.identity, &recipient.public()).unwrap();
         assert!(
@@ -5061,7 +5083,7 @@ async fn control_history_budget_keeps_a_parked_page_across_unrelated_route_refre
             .read(|c| Ok(c.total_changes()))
             .unwrap()
     };
-    for turn in 0..9 {
+    for turn in 0..11 {
         if turn == 5 {
             let before = stamp();
             record(&other, "Renamed", 11);
@@ -5075,8 +5097,17 @@ async fn control_history_budget_keeps_a_parked_page_across_unrelated_route_refre
                 record(&other, "Renamed", port);
             }
         }
-        if turn == 8 {
+        if turn >= 8 {
+            // A cold completion and a cold local selection are independent.
+            // At turn 8 the complete SQL plan survived displacement. Reload
+            // the replacement from storage without either cache on turn 9.
             node.opaque_upload_cache.lock().unwrap().clear();
+            if turn >= 9 {
+                drop(node.take_prepared_sync_views());
+            }
+            if turn == 10 {
+                record(&other, "Renamed", 44);
+            }
         }
         if (1..=3).contains(&turn) {
             // Change a route on either side of parking. A new device on the
@@ -5158,10 +5189,17 @@ async fn control_history_budget_keeps_a_parked_page_across_unrelated_route_refre
     assert_eq!(work[6], work[4], "a displaced retry stays settled");
     assert_eq!(rows[7], 0, "no further changes after advancing the check");
     assert_eq!(work[7], work[4], "no new evidence to publish");
+    assert_eq!(rows[8], 0, "the parked local plan was requalified");
+    assert_eq!(work[8].0, 1, "a cold V3 mismatch must check replacement");
+    assert!(work[8].2 > 0, "publish a fresh exact receipt");
+    assert_eq!(rows[9], 0, "the persisted replacement matches this cut");
+    assert_eq!(work[9].0, 0, "no second replacement on cold reload");
+    assert_eq!(work[9].2, 0, "the unchanged receipt stays clean");
     assert!(
-        rows[8] >= count,
-        "cold V3 must still require an exact match"
+        rows[10] >= count,
+        "a changed cold V3 without a local plan must requalify all rows"
     );
+    assert_eq!(work[10].0, 1, "check the cold replacement independently");
 }
 
 #[tokio::test(start_paused = true)]

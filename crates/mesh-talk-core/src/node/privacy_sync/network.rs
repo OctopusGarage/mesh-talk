@@ -880,9 +880,10 @@ impl GuardedSyncStore<'_> {
         let compaction_lease = (!purpose.is_history())
             .then(|| self.node.acquire_profile_compaction_lease())
             .transpose()?;
-        // A history checkout brackets activation with two independent stamps.
-        // A displaced cursor also names the exact interrupted SQL selection.
-        let stamp = if purpose == Purpose::Ordinary {
+        // A completed history plan owns its paired observation. Take it
+        // exclusively before checking the first stamp, outside the cache
+        // lock. A displaced cursor still names its exact SQL selection.
+        let stamp = if matches!(purpose, Purpose::Ordinary | Purpose::History) {
             None
         } else {
             let Some(stamp) = self.history_sync_stamp(conversation)? else {
@@ -910,6 +911,14 @@ impl GuardedSyncStore<'_> {
         drop(retired);
         if let Some(mut value) = value {
             value.view.compaction_lease = compaction_lease;
+            let stamp = if purpose == Purpose::History {
+                let Some(current) = self.ready_history_source(&value.view)? else {
+                    return Ok(None);
+                };
+                Some(current.stamp)
+            } else {
+                stamp
+            };
             if self.node.runtime_work.is_closed() {
                 return Ok(None);
             }
@@ -1388,10 +1397,12 @@ impl GuardedSyncStore<'_> {
                 && inbound == self.inbound
                 && pull_only == self.pull_only
                 && view.metadata_stamp.is_some()
-                && self
-                    .history_stamp_at(conversation, Some(&view.repository.history_binding))?
-                    .as_ref()
-                    == Some(&before)
+                && let Some(after) = self.observe_history_at(
+                    conversation,
+                    Some(&view.repository.history_binding),
+                    None,
+                )?
+                && after.stamp == before
             {
                 let mut upload = HistoryUpload {
                     view,
@@ -1407,7 +1418,11 @@ impl GuardedSyncStore<'_> {
                     Ok(()) => {
                         // Only a live view of this exact cut may use the new
                         // full stamp. A completion still needs a fresh check.
-                        upload.view.replace_stamp(before.into());
+                        if purpose == Purpose::History && upload.view.exact_stamp() != Some(&before)
+                        {
+                            activity(Activity::HistoryDirectoryRefresh);
+                        }
+                        upload.view.replace_stamp(after.into());
                         self.node
                             .observe_mailbox_work(query_reason::QUERY_VIEW_REUSED, None);
                         return Ok(upload);
@@ -1450,6 +1465,24 @@ impl GuardedSyncStore<'_> {
         self.retain_history_upload_for(upload, None)
     }
 
+    // Only a complete local projection can use this check, before activation
+    // or after live validation on return. It carries no relay or receipt state.
+    fn ready_history_source(
+        &self,
+        view: &ParticipantView,
+    ) -> Result<Option<HistoryObservation>, LogError> {
+        let Some(captured) = view.metadata_stamp.as_deref() else {
+            return Ok(None);
+        };
+        let current = self.observe_history_at(
+            &view.conversation,
+            Some(&view.repository.history_binding),
+            captured.baseline(),
+        )?;
+        Ok(current
+            .filter(|source| source.stamp == captured.exact || source.unrelated_refresh.is_some()))
+    }
+
     /// Return only an exact, ready local plan. Remote upload progress and proof
     /// remain in their mailbox owner; this cache never certifies delivery/custody.
     pub(in crate::node) fn retain_history_upload_for(
@@ -1461,7 +1494,7 @@ impl GuardedSyncStore<'_> {
             return Ok(());
         };
         // Keep destruction of an unretained SQL owner inside this work permit.
-        let upload = upload;
+        let mut upload = upload;
         if !upload.cache_eligible
             || self.denied
             || !self.pending_channels.is_empty()
@@ -1480,18 +1513,23 @@ impl GuardedSyncStore<'_> {
             return Ok(());
         }
         self.validate_history_upload(&upload)?;
-        let Some(current) = self.history_stamp_at(
-            &upload.view.conversation,
-            Some(&upload.view.repository.history_binding),
-        )?
-        else {
-            return Ok(());
-        };
-        // A live interrupted selection can outlast an unrelated rename.
-        // Ordinary history plans still require the original full stamp.
-        if upload.view.metadata_stamp.is_none()
-            || (resume.is_none() && upload.view.exact_stamp() != Some(&current))
+        if resume.is_none() {
+            let Some(current) = self.ready_history_source(&upload.view)? else {
+                return Ok(());
+            };
+            if current.unrelated_refresh.is_some() {
+                upload.view.replace_stamp(current.into());
+                activity(Activity::HistoryDirectoryRefresh);
+            }
+        } else if upload.view.metadata_stamp.is_none()
+            || self
+                .history_stamp_at(
+                    &upload.view.conversation,
+                    Some(&upload.view.repository.history_binding),
+                )?
+                .is_none()
         {
+            // An interrupted selection keeps its original stamp and cursor.
             return Ok(());
         }
         let purpose = resume.map_or(Purpose::History, Purpose::HistoryResume);

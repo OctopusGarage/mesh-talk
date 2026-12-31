@@ -1852,6 +1852,95 @@ async fn history_retention_fixture() -> (
 }
 
 #[tokio::test]
+async fn ready_history_retention_rechecks_only_unrelated_device_refreshes() {
+    use crate::storage::database::observations::READ_GUARDS;
+
+    let (directory, node, peer, conversation) = history_retention_fixture().await;
+    node.configure_privacy(
+        directory.path(),
+        "pw",
+        &node.own_group_proof(),
+        std::sync::Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
+    )
+    .unwrap();
+    let other = DeviceIdentity::generate();
+    let account = Account::generate();
+    let refresh = |i| {
+        let proof = Announce::new_with_account(&other, &account, format!("Device {i}"), 7);
+        node.remember_peer(&proof.public(), Some(&proof), "127.0.0.2".parse().unwrap())
+            .unwrap();
+    };
+    refresh(0);
+    let owner = node.sync_store(&peer.public());
+    let store = owner.lock().unwrap();
+    let ids = |upload: &HistoryUpload| {
+        store
+            .history_upload_id_page(
+                upload,
+                -1,
+                IdPageBudget {
+                    ids: 64,
+                    examined: 64,
+                },
+            )
+            .unwrap()
+            .ids
+    };
+    let mut upload = store.open_history_upload(&conversation).unwrap();
+    prepare_upload(&store, &upload);
+    let expected = ids(&upload);
+    assert!(expected.len() >= 5);
+    let database = node.storage.database();
+    let selection = upload.ready_selection_id().unwrap();
+    let mut last = store.history_sync_stamp(&conversation).unwrap().unwrap();
+    let mut costs = Vec::new();
+    for turn in 0..=8 {
+        // The directory can change while an upload is still owned or after
+        // the last reader has retired it to the shared selection cache.
+        if turn % 2 == 1 {
+            refresh(turn);
+        }
+        store.retain_history_upload(upload).unwrap();
+        if turn > 0 && turn % 2 == 0 {
+            refresh(turn);
+        }
+        let current = store.history_sync_stamp(&conversation).unwrap().unwrap();
+        assert_eq!(last != current, turn > 0, "observe every signed update");
+        let (checks, reads, writes) = (
+            VIEW_CHECKS.get(),
+            READ_GUARDS.get(),
+            database.successful_write_commits(),
+        );
+        upload = store.open_history_upload(&conversation).unwrap();
+        let checkout = (VIEW_CHECKS.get() - checks, READ_GUARDS.get() - reads);
+        let rows = prepare_upload(&store, &upload);
+        costs.push((
+            checkout,
+            rows,
+            READ_GUARDS.get() - reads,
+            database.successful_write_commits() - writes,
+        ));
+        assert_eq!(ids(&upload), expected);
+        assert_eq!(upload.reusable_history_selection(&current), Some(selection));
+        if turn > 0 {
+            assert!(upload.reusable_history_selection(&last).is_none());
+        }
+        last = current;
+    }
+    assert_eq!(
+        costs,
+        vec![((1, 6), 0, 9, 0); 9],
+        "keep both checkout stamps and live validation without rebuilding rows"
+    );
+    store.retain_history_upload(upload).unwrap();
+    for i in 9..=41 {
+        refresh(i);
+    }
+    let missing = store.open_history_upload(&conversation).unwrap();
+    assert!(!missing.preparation_progress().2, "a journal gap must miss");
+}
+
+#[tokio::test]
 async fn ready_history_retention_scopes_modes_purpose_and_cancelled_checkout() {
     let (_directory, node, peer, conversation) = history_retention_fixture().await;
     let owner = node.sync_store(&peer.public());

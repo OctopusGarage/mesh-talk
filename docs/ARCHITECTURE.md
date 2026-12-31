@@ -3464,7 +3464,11 @@ explicit pressure eviction batches.
 exact stamp differs only by a verified unrelated device refresh. This
 precedes live validation. `meta_directory_refresh` counts scalar hits with
 the same proof even when a competing writer prevents cache advancement.
-These sparse counts do not establish a successful exchange or delivery.
+`history_directory_refresh` counts local, complete history plans that adopt
+a requalified stamp on return or after checkout. It records qualification
+even if the cache later declines admission. Interrupted cursors do not
+contribute. These sparse counts do not establish a successful exchange
+or delivery.
 Live participant validation can also fail independently of checkout.
 `view_reject_repository` counts errors reading or qualifying the repository
 and `view_reject_policy` counts a failed live policy check. When the observed

@@ -185,11 +185,13 @@ I/O. See [publication limits](performance-requirements.md) and the
 
 ## Preserve local preparation across unrelated device refreshes
 
-Keep the full directory revision in the history stamp. A parked ready
-ordinary selection or a scoped fingerprint can survive a refresh of
-another known device when the complete proof journal excludes both
-endpoints and reconstructing the old stamp matches every other input.
-Keep the new exact stamp with its observed revision. A publication also
+Keep the full directory revision in the history stamp. A complete local
+history plan, ready ordinary selection or scoped fingerprint can survive
+a refresh of another known device when the complete proof journal excludes
+both endpoints and reconstructing the old stamp matches every other input.
+Check a history plan on both return and checkout. Preserve the identity
+of the local selection independently of remote progress or a displaced
+cursor. Keep the new exact stamp with its observed revision. A publication also
 excludes its relay and keeps its own completion rules. Never infer
 authorization, chunk presence or delivery from this comparison.
 See the [local reuse limits](performance-requirements.md#preserve-interactive-send-and-receive-capacity).

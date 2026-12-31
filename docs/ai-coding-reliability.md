@@ -3760,7 +3760,16 @@ history stamp still observes the complete directory revision.
 Test the same refresh after returning the selection to its owner and
 after caching a scalar result. Revalidate the complete source before
 advancing a paired directory revision. A stale observer cannot overwrite
-a replacement or hide a concurrent append. Exercise
+a replacement or hide a concurrent append. Enable the real directory in
+the fixture and assert that the full stamp changes. Exercise a signed
+update both before the last owner returns a plan and after it is parked.
+Keep the interrupted publication cursor and remote confirmations separate
+from the complete local plan. Verify a cold receipt by checking replacement
+and reloading the persisted result. Evict both owners before asserting a
+cold selection rebuild. Exercise
+`control_history_budget_keeps_a_parked_page_across_unrelated_route_refreshes`,
+`ready_history_retention_rechecks_only_unrelated_device_refreshes`,
+`history_publication_relay_eviction_reuses_the_exact_ready_selection`,
 `participant_probe_metadata_rechecks_only_proven_unrelated_refreshes`,
 `participant_probe_metadata_replaces_superseded_scoped_revisions` and
 `returned_file_export_rechecks_appends_and_preserves_a_newer_checkout`.
