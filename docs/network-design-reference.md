@@ -4535,8 +4535,10 @@ attempts against the same unproductive peer. Check consent and select eligible
 sources on each turn. A wait applies only to the matching file, work revision,
 retained count, file-specific demand and network generations, peer identity, account,
 route set, availability and direct recovery observation. Explicit pulls and
-large attachments with short custody bypass this wait. A new source can
-proceed even when every previously selected peer is waiting. See the
+short-lived post-office custody bypass this wait. For files over 64 MiB,
+delay a direct peer only after a valid empty window and a completed
+ordinary reconciliation without progress. Range repair remains independent.
+A new source can proceed even when every previously selected peer is waiting. See the
 [receive schedule](architecture/scheduled-work.md) for retry limits.
 
 Replaying an incoming media chunk through incremental receive can re-create

@@ -2586,24 +2586,26 @@ impl Node {
                 self.pull_native_attachment(&manifest, cursor).await?
             }
             manifest => {
-                // Preserve the independent post-office fallback for large files.
-                let repair = epoch
-                    .zip(manifest.as_ref())
-                    .filter(|(_, m)| m.size() <= crate::postoffice::LARGE_ATTACHMENT_BYTES)
-                    .map(|(mut epoch, m)| {
-                        epoch.demand = self
-                            .file_download_demand
-                            .borrow()
-                            .for_pass(work.file, epoch.demand);
-                        (epoch, super::media_store::manifest_is_media(m))
-                    });
+                let short_custody = manifest
+                    .as_ref()
+                    .is_some_and(|m| m.size() > crate::postoffice::LARGE_ATTACHMENT_BYTES);
+                let repair = epoch.zip(manifest.as_ref()).map(|(mut epoch, manifest)| {
+                    epoch.demand = self
+                        .file_download_demand
+                        .borrow()
+                        .for_pass(work.file, epoch.demand);
+                    // Only small cached media can pace an inconclusive attempt.
+                    // Larger files need an empty window and an unchanged fallback.
+                    let pace_cached_media =
+                        !short_custody && super::media_store::manifest_is_media(manifest);
+                    (epoch, pace_cached_media)
+                });
                 self.pull_encrypted_attachment(
                     EncryptedDownload {
                         work,
                         offer,
                         source,
-                        short_custody: manifest
-                            .is_some_and(|m| m.size() > crate::postoffice::LARGE_ATTACHMENT_BYTES),
+                        short_custody,
                         admission: if job.short {
                             super::session_pool::AuthenticationAdmission::Receive
                         } else {
@@ -2781,9 +2783,7 @@ impl Node {
         let (initial, cached) = self.encrypted_receive_state(fc)?;
         let mut attempts = Vec::new();
         let mut coverage = FilePullCoverage::AllCandidates;
-        if initial.is_none_or(|p| p.done < p.total)
-            && self.encrypted_attachment_receive_available(fc)?
-        {
+        if initial.is_none_or(|p| p.done < p.total) {
             let (mut candidates, page) = match self.file_recovery_page(fc, cursor, Some(&source)) {
                 Ok(candidates) => candidates,
                 Err(error) => {
@@ -2812,12 +2812,16 @@ impl Node {
                     &mut candidates,
                     std::time::Instant::now(),
                 );
-                if candidates.is_empty() {
-                    return Ok(AttachmentPullStatus {
-                        coverage,
-                        ..Default::default()
-                    });
-                }
+            }
+            // An empty direct page has no bearing on the independent office.
+            // Only check disk space for a transfer that is still eligible.
+            if (candidates.is_empty() && !short_custody)
+                || !self.encrypted_attachment_receive_available(fc)?
+            {
+                return Ok(AttachmentPullStatus {
+                    coverage,
+                    ..Default::default()
+                });
             }
             let range_required = initial
                 .as_ref()
@@ -3467,9 +3471,6 @@ impl Node {
         cursor: usize,
         original: Option<&crate::identity::device::PublicIdentity>,
     ) -> Result<(Vec<PeerRecord>, FilePullCoverage), NodeError> {
-        let files = self.files.lock().expect("files lock").clone();
-        // Only routing-peer metadata is retained. Scope pages remain bounded
-        // and are traversed once for this call, rather than once per peer.
         let mut candidates: Vec<_> = self
             .routing_peers()
             .into_iter()
@@ -3479,9 +3480,20 @@ impl Node {
         if candidates.is_empty() {
             return Ok((Vec::new(), FilePullCoverage::AllCandidates));
         }
+        // The all-author offer pages already carry the signing keys. Sent
+        // scopes are local to this device, excluded from the candidates above.
+        // Keep one flag per candidate, never a set sized by historical offers.
+        let mut authors: std::collections::HashMap<_, _> = candidates
+            .iter()
+            .map(|(peer, _)| (peer.public.ed25519_pub, false))
+            .collect();
         let mut channel_bound = false;
         for scope in self.manifest_scopes(file) {
-            let parent = scope?.parent;
+            let scope = scope?;
+            if let Some(offered) = authors.get_mut(scope.author.ed25519_pub()) {
+                *offered = true;
+            }
+            let parent = scope.parent;
             let book = self.channels.lock().expect("channels lock");
             if let Some(state) = book.state(&parent) {
                 channel_bound = true;
@@ -3493,14 +3505,17 @@ impl Node {
         }
         let mut peers = Vec::new();
         for (peer, channel_allowed) in candidates {
-            if (channel_allowed
-                && (self.network_assistance().receive_files
-                    || original == Some(&peer.public)
-                    || self.certified_sibling(&peer.public)
-                    || files.has_author(file, Author::from_ed25519(peer.public.ed25519_pub))?))
-                || (!channel_bound
-                    && files.has_author(file, Author::from_ed25519(peer.public.ed25519_pub))?)
-            {
+            let offered = authors[&peer.public.ed25519_pub];
+            let eligible = if channel_bound {
+                channel_allowed
+                    && (offered
+                        || self.network_assistance().receive_files
+                        || original == Some(&peer.public)
+                        || self.certified_sibling(&peer.public))
+            } else {
+                offered
+            };
+            if eligible {
                 peers.push(peer);
             }
         }
@@ -6762,6 +6777,50 @@ mod file_recovery_tests {
         assert_eq!(OFFER_PAGE_QUERIES.get() - pages, 2);
         assert_eq!(MANIFEST_BODY_READS.get() - bodies, 2);
         assert_eq!(b.storage.database().successful_write_commits(), commits);
+        // An unrelated wake may still visit the durable ticket. After admission
+        // and the slot wait, skip a paced peer without reading the same manifest
+        // and retained count again to check space for a transfer we won't start.
+        let book = b.files.lock().unwrap().clone();
+        let work = book.claim_downloads().unwrap().pop().unwrap();
+        assert_eq!(work.file, file);
+        let epoch = super::RepairEpoch {
+            demand: b.file_download_demand.borrow().generation,
+            network: *b.network_changes.borrow(),
+        };
+        let input = super::RepairInput {
+            epoch,
+            author: super::Author::from_ed25519(peer.ed25519_pub),
+            retained: 0,
+            cached_media: false,
+        };
+        let now = std::time::Instant::now();
+        let (mut peers, _) = b.file_recovery_page(file, 0, Some(&peer)).unwrap();
+        let turn = b
+            .select_file_repairs(work, input, &mut peers, now)
+            .pop()
+            .unwrap();
+        b.file_source_retries.lock().unwrap().settled(
+            turn.key,
+            turn.source,
+            std::time::Duration::from_secs(60),
+            now,
+        );
+        let job = super::DownloadJob::new(&book, work);
+        let before = MANIFEST_BODY_READS.get();
+        let guards = READ_GUARDS.get();
+        let coverage = b
+            .run_download_job(&book, job, 0, 32, Some(epoch))
+            .await
+            .unwrap();
+        assert_eq!(coverage, super::FilePullCoverage::AllCandidates);
+        assert_eq!(READ_GUARDS.get() - guards, 11, "paced file admission");
+        assert_eq!(
+            MANIFEST_BODY_READS.get() - before,
+            2,
+            "one live consent read and one active manifest for progress"
+        );
+        assert!(book.pending_for_test(file));
+
         let mut other = peer.clone();
         other.x25519_pub = bp.public().x25519_pub;
         assert_eq!(
@@ -6954,7 +7013,13 @@ mod file_recovery_tests {
         OFFER_PAGE_QUERIES.with(|count| count.set(0));
         SCOPE_PAGE_QUERIES.with(|count| count.set(0));
         let writes = b.storage.database().successful_write_commits();
+        let reads = READ_GUARDS.get();
         let sources = b.file_recovery_sources(file, 0, None).unwrap();
+        assert_eq!(
+            READ_GUARDS.get() - reads,
+            2,
+            "the offer and sent pages must also cover all author checks"
+        );
         assert_eq!(sources.len(), 1);
         assert_eq!(sources[0].public, ap.public());
         assert_eq!(
@@ -6995,6 +7060,23 @@ mod file_recovery_tests {
             assert_eq!(restored.len(), 1);
             assert_eq!(restored[0].public, ap.public());
         }
+        // Even with the same roster, withdrawal must take effect on the next pass.
+        b.storage
+            .database()
+            .transaction(|c| {
+                assert_eq!(
+                    c.execute(
+                        "DELETE FROM file_book_offers WHERE file=?1",
+                        [file.as_bytes().as_slice()]
+                    )?,
+                    1
+                );
+                Ok(())
+            })
+            .unwrap();
+        let reads = READ_GUARDS.get();
+        assert!(b.file_recovery_sources(file, 0, None).unwrap().is_empty());
+        assert_eq!(READ_GUARDS.get() - reads, 1);
     }
 
     #[tokio::test]

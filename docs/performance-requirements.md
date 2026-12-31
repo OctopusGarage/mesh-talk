@@ -3419,8 +3419,19 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    With a returning sender, recover a three-chunk file in at most eight
    background turns and keep its download retired after rediscovery. See
    `cached_group_media_without_completion_recovers_signed_chunks_and_retires_work`.
-   Share the same 256 entries with ordinary signed downloads outside short
-   custody and range repair. Scope a confirmed empty result to one source.
+   Share the same 256 entries with signed downloads using ordinary
+   reconciliation, including files over 64 MiB. Keep range repair separate.
+   In `empty_signed_window_paces_large_source_without_parking_short_custody`,
+   two immediate background turns for an accepted large offer must make one
+   direct attempt (previously two) and admit the office on both turns.
+   An explicit pull must reach the direct source again. A decline must
+   prevent both attempts. For an already paced single-offer download with
+   no office fallback, the job after queue selection should take two
+   manifest body reads and 11 connection reads (previously three and 14)
+   in `download_admission_selects_the_source_once_and_rechecks_after_dial`.
+   These fixture counts measure local admission only. Keep live consent
+   and progress checks and check space before a transfer.
+   Scope a confirmed empty result to one source.
    Leave the first 500 ms repair available. Eight unrelated wakes in the next
    three seconds must add zero admissions for that peer. On consecutive
    empty rounds, double the 3-second per-source delay up to the receiver's
@@ -5052,7 +5063,11 @@ replacement and retirement in
 For a conversation with no file offers, an exhausted all-author lookup
 also excludes sent scopes for that traversal. Require one offer read and
 zero sent-scope reads per empty conversation. Recheck on the next traversal
-and preserve error propagation. Exercise
+and preserve error propagation. For one private offer and five live
+candidates, read one offer page and one sent-scope page in two database
+callbacks (previously seven). Removing the offer leaves one callback and
+no source. Limit author matches to the current routing candidates and drop
+them after the pass. Check both page counters and total reads in
 `attachment_recovery_scans_file_scopes_once_for_multiple_peers`. After
 validation, retire an erased DM manifest with its processing marker in
 one transaction. A failed retirement must remain retryable. Verify that

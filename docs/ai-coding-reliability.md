@@ -3910,6 +3910,19 @@ Check that explicit demand bypasses
 a wait for that file, a decision on a different file preserves the wait,
 and a restored source completes the pending transfer in
 `empty_signed_window_paces_only_the_unchanged_background_source`.
+When a transfer has an independent fallback, count attempts on both paths.
+A fallback can stay eligible while a previously empty direct source waits.
+Check explicit retry and withdrawal of consent in
+`empty_signed_window_paces_large_source_without_parking_short_custody`.
+Keep live eligibility checks on the skipped path and defer transfer-only
+work such as checking free space until a path can run. Count manifest reads
+in `download_admission_selects_the_source_once_and_rechecks_after_dial`.
+
+When a metadata page already carries the keys needed to match peers,
+measure total read guards as well as page counts. One page can still hide
+one extra lookup per candidate. Match against the current roster in the
+same pass, fail on a missing page and repeat selection after withdrawal.
+See `attachment_recovery_scans_file_scopes_once_for_multiple_peers`.
 
 Give finite buffer dispatch an explicit settled state. A remote buffer's
 capacity eviction or replacement must not silently become perpetual receiver

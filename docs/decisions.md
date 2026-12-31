@@ -785,7 +785,14 @@ may itself publish a recovery notice. Include the authenticated observation
 of the selected endpoint made before the probe, preserving the original
 demand and network generations. Other routes and later recoveries still
 wake the worker. Continue to select eligible sources and check current
-consent. Explicit pulls bypass pacing. See the
+consent. Match current routing candidates to authors while traversing the
+existing offer pages. Discard the matches at the end of the pass and keep
+the usual membership, replica policy and post-dial authorization checks.
+
+Keep the direct source's delay independent of short-lived
+post-office custody. A large file can use both paths in one turn.
+A waiting peer cannot block the office or acquire another attempt just
+because the office is eligible. Explicit pulls bypass pacing. See the
 [receive worker schedule](architecture/scheduled-work.md).
 
 Commit an explicit decision and its file ticket together. The publication
@@ -2034,8 +2041,8 @@ recipient binding.
 
 When a managed copy is present and the same peer repeatedly supplies no
 missing chunks, pace background repair per file and source. Keep consent,
-durable demand and verification with the receiver. For ordinary small
-downloads, back off only after a confirmed empty window and a completed
+durable demand and verification with the receiver. For ordinary signed
+reconciliation, back off only after a confirmed empty window and a completed
 fallback with no progress. Preserve the initial publication retry and cap
 the local pause at the delivery schedule's limit. Unrelated notifications
 must neither redial a parked source nor extend its wait. See the

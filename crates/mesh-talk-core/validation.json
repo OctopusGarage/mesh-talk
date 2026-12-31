@@ -4222,9 +4222,9 @@
             "relay_custody_releases_slots_for_more_than_eight_pending_files",
             "blocked_file_receive_keeps_sparse_repair_instead_of_three_second_polling",
             "node::participant_runtime::file_receive_clock_tests::",
-            "empty_signed_window_paces_only_the_unchanged_background_source",
+            "empty_signed_window_paces_",
             "empty_file_source_",
-            "attachment_recovery_keeps_current_members_replica_policy_and_rotation",
+            "attachment_recovery_",
             "stalled_relay_cannot_delay_inline_channel_photo_bytes_to_an_online_member",
             "channel_media_source_keeps_signed_chunks_when_local_preview_completes",
             "node::delivery_store::tests::",
@@ -4247,7 +4247,7 @@
         "guide": "docs/network-design-reference.md#ordinary-file-custody",
         "invariants": [
           {
-            "name": "After the first publication retry, repeated confirmed empty signed windows and unchanged fallback rounds back off per file and source under continuous wakes. Preserve prompt recovery on demand, progress and route changes. Never count an empty result as a peer failure.",
+            "name": "After the first publication retry, repeated confirmed empty signed windows and unchanged fallback rounds back off per file and source under continuous wakes. A large file can still try short-lived office custody while its direct source waits. Check space only when a path remains eligible. Preserve prompt recovery on demand, progress and route changes. Never count an empty result as a peer failure.",
             "reference": "docs/architecture/scheduled-work.md"
           },
           {
@@ -4255,7 +4255,7 @@
             "reference": "docs/performance-requirements.md#design-and-review-rules"
           },
           {
-            "name": "Select the download source during a complete consent scan. After dialing, check every offer again before using the first manifest signed by the authenticated peer. A pending decision or read failure prevents exchange.",
+            "name": "Select the download source during a complete consent scan. Match routing peers during the existing scope traversal without per-peer author reads. After dialing, check every offer again before using the first manifest signed by the authenticated peer. A pending decision or read failure prevents exchange.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {

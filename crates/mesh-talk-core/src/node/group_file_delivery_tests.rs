@@ -191,6 +191,25 @@ impl GroupRelayFixture {
         }
     }
 
+    async fn connect_sender(&mut self) -> (SocketAddr, Announce) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let current = Announce::new_with_account(
+            &self.a.identity,
+            &self.a.account,
+            "Recovery source",
+            address.port(),
+        );
+        {
+            let mut roster = self.b.roster.lock().unwrap();
+            roster.forget(&self.a.identity.public());
+            roster.update(&current, address.ip(), &self.b.user_id());
+        }
+        self.tasks
+            .push(tokio::spawn(self.a.clone().run_accept_loop(listener)));
+        (address, current)
+    }
+
     async fn federate(&self) {
         self.federation
             .sync_with_relay(self.qaddr, &self.p, &self.q.public(), &self.ps)
@@ -915,6 +934,93 @@ async fn one_attachment_decision_does_not_rediscover_other_offers() {
 }
 
 #[tokio::test]
+async fn empty_signed_window_paces_large_source_without_parking_short_custody() {
+    use super::serving::FilePullCoverage;
+    use crate::file::{FileKind, FileManifestV2, FileManifestV3};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut f = GroupRelayFixture::new().await;
+    // A compact, signed offer whose author no longer holds any chunks.
+    // No need to stage 64 MiB just to exercise the size boundary.
+    let size = crate::postoffice::LARGE_ATTACHMENT_BYTES + 1;
+    let file = ConversationId::new([0x31; 32]);
+    let manifest = FileManifestV3 {
+        kind: FileKind::File,
+        image_dimensions: None,
+        v2: FileManifestV2 {
+            file_conv: file,
+            name: "unavailable.bin".into(),
+            mime: "application/octet-stream".into(),
+            size,
+            chunk_size: crate::file::CHUNK_SIZE as u32,
+            chunk_count: crate::file::chunk_count_for(size),
+            chunk_hashes: vec![],
+            checksum: [0x42; 32],
+            file_key: [0x53; 32],
+            file_nonce: [0x64; 8],
+        },
+    };
+    let card =
+        f.a.enqueue_channel_payload_if(
+            f.group,
+            crate::expiry::wrap(&super::files::outgoing_manifest_bytes(&manifest), None),
+            crate::eventlog::EventKind::FileManifest,
+            None,
+            &mut |commit| commit(),
+        )
+        .unwrap();
+    f.a.await_channel_metadata(f.group).await.unwrap();
+    f.a.flush_channel_file_record(f.group, file, card).await;
+    f.federate().await;
+    f.b.drain_from_post_office().await;
+    settle_group_files(&f.b, f.group).await;
+    assert_eq!(f.offers.try_recv().unwrap().event_id, card);
+    f.b.decide_attachment(file, true).unwrap();
+    f.connect_sender().await;
+
+    let direct = Arc::new(AtomicUsize::new(0));
+    let office = Arc::new(AtomicUsize::new(0));
+    let (requests, fallbacks) = (direct.clone(), office.clone());
+    let (sender, relay) = (f.a.identity.public(), f.q.public());
+    *f.b.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, stage| {
+        if peer == sender && stage == "signed_attachment_source" {
+            requests.fetch_add(1, Ordering::Relaxed);
+        }
+        if peer == relay && stage == "dial_privacy_gate_wait" {
+            fallbacks.fetch_add(1, Ordering::Relaxed);
+        }
+    }));
+    for _ in 0..2 {
+        let previous = office.load(Ordering::Relaxed);
+        assert_eq!(
+            f.b.pull_pending_files_in_runtime().await,
+            FilePullCoverage::Partial
+        );
+        assert!(
+            office.load(Ordering::Relaxed) > previous,
+            "short custody must remain eligible"
+        );
+        assert!(f.b.files.lock().unwrap().pending_for_test(file));
+    }
+    assert_eq!(
+        direct.load(Ordering::Relaxed),
+        1,
+        "an office retry redialed the same empty file source"
+    );
+    f.b.pull_pending_files_direct().await;
+    assert_eq!(
+        direct.load(Ordering::Relaxed),
+        2,
+        "explicit pull must bypass pacing"
+    );
+    f.b.decide_attachment(file, false).unwrap();
+    let before = office.load(Ordering::Relaxed);
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(direct.load(Ordering::Relaxed), 2);
+    assert_eq!(office.load(Ordering::Relaxed), before);
+}
+
+#[tokio::test]
 async fn empty_signed_window_paces_only_the_unchanged_background_source() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -931,21 +1037,7 @@ async fn empty_signed_window_paces_only_the_unchanged_background_source() {
         assert_eq!(log.drop_conversation(&file).unwrap(), chunks.len());
         chunks
     };
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let current = Announce::new_with_account(
-        &f.a.identity,
-        &f.a.account,
-        "Recovery source",
-        address.port(),
-    );
-    {
-        let mut roster = f.b.roster.lock().unwrap();
-        roster.forget(&f.a.identity.public());
-        roster.update(&current, address.ip(), &f.b.user_id());
-    }
-    f.tasks
-        .push(tokio::spawn(f.a.clone().run_accept_loop(listener)));
+    let (address, current) = f.connect_sender().await;
     let original = f.a.identity.public();
     let repairs = f.b.roster.lock().unwrap().subscribe_direct_repairs();
     let attempts = Arc::new(AtomicUsize::new(0));
