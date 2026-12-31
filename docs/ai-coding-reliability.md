@@ -1300,6 +1300,10 @@ that continuous irrelevant observations cannot postpone. When several paths
 can finish one job, retain the successful path if it determines which changes
 invalidate the result. Exercise a mixed set of successful, failed and running
 jobs on the same wake in `profile_republish_relay_change_reopens_only_dependent_work`.
+Replacing an attempt owner must fence late completion. Give reusable local
+preparation its own dependency check and retain its original age across
+replacements. Count body reads even when the durable ID is unchanged, as in
+`profile_publisher_relay_only_retries_keep_the_prepared_contact_pair`.
 The [badge writer tests](../frontend/src/lib/badgeSync.test.ts)
 check both the native call limit and the absence of scheduled retries while every
 slot is occupied. A bound on call count alone can conceal periodic empty wakes.

@@ -277,8 +277,14 @@ database commits supply no profile wake. A change only to the eligible relay
 roster reconciles pending and relay-dependent targets against the last local
 revision. It does not invalidate a successful direct exchange. A simultaneous
 source, policy or recipient change still takes precedence, including revival
-after the recipient's scheduling lease expired. Background profile relay attempts
-share one history window across contacts. On local exhaustion, use the
+after the recipient's scheduling lease expired. A relay-only retry gets
+a new attempt owner. It may carry the contact card and avatar event IDs
+for less than five minutes from their original preparation. Check at slot
+admission. A status can expire independently, and history-only work lacks
+the exact pair. Prepare both afresh on relay replacement. Retain no payload,
+permission, receipt or timer for this optimization. Check the recipient
+before using prepared IDs and keep both delivery paths' live checks.
+Background profile relay attempts share one history window across contacts. On local exhaustion, use the
 existing retry deadline. A direct success can still finish the attempt.
 Preserve the owner check and revalidate any quiet proof after the last wait.
 

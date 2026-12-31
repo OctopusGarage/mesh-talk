@@ -913,6 +913,17 @@ targets. Require only the startup revision read across eight relay changes
 in `profile_publisher_relay_only_wakes_skip_revision_reads`. Keep the same
 live-recipient bound. Verify pending work, relay recovery and policy changes
 with `profile_republish_relay_change_reopens_only_dependent_work`.
+Exercise the real indexed pair in
+`profile_publisher_relay_only_retries_keep_the_prepared_contact_pair`.
+After one successful preparation, eight relay changes for the same recipient
+must admit eight retries with zero additional event body fetches or decodes
+during preparation (formerly 24 of each). An uncached preparation can
+read the card twice, once as the avatar parent, and the avatar once. Check the original
+300-second limit at admission, even after waiting for a slot. Require
+fresh preparation for status and history-only work, changed policy or
+recipient and expired evidence. See
+`profile_publisher_relay_replacement_rechecks_status_history_and_queued_age`.
+These counts exclude delivery, maintenance and operating-system reads.
 
 Apply the same two rolling limits independently to the runtime profile
 publisher. The two concurrent attempts share capacity across peers and

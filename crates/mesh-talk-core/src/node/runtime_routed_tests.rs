@@ -1007,6 +1007,10 @@ fn profile_republish_changed_inputs_reject_stale_completion() {
         let mut scope = ProfilePublicationScope::default();
         profile_republish_targets(&mut published, std::slice::from_ref(&peer), 1, scope, now);
         let old = published[&uid].owner.clone();
+        prepare_profile_publication(published.get_mut(&uid).unwrap(), now, || {
+            Ok(Some(PreparedProfile::history(ConversationId::new([1; 32]))))
+        })
+        .unwrap();
         finish_profile_publication(&mut published, &uid, &old, false, now);
         let mut replacement = peer.clone();
         let mut revision = 1;
@@ -1034,6 +1038,7 @@ fn profile_republish_changed_inputs_reject_stale_completion() {
             1,
             "changed target/source/policy or reappearance must bypass old cooldown"
         );
+        assert!(published[&uid].prepared.is_none());
         let current = published[&uid].owner.clone();
         finish_profile_publication(&mut published, &uid, &old, true, now);
         assert_eq!(
@@ -2104,7 +2109,7 @@ fn profile_publication_known_route_preference_renewals_preserve_owner_and_retry(
             assert_eq!(state.completed.is_some(), complete);
             assert_eq!(state.retry_at, retry);
             assert_eq!(state.failures, failures);
-            assert_eq!(state.prepared, Some(conversation));
+            assert_eq!(state.prepared.map(|saved| saved.ready), Some(conversation));
         }
         if let Some(due) = retry {
             let peers = roster.peers();
@@ -2261,6 +2266,110 @@ async fn profile_publisher_idle_does_not_read_on_a_three_second_poll() {
         1,
         "a profile-only wake must not replay peer names"
     );
+}
+
+#[tokio::test]
+async fn profile_publisher_relay_only_retries_keep_the_prepared_contact_pair() {
+    let root = tempfile::tempdir().unwrap();
+    let (node, _names) = profile_publisher_fixture(root.path());
+    node.set_profile_display_name("Publisher").unwrap();
+    let peer = node.profile_fanout_targets().into_iter().next().unwrap();
+    let uid = peer.public.user_id();
+    let peers = std::slice::from_ref(&peer);
+    let revision = node.public_profile_revision().unwrap().unwrap();
+    let mut published = std::collections::HashMap::new();
+    let mut scope = ProfilePublicationScope::default();
+    let start = std::time::Instant::now();
+    let reads = || {
+        node.log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .body_read_counts()
+    };
+    let mut prepare = |at, scope| {
+        assert_eq!(
+            profile_republish_targets(&mut published, peers, revision, scope, at).len(),
+            1
+        );
+        let publication = published.get_mut(&uid).unwrap();
+        let owner = publication.owner.clone();
+        let result =
+            prepare_profile_publication(publication, at, || node.prepare_current_profile(&peer))
+                .unwrap()
+                .unwrap();
+        finish_profile_publication(&mut published, &uid, &owner, false, at);
+        result
+    };
+    let pair = prepare(start, scope);
+    assert!(pair.contact.is_some_and(|ids| ids.status.is_none()));
+    let before = reads();
+    for i in 1..=8 {
+        scope.relay_revision += 1;
+        assert_eq!(prepare(start + Duration::from_secs(i), scope), pair);
+    }
+    let after = reads();
+    assert_eq!((after.0 - before.0, after.1 - before.1), (0, 0));
+
+    // Repeated wakes cannot slide the original preparation deadline.
+    scope.relay_revision += 1;
+    let repair = start + Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS);
+    assert_eq!(prepare(repair, scope), pair);
+    assert!(reads().0 > after.0);
+    let repaired = reads();
+    scope.privacy += 1;
+    scope.relay_revision += 1;
+    assert_eq!(prepare(repair, scope), pair);
+    assert!(reads().0 > repaired.0);
+}
+
+#[test]
+fn profile_publisher_relay_replacement_rechecks_status_history_and_queued_age() {
+    use crate::eventlog::EventId;
+    use crate::node::profile_io::ContactProfileIds;
+    let start = std::time::Instant::now();
+    let contact = ContactProfileIds {
+        pair: [EventId::new([1; 32]), EventId::new([2; 32])],
+        status: None,
+    };
+    for (ids, elapsed) in [
+        (None, 1),
+        (
+            Some(ContactProfileIds {
+                status: Some(EventId::new([3; 32])),
+                ..contact
+            }),
+            1,
+        ),
+        (Some(contact), PROFILE_PUBLICATION_REPAIR_SECS),
+    ] {
+        let peer = fake_peer(false);
+        let uid = peer.public.user_id();
+        let mut published = std::collections::HashMap::new();
+        let mut scope = ProfilePublicationScope::default();
+        let peers = std::slice::from_ref(&peer);
+        profile_republish_targets(&mut published, peers, 1, scope, start);
+        let ready = PreparedProfile {
+            conversation: ConversationId::new([4; 32]),
+            contact: ids,
+        };
+        prepare_profile_publication(published.get_mut(&uid).unwrap(), start, || Ok(Some(ready)))
+            .unwrap();
+        scope.relay_revision += 1;
+        assert_eq!(
+            profile_republish_targets(&mut published, peers, 1, scope, start).len(),
+            1
+        );
+        let state = published.get_mut(&uid).unwrap();
+        let at = start + Duration::from_secs(elapsed);
+        assert!(
+            prepare_profile_publication(state, at, || Ok(None))
+                .unwrap()
+                .is_none()
+        );
+        assert!(state.prepared.is_none());
+    }
 }
 
 #[tokio::test]

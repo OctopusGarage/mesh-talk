@@ -5187,6 +5187,8 @@
             "profile_republish_new_relay_bypasses_cooldown",
             "profile_republish_master_relay_enable_bypasses_cooldown",
             "profile_republish_changed_inputs_reject_stale_completion",
+            "profile_republish_heartbeats_preserve_backoff_but_revival_is_prompt",
+            "profile_republish_preparation_failures_back_off_and_recover",
             "profile_republish_targets_fires_on_first_sight_and_on_reconnect",
             "setting_an_avatar_propagates_to_a_peer_account_over_loopback",
             "healthy_relay_receive_",

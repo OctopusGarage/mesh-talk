@@ -1991,6 +1991,10 @@ For direct contact publication, reuse the retained pair sealed for that
 device and request a durable receipt for each record within the existing
 publisher deadline. Fall back to reconciliation for incompatible peers.
 Keep linked-device reconciliation bidirectional and preserve relay retries.
+When only the relay roster changes, replace the attempt owner and keep
+eligible contact pair IDs within the [original preparation deadline](architecture/scheduled-work.md).
+A previous attempt cannot settle its replacement. See the
+[body read regression](performance-requirements.md#participant-mailbox-and-dm-recovery).
 
 ## Allow a linked PC to reconnect while its owner is away
 

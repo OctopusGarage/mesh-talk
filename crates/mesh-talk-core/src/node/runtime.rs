@@ -49,11 +49,29 @@ struct ProfilePublication {
     presence_until: Option<std::time::Instant>,
     // A replaced or removed target cannot be settled by an older owned future.
     owner: Arc<()>,
-    prepared: Option<PreparedProfile>,
+    prepared: Option<ProfilePreparation>,
     completed: Option<ProfileCompletion>,
     last_attempt: Option<std::time::Instant>,
     failures: u8,
     retry_at: Option<std::time::Instant>,
+}
+
+// The local preparation contains event IDs only. A relay change always
+// replaces the attempt owner, even when the same pair can be sent again.
+#[derive(Clone, Copy)]
+struct ProfilePreparation {
+    ready: PreparedProfile,
+    at: std::time::Instant,
+    relay_revision: u64,
+}
+
+impl ProfilePreparation {
+    fn reusable(self, relay_revision: u64, now: std::time::Instant) -> bool {
+        self.relay_revision == relay_revision
+            || (self.ready.contact.is_some_and(|ids| ids.status.is_none())
+                && now.saturating_duration_since(self.at)
+                    < Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS))
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -240,16 +258,19 @@ fn profile_republish_targets<'a>(
         let uid = p.public.user_id();
         let target = ProfilePublicationTarget::observe(p);
         let presence_until = p.scheduling_deadline(now);
-        let changed = published.get(&uid).is_none_or(|previous| {
-            previous.revision != revision
-                || !previous.scope.same_policy(scope)
-                || (previous.scope.relay_revision != scope.relay_revision
-                    && previous.completed != Some(ProfileCompletion::Direct))
-                || previous.target != target
-                || (previous.presence_until.is_none_or(|at| at <= now)
-                    && presence_until.is_some_and(|at| at > now))
+        let same_recipient = published.get(&uid).filter(|previous| {
+            let revived = previous.presence_until.is_none_or(|at| at <= now)
+                && presence_until.is_some_and(|at| at > now);
+            previous.revision == revision
+                && previous.scope.same_policy(scope)
+                && previous.target == target
+                && !revived
         });
-        if changed {
+        if same_recipient.is_none_or(|previous| {
+            previous.scope.relay_revision != scope.relay_revision
+                && previous.completed != Some(ProfileCompletion::Direct)
+        }) {
+            let prepared = same_recipient.and_then(|previous| previous.prepared);
             published.insert(
                 uid.clone(),
                 ProfilePublication {
@@ -258,7 +279,7 @@ fn profile_republish_targets<'a>(
                     scope,
                     presence_until,
                     owner: Arc::new(()),
-                    prepared: None,
+                    prepared,
                     completed: None,
                     last_attempt: None,
                     failures: 0,
@@ -331,11 +352,21 @@ fn prepare_profile_publication(
     prepare: impl FnOnce() -> Result<Option<PreparedProfile>, NodeError>,
 ) -> Result<Option<PreparedProfile>, NodeError> {
     publication.last_attempt = Some(now);
-    if let Some(ready) = publication.prepared {
-        return Ok(Some(ready));
+    // Check age at admission. A queued peer may have waited behind an
+    // earlier attempt, and a relay wake cannot extend the original bound.
+    let relay_revision = publication.scope.relay_revision;
+    if let Some(saved) = publication.prepared
+        && saved.reusable(relay_revision, now)
+    {
+        return Ok(Some(saved.ready));
     }
+    publication.prepared = None;
     let ready = prepare()?;
-    publication.prepared = ready;
+    publication.prepared = ready.map(|ready| ProfilePreparation {
+        ready,
+        at: now,
+        relay_revision,
+    });
     Ok(ready)
 }
 
@@ -530,10 +561,16 @@ async fn run_profile_publisher(
             }
             let publication = published.get_mut(&uid).expect("observed publication");
             let owner = publication.owner.clone();
+            // Reuse never carries the prior recipient authorization. Direct
+            // and relay delivery also check current scope at their own boundary.
             let prepared =
-                prepare_profile_publication(publication, std::time::Instant::now(), || {
-                    node.prepare_current_profile(peer)
-                });
+                if publication.prepared.is_some() && !node.known_account_allowed(&peer.public) {
+                    Ok(None)
+                } else {
+                    prepare_profile_publication(publication, std::time::Instant::now(), || {
+                        node.prepare_current_profile(peer)
+                    })
+                };
             let ready = match prepared {
                 Ok(Some(ready)) => ready,
                 result => {
