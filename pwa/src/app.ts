@@ -981,7 +981,12 @@ try {
       missing.join(" and ") +
       ". Allow site storage and open this page over HTTPS in a recent version of Safari or Chrome. Then reload.";
   } else {
-    await privacy(t);
+    await privacy(t, () => {
+      // A tap may be queued while iPadOS resumes a suspended, expired
+      // window. Hand it to the new document through the normal launch path.
+      consumeNotification = () => {};
+      if (notification) history.replaceState(null, "", "#alert=" + notification);
+    });
     notices = notificationSettings(t, () => ({
       binding: linked,
       source: accountEndpoint,

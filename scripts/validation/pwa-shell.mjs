@@ -493,7 +493,13 @@ export async function verifyShell(browser, options, origin, useWebKit) {
           scale,
         );
       }
-      if (standalone) await verifyTablet(page, home, useWebKit ? undefined : context.serviceWorkers().find(w => w.url().startsWith(home)));
+      if (standalone) {
+        const worker = useWebKit ? undefined :
+          context.serviceWorkers().find(w => w.url().startsWith(home));
+        if (!useWebKit) assert.ok(worker, "Expected the installed worker");
+        await verifyTablet(page, home, worker);
+        await verifyTapAtLockExpiry(page);
+      }
     } finally {
       await context.close();
     }
@@ -728,4 +734,63 @@ export async function verifyTablet(page, home, worker) {
   await page.goto(home + "#alert=" + token);
   await checkChat("River", "");
   console.log("Passed tablet layout, notification targets, isolated drafts and offline returns.");
+}
+
+// Last test in this disposable profile. Use synthetic credentials to exercise
+// the app lock lifecycle without a platform prompt or a physical authenticator.
+async function verifyTapAtLockExpiry(page) {
+  await page.addInitScript(() => {
+    class FixtureCredential {
+      rawId = new Uint8Array(32).buffer;
+      getClientExtensionResults() {
+        return { prf: { enabled: true, results: { first: new Uint8Array(32).fill(2) } } };
+      }
+    }
+    Object.defineProperty(window, "PublicKeyCredential", { value: FixtureCredential });
+    Object.defineProperty(navigator, "credentials", {
+      value: {
+        create: async () => new FixtureCredential(),
+        get: async () => new FixtureCredential(),
+      },
+    });
+  });
+  const list = async () => {
+    await page.locator("#return").click();
+    await page.locator("#chat-placeholder").waitFor();
+  };
+  const tap = async () => {
+    await page.evaluate(() => { location.hash = "alert=" + "08".repeat(16); });
+    await page.waitForFunction(() => !location.hash);
+  };
+  const gate = page.locator("#privacy-gate[data-unlock][open]");
+  const verify = async () => {
+    await gate.waitFor();
+    assert.ok(await page.locator("#compose").isHidden());
+    await gate.locator("#privacy-action").click();
+    await page.waitForFunction(() =>
+      document.querySelector("main").dataset.view === "chat" &&
+      document.querySelector("#title").textContent === "River" && !location.hash);
+  };
+  await list();
+  await page.locator("#prefs-tab").click();
+  await page.locator("#app-lock").click();
+  await page.locator("#privacy-action").filter({ hasText: "Turn on" }).click();
+  await gate.waitFor();
+  await tap();
+  await verify();
+  await list();
+  // Suppress the background timer by advancing only the page clock.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    const later = Date.now() + 62000;
+    Date.now = () => later;
+  });
+  await tap();
+  await page.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await verify();
+  console.log("Passed notification during unlock and expired background session.");
 }

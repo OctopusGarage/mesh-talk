@@ -332,7 +332,7 @@ function slideToUnlock(dialog: HTMLDialogElement, button: HTMLButtonElement) {
     { once: true },
   );
 }
-export async function privacy(t: Translate) {
+export async function privacy(t: Translate, beforeLockReload: () => void) {
   const button = document.getElementById("app-lock");
   const dialog = document.getElementById("privacy-gate");
   const prompt = document.getElementById("privacy-action");
@@ -462,7 +462,11 @@ export async function privacy(t: Translate) {
             const expire = () => {
               document.documentElement.classList.add("private");
               retireDevice();
-              location.reload();
+              try {
+                beforeLockReload();
+              } finally {
+                location.reload();
+              }
             };
             const visibility = () => {
               clearTimeout(timer);
