@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { stepArea } from "./pr-feedback.mjs";
 import { archiveProfile } from "./windows-coverage.mjs";
 import {
-  allocationMessage, confirmedRunnerError, failedNextestCases, failedOnlyAt, isolatedMacArchiveLoss,
+  allocationMessage, confirmedRunnerError, disconnectMessage, failedNextestCases, failedOnlyAt, isolatedMacArchiveLoss,
   macArchive, macMatrix, macNativeGuard, readJobLog, unallocated,
 } from "./runner-recovery.mjs";
 
@@ -23,7 +23,6 @@ const recoverable = new RegExp(
   `^(macOS remaining tests \\((?:${macShardPattern})\\/${macShards.length}\\)|Linux default tests \\([12]\\/2\\) \\/ execute|Linux ignored acceptance \\/ execute)$`,
 );
 
-const disconnectMessage = "The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error.";
 const windowsShards = archiveProfile("windows").partitions;
 const windowsTests = windowsShards.map(i => `windows / Windows workspace tests (${i}/${windowsShards.length})`);
 const asanBuild = "Build ASan test archive";

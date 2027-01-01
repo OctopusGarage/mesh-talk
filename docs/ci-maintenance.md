@@ -973,9 +973,13 @@ Full Chromium uses five Linux partitions.
 Each job uses one worker. [PR admission](#scheduling-full-verification)
 limits concurrent jobs. Other events default to five. Include repeated setup
 and report upload when measuring the slowest shard.
-The Linux Firefox job opts into two workers sharing one Vite server. Keep every
-isolated browser context, per-test trace and the complete core or extended
-inventory. Other portable invocations default to one worker.
+The Ubuntu Firefox job and the scheduled or manually extended Chromium
+job each opt into two workers sharing one Vite server per job. Only extended
+Chromium accepts its parallel flag. Other portable invocations default to
+one worker. Preserve isolated contexts, zero retries, per-test traces,
+screenshots and the exact inventory. Compare the same extended inventory
+with and without the flag, including validation and upload time. To roll
+back, remove the Chromium opt-in and update its scheduling assertion.
 With both Firefox workers fetching lazy Vite modules, allow 30 seconds for
 post-login chat-shell visibility on Linux. Keep the 90-second journey limit,
 zero retries and the original unread badge assertions. For a focused check,
@@ -1399,16 +1403,20 @@ Concurrency groups do not supply merge-candidate validation. Follow GitHub's
 and the project's [merge-check rules](testing-feedback-loop.md#merge-queues-and-required-merge-checks).
 
 On Linux the held sibling receipt, cold reference member send, interrupted
-same-source preparation, hidden-contact delivery, retired file copy, concurrent public
+same-source preparation, lower-key partial Control receipt, hidden-contact
+delivery, retired file copy, concurrent public
 chunk, reference invitation decline, reference-only legacy leave, legacy and
 modern reference owner controls, inventory publication during a held peer sync,
 and held inventory wake fixtures each start at high priority and reserve all
-four default Nextest slots during their Noise exchanges. Keep the legacy leave's
+four default Nextest slots during their Noise exchanges. The lower-key receipt
+keeps the live read, both partial comparisons, public status polling and
+the eight-second operation budget. Keep the legacy leave's
 15-second commit window and signed departure proof with history off.
 On macOS reserve all four slots for the held inventory wake, legacy reference
-owner control, failed private send copy and custody during held History.
-The latter two keep their peers running together inside each test while
-unrelated inventory and file transfers wait. The private copy must still
+owner control, cold reference member send, failed private send copy and
+custody during held History. Keep the three live hosts in the cold send
+and require readiness and bilateral capabilities within 30 seconds before
+role-page bootstrap. The private copy must still
 retry the same signed frame within the original completion budget. Custody
 must still reach the sibling during the live History hold and survive release.
 Keep operation, checkpoint recovery and Inventory recovery deadlines intact.

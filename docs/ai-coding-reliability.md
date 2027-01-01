@@ -566,10 +566,13 @@ A capturing window blur listener also sees descendant focus changes and can
 cancel its own operation. Exercise the focus transfer, continued work and
 release in a real browser. Retire the gesture when capture ends, including at
 a deadline. A delayed key release must never stop review, retries or a later
-take. When checking recording restoration, capture the first preview duration
-and record a distinguishably longer replacement. The live timer shows whole
-seconds while file metadata rounds elapsed time, so a timer observation cannot
-predict the saved duration. Verify restoration after a failed send too.
+take. A busy renderer or a late browser observation can skip a displayed
+second. Check exact ticks with the controlled clock in
+[VoiceCaptureDialog.test.ts](../frontend/src/features/chat/VoiceCaptureDialog.test.ts).
+In a live browser, require a valid timer to reach the minimum elapsed time
+within the assertion deadline. The timer shows whole seconds while file
+metadata rounds elapsed time. Compare the saved previews to prove the new
+take is longer and verify restoration after a failed send too.
 See [voice input](../frontend/e2e/voice-message.spec.ts).
 
 For bridge cursor handoff, stop the subscription, local polls and retry

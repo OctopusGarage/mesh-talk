@@ -806,10 +806,11 @@ const reservationPlatforms = {
 
 for (const [pkg, name, hosts = "Linux"] of [
   ["mesh-talk-core", "node::account_group::tests::selected_source_control_latency::selected_source_receipt_overtakes_another_siblings_held_control_over_noise"],
-  ["mesh-talk-core", "node::account_group::tests::messages::reference_member_sends_over_noise_without_public_membership_or_optional_history"],
+  ["mesh-talk-core", "node::account_group::tests::messages::reference_member_sends_over_noise_without_public_membership_or_optional_history", "Linux and macOS"],
   ["mesh-talk-core", "node::account_group::tests::messages::failed_private_send_copy_retries_the_same_source_frame_before_terminal_adoption", "macOS"],
   ["mesh-talk-core", "node::account_group::tests::optional_custody_latency::external_custody_reaches_sibling_while_authenticated_history_is_held", "macOS"],
   ["mesh-talk-core", "node::account_group::tests::selected_same_source_control_latency::same_source_cold_preparation_replaces_a_retired_partial_candidate"],
+  ["mesh-talk-core", "node::account_group::tests::selected_same_source_control_latency::selected_source_lower_key_receipt_preserves_both_partial_control_comparisons"],
   ["mesh-talk", "contact_policy::native_mesh_tests::registered_hide_keeps_real_multi_device_delivery_and_restart_history"],
   ["mesh-talk-core", "node::account_group::tests::files::retired_file_copy_cannot_publish_a_prepared_managed_cache"],
   ["mesh-talk-core", "node::account_group::tests::files::concurrent_signed_public_chunk_cannot_corrupt_a_same_account_file_result"],
@@ -1183,6 +1184,9 @@ test("portable labels stay stable while their execution shifts off scarce macOS 
   assert.match(job("chromium-extended"), /name: Extended Chromium portable \(\$\{\{ matrix\.lane \}\}\)/);
   assert.match(job("chromium-extended"), /- lane: extended-a\n\s+os: ubuntu-24\.04/);
   assert.doesNotMatch(job("chromium-extended"), /lane: extended-b|lane: extended-c/);
+  assert.match(job("chromium-extended"), /timeout-minutes: 20\n/);
+  assert.match(job("chromium-extended"), /EVAL_CHROMIUM_PARALLEL: "1"/);
+  assert.equal(ui.match(/EVAL_CHROMIUM_PARALLEL:/g)?.length, 1);
   assert.match(job("portable-evidence"), /chromium-evidence.mjs collect-artifacts/);
   assert.match(job("reports"), /chromium-evidence.mjs render-artifacts/);
   assert.match(health, /matrix:\n        include:\n          - os: ubuntu-latest\n            lane: portable-a/);
