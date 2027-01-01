@@ -3801,7 +3801,10 @@ from `group_transport_failed`, which counts remote dial timeouts, dial I/O
 failures and exchange transport errors. The nonzero components are
 `group_dial_timeout`, `group_dial_io` and `group_exchange_failed`, respectively.
 `group_attempt_timeout` separately counts whole-attempt deadlines that can
-include local work. These count attempts, including
+include local work. The overlapping `group_wait_*` counts locate cancellation
+during local admission or yielding (`local`), connection setup (`dial`) or
+the pending sync phase (`probe`, `forward`, `reverse`, `finish` or `legacy`).
+A fresh dial replaces the previous phase. These count attempts, including
 retried probes. They do not establish failed message delivery.
 `rejection_paused` counts skipped duplicate retries and `rejection_repeated`
 counts unchanged rejections that renew an extended pause.
@@ -3841,6 +3844,12 @@ For mailbox exchange and sibling history stalls and unavailable resources, spars
 `drain_stall_*` and `drain_resource_*` counters identify the last phase
 entered by the owning attempt. The phase counters overlap the timeout
 categories above. Older builds lack stall phases for sibling history.
+For `drain_resource_lease`, overlapping `drain_lease_*` counts distinguish
+no evictable slot in the history or receive lane (`history_full`, `receive_full`),
+a locked entry (`locked`), a lease still in use (`active`) and expiry of the
+local preparation allowance (`deadline`). This last check includes retirement
+of a displaced entry. Phase details may land in a different window than the
+total or be absent in older builds.
 Background phases cover the scheduler turn,
 negotiation, lease acquisition, receipt work, delta, incoming entry, pending
 retry, control work and legacy fallback. Within background control work,

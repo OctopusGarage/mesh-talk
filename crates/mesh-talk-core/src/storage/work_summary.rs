@@ -657,6 +657,11 @@ impl fmt::Display for Summary {
             (Activity::Store, "store"),
             (Activity::Protocol, "protocol"),
             (Activity::Resource, "resource"),
+            (Activity::LeaseHistoryFull, "lease_history_full"),
+            (Activity::LeaseReceiveFull, "lease_receive_full"),
+            (Activity::LeaseLocked, "lease_locked"),
+            (Activity::LeaseActive, "lease_active"),
+            (Activity::LeaseDeadline, "lease_deadline"),
             (Activity::Capacity, "capacity"),
             (Activity::Stale, "stale"),
             (Activity::SourceWake, "source_wake"),
@@ -869,6 +874,31 @@ impl fmt::Display for Summary {
             (
                 "group_attempt_timeout",
                 w.work[Activity::GroupAttemptTimeout as usize],
+            ),
+            (
+                "group_wait_local",
+                w.work[Activity::GroupWaitLocal as usize],
+            ),
+            ("group_wait_dial", w.work[Activity::GroupWaitDial as usize]),
+            (
+                "group_wait_probe",
+                w.work[Activity::GroupWaitProbe as usize],
+            ),
+            (
+                "group_wait_forward",
+                w.work[Activity::GroupWaitForward as usize],
+            ),
+            (
+                "group_wait_reverse",
+                w.work[Activity::GroupWaitReverse as usize],
+            ),
+            (
+                "group_wait_finish",
+                w.work[Activity::GroupWaitFinish as usize],
+            ),
+            (
+                "group_wait_legacy",
+                w.work[Activity::GroupWaitLegacy as usize],
             ),
             (
                 "history_missing",
@@ -1769,6 +1799,18 @@ pub(crate) enum Activity {
     GroupDialTimeout,
     GroupDialIo,
     GroupAttemptTimeout,
+    LeaseHistoryFull,
+    LeaseReceiveFull,
+    LeaseLocked,
+    LeaseActive,
+    LeaseDeadline,
+    GroupWaitLocal,
+    GroupWaitDial,
+    GroupWaitProbe,
+    GroupWaitForward,
+    GroupWaitReverse,
+    GroupWaitFinish,
+    GroupWaitLegacy,
     PublicationMissing,
     PublicationReadError,
     PublicationAccepted,
@@ -3472,8 +3514,15 @@ mod tests {
         w.work[Activity::GroupProbeRetry as usize] = 1;
         w.work[Activity::GroupDialBusy as usize] = 7;
         w.work[Activity::GroupAttemptTimeout as usize] = 5;
+        w.work[Activity::GroupWaitDial as usize] = 2;
+        w.work[Activity::GroupWaitFinish as usize] = 3;
+        w.work[Activity::LeaseHistoryFull as usize] = 1;
+        w.work[Activity::LeaseDeadline as usize] = 2;
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(text.contains("group_transport_failed=9 "));
+        assert!(text.contains("group_wait_dial=2 group_wait_finish=3"));
+        assert!(text.contains("drain_lease_history_full=1 drain_lease_deadline=2"));
+        assert!(!text.contains("drain_lease_locked="));
         assert!(text.contains(
             "group_dial_timeout=2 group_dial_io=3 group_exchange_failed=4 group_attempt_timeout=5"
         ));
@@ -3483,6 +3532,8 @@ mod tests {
         assert!(text.contains(&format!("group_transport_failed={}", u64::MAX)));
         assert!(!text.contains("group_dial_timeout="));
         assert!(!text.contains("group_attempt_timeout="));
+        assert!(!text.contains("group_wait_"));
+        assert!(!text.contains("drain_lease_"));
     }
 
     #[test]

@@ -127,6 +127,44 @@ impl FinishDiagnostics {
     }
 }
 
+// Owned by the caller of timeout so cancellation leaves the last pending
+// operation observable. A fresh connection replaces the prior request phase.
+enum RecoveryWait {
+    Local,
+    Dial,
+    Request(super::session::range_sync::RequestPhase),
+}
+
+impl RecoveryWait {
+    fn begin_request(&mut self) -> &mut super::session::range_sync::RequestPhase {
+        *self = Self::Request(super::session::range_sync::RequestPhase::Probe);
+        let Self::Request(phase) = self else {
+            unreachable!()
+        };
+        phase
+    }
+
+    fn timeout_activity(self) -> crate::storage::work_summary::Activity {
+        use super::session::range_sync::RequestPhase;
+        use crate::storage::work_summary::Activity;
+        match self {
+            Self::Local => Activity::GroupWaitLocal,
+            Self::Dial => Activity::GroupWaitDial,
+            Self::Request(phase) => match phase {
+                RequestPhase::Probe => Activity::GroupWaitProbe,
+                RequestPhase::Forward => Activity::GroupWaitForward,
+                RequestPhase::Finish => Activity::GroupWaitFinish,
+                RequestPhase::Reverse => Activity::GroupWaitReverse,
+                RequestPhase::Legacy => Activity::GroupWaitLegacy,
+                // Continuation labels describe a completed turn.
+                RequestPhase::RemotePreparation
+                | RequestPhase::LocalPreparation
+                | RequestPhase::BothPending => Activity::GroupWaitLocal,
+            },
+        }
+    }
+}
+
 /// Only transport failures contribute negative route evidence.
 enum RecoveryFailure {
     Transport,
@@ -6387,6 +6425,7 @@ impl Node {
         channel: ConversationId,
         peer: &PeerRecord,
         remote_preparation_delay: Option<Duration>,
+        waiting: &mut RecoveryWait,
     ) -> Result<RecoveryProgress, RecoveryFailure> {
         if !self.sessions.group_repair_ready().await {
             return Err(RecoveryFailure::LocalPressure);
@@ -6397,6 +6436,7 @@ impl Node {
         let mut had_reception = false;
         let mut preparation_replies = 0;
         'connect: loop {
+            *waiting = RecoveryWait::Dial;
             let (mut conn, origin) = match exchange.dial(self, peer).await {
                 Ok(conn) => conn,
                 Err(error) => {
@@ -6451,11 +6491,13 @@ impl Node {
                 )
                 .ok_or(RecoveryFailure::Deferred)?;
             for turn in turns.by_ref() {
-                let mut phase = super::session::range_sync::RequestPhase::Probe;
+                let phase = waiting.begin_request();
                 let round = super::session::request_sync_turn_paged_observed(
-                    &mut conn, &store, channel, &mut false, &mut phase,
+                    &mut conn, &store, channel, &mut false, phase,
                 )
                 .await;
+                let phase = *phase;
+                *waiting = RecoveryWait::Local;
                 let received = reception.dispatch();
                 had_reception |= received;
                 if phase == super::session::range_sync::RequestPhase::RemotePreparation {
@@ -6743,9 +6785,10 @@ impl Node {
                     node.trace_account_client(&peer.public, || {
                         format!("channel_recovery_peer_begin channel={channel:?}")
                     });
+                    let mut waiting = RecoveryWait::Local;
                     let result = tokio::time::timeout(
                         CHANNEL_RECOVERY_PEER_TIMEOUT,
-                        node.pull_channel_peer(channel, &peer, remote_preparation_delay),
+                        node.pull_channel_peer(channel, &peer, remote_preparation_delay, &mut waiting),
                     )
                     .await;
                     let now = Instant::now();
@@ -6780,6 +6823,7 @@ impl Node {
                         Ok(Ok(_)) => node.channel_recovery_retries.lock().unwrap().members.forget(&key),
                     }
                     if result.is_err() {
+                        crate::storage::work_summary::activity(waiting.timeout_activity());
                         node.observe_mailbox_work(
                             super::work_observation::reason::CHANNEL_SYNC_TIMEOUT,
                             None,
@@ -13005,6 +13049,24 @@ mod fanout_tests {
             quiet_before,
             "a peer failure must not force an unrelated healthy group to rerun local recovery"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn group_recovery_timeout_keeps_only_the_pending_wait() {
+        use crate::node::session::range_sync::RequestPhase;
+        use crate::storage::work_summary::Activity;
+        let mut wait = RecoveryWait::Local;
+        let result = tokio::time::timeout(Duration::from_secs(1), async {
+            *wait.begin_request() = RequestPhase::Finish;
+            std::future::pending::<()>().await;
+        })
+        .await;
+        assert!(result.is_err());
+        assert!(matches!(wait.timeout_activity(), Activity::GroupWaitFinish));
+
+        let mut retry = RecoveryWait::Dial;
+        assert_eq!(*retry.begin_request(), RequestPhase::Probe);
+        assert!(matches!(retry.timeout_activity(), Activity::GroupWaitProbe));
     }
 
     // Real loopback I/O must progress before the accept deadline. A paused

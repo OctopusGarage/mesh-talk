@@ -642,6 +642,7 @@
             "group_recovery_closed_exchange_paces_repeat_wakes_and_allows_reconnect",
             "large_channel_member_forwards_to_peer_without_author_route",
             "group_recovery_whole_attempt_timeout_defers_repeat_wakes_until_route_change",
+            "group_recovery_timeout_keeps_only_the_pending_wait",
             "group_recovery_finish_diagnostics_keep_counts_across_bursts_without_sliding",
             "early_retry_only_contacts_the_failed_member_of_a_mixed_group",
             "replica_event_upgrades_before_transfer_and_legacy_peer_closes_safely"
@@ -5177,6 +5178,7 @@
             "storage::work_summary::",
             "mailbox_transport_total_shares_the_phase_window_and_excludes_stalls",
             "drain_deferrals_are_separate_from_exchange_failures",
+            "upload_admission_tests::",
             "inbound_frame_routing_preserves_legacy_tags_and_rejects_trailing_data",
             "range_probe_preserves_versioned_capability_flags_and_strict_decoding",
             "range_continuation_checks_entry_once_and_rejects_policy_changes",

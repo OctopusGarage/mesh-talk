@@ -333,6 +333,25 @@ enum UploadScope {
     ReceiveOnly,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum LeaseBusy {
+    NoSlot,
+    Locked,
+    Active,
+}
+
+impl LeaseBusy {
+    fn activity(self, scope: UploadScope) -> crate::storage::work_summary::Activity {
+        use crate::storage::work_summary::Activity;
+        match (self, scope) {
+            (Self::NoSlot, UploadScope::History) => Activity::LeaseHistoryFull,
+            (Self::NoSlot, UploadScope::ReceiveOnly) => Activity::LeaseReceiveFull,
+            (Self::Locked, _) => Activity::LeaseLocked,
+            (Self::Active, _) => Activity::LeaseActive,
+        }
+    }
+}
+
 type UploadEntryOwner = Arc<Mutex<UploadEntry>>;
 
 #[derive(Default)]
@@ -1081,7 +1100,7 @@ impl UploadCache {
         scope: UploadScope,
         generation: u64,
         now: std::time::Instant,
-    ) -> Result<(Lease, Option<UploadEntryOwner>), session::SessionError> {
+    ) -> Result<(Lease, Option<UploadEntryOwner>), LeaseBusy> {
         // Receive-only work cannot construct a history selection. Its receipt
         // and repair state has an independent, strictly bounded admission lane.
         let (entries, limit) = match scope {
@@ -1111,7 +1130,7 @@ impl UploadCache {
                     })
                     .min_by_key(|(_, pending, used)| (*pending, *used))
                     .map(|(k, _, _)| k)
-                    .ok_or(session::SessionError::ResourceUnavailable)?;
+                    .ok_or(LeaseBusy::NoSlot)?;
                 Some(oldest)
             } else {
                 None
@@ -1211,14 +1230,14 @@ impl UploadCache {
             let mut e = match entry.try_lock() {
                 Ok(entry) => entry,
                 Err(std::sync::TryLockError::WouldBlock) => {
-                    return Err(session::SessionError::ResourceUnavailable);
+                    return Err(LeaseBusy::Locked);
                 }
                 Err(std::sync::TryLockError::Poisoned(error)) => {
                     panic!("upload entry: {error}");
                 }
             };
             if e.active_leases != 0 {
-                return Err(session::SessionError::ResourceUnavailable);
+                return Err(LeaseBusy::Active);
             }
             e.active_leases = 1;
             e.used = now;
@@ -3567,16 +3586,27 @@ impl Node {
             } else {
                 UploadScope::History
             };
-            let (lease, retired) = {
+            let admission = {
                 self.opaque_upload_cache
                     .lock()
                     .expect("upload cache")
-                    .acquire(&key, scope, generation, std::time::Instant::now())?
+                    .acquire(&key, scope, generation, std::time::Instant::now())
             };
+            // Keep observation outside the cache lock. Only drains and
+            // sibling history contribute to the drain phase counters.
+            let (lease, retired) = admission.map_err(|busy| {
+                if observe.drain_budget().is_some() {
+                    crate::storage::work_summary::activity(busy.activity(scope));
+                }
+                session::SessionError::ResourceUnavailable
+            })?;
             self.retire_mailbox_upload_entry(retired);
             #[cfg(test)]
             expire_preparation_for_test(DrainPhase::Lease).await;
-            observe.check_preparation(deadline)?;
+            observe.check_preparation(deadline).inspect_err(|_| {
+                use crate::storage::work_summary::{Activity, activity};
+                activity(Activity::LeaseDeadline);
+            })?;
             observe.phase(DrainPhase::Receipt);
             let (hot, repair_reset_epoch) = {
                 let mut entry = lease.0.lock().expect("upload entry");
@@ -5289,7 +5319,7 @@ mod upload_admission_tests {
         for key in [[1, 0], [2, 0]] {
             assert!(matches!(
                 cache.acquire(&key, UploadScope::History, 1, now),
-                Err(session::SessionError::ResourceUnavailable)
+                Err(LeaseBusy::NoSlot)
             ));
         }
         let victim = leases.pop().unwrap();
@@ -5660,6 +5690,47 @@ mod upload_admission_tests {
     }
 
     #[test]
+    fn lease_pressure_identifies_the_saturated_lane_and_releases_capacity() {
+        use crate::storage::work_summary::Activity;
+        let now = std::time::Instant::now();
+        let mut cache = UploadCache::default();
+        let mut receive: Vec<_> = (0..MAX_RECEIVE_OWNERS)
+            .map(|i| {
+                cache
+                    .acquire(&[i as u8], UploadScope::ReceiveOnly, 1, now)
+                    .unwrap()
+                    .0
+            })
+            .collect();
+        let busy = cache
+            .acquire(b"next", UploadScope::ReceiveOnly, 1, now)
+            .err()
+            .unwrap();
+        assert!(matches!(
+            busy.activity(UploadScope::ReceiveOnly),
+            Activity::LeaseReceiveFull
+        ));
+        let (history, _) = cache
+            .acquire(b"next", UploadScope::History, 1, now)
+            .unwrap();
+        let active = cache
+            .acquire(b"next", UploadScope::History, 1, now)
+            .err()
+            .unwrap();
+        assert!(matches!(
+            active.activity(UploadScope::History),
+            Activity::LeaseActive
+        ));
+        drop(receive.pop());
+        assert!(
+            cache
+                .acquire(b"next", UploadScope::ReceiveOnly, 1, now)
+                .is_ok()
+        );
+        drop(history);
+    }
+
+    #[test]
     fn retained_cleanup_lease_prevents_early_scope_reuse() {
         let mut cache = UploadCache::default();
         let now = std::time::Instant::now();
@@ -5671,7 +5742,7 @@ mod upload_admission_tests {
         drop(caller);
         assert!(matches!(
             cache.acquire(b"owned", UploadScope::History, 1, now),
-            Err(session::SessionError::ResourceUnavailable)
+            Err(LeaseBusy::Active)
         ));
         drop(cleanup);
         let (resumed, retired) = cache
@@ -5778,7 +5849,7 @@ mod upload_admission_tests {
                 let key: &[u8] = if same_key { &[0] } else { b"fifth" };
                 let result = { worker_cache.lock().unwrap().acquire(key, scope, 0, now) };
                 let valid = match result {
-                    Err(session::SessionError::ResourceUnavailable) => same_key,
+                    Err(LeaseBusy::Locked) => same_key,
                     Ok((lease, retired)) => {
                         let valid = !same_key
                             && retired
@@ -5860,7 +5931,7 @@ mod upload_admission_tests {
         let mut cache = pending();
         assert!(matches!(
             cache.acquire(b"fifth", UploadScope::History, generation, now),
-            Err(session::SessionError::ResourceUnavailable)
+            Err(LeaseBusy::NoSlot)
         ));
         // Acquiring and validating an idle owner does not renew actual progress.
         let later = now + std::time::Duration::from_secs(29);
@@ -5908,7 +5979,7 @@ mod upload_admission_tests {
                     generation + 1,
                     now + UNFINISHED_IDLE
                 ),
-                Err(session::SessionError::ResourceUnavailable)
+                Err(LeaseBusy::NoSlot)
             ),
             "busy leases cannot be reclaimed even when stale or expired"
         );
