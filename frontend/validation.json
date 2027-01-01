@@ -932,7 +932,7 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "Avatar and receipt reads have bounded observation waits; a stalled receipt write retains mutation serialization while remote receipt polling continues independently, and retired owners cannot publish late snapshots. Only a complete scan with one stable nonzero domain digest permits skipping later receipt pages for that owner. Recovery requests at most one item on a digest hit. Check consent and preserve local writes. On a miss apply the first item before resuming normal pages.",
+            "name": "Avatar and receipt reads have bounded observation waits; a stalled receipt write retains mutation serialization while remote receipt polling continues independently, and retired owners cannot publish late snapshots. Only a complete scan with one stable nonzero domain digest permits skipping later receipt pages for that owner. Recovery requests at most one item on a digest hit. Check consent and preserve local writes. On a miss apply the first item before resuming normal pages. Coalesce synchronous import notifications within one read turn, preserve pending local work on a later read failure and publish independent edits during reads.",
             "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           },
           {

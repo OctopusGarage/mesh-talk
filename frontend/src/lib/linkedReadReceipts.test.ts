@@ -15,7 +15,7 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-function fixture() {
+function fixture({ notifyOnApply = false } = {}) {
   let active = true;
   let ledgerChanged!: () => void;
   let seen = { [key]: { local: { seen: true, late: false } } };
@@ -29,6 +29,7 @@ function fixture() {
         ),
       },
     };
+    if (notifyOnApply) ledgerChanged();
   });
   const page: AccountDocumentPage = {
     items: [
@@ -62,6 +63,7 @@ function fixture() {
   };
   return {
     ports,
+    page,
     changed: () => ledgerChanged(),
     stopOwner: () => {
       active = false;
@@ -686,5 +688,72 @@ it("keeps one digest across bounded continuations and probes once after 24 stabl
   } finally {
     sync.stop();
     vi.useRealTimers();
+  }
+});
+
+it("does not republish a later receipt when applying the first page replaces the ledger", async () => {
+  const { ports, sync, page } = fixture({ notifyOnApply: true });
+  const cursor = page.items[0].key;
+  ports.list
+    .mockResolvedValueOnce({ ...page, next: cursor })
+    .mockResolvedValueOnce({
+      ...page,
+      items: [{ ...page.items[0], key: { ...cursor, message_id: "local" } }],
+    });
+  try {
+    await sync.poll();
+    expect(ports.list).toHaveBeenCalledTimes(2);
+    expect(ports.mark).not.toHaveBeenCalled();
+    expect(ports.apply).toHaveBeenCalledTimes(2);
+  } finally {
+    sync.stop();
+  }
+});
+
+it("publishes a new local ledger change while a later receipt page is pending", async () => {
+  const { ports, sync, changed, page } = fixture({ notifyOnApply: true });
+  const started = deferred<void>();
+  const later = deferred<AccountDocumentPage>();
+  ports.list
+    .mockResolvedValueOnce({ ...page, next: page.items[0].key })
+    .mockImplementationOnce(() => {
+      started.resolve();
+      return later.promise;
+    });
+  try {
+    const polling = sync.poll();
+    await started.promise;
+    expect(ports.mark).not.toHaveBeenCalled();
+    const prior = ports.ledger();
+    ports.ledger = () => ({
+      ...prior,
+      [key]: {
+        local: { seen: false, late: false },
+        fresh: { seen: true, late: false },
+      },
+    });
+    changed();
+    expect(ports.mark).toHaveBeenCalledWith(expect.anything(), "fresh");
+    later.resolve(page);
+    await polling;
+    expect(ports.mark).toHaveBeenCalledOnce();
+  } finally {
+    later.resolve(page);
+    sync.stop();
+  }
+});
+
+it("releases local receipt work after a later page fails without retrying the read", async () => {
+  const { ports, sync, page } = fixture({ notifyOnApply: true });
+  ports.list
+    .mockResolvedValueOnce({ ...page, next: page.items[0].key })
+    .mockRejectedValueOnce(new Error("offline"));
+  try {
+    await sync.poll();
+    expect(ports.mark).toHaveBeenCalledWith(expect.anything(), "local");
+    expect(ports.mark).toHaveBeenCalledOnce();
+    expect(ports.list).toHaveBeenCalledTimes(2);
+  } finally {
+    sync.stop();
   }
 });

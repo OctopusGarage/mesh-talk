@@ -61,6 +61,7 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
   let active = true;
   let enabled = false;
   let polling = false;
+  let applyingPage = false;
   let pollDirty = false;
   let writing = false;
   let writeContinuation: ReturnType<typeof setTimeout> | undefined;
@@ -151,7 +152,10 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
   };
   const unsubscribe = ports.subscribe(() => {
     drainedLedger = undefined;
-    void flush();
+    // Import replaces the ledger synchronously. The current batch will
+    // reconcile it once later pages have had a chance to cover those IDs.
+    // A local edit during an awaited read still publishes immediately.
+    if (!applyingPage) void flush();
   });
   const poll = async (
     readPolicy = () => readWithDeadline(ports.policy),
@@ -167,6 +171,7 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     if (continuation !== undefined) clearTimeout(continuation);
     continuation = undefined;
     let more = false;
+    let reconcile = false;
     try {
       enabled = false;
       const policy = await readPolicy();
@@ -205,7 +210,15 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
           const key = `${conversation.kind}:${conversation.id}`;
           queueApplied(pending, key, message_id);
         }
-        applyPending(pending);
+        if (pending.size) {
+          reconcile = true;
+          applyingPage = true;
+          try {
+            applyPending(pending);
+          } finally {
+            applyingPage = false;
+          }
+        }
         if (
           page.next !== null &&
           JSON.stringify(page.next) === JSON.stringify(cursor)
@@ -219,12 +232,14 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
         }
       }
       more = after !== null;
-      // Local mutations keep their own write lane, independently of observation.
-      void flush();
+      // A successful empty scan or digest hit must also drain local work.
+      reconcile = true;
     } catch {
       completedDigest = scanDigest = null;
       /* A later invalidation or bounded recovery retries the retained cursor. */
     } finally {
+      // Also release a deferred ledger change if a later page failed.
+      if (reconcile) void flush();
       polling = false;
       if ((more || pollDirty) && current())
         continuation = setTimeout(() => void poll(), 0);

@@ -1135,8 +1135,11 @@ normal page size. It can skip further pages only after
 observing the same complete domain digest throughout a prior scan in this
 session. Local publication independently remembers the immutable ledger
 snapshot it fully drained. Replacement, interrupted work and consent changes
-still require reconciliation. See the
-[receipt budgets](performance-requirements.md#bound-recovery-after-scoped-changes).
+still require reconciliation. Applying a remote page synchronously replaces
+the ledger. Reconcile that signal at the end of the bounded read turn, when
+later pages can already cover local IDs. Release it even on a subsequent
+read failure. Independent local edits still publish during network waits.
+See the [receipt budgets](performance-requirements.md#bound-recovery-after-scoped-changes).
 
 ## Reuse the signed avatar during publication preparation
 
