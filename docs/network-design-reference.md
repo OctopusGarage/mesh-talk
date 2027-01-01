@@ -1112,7 +1112,18 @@ Custody retains its own next-work deadlines, one serial retry/recheck turn and
 existing rotating cursors. A held history or fallback
 exchange cannot prevent a healthy peer's exact durable-have report. Custody
 uses the existing transport admission and peer deadlines; it adds no task,
-queue or connection allowance. During an ordinary recovery network turn, the
+queue or connection allowance.
+
+When a missing sibling report encounters the local per-device socket limit
+before sending its exact query, wait once for that device to release or return
+a socket. The session pool bounds this wait to two seconds inside the existing
+15-second peer deadline. Release all dial permits first. Repeat ordinary
+authenticated admission only if the report is still missing and the same
+certified sibling and endpoint are current. A second denial or a failed query
+leaves recovery to the existing group backoff. Confirmed-holder rechecks and
+replication keep their original admission rules.
+
+During an ordinary recovery network turn, the
 same parent polls its
 existing local-work notification alongside the pinned network future. Each local
 wake advances one bounded checkpoint/presentation turn and yields. The network

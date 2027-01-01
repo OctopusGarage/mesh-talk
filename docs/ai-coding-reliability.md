@@ -1060,6 +1060,14 @@ account document/history controls require retained digests, pending demand and
 recovery without a false sync error. The same module retains bounded saturation,
 cancellation and priority-fairness controls.
 
+For a read-only probe that waits on local socket pressure, fill the peer's
+slots and observe rejection before releasing one. Check that the same turn
+can send the exact query. Replace the route during the wait and require
+the old turn to retire. Close the connection after reading the query to
+check that no reply is inferred or query replayed. See
+`missing_sibling_custody_report_` in the
+[channel recovery tests](../crates/mesh-talk-core/src/node/channels.rs).
+
 For [device pairing](../crates/mesh-talk-core/src/node/pairing_selection_tests.rs),
 exercise the real endpoint gate before the first request. Hold it past
 ordinary backpressure, verify that the invitation and TCP capacity remain
@@ -4223,6 +4231,10 @@ latest successful main-push suite; its PR-only, wrong-owner and stale-success
 controls prevent a lightweight decision from authorizing publication.
 Provenance is an additional constraint: filtering to a trusted suite must not
 discard a newer failed or pending check that previously blocked acceptance.
+When one job chooses a compiler for another, verify selection inside the
+checkout. A tool installation can succeed while a repository override selects
+another version. The [mutation workflow controls](../scripts/diagnostics/mutants-workflow.test.mjs)
+cover both consumers and retain the runtime identity check.
 
 Process-lifecycle fixtures must distinguish leader exit from group signal
 permission. Observe the fixture-owned leader's process state when synchronizing
@@ -4458,6 +4470,11 @@ and negotiate exact identities, routes and capabilities in both directions.
 Before that requester creates an operation, reverse whole-Control convergence is
 not an admission input; retain canonical authority and the actual request/result
 assertions instead of waiting on that unrelated digest.
+In the [self-control fixtures](../crates/mesh-talk-core/src/node/channels/account_self_control.rs),
+discovery must advertise the listener's signed proof. Start the selected pair's
+Wake publishers after those final routes and capabilities are ready. Require
+both exact Wake acknowledgements within the same cold deadline. A successful
+pull can coexist with a failed outgoing Wake whose cooldown outlasts the action.
 A prepared inventory can become dirty before or during an exchange.
 In the linked browser fixture without a digest worker, keep both listeners
 alive for `PreparationPending` and `Store(StaleCursor)`. Let the requester
@@ -4993,7 +5010,11 @@ In `nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report`,
 the History receiver's startup pull can predate a signed absence. Once the
 source has signed it and History is visible, request one receiver pull if the
 views still differ. Require the exact shared report and verified count within
-the original deadline. Keep automatic propagation scenarios free of such pulls.
+the original deadline. After installing the originals, observe the explicit
+query's own authenticated reply separately from the published document. Only
+an unanswered query allows the fixture's one retry. Wait for peer capacity
+inside the original deadline before spending it. An authenticated absence
+ends the query. Keep automatic propagation scenarios free of such pulls.
 Manual requesters must also retain the normal reception scope and drain every
 accepted conversation before pooled reuse; a DM-only callback cannot project
 channel controls. The [reference message-action fixture](../crates/mesh-talk-core/src/node/account_group/tests/message_action_reference.rs)

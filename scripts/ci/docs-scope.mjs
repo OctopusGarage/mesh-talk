@@ -137,7 +137,7 @@ export function dependencyProfile({
   if (!changed || lock.lockfileVersion !== 3) return null;
   return directory === "frontend" ? "frontend" : "help";
 }
-const versionFiles = ["Cargo.toml", "Cargo.lock", "package.json", "package-lock.json"];
+const versionFiles = ["Cargo.toml", "Cargo.lock", "fuzz/Cargo.lock", "package.json", "package-lock.json"];
 async function developmentPatch(root, run, decision, records) {
   if (records.length !== versionFiles.length || !records.every(record =>
     versionFiles.includes(record.path) && record.status === "M" &&

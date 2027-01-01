@@ -92,6 +92,15 @@ to separate active runner time from dispatch and recovery. Keep case-time
 projections advisory and require an unchanged live queue ref, main and
 protection when qualifying a group.
 
+## Check scheduled inputs before spending runner time
+
+[Source policy](ci-maintenance.md#reject-incomplete-discovery-and-generated-policy-drift)
+resolves the detached lock on Ubuntu. The [version owner](updates.md#version-ownership-and-lifecycle)
+keeps its local packages current. Mutation workers select the planner's exact
+compiler and verify its identity. [Nightly preflight](updates.md#publish-nightly-builds)
+preserves active recovery without starting another four-hour wait for a stale
+failed push. Each gate still requires its original evidence.
+
 ## Retry an interrupted Directory page once
 
 A lost v4 session can hide a newly published inventory from a current sibling
@@ -168,6 +177,9 @@ the interval's initial tick can give competing document pulls the available
 sockets. Simultaneous request and result publishers each need a real WakeAck
 before an explicit fixture role pull. When two requesters share an owner,
 [each pair qualifies independently](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress).
+Reference membership actions use the same two acknowledgements after the
+final topology is ready. This preserves the real request and result paths
+without spending the action deadline on an earlier route failure.
 For selected-source receipts, [publish the signed Inventory](ai-coding-reliability.md#deterministic-stalls-and-recovery)
 with the configured member proofs before the first Directory read. The role
 exchange cannot establish which Inventory the receiver imported.
@@ -189,6 +201,11 @@ downloads, only new demand advances the first repair. Keep both bounds with
 the [recovery budgets](performance-requirements.md#bound-recovery-after-scoped-changes).
 
 ## Preserve local admission deadlines during group recovery
+
+A busy sibling can delay the first signed custody report for several
+group backoff cycles even after History arrives. Use the session pool's
+[bounded wait before the exact query](network-design-reference.md#d-group-creation-distribution-and-member-recovery)
+so an available slot can serve the same turn without another exchange.
 
 A peer deferred for local capacity can become eligible before an unrelated
 failed-group sweep. Keep the earlier deadline on the existing recovery

@@ -1,7 +1,7 @@
 // Read-only, bounded observations. No acceptance result or recovery authority.
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { attemptExecutions, collectAttempts, percentile, readPages } from "./timing-report.mjs";
+import { attemptExecutions, collectAttempts, jobTiming, percentile, readPages } from "./timing-report.mjs";
 import { stepArea } from "./pr-feedback.mjs";
 import { releaseSourceChecks, uiPrerequisites } from "./required-checks.mjs";
 import { allocationMessage, confirmedRunnerError, failedOnlyAt, macNativeGuard, unallocated } from "./runner-recovery.mjs";
@@ -44,18 +44,46 @@ function nativeRejection(job, run) {
   const hosts = run.jobs.filter(item => item.name === "macOS native Host");
   return hosts.length === 1 && ["failure", "timed_out", "cancelled"].includes(hosts[0].conclusion);
 }
+// Only collapse the exact guard in an attempt with a failed prerequisite.
+// Keep all job intervals, including the work done by a rejecting collector.
+function downstreamRejection(job, run) {
+  const rejected = (name, step, producers) => job.name === name && failedOnlyAt(job, step) &&
+    run.jobs.some(peer => producers.test(peer.name) && ["failure", "timed_out", "cancelled"].includes(peer.conclusion));
+  switch (run.path) {
+    case ".github/workflows/ci.yml":
+      return nativeRejection(job, run) ||
+        rejected("checks (ubuntu-latest)", "Require every actual Linux lane before collection",
+          /^Linux (?:native archive producer|static quality checks|default tests \([12]\/2\) \/ execute|ignored acceptance \/ execute)$/u) ||
+        rejected("checks (macos-latest)", "Require every actual macOS lane before collection",
+          /^macOS (?:native Host|remaining archive|remaining tests \([1-4]\/4\))$/u);
+    case ".github/workflows/sanitizers.yml":
+      return rejected("ASan + LeakSanitizer (core)", "Verify every actual shard and complete exact-source union",
+        /^(?:Build ASan test archive|ASan core shard \([1-8]\/8\))$/u);
+    case ".github/workflows/mutants.yml":
+      return rejected("mutants", "Require all planned work and runner contracts",
+        /^(?:runner-contract|Plan complete rotating mutation sample|Complete unmutated workspace baseline|Workspace mutation sample \(\d+\))$/u);
+    case ".github/workflows/e2e-ui.yml": {
+      const shards = /^ui-lane-a \/ Full UI regression \(shard \d+\/\d+\)$/u;
+      return rejected("WebKit portable evidence", "Require both WebKit partitions", /^WebKit portable partition \([12]\/2\)$/u) ||
+        rejected("Full Linux UI regression", "Require all browser shards", shards) ||
+        rejected("Chromium portable evidence", "Require all full Chromium shards", shards) ||
+        rejected("Playwright UI E2E", "Require complete selected UI matrices",
+          /^(?:Full Linux UI regression|Chromium portable evidence|WebKit portable evidence|Firefox portable UI|Optional pack UI and asset check|Extended Chromium portable \(.+\))$/u);
+    }
+    default: return false;
+  }
+}
 function measure(job, run, allocations) {
   const begin = time(job.started_at), end = time(job.completed_at);
-  const skipped = job.conclusion === "skipped", missing = unallocated(job);
-  const duration = job.status === "completed" && !skipped && positive(job.runner_id) ? delta(begin, end) : null;
+  const skipped = job.conclusion === "skipped";
+  const { unallocated: missing, cancelledBeforeStart: notStarted, executionSeconds: duration, dispatchSeconds: dispatch } = jobTiming(job);
   const steps = job.steps ?? [];
   const failed = steps.find(step => ["failure", "timed_out"].includes(step.conclusion));
-  const guard = nativeRejection(job, run) ||
-    /^Require every actual .* lane before collection$|^Verify every actual shard and complete exact-source union$/.test(failed?.name);
+  const guard = job.conclusion === "failure" && downstreamRejection(job, run);
   return { id: job.id, name: job.name, attempt: run.run_attempt, run: run.id, event: run.event,
     head: run.head_sha, path: run.path, platform: platform(job.labels ?? []), conclusion: job.conclusion,
-    begin, end, duration, skipped, missing, allocation: missing && allocations.has(job.id),
-    dispatch: skipped ? null : delta(time(job.created_at), missing ? end : begin),
+    begin, end, duration, skipped, missing, notStarted, allocation: missing && allocations.has(job.id),
+    dispatch,
     failure: !guard && !missing && ["failure", "timed_out"].includes(job.conclusion),
     failureAt: time(failed?.completed_at) ?? end, area: stepArea(failed?.name ?? ""),
     steps: duration === null ? [] : steps.filter(step => step.conclusion !== "skipped").map(step =>
@@ -63,14 +91,15 @@ function measure(job, run, allocations) {
 }
 function usage(rows) {
   const knownSeconds = total(rows.map(row => row.duration));
-  const usable = rows.filter(row => !row.skipped && !row.missing);
+  const usable = rows.filter(row => !row.skipped && !row.missing && !row.notStarted);
   return { count: rows.length, knownSeconds, runnerMinutes: knownSeconds / 60, peak: peak(rows),
     skipped: rows.filter(row => row.skipped).length, unallocated: rows.filter(row => row.missing).length,
+    cancelledBeforeStart: rows.filter(row => row.notStarted).length,
     confirmedAllocationFailures: rows.filter(row => row.allocation).length,
     unknown: usable.filter(row => row.duration === null).length,
     cancelledSeconds: total(rows.filter(row => row.conclusion === "cancelled").map(row => row.duration)),
     retrySeconds: total(rows.filter(row => row.attempt > 1).map(row => row.duration)),
-    duration: stats(usable.map(row => row.duration)), dispatch: stats(rows.filter(row => !row.skipped).map(row => row.dispatch)) };
+    duration: stats(usable.map(row => row.duration)), dispatch: stats(rows.filter(row => !row.skipped && !row.notStarted).map(row => row.dispatch)) };
 }
 
 // The current strict configuration is a reference for the sample, not a
@@ -138,7 +167,7 @@ function asanTiming(runs, rows) {
     wallSeconds: Math.max(...shards.map(row => row.end)) - start };
 }
 
-function summarizeCandidate(runs, rows, policy, checks) {
+function summarizeCandidate(runs, rows, policy, checks, uncertainRuns) {
   const { event, head_sha: head } = runs[0];
   const starts = runs.map(run => time(run.created_at));
   const start = starts.includes(null) ? null : earliest(starts);
@@ -150,15 +179,18 @@ function summarizeCandidate(runs, rows, policy, checks) {
   const ambiguous = event === "pull_request" && (options.size > 1 || runs.some(run => run.pull_requests?.length > 1));
   const firstQuickGreen = quick.every(matches => matches.length === 1 && matches[0].conclusion === "success" && matches[0].duration !== null)
     ? delta(start, Math.max(...quick.map(([row]) => row.end))) : null;
-  const incomplete = runs.some(run => run.status !== "completed" || !run.jobs.length ||
-    run.jobs.some(job => job.status !== "completed")) || rows.some(row => row.duration === null && !row.skipped && !row.missing);
+  const costs = usage(rows);
+  const incomplete = costs.unknown > 0 || runs.some(run => uncertainRuns.has(run.id) || run.status !== "completed" || !run.jobs.length ||
+    run.jobs.some(job => job.status !== "completed"));
   const gate = required(ambiguous ? null : policy, checks[head], head, start, runs);
+  const firstFailure = earliestResult(row => row.failure && row.duration !== null, "failureAt");
+  const firstAllocationFailure = earliestResult(row => row.allocation, "end");
   return { head, event, scope: observedScope(rows), asan: asanTiming(runs, rows),
     pr: event === "pull_request" && !ambiguous && options.size === 1 ? [...options][0] : null,
-    runs: runs.map(run => run.id), incomplete, ...usage(rows),
-    firstTestFailure: earliestResult(row => row.failure && ["tests", "scenario"].includes(row.area), "failureAt"),
-    firstFailure: earliestResult(row => row.failure, "failureAt"),
-    firstAllocationFailure: earliestResult(row => row.allocation, "end"),
+    runs: runs.map(run => run.id), incomplete, ...costs,
+    platformMinutes: group(rows, row => row.platform, items => total(items.map(row => row.duration)) / 60),
+    firstTestFailure: earliestResult(row => row.failure && row.duration !== null && ["tests", "scenario"].includes(row.area), "failureAt"),
+    firstFailure, firstAllocationFailure, firstActionableFailure: earliest([firstFailure, firstAllocationFailure]),
     firstQuickGreen, ...gate,
     windowsAfterQuick: !incomplete && event === "pull_request" ? projectWindows(rows, start, firstQuickGreen, gate.requiredGreen) : null };
 }
@@ -194,14 +226,31 @@ function cacheGroups(jobs, cache) {
   }
   return group(jobs, job => states.get(job.id) ?? "unknown", usage);
 }
+function candidateKey(run) {
+  // Each scheduled or manual invocation is new work even on an unchanged tree.
+  if (run.event === "push") return JSON.stringify([run.event, run.head_sha, run.head_branch]);
+  if (["pull_request", "merge_group"].includes(run.event)) return JSON.stringify([run.event, run.head_sha]);
+  return JSON.stringify([run.event, run.id]);
+}
+function workload(candidates) {
+  const summarize = minutes => {
+    const sample = stats(candidates.map(item => item.incomplete ? null : minutes(item)));
+    return { ...sample, mean: sample.n ? sample.total / sample.n : null };
+  };
+  const platforms = new Set(candidates.flatMap(item => Object.keys(item.platformMinutes)));
+  return { runnerMinutesPerCandidate: summarize(item => item.runnerMinutes),
+    platformMinutesPerCandidate: Object.fromEntries([...platforms].map(platform => [platform,
+      summarize(item => item.platformMinutes[platform] ?? 0)])) };
+}
 export function summarizeWindow({ runs, checks = {}, policy, allocations = new Set(), cache = [] }) {
   const attempts = runs.flatMap(attemptExecutions);
+  const uncertainRuns = new Set(attempts.filter(row => row.unknownJobs > 0).map(row => row.id));
   const jobs = attempts.flatMap(run => run.jobs.map(job => measure(job, run, allocations)));
-  const candidates = [...Map.groupBy(runs, run => [run.event, run.head_sha].join("/")).values()].map(items => {
+  const candidates = [...Map.groupBy(runs, candidateKey).values()].map(items => {
     const ids = new Set(items.map(item => item.id));
-    return summarizeCandidate(items, jobs.filter(job => ids.has(job.run)), policy, checks);
+    return summarizeCandidate(items, jobs.filter(job => ids.has(job.run)), policy, checks, uncertainRuns);
   });
-  const keys = ["firstTestFailure", "firstFailure", "firstAllocationFailure", "firstQuickGreen", "requiredTerminal", "requiredGreen"];
+  const keys = ["firstTestFailure", "firstFailure", "firstAllocationFailure", "firstActionableFailure", "firstQuickGreen", "requiredTerminal", "requiredGreen"];
   const observed = candidates.filter(row => row.pr !== null);
   const finalAttempts = new Map(runs.map(run => [run.id, run.run_attempt]));
   return { runs: runs.length, attempts: attempts.length, peak: peak(jobs), reliability: reliability(runs),
@@ -212,7 +261,7 @@ export function summarizeWindow({ runs, checks = {}, policy, allocations = new S
     platforms: group(jobs, job => job.platform, usage), cache: cacheGroups(jobs, cache),
     events: group(runs, run => run.event, items => {
       const groups = candidates.filter(row => row.event === items[0].event);
-      return { ...usage(jobs.filter(row => row.event === items[0].event)), candidates: groups.length, reliability: reliability(items),
+      return { ...usage(jobs.filter(row => row.event === items[0].event)), candidates: groups.length, ...workload(groups), reliability: reliability(items),
         feedback: Object.fromEntries(keys.map(key => [key, stats(groups.map(item => item[key]))])) };
     }),
     prScopes: group(candidates.filter(row => row.event === "pull_request"), item => item.scope, items => ({

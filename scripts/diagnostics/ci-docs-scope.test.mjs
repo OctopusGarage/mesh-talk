@@ -608,7 +608,7 @@ async function versionFixture(t, mutate, increment = 1) {
     await mutate?.(root);
   }, async root => {
     for (const file of [
-      "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json",
+      "Cargo.toml", "Cargo.lock", "fuzz/Cargo.lock", "package.json", "package-lock.json",
       "frontend/package.json", "frontend/package-lock.json", "src-tauri/tauri.conf.json",
       ...rustPackages.map(pkg => `${pkg.directory}/Cargo.toml`),
     ]) {
@@ -643,6 +643,7 @@ test("version scope rejects mixed changes, lock drift, scripts, features and lar
   for (const mutate of [
     append("Cargo.toml", '\n[profile.test.package.example]\nopt-level = 1\n'),
     append("Cargo.lock", '\n[[package]]\nname = "extra"\nversion = "1.0.0"\n'),
+    append("fuzz/Cargo.lock", '\n[[package]]\nname = "extra"\nversion = "1.0.0"\n'),
     append("package-lock.json", " "),
     async root => {
       const file = path.join(root, "package.json");
@@ -652,6 +653,7 @@ test("version scope rejects mixed changes, lock drift, scripts, features and lar
     },
     root => writeFile(path.join(root, "docs/story.md"), "mixed"),
     root => git(root, "restore", "--source=HEAD", "Cargo.lock"),
+    root => git(root, "restore", "--source=HEAD", "fuzz/Cargo.lock"),
     root => {
       git(root, "config", "core.filemode", "false");
       git(root, "update-index", "--chmod=+x", "Cargo.toml");

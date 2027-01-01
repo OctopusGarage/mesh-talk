@@ -2,6 +2,7 @@
 // Read-only GitHub Actions timing observations. No workflow dispatches or writes.
 import { readFileSync } from "node:fs";
 import { coordinate, prFeedback } from "./pr-feedback.mjs";
+import { unallocated } from "./runner-recovery.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -21,9 +22,30 @@ export function percentile(values, fraction) {
   return values.length ? [...values].sort((a, b) => a - b)[Math.ceil(values.length * fraction) - 1] : null;
 }
 
-export function cancelledBeforeAllocation(job) {
-  return job.conclusion === "cancelled" && job.runner_id === 0 && job.runner_name === "" &&
-    Array.isArray(job.steps) && job.steps.length === 0;
+// GitHub can materialize cancelled dependencies at workflow teardown. Only
+// recognize the observed zero/one-second clock inversion with every runner
+// field explicitly null. This is accounting evidence only, never a retry hint.
+function cancelledBeforeStart(job) {
+  const created = timestamp(job.created_at), end = timestamp(job.completed_at);
+  return job.status === "completed" && job.conclusion === "cancelled" &&
+    job.runner_id === null && job.runner_name === null &&
+    job.runner_group_id === null && job.runner_group_name === null &&
+    Array.isArray(job.steps) && job.steps.length === 0 &&
+    created !== null && end !== null && job.started_at === job.created_at &&
+    (created === end || created - end === 1000);
+}
+
+// All three read-only reports use the same evidence for chargeable time.
+// A synthetic started_at by itself is not evidence of an assigned runner.
+export function jobTiming(job) {
+  const waiting = unallocated(job), notStarted = cancelledBeforeStart(job);
+  const assigned = Number.isSafeInteger(job.runner_id) && job.runner_id > 0 && job.conclusion !== "skipped";
+  return {
+    unallocated: waiting, cancelledBeforeStart: notStarted,
+    dispatchSeconds: waiting ? seconds(job.created_at, job.completed_at) :
+      assigned ? seconds(job.created_at, job.started_at) : null,
+    executionSeconds: assigned && job.status === "completed" ? seconds(job.started_at, job.completed_at) : null,
+  };
 }
 
 // On a partial rerun GitHub can give untouched jobs new IDs. Compare only
@@ -78,9 +100,7 @@ export function summarizeRun(run) {
   const jobs = unique(run.jobs ?? []).map(job => ({
     id: job.id, name: job.name, status: job.status, conclusion: job.conclusion,
     createdAt: job.created_at, startedAt: job.started_at, completedAt: job.completed_at,
-    dispatchSeconds: job.conclusion === "skipped" ? null : seconds(job.created_at, cancelledBeforeAllocation(job) ? job.completed_at : job.started_at),
-    unallocated: cancelledBeforeAllocation(job),
-    executionSeconds: job.status === "completed" && job.conclusion !== "skipped" && !cancelledBeforeAllocation(job) ? seconds(job.started_at, job.completed_at) : null,
+    ...jobTiming(job),
   }));
   const counts = { success: 0, failure: 0, skipped: 0, incomplete: 0, other: 0 };
   for (const job of jobs) {
@@ -90,7 +110,7 @@ export function summarizeRun(run) {
     else if (["failure", "timed_out", "cancelled", "action_required", "startup_failure"].includes(job.conclusion)) counts.failure++;
     else counts.other++;
   }
-  const missingExecution = jobs.filter(job => job.status === "completed" && job.conclusion !== "skipped" && !job.unallocated && job.executionSeconds === null).length;
+  const missingExecution = jobs.filter(job => job.status === "completed" && job.conclusion !== "skipped" && !job.unallocated && !job.cancelledBeforeStart && job.executionSeconds === null).length;
   const complete = run.status === "completed" && counts.incomplete === 0 && missingExecution === 0 && jobs.length > 0;
   const executed = jobs.filter(job => job.executionSeconds !== null);
   const tail = complete ? [...executed].sort((a, b) => timestamp(b.completedAt) - timestamp(a.completedAt))[0] ?? null : null;
@@ -102,7 +122,7 @@ export function summarizeRun(run) {
     id: run.id, workflowId: run.workflow_id, name: run.name, event: run.event,
     attempt: run.run_attempt, status: run.status, conclusion: run.conclusion, url: run.html_url,
     complete, counts, missingExecution,
-    missingDispatch: jobs.filter(job => job.conclusion !== "skipped" && job.dispatchSeconds === null).length,
+    missingDispatch: jobs.filter(job => job.conclusion !== "skipped" && !job.cancelledBeforeStart && job.dispatchSeconds === null).length,
     dispatchSeconds: sum(jobs.map(job => job.dispatchSeconds)),
     executionSeconds: sum(jobs.map(job => job.executionSeconds)),
     runnerMinutes: sum(jobs.map(job => job.executionSeconds)) / 60,
@@ -140,7 +160,7 @@ export function buildReport(snapshot) {
   return {
     schemaVersion: 1, capturedAt: snapshot.capturedAt ?? new Date().toISOString(), repo: snapshot.repo, sha: snapshot.sha,
     definitions: {
-      dispatch: "Job created_at → started_at. For confirmed pre-allocation cancellation, created_at → completed_at. Includes upstream needs/dependency and dispatch waits; NOT exact runnable queue time.",
+      dispatch: "Job created_at → started_at. Jobs that ended without allocation use created_at → completed_at. Includes waits for upstream needs and dispatch. Exact runnable queue time is unknown.",
       execution: "Runner minutes sum known execution across attempts. The latest jobs retain their reported verdicts. Earlier executions copied into a rerun count once. Skipped and unallocated jobs consume no observed runner minutes. Missing intervals and ambiguous copies stay unknown.",
       workflowSpan: "observedJobSpanSeconds spans first current-attempt job creation to last completion only when all observed jobs complete. apiRunSpanSeconds is created_at → updated_at metadata span, including previous attempts and finalization updates.",
       tail: "Latest-finishing executed job in a complete observed workflow, not a reconstructed DAG critical path.",
@@ -288,7 +308,7 @@ export async function collectReport(repo, sha, { get, history = 0 } = {}) {
 export function formatReport(report) {
   const number = value => value === null ? "unknown" : value.toFixed(1);
   const lines = [`${report.repo} @ ${report.sha}`, `Observed ${report.runs.length} workflows; known runner execution ${number(report.knownRunnerMinutes)} min (not billing); snapshot ${report.complete ? "complete" : "incomplete"}.`];
-  lines.push(`Reruns used ${number(report.rerunRunnerMinutes)} min. Cancelled before assignment after ${number(report.unallocatedWaitSeconds)}s of cumulative job waiting.`);
+  lines.push(`Reruns used ${number(report.rerunRunnerMinutes)} min. Jobs that ended before assignment waited ${number(report.unallocatedWaitSeconds)}s in total.`);
   for (const row of report.attempts) lines.push(`${row.name} [${row.event}, attempt ${row.attempt}] ${row.status}/${row.conclusion ?? "pending"}: known dispatch ${number(row.dispatchSeconds)}s (${row.missingDispatch} unknown), execution ${number(row.runnerMinutes)} min, job span ${number(row.observedJobSpanSeconds)}s; tail ${row.tail?.name ?? "unknown"}; failed ${row.counts.failure}, skipped ${row.counts.skipped}, incomplete ${row.counts.incomplete}, copied ${row.copiedJobs}, unknown origin ${row.unknownJobs}.`);
   for (const sample of report.history) lines.push(`History workflow ${sample.workflowId} [${sample.event}]: n=${sample.durationSamples}, API span P50=${number(sample.apiSpanP50Seconds)}s P95=${number(sample.apiSpanP95Seconds)}s; conclusions ${JSON.stringify(sample.counts)}; excluded reruns=${sample.excludedReruns}.`);
   lines.push(`Checks: ${report.finalChecks.map(check => `${check.name}=${check.conclusion ?? check.status}`).join(", ") || "none observed"}`);

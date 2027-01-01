@@ -452,8 +452,8 @@ installers with a plugin call, compressed and raw payloads, and an uninstaller;
 it proves complete payload equivalence and rejects altered application/resources
 without executing any installer. Bootstrap regressions also cover checksum,
 version, platform and explicit-path failures. These checks catch decoder drift
-before publication builds. All three portable health platforms also execute the
-bootstrap before merge, while actual signed six-platform artifacts and
+before publication builds. Ubuntu Health exercises the portable bootstrap. The Windows producer checks
+its native tools. Actual signed six-platform artifacts and
 downloaded draft verification remain required release evidence.
 
 ## Publish Nightly builds
@@ -471,8 +471,12 @@ verifiers. Stable and Nightly reuse the same platform matrix and verification ow
 - Preflight requires the exact-source workspace CI, Gitleaks and CodeQL checks before expensive
   Nightly builds. Missing or pending required checks are polled once per minute for up to four
   hours on the selected source SHA, so CI finishing after the scheduled start can proceed
-  automatically. Completed unsuccessful checks, open scanning alerts and API errors fail
-  immediately; a timeout reports the checks still pending. Retry after resolving those failures.
+  automatically. A recent unsuccessful attempt can recover only through a
+  successful rerun. If the latest trusted push already ended unsuccessfully
+  at least four hours before preflight, stop immediately and report its run
+  and attempt. A newer active attempt or unknown completion time keeps the
+  bounded wait. Open scanning alerts and API errors fail immediately. Resolve
+  the cause and verify the same source before dispatching again.
   Source evidence must come from the latest same-repository `push` run on `main` for each
   owning workflow at that exact SHA. PR, merge-queue, tag, scheduled and manual runs cannot
   substitute, even when their check names and SHA match. Each accepted check must belong
@@ -593,7 +597,10 @@ product target. All workspace packages inherit it with `version.workspace = true
 omits its own version and resolves the inherited Cargo version. Root `package.json` is a
 private tooling package whose version is a generated projection for release automation.
 Its lockfile’s root records and the workspace package records in `Cargo.lock` must match
-the workspace version. The private `frontend/package.json` and its lockfile have no product version.
+the workspace version. This includes the local Core and Protocol entries in
+`fuzz/Cargo.lock`. Preserve the detached harness version, registry packages
+and checksums. [CI maintenance](ci-maintenance.md#reject-incomplete-discovery-and-generated-policy-drift)
+covers changes to the dependency graph. The private `frontend/package.json` and its lockfile have no product version.
 The frontend obtains the running app's logical version from the host.
 
 Use the version owner rather than editing those projections by hand:

@@ -57,6 +57,7 @@ jobs:
           add-paths: |
             Cargo.toml
             Cargo.lock
+            fuzz/Cargo.lock
             package.json
             package-lock.json
             frontend/package.json
