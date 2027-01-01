@@ -693,10 +693,15 @@ pub(crate) async fn send_from_replica(
     .await
 }
 
+type ReplicaMeter<'a> = (
+    &'a std::sync::atomic::AtomicU64,
+    &'a std::sync::Arc<crate::node::network_cost::daily::Budget>,
+);
+
 #[derive(Default)]
 pub(crate) struct ReplicaOptions<'a> {
     pub feedback: bool,
-    pub meter: Option<&'a std::sync::atomic::AtomicU64>,
+    pub meter: Option<ReplicaMeter<'a>>,
 }
 
 pub(crate) async fn send_replica_with_feedback(
@@ -750,7 +755,7 @@ pub(crate) async fn send_partial_replica(
 }
 
 struct TransferFiles<'a> {
-    meter: Option<&'a std::sync::atomic::AtomicU64>,
+    meter: Option<ReplicaMeter<'a>>,
     body: &'a std::fs::File,
     index: &'a std::fs::File,
     index_offset: u64,
@@ -953,10 +958,15 @@ async fn send_ranges(
                             return Err(SessionError::UnexpectedMessage);
                         }
                         let bytes = (len - sent).min(crate::file::CHUNK_SIZE);
+                        let permit = reserve_upload(files.meter, bytes).await?;
+                        if !live() {
+                            return Err(SessionError::ResourceUnavailable);
+                        }
                         channel
                             .send_plain_file_chunk(files.body, offset + sent as u64, bytes)
                             .await?;
-                        if let Some(meter) = files.meter {
+                        if let Some((meter, _)) = files.meter {
+                            permit.sent();
                             meter.fetch_add(bytes as u64, std::sync::atomic::Ordering::Relaxed);
                         }
                     }
@@ -987,12 +997,17 @@ async fn send_ranges(
                     control_deadline = Instant::now() + idle;
                 }
             } else {
+                let permit = reserve_upload(files.meter, len).await?;
+                if !live() {
+                    return Err(SessionError::ResourceUnavailable);
+                }
                 buffer.resize(len, 0);
                 crate::transport::net::read_file_at(files.body, offset, &mut buffer)
                     .map_err(file_io)?;
                 write_control(channel, &packet(&Frame::Chunk { index })?).await?;
                 write_control(channel, &buffer).await?;
-                if let Some(meter) = files.meter {
+                if let Some((meter, _)) = files.meter {
+                    permit.sent();
                     meter.fetch_add(len as u64, std::sync::atomic::Ordering::Relaxed);
                 }
                 control_deadline = Instant::now() + CHUNK_IDLE;
@@ -1001,6 +1016,18 @@ async fn send_ranges(
     }
 }
 
+async fn reserve_upload(
+    meter: Option<ReplicaMeter<'_>>,
+    len: usize,
+) -> Result<crate::node::network_cost::daily::Permit, SessionError> {
+    match meter {
+        Some((_, budget)) => budget
+            .reserve(len as u64)
+            .await
+            .ok_or(SessionError::ResourceUnavailable),
+        None => Ok(Default::default()),
+    }
+}
 fn transfer_layout(manifest: &AnyManifest) -> Result<BlobLayout, SessionError> {
     let size = manifest
         .chunk_size()

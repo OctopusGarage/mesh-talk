@@ -453,6 +453,8 @@ import type { ChatLayout, NavigationMode, WorkspaceTool } from "./chatLayout";
 export type VoiceRelay = "off" | "auto" | "always";
 
 export interface NetworkAssistance {
+  daily_limit_mib?: number;
+  daily_extra_until?: number;
   enabled: boolean;
   messages: boolean;
   files: boolean;

@@ -117,6 +117,11 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
         .lock()
         .expect("store lock")
         .export_meter(view, &page.events);
+    let meter = meter
+        .admit()
+        .await
+        .ok_or(SessionError::ResourceUnavailable)?;
+    store.lock().expect("store lock").validate_view(view)?;
     let reset = page.status == RecentStatus::Reset;
     let preparing = page.status == RecentStatus::More;
     let exhausted = page.status == RecentStatus::Ready && page.next.is_none();

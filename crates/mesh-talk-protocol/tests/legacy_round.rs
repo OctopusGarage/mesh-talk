@@ -53,6 +53,7 @@ struct Replica {
     exports: Vec<Event>,
     sent_bytes: Arc<AtomicU64>,
     deny_inventory: bool,
+    deny_upload: bool,
     reservation: Rc<()>,
 }
 struct FixtureHave(Vec<EventId>);
@@ -91,6 +92,9 @@ impl RoundBackend<RoundFault> for Replica {
         _: &(),
         events: &[Event],
     ) -> mesh_talk_protocol::legacy_round::ExportMeter {
+        if self.deny_upload && !events.is_empty() {
+            return mesh_talk_protocol::legacy_round::ExportMeter::reserve(async { None });
+        }
         mesh_talk_protocol::legacy_round::ExportMeter::new(
             self.sent_bytes.clone(),
             events.iter().map(|e| e.ciphertext.len() as u64).sum(),
@@ -567,6 +571,20 @@ async fn responder_meter_commits_only_the_successfully_written_payload() {
         have: vec![],
     }))
     .unwrap();
+    let mut replica = replica;
+    replica.deny_upload = true;
+    let mut denied = incoming([SyncWire::ReqHave(HaveChunk {
+        conversation: scope,
+        ids: vec![],
+        more: false,
+    })]);
+    assert_eq!(
+        serve(&mut denied, &replica, &request).await,
+        Err(RoundFault::NoProgress)
+    );
+    assert!(denied.sent.is_empty());
+    assert_eq!(replica.sent_bytes.load(Ordering::Relaxed), 0);
+    replica.deny_upload = false;
     // A failed inventory after the response must not undo the payload charge.
     for (failure, expected) in [(Some(0), 0), (Some(1), 17), (None, 34)] {
         let mut connection = incoming([SyncWire::ReqHave(HaveChunk {

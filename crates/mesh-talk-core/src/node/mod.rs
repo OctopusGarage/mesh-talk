@@ -126,7 +126,7 @@ pub(crate) mod media_store;
 pub(crate) mod message;
 mod message_actions;
 pub(crate) mod name_directory;
-mod network_cost;
+pub(crate) mod network_cost;
 pub use network_cost::{AssistanceStatus, GroupFileSharingStatus, NetworkAssistance, NetworkCost};
 mod host_reception;
 pub(crate) mod node;

@@ -3758,6 +3758,8 @@ mod tests {
         current.assistance.enabled = false;
         current.assistance.receive_files = false;
         current.assistance.sharers_only = true;
+        current.assistance.daily_limit_mib = 500;
+        current.assistance.daily_extra_until = 1234;
         let stored = serde_json::to_vec(&AccountSettings::from(&current)).unwrap();
         let saved: AccountSettings = serde_json::from_slice(&stored).unwrap();
         assert_eq!(

@@ -426,6 +426,11 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
         source.validate_view(view)?;
         response
     };
+    let meter = meter
+        .admit()
+        .await
+        .ok_or(SessionError::ResourceUnavailable)?;
+    store.lock().expect("store lock").validate_view(view)?;
     if batch_request {
         let length =
             u32::try_from(response.len()).map_err(|_| SessionError::ResourceUnavailable)?;

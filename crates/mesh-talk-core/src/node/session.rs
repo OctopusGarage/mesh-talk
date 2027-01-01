@@ -520,14 +520,18 @@ async fn serve_wire_backend<B: SessionBackend>(
             };
             let meter = backend.export_meter(&view, event.as_slice());
             let mut response = reply(event)?;
-            let fits = response.len() <= MAX_PLAINTEXT;
-            if !fits {
+            let permit = if response.len() <= MAX_PLAINTEXT {
+                meter.admit().await
+            } else {
+                None
+            };
+            if permit.is_none() {
                 response = reply(None)?;
             }
             backend.validate_view(&view)?;
             channel.send(&response).await?;
-            if fits {
-                meter.sent();
+            if let Some(permit) = permit {
+                permit.sent();
             }
             drop(backend.retain_custody_view(view)?);
             Ok(Served::Handled(file))

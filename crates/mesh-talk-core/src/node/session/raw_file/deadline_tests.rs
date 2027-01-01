@@ -86,7 +86,7 @@ impl Exchange {
                     &mut channel,
                     &manifest,
                     TransferFiles {
-                        meter: Some(&meter),
+                        meter: Some((&meter, &Default::default())),
                         body: &body,
                         index: &index,
                         index_offset: 0,

@@ -699,6 +699,9 @@ export const chat = {
           grant: number;
           held: number;
           pause_until: number;
+          daily_limit: number;
+          daily_used: number;
+          daily_reset: number;
         };
       }
     >("group_file_sharing_status", { owner }),

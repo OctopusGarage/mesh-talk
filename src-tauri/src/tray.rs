@@ -139,7 +139,7 @@ pub(crate) fn hide_main(app: &AppHandle) {
     let _ = app.emit("main-window-hide-result", hidden);
 }
 
-/// Owned by the installed runtime. No deadline or polling while unpaused.
+/// Owned by the installed runtime. Use the earliest pause or daily allowance deadline without polling.
 pub(crate) async fn observe_pause<R: tauri::Runtime>(
     app: AppHandle<R>,
     node: std::sync::Arc<mesh_talk_core::node::Node>,

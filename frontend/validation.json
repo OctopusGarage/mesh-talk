@@ -2615,7 +2615,7 @@
         "guide": "docs/help/topics/channels.md#network-data-protection",
         "invariants": [
           {
-            "name": "Local upload totals, temporary pauses and outgoing mailbox observations belong to the current runtime. Late responses cannot repaint another account or overwrite a newer tray refresh.",
+            "name": "Keep session totals separate from the local daily allowance and its temporary increase. Temporary pauses and outgoing mailbox observations belong to the current runtime. Late responses cannot repaint another account or overwrite a newer tray refresh.",
             "reference": "docs/features/settings.md#network-preferences-and-effective-behavior"
           },
           {

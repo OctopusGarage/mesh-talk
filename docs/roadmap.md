@@ -18,10 +18,9 @@ stricter modes. Anonymity remains a research goal.
 Build on the [device controls](features/settings.md#network-preferences-and-effective-behavior).
 The desktop shows session uploads by type and offers a one-hour tray pause.
 Validate sleep and resume on all supported operating systems and distinguish
-currently active routes from cumulative uploads. Consider daily upload limits once
-all transfer paths can charge the same device budget, including retries and
-concurrent file transfers. Evaluate power and background restrictions for
-each supported platform.
+currently active routes from cumulative uploads. Exercise the shared daily
+upload allowance across sleep, time-zone changes and midnight on each platform.
+Evaluate power and background restrictions for each supported platform.
 
 Evaluate separate controls for finding peers and announcing this device.
 A strict LAN-only or offline mode needs enforcement across manual addresses,

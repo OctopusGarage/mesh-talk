@@ -1,4 +1,5 @@
 //! Temporary transfer eligibility; never mutates signed sharing intent or retention.
+pub(crate) mod daily;
 use super::Node;
 use crate::{eventlog::ConversationId, identity::device::PublicIdentity};
 use serde::{Deserialize, Serialize};
@@ -17,7 +18,7 @@ pub(super) struct Activity {
     pub grant: AtomicU64,
     pub held: AtomicU64,
     pause_until: AtomicU64,
-    pause_changed: tokio::sync::Notify,
+    pub budget: Arc<daily::Budget>,
 }
 
 #[derive(Serialize)]
@@ -29,6 +30,9 @@ pub struct AssistanceStatus {
     pub grant: u64,
     pub held: u64,
     pub pause_until: u64,
+    pub daily_limit: u64,
+    pub daily_used: u64,
+    pub daily_reset: u64,
 }
 
 fn now() -> u64 {
@@ -41,7 +45,11 @@ fn now() -> u64 {
 impl Node {
     pub fn assistance_status(&self) -> AssistanceStatus {
         let a = &self.assistance_activity;
+        let daily = a.budget.status();
         AssistanceStatus {
+            daily_limit: daily.limit,
+            daily_used: daily.used,
+            daily_reset: daily.reset,
             history: a.history.load(Ordering::Relaxed),
             files: a.files.load(Ordering::Relaxed),
             calls: a.calls.load(Ordering::Relaxed),
@@ -60,29 +68,39 @@ impl Node {
             Ordering::Acquire,
             |old| Some(if old > time { 0 } else { time + 3600 }),
         );
-        self.assistance_activity.pause_changed.notify_one();
+        self.assistance_activity.budget.changed.notify_one();
         self.refresh_assistance();
     }
 
     pub async fn wait_assistance_pause_change(&self, until: u64) {
-        let changed = self.assistance_activity.pause_changed.notified();
-        if until == 0 {
+        let budget = &self.assistance_activity.budget;
+        let changed = budget.changed.notified();
+        let daily = budget.status();
+        let deadline = [until, if daily.limit != 0 { daily.reset } else { 0 }]
+            .into_iter()
+            .filter(|t| *t > 0)
+            .min();
+        let expired = if let Some(next) = deadline {
+            tokio::select! {
+                _ = changed => None,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(next.saturating_sub(now()))) => Some(next)
+            }
+        } else {
             changed.await;
-            return;
+            None
+        };
+        if until != 0 && (expired == Some(until) || until <= now()) {
+            let _ = self.assistance_activity.pause_until.compare_exchange(
+                until,
+                0,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
         }
-        let remaining = std::time::Duration::from_secs(until.saturating_sub(now()));
-        tokio::select! {
-            _ = changed => return,
-            _ = tokio::time::sleep(remaining) => {}
+        if daily.limit != 0 && daily.reset <= now() && budget.reserve(0).await.is_none() {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         }
-        if self
-            .assistance_activity
-            .pause_until
-            .compare_exchange(until, 0, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-        {
-            self.refresh_assistance();
-        }
+        self.refresh_assistance();
     }
 
     fn refresh_assistance(&self) {
@@ -117,6 +135,10 @@ const OVERRIDE: u8 = 4;
 /// is emitted when the device pauses assistance or changes source preferences.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkAssistance {
+    #[serde(default)]
+    pub daily_limit_mib: u32,
+    #[serde(default)]
+    pub daily_extra_until: u64,
     pub enabled: bool,
     pub messages: bool,
     pub files: bool,
@@ -133,6 +155,8 @@ pub struct NetworkAssistance {
 impl Default for NetworkAssistance {
     fn default() -> Self {
         Self {
+            daily_limit_mib: 0,
+            daily_extra_until: 0,
             enabled: true,
             messages: true,
             files: true,
@@ -158,6 +182,8 @@ impl NetworkAssistance {
     }
     fn from_restrictions(bits: u8) -> Self {
         Self {
+            daily_limit_mib: 0,
+            daily_extra_until: 0,
             enabled: bits & 1 == 0,
             messages: bits & 2 == 0,
             files: bits & 4 == 0,
@@ -229,7 +255,10 @@ impl Node {
         let mut policy =
             NetworkAssistance::from_restrictions(self.group_file_sharing.1.load(Ordering::Acquire));
         let until = self.assistance_activity.pause_until.load(Ordering::Acquire);
-        if until != 0 && until > now() {
+        let daily = self.assistance_activity.budget.status();
+        policy.daily_limit_mib = daily.limit_mib;
+        policy.daily_extra_until = daily.extra_until;
+        if daily.exhausted || (until != 0 && until > now()) {
             policy.enabled = false;
         }
         policy
@@ -237,7 +266,11 @@ impl Node {
 
     pub fn set_network_assistance(&self, policy: NetworkAssistance) {
         let bits = policy.restrictions();
-        if self.group_file_sharing.1.swap(bits, Ordering::AcqRel) != bits {
+        let changed = self
+            .assistance_activity
+            .budget
+            .configure(policy.daily_limit_mib, policy.daily_extra_until);
+        if self.group_file_sharing.1.swap(bits, Ordering::AcqRel) != bits || changed {
             self.refresh_assistance();
         }
     }
