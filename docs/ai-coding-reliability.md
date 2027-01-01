@@ -377,9 +377,9 @@ Inspect React render/effect/subscriber feedback loops and large synchronous data
 transforms too; moving I/O off the UI thread does not bound those CPU costs.
 When applying a remote page synchronously notifies the local writer, test
 with a real subscription or a fixture that emits the same notification.
-Coalesce only that signal within the bounded batch. Check a later page
-that already covers a local entry, a page failure and an independent edit
-during the wait. See the [linked receipt tests](../frontend/src/lib/linkedReadReceipts.test.ts).
+Coalesce that signal through the scan, including a yield between bounded
+batches. Test an entry on the first page after the yield, a failure or
+opt-out there, and an independent edit while existing entries await coverage. See the [linked receipt tests](../frontend/src/lib/linkedReadReceipts.test.ts).
 
 Subscribe to status-only observations at the smallest presentation owner. A
 parent chat subscription can rerender its virtualized message viewport for every

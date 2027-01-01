@@ -691,15 +691,23 @@ it("keeps one digest across bounded continuations and probes once after 24 stabl
   }
 });
 
+function receiptPageWithId(
+  page: AccountDocumentPage,
+  message_id: string,
+  more = false,
+): AccountDocumentPage {
+  const item = page.items[0];
+  if (item.key.kind !== "read_receipt") throw new Error("expected a receipt");
+  const key = { ...item.key, message_id };
+  return { ...page, items: [{ ...item, key }], next: more ? key : null };
+}
+
 it("does not republish a later receipt when applying the first page replaces the ledger", async () => {
   const { ports, sync, page } = fixture({ notifyOnApply: true });
   const cursor = page.items[0].key;
   ports.list
     .mockResolvedValueOnce({ ...page, next: cursor })
-    .mockResolvedValueOnce({
-      ...page,
-      items: [{ ...page.items[0], key: { ...cursor, message_id: "local" } }],
-    });
+    .mockResolvedValueOnce(receiptPageWithId(page, "local"));
   try {
     await sync.poll();
     expect(ports.list).toHaveBeenCalledTimes(2);
@@ -728,13 +736,14 @@ it("publishes a new local ledger change while a later receipt page is pending", 
     ports.ledger = () => ({
       ...prior,
       [key]: {
-        local: { seen: false, late: false },
+        ...prior[key],
         fresh: { seen: true, late: false },
       },
     });
     changed();
     expect(ports.mark).toHaveBeenCalledWith(expect.anything(), "fresh");
-    later.resolve(page);
+    expect(ports.mark).toHaveBeenCalledOnce();
+    later.resolve(receiptPageWithId(page, "local"));
     await polling;
     expect(ports.mark).toHaveBeenCalledOnce();
   } finally {
@@ -757,3 +766,36 @@ it("releases local receipt work after a later page fails without retrying the re
     sync.stop();
   }
 });
+
+it.each(["covered", "failed", "absent", "disabled"] as const)(
+  "reconciles after the ninth receipt page without echo or lost work (%s)",
+  async (outcome) => {
+    vi.useFakeTimers();
+    const { ports, sync, page } = fixture({ notifyOnApply: true });
+    try {
+      for (let i = 0; i < 8; i++) {
+        ports.list.mockResolvedValueOnce(
+          receiptPageWithId(page, "early" + i, true),
+        );
+      }
+      await sync.poll();
+      expect(ports.list).toHaveBeenCalledTimes(8);
+      expect(ports.mark).not.toHaveBeenCalled();
+      if (outcome === "disabled")
+        ports.policy.mockResolvedValueOnce({ history: false });
+      if (outcome === "failed")
+        ports.list.mockRejectedValueOnce(new Error("offline"));
+      if (outcome === "covered")
+        ports.list.mockResolvedValueOnce(receiptPageWithId(page, "local"));
+      await vi.runAllTimersAsync();
+      expect(ports.list).toHaveBeenCalledTimes(outcome === "disabled" ? 8 : 9);
+      expect(ports.mark.mock.calls.map(([, id]) => id)).toEqual(
+        outcome === "failed" || outcome === "absent" ? ["local"] : [],
+      );
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      sync.stop();
+      vi.useRealTimers();
+    }
+  },
+);

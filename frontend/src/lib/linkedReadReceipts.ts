@@ -71,6 +71,9 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
   let completedDigest: string | null = null;
   let scanDigest: string | null = null;
   let drainedLedger: ReceptionLedger | undefined;
+  // Keep a single immutable snapshot across yielded pages. Local reads made
+  // since the scan started can publish before the remaining pages arrive.
+  let scanLedger: ReceptionLedger | undefined;
   const known = new Map<string, Set<string>>();
   const current = () => active && ports.current();
   const applyPending = (pending: Map<string, string[]>) => {
@@ -112,6 +115,7 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     try {
       const ledger = ports.ledger();
       if (ledger === drainedLedger) return;
+      const deferred = scanLedger;
       let budget = 64;
       for (const [key, entries] of Object.entries(ledger)) {
         const target = conversation(key);
@@ -125,6 +129,8 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
             !validAccountSeenIdentity(id)
           )
             continue;
+          const prior = deferred?.[key]?.[id];
+          if (prior?.seen && !prior.suppressed) continue;
           await ports.mark(target, id);
           if (!current()) return;
           queueApplied(pending, key, id);
@@ -136,7 +142,8 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
       }
       // Only a complete pass counts. A missed notification still changes the
       // snapshot identity, and a failed or budget-limited pass must retry.
-      if (current() && enabled && !writeDirty) drainedLedger = ledger;
+      if (current() && enabled && !writeDirty && !deferred)
+        drainedLedger = ledger;
     } catch {
       failed = true;
       /* Retain local seen evidence for the next policy-enabled retry. */
@@ -152,7 +159,7 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
   };
   const unsubscribe = ports.subscribe(() => {
     drainedLedger = undefined;
-    // Import replaces the ledger synchronously. The current batch will
+    // Import replaces the ledger synchronously. The current scan will
     // reconcile it once later pages have had a chance to cover those IDs.
     // A local edit during an awaited read still publishes immediately.
     if (!applyingPage) void flush();
@@ -171,7 +178,8 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     if (continuation !== undefined) clearTimeout(continuation);
     continuation = undefined;
     let more = false;
-    let reconcile = false;
+    // A continuation may fail before applying any page of its own.
+    let reconcile = after !== null;
     try {
       enabled = false;
       const policy = await readPolicy();
@@ -183,6 +191,7 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
         after = null;
         return;
       }
+      scanLedger ??= ports.ledger();
       // A low-frequency repair must not make each already-available page wait
       // another five minutes. Drain bounded batches and yield between them.
       for (let budget = 0; budget < 8; budget++) {
@@ -238,8 +247,12 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
       completedDigest = scanDigest = null;
       /* A later invalidation or bounded recovery retries the retained cursor. */
     } finally {
-      // Also release a deferred ledger change if a later page failed.
-      if (reconcile) void flush();
+      // Yielding to the next batch is not the end of the scan. Release
+      // existing work on completion or a failed read, subject to policy.
+      if (!more) {
+        scanLedger = undefined;
+        if (reconcile) void flush();
+      }
       polling = false;
       if ((more || pollDirty) && current())
         continuation = setTimeout(() => void poll(), 0);
@@ -250,7 +263,7 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     stop: () => {
       active = false;
       enabled = false;
-      drainedLedger = undefined;
+      drainedLedger = scanLedger = undefined;
       if (continuation !== undefined) clearTimeout(continuation);
       if (writeContinuation !== undefined) clearTimeout(writeContinuation);
       unsubscribe();

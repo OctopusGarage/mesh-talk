@@ -1816,10 +1816,13 @@ Changed or incomplete domains still require traversal. Local publication retains
 ledger identity per session. The same snapshot needs zero entry visits on
 repeat wakes. A replacement or an incomplete write pass remains eligible even
 on a remote digest hit. Each write turn still admits at most 64 marks.
-With synchronous ledger notifications, two pages containing all local IDs
-must cause zero native marks. End the deferral at each eight-page boundary
-or earlier failure. A local edit during a pending page starts publication
-without waiting for that page. Check all three in
+With synchronous ledger notifications, already covered IDs must cause zero
+native marks, including when the match arrives on page nine. Yield every
+eight pages and recheck consent. Hold a single reference to the original
+immutable ledger during the bounded domain scan. Release it on completion,
+failure, opt-out or owner retirement. On a page failure, retry pending local
+work only under valid consent. A new local read during a pending page starts
+publication without also submitting the original entries. See
 [linked read receipts](../frontend/src/lib/linkedReadReceipts.test.ts).
 Measure physical reads independently on the installed app.
 

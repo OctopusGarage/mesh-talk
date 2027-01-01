@@ -1136,9 +1136,10 @@ observing the same complete domain digest throughout a prior scan in this
 session. Local publication independently remembers the immutable ledger
 snapshot it fully drained. Replacement, interrupted work and consent changes
 still require reconciliation. Applying a remote page synchronously replaces
-the ledger. Reconcile that signal at the end of the bounded read turn, when
-later pages can already cover local IDs. Release it even on a subsequent
-read failure. Independent local edits still publish during network waits.
+the ledger. Keep one immutable reference to the initial ledger while
+the scan yields between batches. Reconcile existing entries when the scan
+ends or a read fails, subject to current consent. New local reads can still
+publish while existing entries wait for coverage by later pages.
 See the [receipt budgets](performance-requirements.md#bound-recovery-after-scoped-changes).
 
 ## Reuse the signed avatar during publication preparation
