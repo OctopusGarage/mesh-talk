@@ -921,6 +921,7 @@
             "wake_replacement_retires_on_remote_failure_or_identity_loss",
             "interrupted_control_keeps_resume_priority_only_through_local_deferral",
             "control_admission_preserves_negotiated_scope_and_both_digests",
+            "negotiated_control_keeps_its_page_through_one_pre_ack_close",
             "removing_one_control_peer_clears_only_its_deferred_resume",
             "node::account_documents::sync::group_control_tests::",
             "node::account_group::",
@@ -1385,7 +1386,7 @@
             "reference": "docs/performance-requirements.md#account-channel-invalidations"
           },
           {
-            "name": "Local admission defers Control, Directory and Optional pages by 250 ms. Group inventory gets one more 500 ms turn before five-second backoff. A deferred Control page keeps its negotiated v7 scope, exact continuation and both digests. The worker preserves the page, digest and one 250 ms retry for a close before the first Directory inventory or Optional control or custody reply. Repeated closure retains the domain cooldown.",
+            "name": "Local admission defers Control, Directory and Optional pages by 250 ms. Group inventory gets one more 500 ms turn before five-second backoff. A deferred Control page keeps its negotiated v7 scope, exact continuation and both digests. One pre-acknowledgement close on the isolated Control lane preserves this page with ordinary backoff and retires operation support. Repeated closure restores the v5 probe. The worker preserves the page, digest and one 250 ms retry for a close before the first Directory inventory or Optional control or custody reply. Repeated closure retains the domain cooldown.",
             "reference": "docs/network-design-reference.md#person-presence-contract"
           },
           {

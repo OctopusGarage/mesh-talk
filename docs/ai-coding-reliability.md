@@ -6102,6 +6102,10 @@ deadline with `interrupted_control_keeps_resume_priority_only_through_local_defe
 Also compare the admitted protocol version, continuation and both digests.
 Local capacity failures carry no evidence about remote capabilities. Exercise
 the next authenticated page with `control_admission_preserves_negotiated_scope_and_both_digests`.
+Distinguish a lost acknowledgement from loss of negotiated support. Drop
+the authenticated stream before `SessionReady` once and twice. Check the
+next request on the wire and prove that failed attempts retire operation
+authority in `negotiated_control_keeps_its_page_through_one_pre_ack_close`.
 Exercise both sides of a cross-peer interruption. Refuse the replacement's
 first admission after its Wake hint is consumed. Check eligibility and ordering
 at the shared deadline and let the interrupted peer progress under sustained

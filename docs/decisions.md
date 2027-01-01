@@ -403,6 +403,9 @@ return without obtaining a socket. Retain the marker across local deferral
 only, preserving backoff and the separate paired comparison rules.
 The document client also retains the negotiated v7 scope with the cursor
 and digests. Local admission failure cannot establish a peer downgrade.
+One transport close before `SessionReady` is also inconclusive. Retain the
+negotiated page for one ordinary retry on the isolated Control lane. Retire
+operation authority immediately and allow a fresh v5 probe on repeated loss.
 
 ## Allow live channel sends to reach reserved TCP capacity
 

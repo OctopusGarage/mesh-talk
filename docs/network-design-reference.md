@@ -2731,6 +2731,12 @@ exchange also preserves the negotiated Control version, the exact role or
 operation cursor and both comparison digests. A v7 peer needs no new v5
 capability probe when a local socket becomes available. The existing retry deadline
 still applies. An admitted attempt spends that priority even on remote failure.
+On the isolated Control lane, the first transport close before `SessionReady`
+after negotiating v7 preserves the page for the next scheduled attempt. The
+failure still retires operation support and counts toward worker backoff.
+The retry uses a fresh nonce and requires a new authenticated completion.
+A second consecutive close or a close after acknowledgement resets the
+comparison for a v5 probe. Session negotiation performs no extra replay.
 Partial-page and parked-comparison retry deadlines remain in force,
 and policy/identity changes retire stale tokens. Hints confer no read or mutation
 authority; every replacement exchange performs normal session admission.

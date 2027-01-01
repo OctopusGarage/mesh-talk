@@ -468,13 +468,16 @@ impl DocumentSyncCursor {
         self.up_to_date = false;
     }
     fn group_interrupted(&mut self, received_header: bool) {
+        self.after = None;
+        self.digests[AccountDocumentDomain::GroupControl as usize] = [0; 32];
+        self.operation_digest = [0; 32];
+        self.schedule_group_retry(received_header);
+    }
+    fn schedule_group_retry(&mut self, received_header: bool) {
         self.last_failure_at = Some(Instant::now());
         self.group_upgrade = false;
         self.group_retry_at =
             (!received_header).then(|| Instant::now() + Duration::from_millis(100));
-        self.after = None;
-        self.digests[AccountDocumentDomain::GroupControl as usize] = [0; 32];
-        self.operation_digest = [0; 32];
         self.settled &= !(1 << AccountDocumentDomain::GroupControl as usize);
         self.pending = true;
         self.up_to_date = false;
@@ -1157,13 +1160,8 @@ impl Node {
         if attempted_domain == AccountDocumentDomain::GroupControl
             && result.as_ref().is_err_and(group_transport_closed)
         {
-            cursor.pending = true;
-            cursor.up_to_date = false;
-            cursor.after = None;
-            cursor.digests[AccountDocumentDomain::GroupControl as usize] = [0; 32];
-            // Source publication can invalidate a selected page. Retry that
-            // page promptly; malformed frames/nonces keep the ordinary error
-            // path and are never treated as a transport interruption.
+            // The exchange knows whether SessionReady arrived and owns the
+            // checkpoint. Only project its deadline onto the worker here.
             // The single-domain worker queues by retry_at. Without that
             // deadline it can consume the pending turn before Control is due.
             cursor.retry_at = match cursor.group_retry_at {
@@ -1367,6 +1365,19 @@ impl Node {
                 return Err(error);
             }
             Err(error) => {
+                // One close before SessionReady says nothing about a negotiated
+                // v7 page. Keep it for the ordinary worker retry. Operation
+                // support is retired separately on every failed exchange.
+                if request.version == 7
+                    && cursor.scope == DocumentSyncScope::Control
+                    && cursor.last_failure_at.is_none()
+                    && group_transport_closed(&error)
+                    && let Some(probe) = request.operation
+                {
+                    cursor.operation_digest = probe.known_digest;
+                    cursor.schedule_group_retry(false);
+                    return Err(error);
+                }
                 if request.version == 7 {
                     cursor.personal_supported = false;
                 }
@@ -2490,26 +2501,8 @@ mod group_control_tests {
         assert!(cursor.retry_at.is_some());
         drop(held);
 
-        // Inspect the actual admitted request at SessionReady, before its reply.
-        let observed = Arc::new(std::sync::Mutex::new(None));
-        *fixture
-            .target
-            .account_document_read_test_hook
-            .lock()
-            .unwrap() = Some(Arc::new({
-            let observed = observed.clone();
-            move |_, request| {
-                *observed.lock().unwrap() = Some(request);
-                Box::pin(async {})
-            }
-        }));
         cursor.retry_at = Some(Instant::now());
-        fixture.poll(&mut cursor).await;
-        let request = observed
-            .lock()
-            .unwrap()
-            .take()
-            .expect("the resumed page must reach SessionReady");
+        let request = fixture.poll_observed(&mut cursor).await;
         assert_eq!(request.version, 7);
         assert_eq!(request.domain, AccountDocumentDomain::GroupControl);
         assert_eq!(request.known_digest, [7; 32]);
@@ -4567,6 +4560,24 @@ mod group_control_tests {
                 .await
                 .unwrap();
         }
+        // Inspect the admitted request at SessionReady, before the reply.
+        async fn poll_observed(&self, cursor: &mut DocumentSyncCursor) -> DocumentRequest {
+            let observed = Arc::new(std::sync::Mutex::new(None));
+            *self.target.account_document_read_test_hook.lock().unwrap() = Some(Arc::new({
+                let observed = observed.clone();
+                move |_, request| {
+                    *observed.lock().unwrap() = Some(request);
+                    Box::pin(async {})
+                }
+            }));
+            self.poll(cursor).await;
+            *self.target.account_document_read_test_hook.lock().unwrap() = None;
+            observed
+                .lock()
+                .unwrap()
+                .take()
+                .expect("the resumed page must reach SessionReady")
+        }
         async fn poll(&self, cursor: &mut DocumentSyncCursor) {
             self.target
                 .pull_account_documents_page(&self.peer, cursor)
@@ -4920,6 +4931,90 @@ mod group_control_tests {
         ] {
             assert!(!page_closed(AccountDocumentDomain::GroupControl, &error));
         }
+    }
+
+    #[tokio::test]
+    async fn negotiated_control_keeps_its_page_through_one_pre_ack_close() {
+        use crate::node::account_sync_wire::AccountSessionRequest;
+        let mut fixture = UpgradeFixture::inbound_only().await;
+        let mut cursor = DocumentSyncCursor::control();
+        fixture.poll(&mut cursor).await;
+        assert!(cursor.personal_supported && cursor.operation_support_gained);
+        let after = AccountDocumentKey::GroupOperation {
+            channel: "08".repeat(32),
+            source_device: fixture.source.user_id(),
+        };
+        let domain = AccountDocumentDomain::GroupControl as usize;
+        for (losses, acknowledged, expected_version) in [(1, false, 7), (2, false, 5), (1, true, 5)]
+        {
+            cursor.after = Some(after.clone());
+            cursor.digests[domain] = [7; 32];
+            cursor.operation_digest = [9; 32];
+            fixture.target.sessions.clear();
+            let mut previous_nonce = None;
+            for _ in 0..losses {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let mut peer = fixture.peer.clone();
+                peer.addr = listener.local_addr().unwrap();
+                let source = fixture.source.clone();
+                let server = tokio::spawn(async move {
+                    if acknowledged {
+                        let (_channel, body) = receive_document_request(&source, listener).await;
+                        return DocumentRequest::decode(&body).unwrap();
+                    }
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let mut channel = source.privacy_accept(stream).await.unwrap();
+                    let bytes = channel.recv().await.unwrap();
+                    let Some((
+                        _,
+                        AccountHistoryFrame::SessionRequest {
+                            request: AccountSessionRequest::Documents { body },
+                            ..
+                        },
+                    )) = AccountHistoryFrame::decode_versioned(&bytes)
+                    else {
+                        panic!("expected a negotiated Control request");
+                    };
+                    // Close the authenticated stream without sending SessionReady.
+                    DocumentRequest::decode(&body).unwrap()
+                });
+                let error = fixture
+                    .target
+                    .pull_account_documents_page(&peer, &mut cursor)
+                    .await
+                    .unwrap_err();
+                let interrupted = server.await.unwrap();
+                assert_eq!(interrupted.version, 7);
+                let nonce = interrupted.operation.unwrap().nonce;
+                assert_ne!(previous_nonce.replace(nonce), Some(nonce));
+                assert!(group_transport_closed(&error));
+                assert!(cursor.pending && !cursor.control_page_completed());
+                assert!(
+                    !fixture
+                        .target
+                        .group_operation_versions
+                        .lock()
+                        .unwrap()
+                        .contains_key(&fixture.source.user_id())
+                );
+                assert_eq!(cursor.retry_at, cursor.group_retry_at);
+                let due = cursor.retry_at.expect("interruption retains a deadline");
+                tokio::time::sleep_until(tokio::time::Instant::from_std(due)).await;
+            }
+            let request = fixture.poll_observed(&mut cursor).await;
+            assert_eq!(request.version, expected_version);
+            let operation = request.operation.unwrap();
+            assert_ne!(previous_nonce, Some(operation.nonce));
+            if expected_version == 7 {
+                assert!(operation.after.is_some_and(|key| key.key() == after));
+                assert!(request.known_digest == [7; 32] && operation.known_digest == [9; 32]);
+            } else {
+                assert!(operation.after.is_none());
+                assert!(request.known_digest == [0; 32] && operation.known_digest == [0; 32]);
+            }
+            assert!(cursor.control_page_completed() && cursor.operation_support_gained);
+        }
+        fixture.stop_provider().await;
     }
 
     #[tokio::test]
