@@ -4270,6 +4270,10 @@
         "guide": "docs/network-design-reference.md#ordinary-file-custody",
         "invariants": [
           {
+            "name": "Direct attachment recovery observes distinct participant listeners and independent office routes. A directory introduction alone cannot wake a download or reset its empty-source delay. Group delivery keeps office preference changes. An empty receiver still wakes for withdrawals and new demand.",
+            "reference": "docs/architecture/scheduled-work.md"
+          },
+          {
             "name": "After the first publication retry, repeated confirmed empty signed windows and unchanged fallback rounds back off per file and source under continuous wakes. A large file can still try short-lived office custody while its direct source waits. Check space only when a path remains eligible. Preserve prompt recovery on demand, progress and route changes. Never count an empty result as a peer failure.",
             "reference": "docs/architecture/scheduled-work.md"
           },

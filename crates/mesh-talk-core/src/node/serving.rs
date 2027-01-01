@@ -103,7 +103,7 @@ pub(super) struct RepairSource {
 
 #[derive(Clone, PartialEq, Eq)]
 struct RepairRoute {
-    endpoints: crate::discovery::roster::SchedulingEndpoints,
+    listeners: Vec<std::net::SocketAddr>,
     available: bool,
     recovered: Option<std::time::Instant>,
 }
@@ -115,7 +115,9 @@ impl RepairRoute {
         now: std::time::Instant,
     ) -> Self {
         Self {
-            endpoints: peer.scheduling_endpoints(),
+            listeners: crate::discovery::roster::participant_addresses(
+                &peer.scheduling_endpoints(),
+            ),
             available: peer.scheduling_deadline(now).is_some(),
             recovered,
         }

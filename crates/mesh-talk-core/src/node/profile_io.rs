@@ -5,7 +5,7 @@
 //! one-shot push. Split out of `node.rs` (one `impl Node` block per domain).
 
 use super::*;
-use crate::discovery::roster::{PeerRecord, RouteSource, SchedulingEndpoints};
+use crate::discovery::roster::{PeerRecord, SchedulingEndpoints, participant_addresses};
 use crate::eventlog::event::{Author, ConversationId, Event, EventId, EventKind};
 use crate::eventlog::{LogError, PersistentEventLog};
 use crate::identity::device::PublicIdentity;
@@ -37,23 +37,12 @@ pub(super) enum ProfileRoutes {
 
 impl ProfileRoutes {
     pub(super) fn observe(peer: &PeerRecord) -> Self {
-        let (routes, fallback) = peer.scheduling_endpoints();
+        let endpoints = peer.scheduling_endpoints();
         if peer.post_office {
-            return Self::Office((routes, fallback));
+            Self::Office(endpoints)
+        } else {
+            Self::Participant(participant_addresses(&endpoints))
         }
-        // Use the canonical addresses from the roster. Multiple observations
-        // of a socket (including our own handshake) describe one destination.
-        let mut direct: Vec<_> = routes
-            .into_iter()
-            .filter_map(|(addr, source)| (source != RouteSource::PostOffice as u8).then_some(addr))
-            .chain(fallback)
-            .collect();
-        // The roster already orders by address then source.
-        if fallback.is_some() {
-            direct.sort_unstable();
-        }
-        direct.dedup();
-        Self::Participant(direct)
     }
 }
 

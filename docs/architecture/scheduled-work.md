@@ -429,6 +429,18 @@ full pass. Follow the
 | Schedule retries for delivery | [Core delivery retry owner](../../crates/mesh-talk-core/src/node/delivery_retry.rs) and [file delivery scheduler](../../crates/mesh-talk-core/src/node/delivery_runtime.rs) | First acceptance admits one send per destination. A clean incomplete direct exchange may return that exact event to ordinary admission for one additional four-turn payload batch. A direct durable Have permits one four-turn receipt-only batch. Neither batch can rearm itself. A partial speculative receipt pull cannot admit another payload. New direct demand takes priority over queued continuations. Pending account text envelopes without confirmed mailbox custody also admit mailbox-only recovery when a permitted office returns or a retry deadline expires. The delivery owner admits up to 16 references per batch, starting at three seconds and doubling to one minute. Exact custody, cancellation or delivery retires that destination’s deadline. A sibling device’s confirmation preserves the remaining recipient devices’ mailbox retries; reopening reconstructs eligible pending work from the outbox. A later verified recipient online transition admits retained messages up to ten days old, in pages of 16 destination references. For account DMs, seek pending logical IDs by recipient account and send time. Prepare at most one missing device envelope per worker turn under the existing delivery journal, preserving the original logical ID. A changed or freshly recovered direct endpoint, recovered authentication and an online desktop DM opening each admit the newest 16 outstanding device references within that window, with separate one-minute cooldowns per live device. Only the latest foreground hint waits for the existing pull lane. Recheck public presence and existing verified or bridged pull authority before reconciling that peer. Opening a DM gives no new authority. Window focus, timer repair and uninterrupted heartbeats do not rearm those messages. A brief cross-network gap preserves [participant continuity](../network-design-reference.md#person-presence-contract). Late signed receipts remain eligible. Keep its destination keys, retry eligibility, worker limits and durable progress with that owner. After an empty successful scan with no admitted file/control work and no verified or bridged pull demand, rely on accepted-work and route signals with a five-minute repair deadline. Errors retain the normal recovery pace. |
 | Combine multiple deadlines with changes | [Core profile publication loop](../../crates/mesh-talk-core/src/node/runtime.rs) | A runtime owner already has change subscriptions, pending operations and semantic deadlines. Await the nearest known deadline alongside those signals. |
 
+Compare the inputs used by each attachment worker. The receive worker
+observes distinct participant listening addresses, just as the direct
+source retry does. Multiple observations of the same socket and changes
+to the list of introducing offices alone cannot wake a download or reset
+a confirmed empty result. Preserve the participant binding, lease
+revival, direct recovery and independent office observations. Group
+delivery uses introductions to rank offices and retains full route
+observations. With no receive or preparation work, ordinary participant
+route changes cannot start a pass. Actual office changes remain relevant
+for pending custody withdrawals. Refresh the observed roster even on a
+skip, and keep the original deadline and demand subscriptions.
+
 One authenticated endpoint change can notify both the direct repair and
 roster subscriptions. When repair wins, acknowledge the roster version
 before capturing the routes for that pull. Preserve new observations that

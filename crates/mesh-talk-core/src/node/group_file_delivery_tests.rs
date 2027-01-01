@@ -1038,6 +1038,7 @@ async fn empty_signed_window_paces_only_the_unchanged_background_source() {
         chunks
     };
     let (address, current) = f.connect_sender().await;
+    let directory_proof = current.clone();
     let original = f.a.identity.public();
     let repairs = f.b.roster.lock().unwrap().subscribe_direct_repairs();
     let attempts = Arc::new(AtomicUsize::new(0));
@@ -1103,7 +1104,21 @@ async fn empty_signed_window_paces_only_the_unchanged_background_source() {
             crate::node::serving::FilePullCoverage::Partial
         );
     }
-    for _ in 0..8 {
+    for turn in 0..8 {
+        // The directory points at another office. The original sender
+        // is still reachable on exactly the same authenticated socket.
+        let relay = SocketAddr::new(address.ip(), 24000 + turn % 6);
+        {
+            let mut roster = f.b.roster.lock().unwrap();
+            assert!(
+                roster
+                    .update_relayed(&directory_proof, relay, &f.b.user_id())
+                    .accepted()
+            );
+            let peer = roster.get(&original.user_id()).unwrap();
+            assert_eq!(peer.addr, address);
+            assert!(peer.routes.iter().any(|route| route.addr == relay));
+        }
         assert_eq!(
             f.b.pull_pending_files_in_runtime().await,
             crate::node::serving::FilePullCoverage::AllCandidates

@@ -2092,6 +2092,13 @@ the local pause at the delivery schedule's limit. Unrelated notifications
 must neither redial a parked source nor extend its wait. See the
 [receive schedule](architecture/scheduled-work.md).
 
+Use distinct participant listener addresses for direct attachment retries
+and download wakes. An introduction changes the sender's choice of post
+office without providing a new listener. Group delivery still observes
+those introductions. With no receive work, watch office changes for
+pending withdrawals and keep demand, policy, and recovery signals live.
+See [attachment scheduling](architecture/scheduled-work.md).
+
 A saved media copy and its verified original-author completion can end local
 recovery without retaining another ciphertext copy. Recheck the current offer
 and managed copy on replay and preserve explicit dependency repair. Keep the

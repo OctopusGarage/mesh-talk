@@ -3513,6 +3513,16 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    `empty_signed_window_paces_only_the_unchanged_background_source`,
    `empty_file_source_covers_only_the_route_used_before_the_request` and
    `empty_file_source_skips_do_not_slide_the_deadline_or_block_new_work`.
+   Check the retained wait as well as source admission. Six directory
+   additions and one more observation of an existing listener should cause
+   zero download wakes. A new listener must wake the worker. With no
+   download pending, 32 participant observations in two bursts should
+   take zero database read guards. Preserve an office wake, new demand and
+   the first new listener after resuming. Exercise
+   `file_producer_ignores_directory_churn_until_a_listener_changes` and
+   `file_producer_empty_queue_watches_offices_and_retains_fresh_demand`.
+   Reuse the bounded roster and existing deadlines. Keep no extra
+   participant list across waits, startup scan or durable state.
    Measure receiving and serving hosts separately when assessing live traffic.
    Peers running older downloaders can still issue repeated requests.
    During one group attachment admission pass, read the signed decision once per

@@ -125,6 +125,24 @@ pub struct PeerRecord {
 /// The fallback remains distinct instead of inventing provenance for legacy records.
 pub(crate) type SchedulingEndpoints = (Vec<(SocketAddr, u8)>, Option<SocketAddr>);
 
+/// Addresses a participant download or direct publication can try.
+/// Directory introductions belong to the office, and multiple observations
+/// of one socket do not change its identity. Never use this for admission.
+pub(crate) fn participant_addresses(endpoints: &SchedulingEndpoints) -> Vec<SocketAddr> {
+    let (routes, fallback) = endpoints;
+    let mut addresses: Vec<_> = routes
+        .iter()
+        .filter_map(|&(addr, source)| (source != RouteSource::PostOffice as u8).then_some(addr))
+        .chain(*fallback)
+        .collect();
+    // The roster already orders by address then source.
+    if fallback.is_some() {
+        addresses.sort_unstable();
+    }
+    addresses.dedup();
+    addresses
+}
+
 impl PeerRecord {
     pub(crate) fn scheduling_endpoints(&self) -> SchedulingEndpoints {
         let canonical = |mut addr: SocketAddr| {

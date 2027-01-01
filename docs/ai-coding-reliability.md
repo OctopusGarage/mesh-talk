@@ -471,6 +471,13 @@ initial wake decision and a later selection after a confirmed exchange.
 Keep relay eligibility, binding changes, real address changes and expired
 leases independent. See `profile_publisher_direct_delivery_survives_redundant_routes`
 and `profile_owner_dependency_cache_inputs_persist_without_heartbeat_work`.
+Test both ends of a retry decision. A filtered wake can still reach
+the network through another queue's notification. Feed the same
+directory changes to the receive wait and the per-source check. Keep
+senders that rank offices sensitive to introductions. Exercise
+`file_producer_ignores_directory_churn_until_a_listener_changes`,
+`file_producer_empty_queue_watches_offices_and_retains_fresh_demand`
+and `empty_signed_window_paces_only_the_unchanged_background_source`.
 A bounded page can only claim coverage after checking its lookahead and
 source limits. Keep a prompt retry for incomplete scans and preserve an
 earlier deadline across interruptions. Advance only the next deadline when

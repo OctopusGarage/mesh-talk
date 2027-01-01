@@ -2,6 +2,7 @@
 //! Preparation binds resources without spawning work; launch is synchronous so
 //! hosts can perform their final session authorization around it.
 use super::{Node, runtime_work::RuntimeWork, serving::FilePullCoverage};
+use crate::discovery::roster::participant_addresses;
 use crate::discovery::service::{
     RoutedDiscovery, SharedAnnounce, shared_announce, spawn_discovery_with_network_changes,
     spawn_routed_listener, swap_announce,
@@ -125,18 +126,83 @@ impl FilePullPeer {
             scheduled_until: peer.scheduling_deadline(now),
         }
     }
-    pub(super) fn changes_work(&self, next: &Self, now: std::time::Instant) -> bool {
+    fn changes_peer(&self, next: &Self, now: std::time::Instant) -> bool {
         self.public != next.public
             || self.account != next.account
             || self.post_office != next.post_office
-            || self.routes != next.routes
             || (self.scheduled_until.is_none_or(|at| at <= now)
                 && next.scheduled_until.is_some_and(|at| at > now))
+    }
+
+    pub(super) fn changes_work(&self, next: &Self, now: std::time::Instant) -> bool {
+        self.changes_peer(next, now) || self.routes != next.routes
+    }
+
+    fn changes_download(&self, next: &Self, now: std::time::Instant) -> bool {
+        self.changes_peer(next, now)
+            || (self.routes != next.routes
+                && (self.post_office
+                    || participant_addresses(&self.routes) != participant_addresses(&next.routes)))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum AttachmentLane {
+    Receive,
+    OfficesOnly,
+    GroupDelivery,
+}
+
+pub(super) struct AttachmentRoster {
+    lane: AttachmentLane,
+    snapshot: Vec<FilePullPeer>,
+}
+
+impl AttachmentRoster {
+    pub(super) fn watch_downloads(&mut self, pending: bool) {
+        self.lane = if pending {
+            AttachmentLane::Receive
+        } else {
+            // Plain custody withdrawals can still be waiting for an office.
+            AttachmentLane::OfficesOnly
+        };
+    }
+
+    fn replace(&mut self, next: Vec<FilePullPeer>, now: std::time::Instant) -> bool {
+        let previous = std::mem::replace(&mut self.snapshot, next);
+        let relevant = |peer: &&FilePullPeer| {
+            !matches!(self.lane, AttachmentLane::OfficesOnly) || peer.post_office
+        };
+        let mut old = previous.iter().filter(relevant);
+        // Compare only the routes this worker can use. Keep every observation
+        // for the next lease transition, including ignored heartbeats.
+        for peer in self.snapshot.iter().filter(relevant) {
+            let Some(prior) = old.next() else {
+                return true;
+            };
+            let changed = match self.lane {
+                AttachmentLane::Receive => prior.changes_download(peer, now),
+                AttachmentLane::OfficesOnly | AttachmentLane::GroupDelivery => {
+                    prior.changes_work(peer, now)
+                }
+            };
+            if changed {
+                return true;
+            }
+        }
+        old.next().is_some()
     }
 }
 
 impl Node {
-    pub(super) fn file_pull_peers(&self) -> Vec<FilePullPeer> {
+    pub(super) fn file_pull_peers(&self) -> AttachmentRoster {
+        AttachmentRoster {
+            lane: AttachmentLane::Receive,
+            snapshot: self.attachment_peers(),
+        }
+    }
+
+    fn attachment_peers(&self) -> Vec<FilePullPeer> {
         let now = std::time::Instant::now();
         let mut snapshot: Vec<_> = self
             .roster
@@ -152,13 +218,13 @@ impl Node {
     pub(super) fn capture_file_repair(
         &self,
         roster: &mut tokio::sync::watch::Receiver<u64>,
-        peers: &mut Vec<FilePullPeer>,
+        peers: &mut AttachmentRoster,
     ) {
         // A new authenticated endpoint can signal repair before publishing
         // its roster change. Mark first, then snapshot under the roster lock:
         // the upcoming pull covers that route, while later changes stay armed.
         roster.mark_unchanged();
-        *peers = self.file_pull_peers();
+        peers.snapshot = self.attachment_peers();
         activity(Activity::ReceiveRepair);
     }
 
@@ -168,19 +234,11 @@ impl Node {
         roster: &mut tokio::sync::watch::Receiver<u64>,
         available: &mut tokio::sync::watch::Receiver<u64>,
         channels: &mut tokio::sync::broadcast::Receiver<crate::eventlog::ConversationId>,
-        peers: &mut Vec<FilePullPeer>,
+        peers: &mut AttachmentRoster,
         deadline: tokio::time::Instant,
     ) -> AttachmentWake {
         let wake = self
-            .wait_for_attachment_work(
-                &self.file_pull_notify,
-                network,
-                roster,
-                available,
-                channels,
-                peers,
-                deadline,
-            )
+            .wait_for_attachment_work(network, roster, available, channels, peers, deadline)
             .await;
         activity(match wake {
             AttachmentWake::Deadline => Activity::ReceiveDue,
@@ -193,19 +251,21 @@ impl Node {
         wake
     }
 
-    // Both lanes observe the same meaningful route/policy events but consume
-    // independent retained notifications; neither owns the other's retry clock.
-    #[allow(clippy::too_many_arguments)]
+    // Group delivery ranks offices by their introductions. Downloads contact
+    // participants directly and observe actual office routes independently.
     async fn wait_for_attachment_work(
         &self,
-        notify: &Notify,
         network: &mut tokio::sync::watch::Receiver<u64>,
         roster: &mut tokio::sync::watch::Receiver<u64>,
         available: &mut tokio::sync::watch::Receiver<u64>,
         channels: &mut tokio::sync::broadcast::Receiver<crate::eventlog::ConversationId>,
-        peers: &mut Vec<FilePullPeer>,
+        peers: &mut AttachmentRoster,
         deadline: tokio::time::Instant,
     ) -> AttachmentWake {
+        let notify = match peers.lane {
+            AttachmentLane::Receive | AttachmentLane::OfficesOnly => &self.file_pull_notify,
+            AttachmentLane::GroupDelivery => &self.group_file_notify,
+        };
         let mut channels_open = true;
         loop {
             tokio::select! {
@@ -219,15 +279,9 @@ impl Node {
                     }
                 },
                 _ = roster.changed() => {
-                    let next = self.file_pull_peers();
-                    let now = std::time::Instant::now();
-                    let changed = peers.len() != next.len()
-                        || peers.iter().zip(&next).any(|(old, new)| old.changes_work(new, now));
-                    // Refresh the captured lease even when ignoring a heartbeat.
-                    // A later expired-to-fresh transition at the same endpoint
-                    // must wake work without treating every renewal as demand.
-                    *peers = next;
-                    if changed { return AttachmentWake::Route; }
+                    if peers.replace(self.attachment_peers(), std::time::Instant::now()) {
+                        return AttachmentWake::Route;
+                    }
                 },
                 _ = tokio::time::sleep_until(deadline) => return AttachmentWake::Deadline,
             }
@@ -285,6 +339,7 @@ impl Node {
             }
             let (wait, pending) = node.file_pull_schedule(clock.delay, fresh);
             let deadline = clock.arm(tokio::time::Instant::now(), wait, pending, fresh);
+            peers.watch_downloads(pending);
             let wake = tokio::select! {
                 _ = repairs.changed(), if pending => {
                     node.capture_file_repair(&mut roster, &mut peers);
@@ -618,7 +673,7 @@ impl PreparedParticipant {
                 let mut available = node.subscribe_sibling_availability();
                 let mut channels = node.subscribe_channel_changes();
                 let mut files = node.group_file_changes.subscribe();
-                let mut peers = node.file_pull_peers();
+                let mut peers = AttachmentRoster { lane: AttachmentLane::GroupDelivery, snapshot: node.attachment_peers() };
                 loop {
                     if node.runtime_work.is_closed() {
                         break;
@@ -630,7 +685,7 @@ impl PreparedParticipant {
                     let (wait, _) = node.group_file_schedule();
                     tokio::select! {
                         _ = node.wait_for_attachment_work(
-                            &node.group_file_notify, &mut network, &mut roster,
+                            &mut network, &mut roster,
                             &mut available, &mut channels, &mut peers, tokio::time::Instant::now() + wait,
                         ) => {},
                         _ = files.changed() => {},

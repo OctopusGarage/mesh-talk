@@ -504,6 +504,128 @@ async fn lagged_group_metadata_subscription_repairs_file_recovery() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn file_producer_empty_queue_watches_offices_and_retains_fresh_demand() {
+    use crate::discovery::Announce;
+    use crate::storage::database::observations::READ_GUARDS;
+    use futures_util::FutureExt;
+    let dir = tempfile::tempdir().unwrap();
+    let node = open(dir.path());
+    let _ = node.file_pull_notify.notified().now_or_never();
+    let mut network = node.network_changes.subscribe();
+    let mut roster = node.subscribe_roster_changes();
+    let mut available = node.subscribe_sibling_availability();
+    let mut channels = node.subscribe_channel_changes();
+    let mut peers = node.file_pull_peers();
+    peers.watch_downloads(false);
+    let peer = DeviceIdentity::generate();
+    let office = DeviceIdentity::generate();
+    let ip = "127.0.0.1".parse().unwrap();
+    let own = node.user_id();
+    let announce = |proof: &Announce| {
+        assert!(
+            node.roster
+                .lock()
+                .unwrap()
+                .update(proof, ip, &own)
+                .accepted()
+        );
+    };
+    let before = READ_GUARDS.get();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(300);
+    for turn in 0..2 {
+        let waiting = node.wait_for_file_pull(
+            &mut network,
+            &mut roster,
+            &mut available,
+            &mut channels,
+            &mut peers,
+            deadline,
+        );
+        tokio::pin!(waiting);
+        for port in 12000..12016 {
+            announce(&Announce::new(&peer, "peer", port));
+            assert!(waiting.as_mut().now_or_never().is_none());
+        }
+        if turn == 0 {
+            announce(&Announce::new_post_office(&office, "office", 12020));
+            assert_eq!(waiting.await, AttachmentWake::Route);
+        } else {
+            node.note_file_download_demand(crate::eventlog::ConversationId::new([33; 32]));
+            assert_eq!(waiting.await, AttachmentWake::Signal);
+        }
+    }
+    peers.watch_downloads(true);
+    announce(&Announce::new(&peer, "peer", 12021));
+    assert_eq!(
+        node.wait_for_file_pull(
+            &mut network,
+            &mut roster,
+            &mut available,
+            &mut channels,
+            &mut peers,
+            deadline,
+        )
+        .await,
+        AttachmentWake::Route
+    );
+    assert_eq!(READ_GUARDS.get(), before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn file_producer_ignores_directory_churn_until_a_listener_changes() {
+    use crate::discovery::Announce;
+    use futures_util::FutureExt;
+    let dir = tempfile::tempdir().unwrap();
+    let node = open(dir.path());
+    let _ = node.file_pull_notify.notified().now_or_never();
+    let peer = DeviceIdentity::generate();
+    let account = Account::generate();
+    let proof = Announce::new_with_account(&peer, &account, "peer", 12345);
+    let ip = "127.0.0.1".parse().unwrap();
+    let own = node.user_id();
+    node.roster.lock().unwrap().update(&proof, ip, &own);
+    let mut network = node.network_changes.subscribe();
+    let mut roster = node.subscribe_roster_changes();
+    let mut available = node.subscribe_sibling_availability();
+    let mut channels = node.subscribe_channel_changes();
+    let mut peers = node.file_pull_peers();
+    let waiting = node.wait_for_file_pull(
+        &mut network,
+        &mut roster,
+        &mut available,
+        &mut channels,
+        &mut peers,
+        tokio::time::Instant::now() + Duration::from_secs(300),
+    );
+    tokio::pin!(waiting);
+    for port in 23000..23006 {
+        let relay = std::net::SocketAddr::new(ip, port);
+        assert!(
+            node.roster
+                .lock()
+                .unwrap()
+                .update_relayed(&proof, relay, &own)
+                .accepted()
+        );
+        assert!(
+            waiting.as_mut().now_or_never().is_none(),
+            "directory-only change woke a download"
+        );
+    }
+    node.roster
+        .lock()
+        .unwrap()
+        .update_authenticated(&proof, ip, &own);
+    assert!(
+        waiting.as_mut().now_or_never().is_none(),
+        "an extra observation of the listener woke a download"
+    );
+    let moved = Announce::new_with_account(&peer, &account, "peer", 12346);
+    node.roster.lock().unwrap().update(&moved, ip, &own);
+    assert_eq!(waiting.await, AttachmentWake::Route);
+}
+
+#[tokio::test(start_paused = true)]
 async fn file_producer_coalesces_repair_and_route_but_keeps_the_next_endpoint() {
     use crate::discovery::Announce;
     use futures_util::FutureExt;
