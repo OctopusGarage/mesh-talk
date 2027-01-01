@@ -4377,7 +4377,9 @@ Office capacity protects new mail by expiring old ciphertext first and
 then reclaiming only the earliest local admissions needed for space.
 Use the same [eviction rule](network/post-office-federation.md#ciphertext-eviction)
 on public, LAN and desktop offices. A bounded ID history discourages immediate
-reimports. Offline recipients can miss evicted mail. Device history is independent.
+reimports. Completed federation rounds can still report mismatches while
+an eviction marker prevents readmission. Check custody per ID after cleanup.
+Offline recipients can miss evicted mail. Device history is independent.
 
 An expired office introduction removes the route. It must not erase an
 authenticated browser mailbox binding. When an account DM is accepted, include

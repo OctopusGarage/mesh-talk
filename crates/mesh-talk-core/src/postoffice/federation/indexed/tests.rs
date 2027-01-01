@@ -467,47 +467,69 @@ async fn sync_once(
 async fn pressure_recovery_stays_quiet_when_the_retained_set_fits_again() {
     use crate::postoffice::storage::role::maintenance::RelayMaintenanceBudget;
     let (_a, mut a) = office(DeviceIdentity::generate());
-    let (_b, b) = office(DeviceIdentity::generate());
+    let (_b, mut b) = office(DeviceIdentity::generate());
     assert!(a.enable_activity_observation());
     let now = unix_now();
     let author = DeviceIdentity::generate();
-    let events = (0..3)
+    let events = (0..5)
         .map(|_| opaque_event(1, &author, &DeviceIdentity::generate()))
         .collect::<Vec<_>>();
     for event in &events {
         a.state.record(event, now, None).unwrap();
         b.state.record(event, now, None).unwrap();
     }
-    let cost = a.storage_observation().unwrap().retained_bytes / 3;
+    let cost = a.storage_observation().unwrap().retained_bytes / events.len() as u64;
     let set_budget = |office: &mut IndexedPostOffice, bytes| {
         Arc::get_mut(&mut office.state)
             .unwrap()
             .set_limits_for_test(100, 5, bytes, cost * 2)
             .unwrap();
     };
-    set_budget(&mut a, cost * 4);
-    // Leave both peers unchanged between rounds. Reacquiring a retired
-    // mailbox consumes the same headroom that maintenance just freed.
-    for _ in 0..3 {
-        assert!(a.state.next_work_at(now).unwrap().drain_requested);
+    let drain = |office: &mut IndexedPostOffice, retained: u64| {
+        set_budget(office, cost * (retained + 2));
+        assert!(office.state.next_work_at(now).unwrap().drain_requested);
         for _ in 0..20 {
-            a.state
+            office
+                .state
                 .maintenance_step_at(now, RelayMaintenanceBudget::default())
                 .unwrap();
-            let work = a.state.next_work_at(now).unwrap();
+            let work = office.state.next_work_at(now).unwrap();
             if !work.pending_retirement && !work.drain_requested {
                 break;
             }
         }
-        assert_eq!(a.storage_observation().unwrap().retained_count, 2);
-        assert_eq!(sync_once(&a, &b).await.unwrap(), 1);
+        assert!(!office.state.next_work_at(now).unwrap().has_work());
+        assert_eq!(
+            office.storage_observation().unwrap().retained_count,
+            retained
+        );
+    };
+    // Each reduction evicts one more envelope. The other office still
+    // offers it. A completed mailbox round is not a new custody receipt.
+    for retired in 1..=3 {
+        drain(&mut a, events.len() as u64 - retired as u64);
+        let before = a.storage_observation().unwrap();
+        assert_eq!(sync_once(&a, &b).await.unwrap(), retired);
+        let after = a.storage_observation().unwrap();
+        assert_eq!(after.next_commit, before.next_commit);
+        assert_eq!(after.visibility, before.visibility);
+        for event in &events[..retired] {
+            assert!(!a.durable_have(&event.conversation_id, &event.id).unwrap());
+            assert!(b.durable_have(&event.conversation_id, &event.id).unwrap());
+        }
     }
     let churn = a.activity_observation().unwrap();
     assert_eq!((churn.pressure, churn.expired, churn.retired), (3, 0, 3));
-    set_budget(&mut a, cost * 8);
-    a.state
-        .maintenance_step_at(now, RelayMaintenanceBudget::default())
-        .unwrap();
+    // The same admission order and pressure leave both offices with the
+    // same suffix. Raising limits must not resurrect the evicted prefix.
+    drain(&mut b, 2);
+    for office in [&mut a, &mut b] {
+        set_budget(office, cost * 8);
+        office
+            .state
+            .maintenance_step_at(now, RelayMaintenanceBudget::default())
+            .unwrap();
+    }
     let settled = a.storage_observation().unwrap();
     for _ in 0..3 {
         assert!(!a.state.next_work_at(now).unwrap().drain_requested);
@@ -517,8 +539,15 @@ async fn pressure_recovery_stays_quiet_when_the_retained_set_fits_again() {
     assert_eq!(after.next_commit, settled.next_commit);
     assert_eq!(after.visibility, settled.visibility);
     assert_eq!(a.activity_observation().unwrap().pressure, churn.pressure);
-    for event in &events {
-        assert!(a.durable_have(&event.conversation_id, &event.id).unwrap());
+    for (index, event) in events.iter().enumerate() {
+        for office in [&a, &b] {
+            assert_eq!(
+                office
+                    .durable_have(&event.conversation_id, &event.id)
+                    .unwrap(),
+                index >= 3
+            );
+        }
     }
 }
 
@@ -796,18 +825,19 @@ async fn retiring_mailbox_does_not_abort_other_federation_rounds() {
     let first = opaque_event(1, &author, &recipients[0]);
     let second = opaque_event(2, &author, &recipients[0]);
     let healthy = opaque_event(1, &author, &recipients[1]);
-    for event in [&first, &second] {
-        pair.local.office.state.record(event, now, None).unwrap();
+    pair.local.office.state.record(&first, now, None).unwrap();
+    for event in [&first, &second, &healthy] {
         pair.remote.office.state.record(event, now, None).unwrap();
     }
-    pair.remote
-        .office
-        .state
-        .record(&healthy, now, None)
-        .unwrap();
-    // Start one real pressure retirement, then restore admission headroom.
+    // Pressure drops only the oldest envelope. Refuse a second deposit
+    // while the first is the last envelope, so cleanup needs the resumable
+    // mailbox finalizer. The second ID remains eligible after retirement.
     let state = Arc::get_mut(&mut pair.local.office.state).unwrap();
     state.set_limits_for_test(1, 0, 1 << 24, 0).unwrap();
+    assert!(matches!(
+        state.record(&second, now, None),
+        Err(LogError::RelayCapacityUnavailable)
+    ));
     state
         .maintenance_step_at(now, RelayMaintenanceBudget::tiny())
         .unwrap();
@@ -839,14 +869,19 @@ async fn retiring_mailbox_does_not_abort_other_federation_rounds() {
     assert!(!state.next_work_at(now).unwrap().pending_retirement);
     prepare(&pair.local.office);
     assert_eq!(pair_round(&pair).await.unwrap(), 1);
-    for event in [&first, &second] {
-        assert!(
-            pair.local
-                .office
-                .durable_have(&event.conversation_id, &event.id)
-                .unwrap()
-        );
-    }
+    assert!(
+        !pair
+            .local
+            .office
+            .durable_have(&first.conversation_id, &first.id)
+            .unwrap()
+    );
+    assert!(
+        pair.local
+            .office
+            .durable_have(&second.conversation_id, &second.id)
+            .unwrap()
+    );
 }
 
 #[tokio::test]

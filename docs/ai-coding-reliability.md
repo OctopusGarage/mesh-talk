@@ -3510,6 +3510,12 @@ no overlapping mutation and correct late settlement. See
 
 ## R08: Durable state and failure semantics
 
+When reclamation changes granularity, exercise both the remaining rows
+and the last row that triggers mailbox retirement. Check the lifecycle
+before starting federation, then check each eligible and evicted ID after
+the exchange. See `retiring_mailbox_does_not_abort_other_federation_rounds`
+and `pressure_recovery_stays_quiet_when_the_retained_set_fits_again`.
+
 When a storage rejection controls a client's next action, preserve its
 typed meaning at the responding boundary. The native browser-office adapter
 maps relay pressure to the [custody quota response](network/post-office-federation.md#browser-access-and-public-post-office).
