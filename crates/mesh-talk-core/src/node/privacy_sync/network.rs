@@ -1989,16 +1989,26 @@ impl GuardedSyncStore<'_> {
         conversation: &ConversationId,
         compaction_lease: super::super::node::ProfileCompactionLease,
         metadata_stamp: Option<Box<SelectionStamp>>,
-        empty_cut: Option<NetworkView>,
+        empty_cut: Option<(NetworkView, &mut OfferProbe)>,
     ) -> Result<ParticipantView, LogError> {
         let policy = self.network_policy(conversation)?;
-        let observed = self.network_observation(conversation)?;
-        let repository = match empty_cut {
-            Some(view) => view,
-            None => NetworkSyncStore::open_view(
+        let (repository, observed) = if let Some((cut, offer)) = empty_cut {
+            // The empty range already has a finite cut. Capture authority,
+            // validate that cut and read the live offer under one guard.
+            let (observed, _) = self.observe_network_state(
+                conversation,
+                AuthorityRead::View(&cut, None),
+                Some(offer),
+            )?;
+            self.require_current_policy(conversation, &policy)?;
+            (cut, observed)
+        } else {
+            let observed = self.network_observation(conversation)?;
+            let view = NetworkSyncStore::open_view(
                 self.node.log.lock().expect("log lock").repository()?,
                 conversation,
-            )?,
+            )?;
+            (view, observed)
         };
         let pending = self.pending_ids(conversation);
         let sibling_closure = policy.sibling
@@ -2036,6 +2046,10 @@ impl GuardedSyncStore<'_> {
             present: false,
         };
         self.validate_participant_view(view, None, Some(&mut offer))?;
+        Ok(self.offer_present(offer))
+    }
+
+    fn offer_present(&self, offer: OfferProbe) -> bool {
         #[cfg(test)]
         if self
             .node
@@ -2044,9 +2058,25 @@ impl GuardedSyncStore<'_> {
             .unwrap()
             .contains(&offer.file)
         {
-            return Ok(false);
+            return false;
         }
-        Ok(offer.present)
+        offer.present
+    }
+
+    fn require_current_policy(
+        &self,
+        conversation: &ConversationId,
+        policy: &Policy,
+    ) -> Result<(), LogError> {
+        if !self.policy_unchanged(conversation, policy) {
+            self.node
+                .observe_mailbox_work(query_reason::VIEW_REJECT_POLICY, None);
+            #[cfg(test)]
+            self.node
+                .trace_account_client(&self.peer, || "history_view_failed stage=policy".into());
+            return Err(LogError::StaleCursor);
+        }
+        Ok(())
     }
 
     #[track_caller]
@@ -2074,14 +2104,7 @@ impl GuardedSyncStore<'_> {
             })?;
         // Recheck the live device and sharing policy after any wait for storage.
         // No connection or log guard is held while consulting runtime owners.
-        if !self.policy_unchanged(&view.conversation, &view.policy) {
-            self.node
-                .observe_mailbox_work(query_reason::VIEW_REJECT_POLICY, None);
-            #[cfg(test)]
-            self.node
-                .trace_account_client(&self.peer, || "history_view_failed stage=policy".into());
-            return Err(LogError::StaleCursor);
-        }
+        self.require_current_policy(&view.conversation, &view.policy)?;
         let ready = view
             .preparation
             .lock()
@@ -2716,8 +2739,12 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         };
         // A fresh negative result has no parked selection or reuse stamp.
         // Capture live policy after storage and check the actual offer again.
-        let view = self.capture_view(file, lease, None, Some(cut))?;
-        if !self.validate_file_view(&view)? {
+        let mut offer = OfferProbe {
+            file: *file,
+            present: false,
+        };
+        let view = self.capture_view(file, lease, None, Some((cut, &mut offer)))?;
+        if !self.offer_present(offer) {
             return Ok(FileAvailability::Unsupported);
         }
         Ok(FileAvailability::Empty(view))
@@ -5255,7 +5282,7 @@ mod tests {
             let (socket, _) = listener.accept().await.unwrap();
             let mut channel = SecureChannel::accept(socket, &node.identity).await.unwrap();
             let mut costs = Vec::new();
-            for turn in 0..starts.len() {
+            for (turn, &start) in starts.iter().enumerate() {
                 if turn >= 4 {
                     // A known third device changes its name or port between
                     // requests. No frame or prepared bitmap may be replayed.
@@ -5263,6 +5290,7 @@ mod tests {
                 }
                 let owner = node.serve_sync_store(&remote);
                 let before = READ_GUARDS.get();
+                let observations = AUTHORITY_OBSERVATIONS.get();
                 let queries = OFFER_PAGE_QUERIES.get();
                 let commits = node.storage.database().successful_write_commits();
                 let (stamps, checks) = owner.lock().unwrap().qualification_counts();
@@ -5274,6 +5302,13 @@ mod tests {
                 // write. Probe the offer exactly once, during live admission.
                 if matches!(turn, 2 | 3) {
                     assert_eq!(OFFER_PAGE_QUERIES.get() - queries, 1);
+                }
+                if turn >= 2 && start == 1 {
+                    assert_eq!(
+                        AUTHORITY_OBSERVATIONS.get() - observations,
+                        3,
+                        "capture with the offer and check authority on both sides of the send"
+                    );
                 }
                 if turn >= 2 {
                     let (after, validated) = owner.lock().unwrap().qualification_counts();
@@ -5292,7 +5327,9 @@ mod tests {
                     .map(|start| if *start == 0 {
                         (2, 5, 12, 0)
                     } else {
-                        (0, 3, 5, 0)
+                        // One probe, capture with live offer admission, then
+                        // independent view checks before and after the send.
+                        (0, 2, 4, 0)
                     })
                     .collect::<Vec<_>>(),
                 "only possible hits need a reusable export, every response needs live checks"

@@ -364,20 +364,24 @@ type MissingStamp = (
     std::time::Instant,
 );
 
-// Once the current page has already missed two batches, a small history
-// can rule out many more candidates in one bounded index read. A prefix
-// collision can only send a batch through the ordinary exact lookup.
-pub(super) const HISTORY_PREFIXES: &str = "SELECT substr(conversation,1,4)
+// Desktop lookups discard the result on any source change. A signed page
+// needs full IDs to prove that a concurrent write did not change membership.
+const HISTORY_PREFIXES: &str = "SELECT substr(conversation,1,4)
+    FROM transcript_conversations WHERE kind IN (1,2,3) LIMIT 128";
+pub(super) const PHONE_HISTORY_KEYS: &str = "SELECT conversation
     FROM transcript_conversations WHERE kind IN (1,2,3) LIMIT 128";
 
-pub(in crate::node) struct HistoryPrefixes {
+pub(in crate::node) type HistoryPrefixes = HistoryIndex<4>;
+type PhoneIndex = HistoryIndex<32>;
+
+pub(in crate::node) struct HistoryIndex<const N: usize> {
     stamp: MissingStamp,
-    occupied: Vec<[u8; 4]>,
+    occupied: Vec<[u8; N]>,
 }
 
-impl HistoryPrefixes {
-    fn load(c: &Connection, stamp: MissingStamp) -> Result<Option<Self>, LogError> {
-        let mut statement = c.prepare_cached(HISTORY_PREFIXES)?;
+impl<const N: usize> HistoryIndex<N> {
+    fn load(c: &Connection, stamp: MissingStamp, sql: &str) -> Result<Option<Self>, LogError> {
+        let mut statement = c.prepare_cached(sql)?;
         let mut rows = statement.query([])?;
         let mut occupied = Vec::new();
         while let Some(row) = rows.next()? {
@@ -401,10 +405,12 @@ impl HistoryPrefixes {
 
     pub(in crate::node) fn may_contain(&self, key: &ConversationId) -> bool {
         self.occupied
-            .binary_search_by(|prefix| prefix.as_slice().cmp(&key.as_bytes()[..4]))
+            .binary_search_by(|prefix| prefix.as_slice().cmp(&key.as_bytes()[..N]))
             .is_ok()
     }
+}
 
+impl HistoryPrefixes {
     /// A synchronous desktop roster read owns its sample. Do not retain
     /// negative keys between observations or carry a guard into selection.
     #[track_caller]
@@ -414,7 +420,7 @@ impl HistoryPrefixes {
             let Some(source) = database.committed_source_on(c)? else {
                 return Ok(None);
             };
-            Self::load(c, (source, std::time::Instant::now()))
+            Self::load(c, (source, std::time::Instant::now()), HISTORY_PREFIXES)
         })
     }
 
@@ -429,16 +435,13 @@ impl HistoryPrefixes {
 struct PageMisses {
     deferred: std::cell::Cell<Option<MissingStamp>>,
     cold_keys: std::cell::Cell<usize>,
-    // Discard all prefixes with the synchronous selection pass, even on retry.
-    prefixes: std::cell::OnceCell<Option<HistoryPrefixes>>,
+    // The complete key set lives for this pass only, never in the listener.
+    index: std::cell::OnceCell<Option<PhoneIndex>>,
 }
 
 impl PageMisses {
-    fn excludes(&self, stamp: MissingStamp, keys: &[ConversationId]) -> bool {
-        self.prefixes
-            .get()
-            .and_then(Option::as_ref)
-            .is_some_and(|index| index.excludes(stamp, keys))
+    fn index(&self) -> Option<&PhoneIndex> {
+        self.index.get().and_then(Option::as_ref)
     }
 }
 
@@ -500,28 +503,33 @@ impl PhoneHistory {
     fn absent_batch(&self, keys: &[ConversationId], page: &PageMisses) -> Option<MissingStamp> {
         let mut slot = self.misses.try_lock().ok()?;
         let known = slot.as_mut()?;
-        if known.observed.elapsed() >= Self::LIFETIME
-            || self.profile.database().source_advanced_since(known.source)
-        {
+        if known.observed.elapsed() >= Self::LIFETIME {
             return None;
         }
         let stamp = (known.source, known.observed);
-        if keys.iter().all(|key| known.ids.contains(key)) {
+        let changed = self.profile.database().source_advanced_since(known.source);
+        if !changed && keys.iter().all(|key| known.ids.contains(key)) {
             return Some(stamp);
         }
-        if !page.excludes(stamp, keys) {
+        if !page
+            .index()
+            .is_some_and(|index| index.excludes(stamp, keys))
+        {
             return None;
         }
-        // Only requested, definitely absent keys enter the existing memo.
-        let room = Self::LIMIT - known.ids.len();
-        known.ids.extend(keys.iter().copied().take(room));
+        // Only a provisional page exclusion can cross a writer change.
+        // Do not teach the listener any misses from that observation.
+        if !changed {
+            let room = Self::LIMIT - known.ids.len();
+            known.ids.extend(keys.iter().copied().take(room));
+        }
         Some(stamp)
     }
 
     /// Check deferred negative answers together, after releasing every memo
-    /// and roster guard. A concurrent commit, DDL, expiry or missing evidence
-    /// discards the whole provisional result. Retry once with normal batch
-    /// checks, which never depend on a quiet database. Propagate read errors.
+    /// and roster guard. Only an identical, complete conversation index can
+    /// qualify a changed source. Otherwise retry once with ordinary batch
+    /// checks. Never advance the listener memo on a page-local proof.
     #[track_caller]
     pub(in crate::node) fn checked_page<T, E: From<LogError>>(
         &self,
@@ -533,16 +541,36 @@ impl PhoneHistory {
             work: Default::default(),
         };
         let candidate = select(&page)?;
-        let Some((source, observed)) = page.misses.take().and_then(|m| m.deferred.get()) else {
+        let misses = page.misses.take().expect("first directory pass");
+        let Some(stamp @ (source, observed)) = misses.deferred.get() else {
             return Ok(candidate);
         };
         let database = self.profile.database();
         if database.read(|c| {
-            Ok(database.committed_source_on(c)? == Some(source)
+            let Some(current) = database.committed_source_on(c)? else {
+                return Ok(false);
+            };
+            if observed.elapsed() >= Self::LIFETIME {
+                return Ok(false);
+            }
+            if current == source {
+                return Ok(true);
+            }
+            let Some(index) = misses.index().filter(|index| index.stamp == stamp) else {
+                return Ok(false);
+            };
+            // Check the same sticky existence predicate, including cleared
+            // conversations. A full sample, replacement or late write loses.
+            page.work.get_mut().samples += 1;
+            let fresh = PhoneIndex::load(c, (current, observed), PHONE_HISTORY_KEYS)?;
+            page.work.get_mut().capped += u64::from(fresh.is_none());
+            Ok(fresh.is_some_and(|fresh| fresh.occupied == index.occupied)
+                && database.committed_source_on(c)? == Some(current)
                 && observed.elapsed() < Self::LIFETIME)
         })? {
             return Ok(candidate);
         }
+        drop(misses);
         drop(candidate);
         page.work.get_mut().retries += 1;
         select(&page)
@@ -595,16 +623,25 @@ impl PhoneHistory {
             if let Some(page) = page
                 && page.cold_keys.get() >= 256
                 && pending.len() >= 64
-                && page.prefixes.get().is_none()
+                && page.index.get().is_none()
             {
                 work.samples += 1;
-                let index = HistoryPrefixes::load(connection, stamp)?;
+                let index = PhoneIndex::load(connection, stamp, PHONE_HISTORY_KEYS)?;
                 work.capped += u64::from(index.is_none());
-                let _ = page.prefixes.set(index);
+                // Another connection can commit between reading the stamp
+                // and sampling the IDs. Never qualify earlier misses with
+                // a sample from a newer source.
+                if index.is_some() && database.committed_source_on(connection)? != Some(source) {
+                    let _ = page.index.set(None);
+                    return exact(conversations);
+                }
+                let _ = page.index.set(index);
             }
             let found = if let Some(page) = page
                 && page.deferred.get().is_none_or(|old| old == stamp)
-                && page.excludes(stamp, &pending)
+                && page
+                    .index()
+                    .is_some_and(|index| index.excludes(stamp, &pending))
             {
                 // Even the batch that built the index can be the last one.
                 // Cover that answer with the same end-of-page validation.

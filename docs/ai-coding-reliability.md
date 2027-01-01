@@ -4375,9 +4375,14 @@ guards even when no statement ran, as in
 `signed_contacts_verify_warm_offline_misses_once_per_page`.
 For a bounded negative index, prove that the query ended before its
 limit. A saturated result can hide a matching row beyond the last key.
+Requalifying negative answers after a write needs the complete keys for
+the predicate. Equal counts or matching prefixes can conceal a replacement.
+Exercise unrelated writes during a large signed directory selection in
+`phone_history_sparse_page_survives_unrelated_writes_without_replaying_batches`.
 Test collisions, a cleared key beyond the cap and a commit immediately
 after the batch that built the index. The transcript repository owns
-`phone_history_full_prefix_sample_never_hides_the_tail` and
+`phone_history_rejects_same_prefix_replacement_during_page`,
+`phone_history_full_index_sample_never_hides_the_tail` and
 `phone_history_final_sample_is_checked_even_without_a_following_batch`.
 Never infer permission from a miss or reuse it for expiry.
 `phone_history_rechecks_misses_after_commit_and_schema_failure` checks
