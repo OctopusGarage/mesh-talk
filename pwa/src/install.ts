@@ -13,6 +13,7 @@ declare global {
 
 type Lookup = {
   (id: "public-address"): HTMLInputElement;
+  (id: "details"): HTMLDialogElement;
   (id: "desktop-address"): HTMLTextAreaElement;
   (id: "public-link" | "desktop-code"): HTMLDetailsElement;
   (id: string): HTMLElement;
@@ -82,7 +83,10 @@ function shareLink(
   const status = $(kind === "home" ? "share-feedback" : "desktop-feedback");
   const share = $("share-" + kind);
   address.value = url;
+  const panel = kind === "home" ? $("public-link") : $("desktop-download");
   let attempt = 0;
+  const current = (id: number) => id === attempt && $("details").open &&
+    !panel.hidden && (!(panel instanceof HTMLDetailsElement) || panel.open);
   const fallback = () => {
     address.focus();
     address.select();
@@ -93,9 +97,9 @@ function shareLink(
     status.textContent = "";
     try {
       await navigator.clipboard.writeText(url);
-      if (id === attempt) status.textContent = t("Link copied", "已复制链接");
+      if (current(id)) status.textContent = t("Link copied", "已复制链接");
     } catch {
-      if (id === attempt) fallback();
+      if (current(id)) fallback();
     }
   };
   share.hidden = typeof navigator.share !== "function";
@@ -107,14 +111,14 @@ function shareLink(
         t("Download Mesh Talk on your computer", "在电脑上下载 Mesh Talk");
       await navigator.share({ title, url });
     } catch (error) {
-      if (id === attempt && !(error instanceof DOMException && error.name === "AbortError"))
+      if (current(id) && !(error instanceof DOMException && error.name === "AbortError"))
         fallback();
     }
   };
-  $("details").addEventListener("close", () => {
+  return () => {
     attempt++;
     status.textContent = "";
-  });
+  };
 }
 
 function publicCode(panel: HTMLDetailsElement, figure: HTMLElement, src: string, t: Translate) {
@@ -135,16 +139,108 @@ function publicCode(panel: HTMLDetailsElement, figure: HTMLElement, src: string,
   });
 }
 
+// A picture belongs to one open sharing panel. Never render from the current
+// page URL or pass an invitation, account or device identifier to the renderer.
+function pictureControls($: Lookup, t: Translate, home: string) {
+  const preview = home === developmentHome;
+  if (!preview && home !== publicHome) return;
+  const panel = $("public-link"), dialog = $("details");
+  const figure = $("install-qr"), image = figure.querySelector("img")!;
+  const save = $("save-card") as HTMLAnchorElement;
+  const share = $("share-picture") as HTMLButtonElement;
+  const status = $("picture-status"), retry = $("retry-card");
+  let revision = 0, url = "";
+  $("share-card").hidden = false;
+
+  function clear() {
+    revision++;
+    share.onclick = null;
+    figure.hidden = save.hidden = share.hidden = retry.hidden = $("save-tip").hidden = true;
+    image.removeAttribute("src");
+    save.removeAttribute("href");
+    if (url) URL.revokeObjectURL(url);
+    url = "";
+    status.textContent = "";
+  }
+  async function refresh() {
+    clear();
+    if (!panel.open || panel.hidden || !dialog.open) return;
+    const id = revision, lang = document.documentElement.lang;
+    const current = () => revision === id && lang === document.documentElement.lang &&
+      panel.open && dialog.open && !panel.hidden;
+    status.textContent = t("Preparing image…", "正在生成分享图片…");
+    try {
+      const { renderCard } = await import("./share-card.js");
+      if (!current()) return;
+      const blob = await renderCard(home, preview, lang === "zh-Hans");
+      if (!current()) return;
+      url = URL.createObjectURL(blob);
+      image.src = url;
+      await image.decode();
+      if (!current()) return;
+      image.alt = t("Scan this public code to open " + home, "扫码打开应用首页 " + home);
+      save.download = "mesh-talk" + (preview ? "-preview" : "") + "-" + lang + ".png";
+      save.href = url;
+      figure.hidden = save.hidden = $("save-tip").hidden = false;
+      status.textContent = "";
+      // Construct and probe the actual file before the tap. An asynchronous
+      // render in the click handler could lose transient user activation.
+      try {
+        const file = new File([blob], save.download, { type: "image/png" });
+        const payload = { files: [file] };
+        if (typeof navigator.share !== "function" || !navigator.canShare?.(payload)) return;
+        share.hidden = share.disabled = false;
+        share.onclick = async () => {
+          if (!current() || share.disabled) return;
+          share.disabled = true;
+          status.textContent = "";
+          try {
+            await navigator.share(payload);
+          } catch (error) {
+            if (current() && !(error instanceof DOMException && error.name === "AbortError"))
+              status.textContent = t("Couldn’t share. Download the image or copy the link.",
+                "无法分享图片，请下载图片或复制链接。");
+          } finally {
+            if (current()) share.disabled = false;
+          }
+        };
+      } catch {
+        // File sharing is optional. Keep the PNG and link actions available.
+      }
+    } catch {
+      if (!current()) return;
+      clear();
+      retry.hidden = false;
+      status.textContent = t("Image unavailable. Try again or share the link.",
+        "图片生成失败，请重试或直接分享链接。");
+    }
+  }
+  retry.onclick = refresh;
+  return refresh;
+}
+
 export function installControls($: Lookup, t: Translate) {
-  const home = new URL("./", location.href).href;
+  const directory = new URL("./", location.href);
+  directory.username = directory.password = "";
+  const home = directory.href;
   const prompt = $("install"),
     tip = $("install-tip"),
     feedback = $("install-feedback");
-  shareLink($, t, "home", $("public-address"), home);
-  shareLink($, t, "desktop", $("desktop-address"), desktopDownload);
-  const code = home === developmentHome ? "./install-dev.svg" :
-    home === publicHome ? "./install.svg" : undefined;
-  if (code) publicCode($("public-link"), $("install-qr"), code, t);
+  const resetHome = shareLink($, t, "home", $("public-address"), home);
+  const resetDesktop = shareLink($, t, "desktop", $("desktop-address"), desktopDownload);
+  const refreshPicture = pictureControls($, t, home);
+  $("share-hint").hidden = !refreshPicture;
+  function changeVisit() {
+    resetHome();
+    resetDesktop();
+    void refreshPicture?.();
+  }
+  // The close and toggle events can arrive after a reopen, or coalesce.
+  // Observe only the two panel boundaries, including same-turn reversals.
+  const visits = new MutationObserver(changeVisit);
+  visits.observe($("details"), { attributeFilter: ["open"] });
+  visits.observe($("public-link"), { attributeFilter: ["open", "hidden"] });
+  $("details").addEventListener("language-changed", changeVisit);
   const downloadCode = $("desktop-code");
   publicCode(downloadCode, downloadCode.querySelector("figure")!, "./desktop.svg", t);
   // Only choose help copy here. Browser capability still owns installation.

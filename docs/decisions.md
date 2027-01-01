@@ -21,6 +21,11 @@ package. No account data, installation callback or short-lived invitation is
 needed. Only an explicit [pairing request](help/topics/link-devices.md#connect-a-phone)
 on the signed-in computer can create a private code.
 
+The [share image](help/topics/link-devices.md#reading-sharing-and-offline-launch)
+uses the matching public or preview installation artwork and fixed localized
+text. Drawing a PNG locally on demand keeps the current screen, invitation and
+device data out of the image. Self-hosted sites retain their own link.
+
 ## Wait for a busy endpoint before sending a pairing proof
 
 A device can start a [pairing dial](network-design-reference.md#g-linking-and-ongoing-account-synchronization)

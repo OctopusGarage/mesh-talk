@@ -383,6 +383,11 @@
             <path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" />
           </svg>
         </button>
+        <button id="share-app" class="icon" hidden aria-label="Share Mesh Talk" aria-haspopup="dialog" aria-controls="details">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 15V3m-5 5 5-5 5 5M6 11H4v10h16V11h-2" />
+          </svg>
+        </button>
         <button
           class="icon"
           id="settings"
@@ -761,7 +766,7 @@
                 d="M12 15V2m-4 4 4-4 4 4M7 10H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-2"
               />
             </svg>
-            <span data-zh="分享应用链接">Share app link</span>
+            <span><strong data-zh="分享 Mesh Talk">Share Mesh Talk</strong><small id="share-hint" data-zh="发送二维码图片或复制链接">Send a QR image or copy the link</small></span>
           </button>
         </div>
       </section>
@@ -1384,22 +1389,26 @@
         </div>
       </section>
       <details id="public-link">
-        <summary data-zh="分享应用链接">Share app link</summary>
-        <label
-          ><span data-zh="仅分享首页，不含配对邀请"
-            >Home page only, without a pairing invitation</span
-          ><input id="public-address" readonly dir="ltr"
-        /></label>
-        <p role="status" data-code-error hidden></p>
-        <figure id="install-qr" hidden>
-          <img width="225" height="225" alt="" draggable="false" />
-          <figcaption data-zh="扫码打开应用并按提示安装。此码不含账号授权。">
-            Scan to open and follow the installation steps. This code cannot
-            link an account.
-          </figcaption>
-        </figure>
-        <button id="copy-home" data-zh="复制链接">Copy link</button>
-        <button id="share-home" hidden data-zh="分享链接">Share link</button>
+        <summary data-zh="分享 Mesh Talk">Share Mesh Talk</summary>
+        <p data-zh="仅分享网页版首页，不含私密配对码。">Only the public app page is shared. No pairing code is included.</p>
+        <div id="share-card" hidden>
+          <figure id="install-qr" hidden>
+            <img width="300" height="400" alt="" />
+          </figure>
+          <div class="share-actions">
+            <button id="share-picture" class="primary" hidden data-zh="分享图片">Share image</button>
+            <a id="save-card" hidden download data-zh="下载图片">Download image</a>
+          </div>
+          <small id="save-tip" hidden data-zh="也可试试长按预览图保存。下载的 PNG 可能保存在「文件」中。">Try holding the preview for save options. A downloaded PNG may appear in Files.</small>
+          <p role="status" id="picture-status"></p>
+          <button id="retry-card" hidden data-zh="重新生成图片">Retry image</button>
+        </div>
+        <label for="public-address" data-zh="应用首页链接">App home link</label>
+        <input id="public-address" readonly dir="ltr" />
+        <div class="share-actions">
+          <button id="share-home" hidden data-zh="分享链接">Share link</button>
+          <button id="copy-home" data-zh="复制链接">Copy link</button>
+        </div>
         <p role="status" id="share-feedback"></p>
       </details>
       <details id="device-settings">

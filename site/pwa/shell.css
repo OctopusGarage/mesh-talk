@@ -358,10 +358,6 @@ main[data-view="choose"] #brand {
   height: auto;
   border-radius: 12px;
 }
-#install-qr figcaption {
-  font-size: 0.9rem;
-  line-height: 1.45;
-}
 [role="status"],
 #scan-host,
 #nodes bdi,
@@ -2699,5 +2695,55 @@ main.split {
   margin-top: 14px;
 }
 #desktop-code summary {
+  color: var(--accent);
+}
+
+/* Only the public PNG may expose the phone's native image save options. */
+#public-link p, #save-tip {
+  color: var(--muted);
+  font-size: .9rem;
+  line-height: 1.5;
+  margin: 8px 0 12px;
+}
+#public-link p:empty { display: none; }
+#public-link label {
+  font-size: .88rem;
+  font-weight: 600;
+}
+#install-qr img {
+  display: block;
+  margin: auto;
+  width: min(100%, 300px, 36dvh);
+  pointer-events: auto;
+  -webkit-touch-callout: default;
+  -webkit-user-select: auto;
+  user-select: auto;
+  box-shadow: 0 6px 18px #063d341c;
+}
+#share-card {
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+#save-tip:not([hidden]) { display: block; }
+.share-actions {
+  display: flex;
+  gap: 8px;
+  margin-block: 10px;
+}
+.share-actions > * {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  overflow-wrap: anywhere;
+}
+#save-card:not([hidden]) {
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  text-align: center;
+  background: var(--soft);
+  border-radius: 14px;
+  text-decoration: none;
+  font-weight: 600;
   color: var(--accent);
 }

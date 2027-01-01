@@ -412,6 +412,7 @@ const labels = Object.entries({
   "new-chat": "发起聊天",
   return: "返回",
   settings: "设置",
+  "share-app": "分享 Mesh Talk",
   close: "关闭",
   send: "发送",
   refresh: "检查新消息",
@@ -760,6 +761,7 @@ function show(next: string) {
   arrangePanes();
   const chatting = next === "chat";
   $("settings").hidden = next === "choose";
+  $("share-app").hidden = next !== "link" || !!linked;
   $("settings").setAttribute(
     "aria-label",
     chatting ? t("More", "更多") : t("Settings", "设置"),
@@ -1508,7 +1510,10 @@ function detailPage(page: string) {
   $("desktop-download").hidden = page !== "desktop-download";
   $("desktop-return").hidden = screen !== "link" || !!linked;
   $("desktop-code").open = false;
-  $("public-link").hidden = !linking && page !== "public-link";
+  const sharing = $("public-link");
+  sharing.hidden = !linking && page !== "public-link";
+  sharing.querySelector("summary")!.hidden = !linking;
+  if (page !== "public-link") sharing.open = false;
   $("device-settings").hidden = !(
     linking ||
     page === "device-settings" ||
@@ -1578,6 +1583,7 @@ function openDetails(
     history.pushState({ view: "details", page }, "");
 }
 $("settings").onclick = () => openDetails($("settings"));
+$("share-app").onclick = () => openDetails($("share-app"), "public-link");
 $("get-desktop").onclick = () => openDetails($("get-desktop"), "desktop-download");
 $("desktop-ready").onclick = () => {
   dialog.close();
@@ -6544,6 +6550,15 @@ function changeLanguage() {
   const scroll = $("preferences").scrollTop;
   applyLanguage();
   localizePairing();
+  if (dialog.open) {
+    const summary = $("public-link").querySelector("summary")!;
+    if (!$("public-link").hidden && summary.hidden)
+      $("details-title").textContent = summary.textContent;
+    else if (!$("desktop-download").hidden)
+      $("details-title").textContent = $("desktop-download").querySelector("h2")!.textContent;
+    else if (!$("public-link").hidden)
+      $("details-title").textContent = t("Settings", "设置");
+  }
   dateFormats();
   tools.localize();
   panel.localize(locale);

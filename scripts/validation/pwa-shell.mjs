@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { checkRuntime, paintBudgetMs, recordForegroundPaint } from "../evals/pwa-runtime.mjs";
+import { verifySharePictures } from "./pwa-sharing.mjs";
 import { capturePhone } from "./pwa-capture.mjs";
 import assert from "node:assert/strict";
 
@@ -752,7 +753,11 @@ export async function verifyShell(browser, options, origin, useWebKit) {
           home,
         );
       };
-      if (standalone) await checkRuntime("MT-PWA-026", "browser_runtime", verifySharing);
+      if (standalone) await checkRuntime("MT-PWA-026", "browser_runtime", async () => {
+        await verifySharing();
+        assert.ok(await page.locator("#share-card").isHidden());
+        await verifySharePictures(browser, options, home, useWebKit);
+      });
       else await verifySharing();
       if (standalone) await capturePhone(page, "public-sharing");
       assert.ok(

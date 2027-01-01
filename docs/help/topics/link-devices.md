@@ -404,8 +404,22 @@ and verify the root fingerprint again.
 The installed app keeps the page steady when you pinch or double-tap.
 For magnification, use your device’s accessibility controls or open the app in a browser tab and pinch to zoom.
 Long-press a message or tap it and choose the three dots. Choose **Copy all** for the whole message or **Select text** to copy a passage. If the selection disappears, select the passage again or choose **Select all**.
-**Share app link**
-shares the public starting page and leaves out your private invitation. The installation QR on supported public sites opens the same address. Only a private code from your computer can authorize the phone.
+
+**Share Mesh Talk**
+
+Tap the share icon before pairing, or open **Settings → Share Mesh Talk**
+after pairing. Share or copy the home link. On the public and preview sites
+you can also choose **Share image** or **Download image**. If your browser
+cannot share files, send the downloaded PNG yourself. On iPhone, try holding
+the preview for save options. A download can go to Files.
+
+Use the camera to scan the picture on another screen. On the same phone,
+save the image and try holding the code in your photo library, or enter
+the address printed on the picture in a browser. Preview pictures open
+the preview site. Self-hosted sites offer their own home link.
+
+This picture opens the web app. To [connect a phone](#connect-a-phone),
+scan the separate private code on your own computer. Keep that code private.
 
 Choose **Settings → Language** to follow the system or use English or
 Simplified Chinese. The language changes in place. The System default option uses the first supported browser language. Chinese variants use Simplified Chinese and unsupported lists use English.
