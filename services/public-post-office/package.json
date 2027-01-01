@@ -23,6 +23,11 @@
     "ws": "^8.23.4"
   },
   "overrides": {
-    "ws@8.23.1": "$ws"
+    "@cloudflare/vite-plugin@2.2.3": {
+      "ws": "$ws"
+    },
+    "miniflare@5.20261217.1": {
+      "ws": "$ws"
+    }
   }
 }
