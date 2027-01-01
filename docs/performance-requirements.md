@@ -483,6 +483,11 @@ indexed existence probe for the exact domain, file, author and sequence range.
 If no row exists and the committed source stays fixed through cutoff capture,
 the fresh-store loopback takes five connection reads, three live checks and
 zero selection writes. A fresh empty cut has no reusable export stamp.
+Only the repository's existing history binding can skip the retirement
+query. In `chunk_window_reads_sparse_outgoing_headers_once_and_rechecks_retirement`,
+opening and validating three empty ranges in the same unchanged file costs
+at most one scope query. Require a live range probe per request and reject
+a new empty cut immediately when retirement starts.
 An uncertain source or any row, even one excluded by policy, requires ordinary
 outgoing selection. After a body export the connection can remember one file
 key until the next availability request or disconnect. A match uses ordinary

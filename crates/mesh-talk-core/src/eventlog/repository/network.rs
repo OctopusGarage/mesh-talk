@@ -400,6 +400,20 @@ impl EventRepository {
         self.open_bound_view_on(c, self.history_sync_binding_on(c, conv)?)
     }
 
+    /// The caller probed this range under the same connection guard. Only
+    /// the scope is reusable. Capture the cutoff and capabilities afresh,
+    /// then discard the cut if an external commit raced the range probe.
+    pub(super) fn open_view_at_source_on(
+        &self,
+        c: &Connection,
+        conv: &ConversationId,
+        source: CommittedSource,
+    ) -> Result<Option<NetworkView>, LogError> {
+        let binding = self.cached_history_binding_on(c, conv, Some(source))?;
+        let view = self.open_bound_view_on(c, binding)?;
+        Ok((self.committed_source_on(c)? == Some(source)).then_some(view))
+    }
+
     /// After live participant validation, compare the retained source before
     /// rebuilding its view. One connection guard covers any replacement and
     /// the corresponding published logical order.

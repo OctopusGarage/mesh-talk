@@ -989,7 +989,9 @@ A repository may reuse a history binding during network validation or
 the last exact event-kind lookup for an unchanged conversation. Each
 lookup checks the leased connection and committed version. Keep live
 account, channel, policy and protocol checks with their respective owners.
-Neither observation survives reopening the profile.
+For empty file windows, reuse the binding only between matching committed
+source observations. Probe the requested range and capture a fresh cutoff
+on every request. Neither observation survives reopening the profile.
 
 ## Retain the pending child while advancing a repair scan
 

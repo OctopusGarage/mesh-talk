@@ -634,13 +634,10 @@ impl EventRepository {
             if present {
                 return Ok(FileAvailability::Select);
             }
-            let view = self.network_open_view_on(c, file)?;
-            // An external commit between the probe and cutoff would make a
-            // newer view appear empty. Let the usual selector resolve it.
-            if self.committed_source_on(c)? != Some(source) {
-                return Ok(FileAvailability::Select);
-            }
-            Ok(FileAvailability::Empty(view))
+            Ok(match self.open_view_at_source_on(c, file, source)? {
+                Some(view) => FileAvailability::Empty(view),
+                None => FileAvailability::Select,
+            })
         })
     }
 
@@ -1181,12 +1178,18 @@ mod retirement_tests {
                 FileAvailability::Select
             ));
         }
+        let checked = repository.scope_query_count();
         for (start, count) in [(0, 1), (4, 28), (33, 32)] {
-            assert!(matches!(
-                window(start, count).unwrap(),
-                FileAvailability::Empty(_)
-            ));
+            let FileAvailability::Empty(view) = window(start, count).unwrap() else {
+                panic!("absent chunk range must have a fresh empty view");
+            };
+            repository.validate_view(&view).unwrap();
         }
+        let queries = repository.scope_query_count() - checked;
+        assert!(
+            queries <= 1,
+            "unchanged empty windows ran {queries} scope queries"
+        );
         for (start, count) in [(0, 0), (0, 33), (u32::MAX, 2)] {
             assert!(matches!(
                 window(start, count),
@@ -1205,6 +1208,11 @@ mod retirement_tests {
                 Ok(())
             })
             .unwrap();
+
+        repository
+            .begin_retirement(&chunks[0].conversation_id)
+            .unwrap();
+        assert!(matches!(window(4, 28), Err(LogError::ConversationRetiring)));
     }
 
     #[test]
