@@ -443,6 +443,9 @@
     "deleteVersion": "刪除此版本",
     "versionWarning": "目前的版本會保留在歷史紀錄中，現有分享會被撤銷。請先刪除郵局副本。",
     "archive": "群組檔案",
+    "groupCatalog": "群組資源目錄",
+    "onDevice": "本機",
+    "catalogHint": "彙整本機副本和線上群組成員分享的檔案，內容相同的檔案合併顯示。重新整理以尋找新來源。",
     "allGroups": "本機託管的所有群組",
     "publish": "發佈檔案至群組",
     "pin": "為本群組託管一份",
@@ -1092,6 +1095,10 @@
       "awaitingFileHelp": "回執確認的是檔案卡片已送達，與檔案下載和閱讀分開。"
     },
     "custody": {
+      "volunteer": "受信任的裝置已確認暫存",
+      "grantUntil": "授權截止時間",
+      "grantExpired": "授權已過期",
+      "volunteerHint": "僅顯示本次執行的確認紀錄。授權可能提前終止，暫存狀態也可能已變更。",
       "postOfficeHelp": "郵局已確認持久保存此加密訊息。收件人收到、檔案下載和已讀是獨立狀態。",
       "fileRecordHelp": "這裡統計檔案訊息記錄的副本，不代表完整圖片或檔案資料已儲存。",
       "recipientRegisteredOffice": "對方登記的郵局已確認收存",
@@ -1619,10 +1626,16 @@
       "hostHelp": "需同時允許收發兩端。最多暫存 16 MB，最長 72 小時。關閉此功能會清空暫存。"
     },
     "assist": {
+      "watch": "即時監看 1 分鐘",
+      "stop": "停止監看",
+      "sampling": "正在測量上傳速度…",
+      "active": "正在上傳或中繼",
+      "idle": "近期無上傳",
+      "openTasks": "進行中 {{amount}} 項",
       "uploaded": "互助上傳 · {{size}}",
       "trafficHint": "僅統計本次登入期間成功送出的互助資料，含重傳，不含個人流量與網路協定開銷。",
       "refresh": "重新整理",
-      "until": "互助已暫停至 {{time}}，可從系統匣提前恢復。",
+      "until": "互助已暫停至 {{time}}，約剩 {{remaining}} 分鐘。可從系統匣提前恢復。",
       "confirmations": "寄件代存 · 本次登入",
       "grant": "最近驗證代存授權",
       "held": "最近確認已代存",

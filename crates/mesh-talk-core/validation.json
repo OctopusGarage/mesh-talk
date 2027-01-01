@@ -316,6 +316,10 @@
             "reference": "docs/features/mesh-drive.md#standalone-storage"
           },
           {
+            "name": "Local archive rows and authorized group listings expose the same content digest and length for an identical retained object.",
+            "reference": "docs/features/mesh-drive.md#group-files"
+          },
+          {
             "name": "Drive verifies exact length and digest before publication. Resumed custody includes the saved prefix and rejects a suffix-only checksum without a receipt or retained partial.",
             "reference": "docs/architecture/sdk-business-boundary.md#development-checkout-interfaces"
           },
@@ -371,6 +375,7 @@
       "paths": [
         "crates/mesh-talk-core/src/node/service_router.rs",
         "crates/mesh-talk-core/src/node/peer_mailbox.rs",
+        "crates/mesh-talk-core/src/node/delivery_observation.rs",
         "crates/mesh-talk-core/src/node/peer_mailbox/",
         "crates/mesh-talk-core/src/node/delivery_runtime.rs",
         "crates/mesh-talk-core/src/node/delivery_scheduler.rs",
@@ -393,7 +398,7 @@
         "guide": "docs/network-design-reference.md#client-mailboxes",
         "invariants": [
           {
-            "name": "Require a signed recipient grant and separate local consent for each role. Volunteer storage cannot confirm recipient delivery.",
+            "name": "Require a signed recipient grant and separate local consent for each role. Keep bounded volunteer evidence scoped to the pending recipient and policy. Volunteer storage cannot confirm recipient delivery.",
             "reference": "docs/network-design-reference.md#client-mailboxes"
           }
         ]
@@ -3661,7 +3666,7 @@
         ]
       },
       "escalation": [
-        "Run encrypted loopback delivery, source-removal/restart, same-host reuse and deadline/isolation regressions plus the sticker browser suite. Mocked browser results do not prove native decoder availability, deployed relay retention or linked-device policy."
+        "Run encrypted loopback delivery including deferred channel reception with inbound sync stopped, source-removal/restart, same-host reuse and deadline/isolation regressions plus the sticker browser suite. Mocked browser results do not prove native decoder availability, deployed relay retention or linked-device policy."
       ]
     },
     {

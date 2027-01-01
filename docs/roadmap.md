@@ -16,9 +16,9 @@ stricter modes. Anonymity remains a research goal.
 ## Network assistance and discovery follow-up
 
 Build on the [device controls](features/settings.md#network-preferences-and-effective-behavior).
-The desktop shows session uploads by type and offers a one-hour tray pause.
-Validate sleep and resume on all supported operating systems and distinguish
-currently active routes from cumulative uploads. Consider daily upload limits once
+The desktop shows session uploads, open tasks and sampled rates by type,
+and offers a one-hour tray pause. Validate sleep and resume on all supported
+operating systems. Consider daily upload limits once
 all transfer paths can charge the same device budget, including retries and
 concurrent file transfers. Evaluate power and background restrictions for
 each supported platform.
@@ -32,7 +32,8 @@ Test those paths on multiple interfaces before promising isolation.
 
 Build on [LAN private delivery](network-design-reference.md#client-mailboxes).
 Desktop settings show the last verified outgoing grant and confirmed deposit
-separately from delivery. Evaluate per-message custody details and expiry.
+separately from delivery. Pending message details show the helper confirmation
+and grant deadline. An authoritative per-copy expiry remains open.
 Evaluate encrypted attachments with explicit size and metering controls,
 resumable transfers and independent recipient consent. Keep live forwarding
 and scoped announcements separate from durable storage. Before enabling
@@ -503,10 +504,10 @@ separate routes and clients with their own acceptance evidence.
 
 ## Decentralized shared storage for groups
 
-[Group files](features/mesh-drive.md#group-files) supports explicit replication between
-members. A current member can retain and serve a separate copy while the
-uploader is offline. A unified cross-host catalog, coordinated deletion
-and delegated group hosting without a member device remain open.
+[Group files](features/mesh-drive.md#group-files) offers a per-group catalog
+across the local archive and reachable member devices. Members can retain
+and serve independent copies while the uploader is offline. Coordinated
+deletion and delegated hosting without a member device remain open.
 
 ## Music playback on Mesh Drive
 

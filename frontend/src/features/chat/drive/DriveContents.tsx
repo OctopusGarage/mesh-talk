@@ -4,7 +4,7 @@ import { isRefreshVisible } from "@/lib/recoveryRefresh";
 import { waitForDriveWindow } from "./driveScheduling";
 import { SourceAvatar } from "./DriveAvatar";
 import { DriveNetwork, type Origin } from "./DriveNetwork";
-import { listRemote, type Entry } from "./driveRemote";
+import { listArchive, listRemote, type Entry } from "./driveRemote";
 import { readWithDeadline } from "@/lib/readDeadline";
 import {
   workspacePosition,
@@ -441,14 +441,14 @@ export default function Contents({
       readWithDeadline<Page>(() =>
         remote
           ? listRemote(owner, source, device, offset, group)
-          : invoke<Page>("owner_drive", {
-              owner,
-              action: archive
-                ? { op: "archiveList", group, offset }
-                : myShares
+          : archive
+            ? listArchive(owner, group, offset)
+            : invoke<Page>("owner_drive", {
+                owner,
+                action: myShares
                   ? { op: "sharedList", offset }
                   : { op: "list", parent, query, trash, offset },
-            }),
+              }),
       );
     function applyListing(result: Page) {
       if (result.trail)
@@ -1065,7 +1065,7 @@ export default function Contents({
         dispatched = true;
         savingEditor.current = true;
       }
-      if (archive) {
+      if (archive && (!origin || origin.local)) {
         const action =
           op === "import"
             ? { op: "archiveImport", group, path }
@@ -1150,6 +1150,7 @@ export default function Contents({
             .filter(Boolean)
             .join(" · ")
         : "";
+      if (op === "pin" && archive) reload((n) => n + 1);
       if (op === "rename" || op === "folder") changeName(editingKey.current);
       if (op === "grant") recipientFilter.current = { key: "", query: "" };
       if (op === "move") move(undefined);
@@ -1337,6 +1338,19 @@ export default function Contents({
     ];
   }, [targets, editor, channels, t, ownAccount]);
   const validRecipient = audiences.some((choice) => choice.id === value);
+  const catalog =
+    archive && group && targets.some((c) => c.id === "group/" + group)
+      ? channels.find(
+          (c) =>
+            c.channel_id === group &&
+            c.owner_account_id &&
+            !c.directory_reconciling,
+        )
+      : undefined;
+  // Never turn a retired group visit into an unscoped network scan.
+  useEffect(() => {
+    if (network && archive && !catalog) setNetwork(false);
+  }, [network, archive, catalog]);
   if (linkMode && (linkMode === "open" || selected))
     return (
       <DriveLinks
@@ -1379,9 +1393,11 @@ export default function Contents({
         }}
       />
     );
-  if (network)
+  if (network && (!archive || catalog))
     return (
       <DriveNetwork
+        catalog={catalog}
+        catalogRevision={archive ? refresh : 0}
         channels={channels}
         owner={owner}
         busy={busy}
@@ -1806,7 +1822,7 @@ export default function Contents({
                 {t("meshDrive.archive")}
               </Button>
             )}
-            {!moving && !archive && (
+            {!moving && (!archive || catalog) && (
               <Button
                 ref={networkTrigger}
                 size="sm"
@@ -1819,7 +1835,7 @@ export default function Contents({
                 }}
               >
                 <Network />
-                {t("meshDrive.network")}
+                {t(catalog ? "meshDrive.groupCatalog" : "meshDrive.network")}
               </Button>
             )}
             {!moving && !archive && (

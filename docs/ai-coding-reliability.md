@@ -4937,6 +4937,10 @@ expected visibility, including after an ordinary departure.
 The [channel sticker fixture](../crates/mesh-talk-core/src/node/sticker_media_tests.rs)
 requires both members in the receiver's signed channel state before the send.
 Observe this setup independently of offer arrival and verified byte recovery.
+Run the participant's file receive worker while awaiting a channel offer.
+The accept loop drives group sync but cannot guarantee a retained file turn
+resumes. In the deferred-receive regression, stop inbound sync after a failed
+write and require local recovery without another send or a longer deadline.
 The [native contact-policy fixture](../src-tauri/src/contact_policy/native_mesh_tests.rs)
 observes the member and departed roles before issuing each deletion command
 once. A stale read can defer observation, but an IPC failure remains fatal.

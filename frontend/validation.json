@@ -324,6 +324,10 @@
         "guide": "docs/features/mesh-drive.md",
         "invariants": [
           {
+            "name": "Group catalog queries use the selected group and accepted member device/account pairs. Local exports and remote candidates stay separate. Retire stale listings and preserve independent page sizes.",
+            "reference": "docs/features/mesh-drive.md#group-files"
+          },
+          {
             "name": "Network search walks unseen pages without transmitting terms, preserves overlapping access scopes and groups only matching digest and size.",
             "reference": "docs/features/mesh-drive.md#network-resources"
           },
@@ -1227,7 +1231,7 @@
             "reference": "docs/network-design-reference.md#runtime-delivery-observations"
           },
           {
-            "name": "Delivered messages and retired owners cannot retain an awaiting disclosure",
+            "name": "Delivered messages and retired owners cannot retain pending volunteer confirmation, grant expiry or an awaiting disclosure.",
             "reference": "docs/help/topics/delivery.md#inspect-delivery-details"
           },
           {
@@ -2979,7 +2983,7 @@
             "reference": "docs/features/settings.md#retention-and-backup"
           },
           {
-            "name": "Pausing device assistance preserves per-feature choices and incoming help remains independently selectable.",
+            "name": "Pausing device assistance preserves per-feature choices and incoming help remains independently selectable. An explicit one-minute upload watch stops on hide, minimize or owner change.",
             "reference": "docs/features/settings.md#network-preferences-and-effective-behavior"
           },
           {

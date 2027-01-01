@@ -699,6 +699,8 @@ pub struct MessageStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     custody: Option<mesh_talk_core::node::DeliveryCustody>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    peer_mailbox: Option<mesh_talk_core::node::PeerMailboxDetail>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     file_progress: Option<OutgoingFileStatus>,
 }
 
@@ -732,6 +734,9 @@ pub async fn owner_delivery_statuses(
         .collect::<Result<Vec<_>, _>>()?;
     admission
         .with_runtime(|runtime| {
+            let peer_mailbox = runtime
+                .handle()
+                .account_peer_mailbox_details(&account, &ids);
             let timings = runtime.handle().account_delivery_timings(&account, &ids);
             let custody = runtime
                 .handle()
@@ -743,6 +748,9 @@ pub async fn owner_delivery_statuses(
                 .map(|(id, status, observation)| MessageStatus {
                     id: hex::encode(id.as_bytes()),
                     status,
+                    peer_mailbox: (status == mesh_talk_core::node::DeliveryStatus::Awaiting)
+                        .then(|| peer_mailbox.get(&id).cloned())
+                        .flatten(),
                     custody_at: custody.get(&id).map(|(_, at)| *at),
                     timing: timings.get(&id).and_then(|rows| rows.first().copied()),
                     other_confirmations: timings
@@ -3443,6 +3451,10 @@ mod tests {
             )
         };
         assert_eq!(snapshot().unwrap()["activity"]["history"], 0);
+        assert_eq!(
+            snapshot().unwrap()["activity"]["active"],
+            serde_json::json!({"history":0,"files":0,"calls":0,"mailbox":0})
+        );
         handle.toggle_assistance_pause();
         assert!(
             snapshot().unwrap()["activity"]["pause_until"]
@@ -7601,6 +7613,7 @@ mod tests {
             other_confirmations: vec![],
             observation: None,
             custody: None,
+            peer_mailbox: None,
             file_progress: None,
         };
         assert_eq!(
@@ -7619,14 +7632,27 @@ mod tests {
             serde_json::to_value(&observed).unwrap(),
             serde_json::json!({"id":"message", "status":"awaiting", "observation":{"kind":"retry_scheduled", "age_ms":42}})
         );
+        let volunteer = super::MessageStatus {
+            peer_mailbox: Some(mesh_talk_core::node::PeerMailboxDetail {
+                helper: "ab".repeat(16),
+                confirmed_at: 123,
+                grant_until: 456,
+            }),
+            ..observed
+        };
+        assert_eq!(
+            serde_json::to_value(&volunteer).unwrap()["peer_mailbox"],
+            serde_json::json!({"helper":"ab".repeat(16), "confirmed_at":123,"grant_until":456})
+        );
         let explained = super::MessageStatus {
+            peer_mailbox: None,
             custody: Some(mesh_talk_core::node::DeliveryCustody::PostOffice),
             observation: Some(mesh_talk_core::node::DeliveryObservation {
                 kind: mesh_talk_core::node::DeliveryObservationKind::RetryScheduled,
                 age_ms: 42,
                 reason: Some(mesh_talk_core::node::DeliveryRecoveryReason::NoKnownRoute),
             }),
-            ..observed
+            ..volunteer
         };
         assert_eq!(
             serde_json::to_value(&explained).unwrap()["custody"],

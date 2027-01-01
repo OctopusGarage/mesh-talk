@@ -209,12 +209,17 @@
       "id": "desktop-peer-mailbox",
       "paths": [
         "src-tauri/src/settings.rs",
-        "src-tauri/src/runtime_bootstrap.rs"
+        "src-tauri/src/runtime_bootstrap.rs",
+        "src-tauri/src/owner_commands.rs"
       ],
       "rust": [
         {
           "package": "mesh-talk",
-          "filters": ["peer_mailbox"]
+          "filters": [
+            "peer_mailbox",
+            "delivery_observation_is_optional_and_additive",
+            "registered_enqueues_return_stable_ids_and_exact_scope_awaiting_statuses"
+          ]
         }
       ],
       "capability": {

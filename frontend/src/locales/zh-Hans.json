@@ -443,6 +443,9 @@
     "deleteVersion": "删除此版本",
     "versionWarning": "当前版本将保留在历史记录里，现有分享会被撤销。请先删除邮局副本。",
     "archive": "群文件",
+    "groupCatalog": "群资源目录",
+    "onDevice": "本机",
+    "catalogHint": "汇总本机副本和在线群成员共享的文件，内容相同的文件合并显示。刷新可查找新来源。",
     "allGroups": "本机托管的所有群",
     "publish": "发布文件到群",
     "pin": "为本群托管一份",
@@ -1092,6 +1095,10 @@
       "awaitingFileHelp": "回执确认的是文件卡片已送达，与文件下载和阅读分开。"
     },
     "custody": {
+      "volunteer": "可信设备已确认暂存",
+      "grantUntil": "授权截止时间",
+      "grantExpired": "授权已过期",
+      "volunteerHint": "仅显示本次运行的确认记录。授权可能提前终止，暂存状态也可能已改变。",
       "postOfficeHelp": "邮局已确认持久保存此加密消息。收件人收到、文件下载和已读是独立状态。",
       "fileRecordHelp": "这里统计文件消息记录的副本，不代表完整图片或文件数据已保存。",
       "recipientRegisteredOffice": "对方登记的邮局已确认收存",
@@ -1619,10 +1626,16 @@
       "hostHelp": "需同时允许收发两端。最多暂存 16 MB，最长 72 小时。关闭此项会清空暂存。"
     },
     "assist": {
+      "watch": "实时监看 1 分钟",
+      "stop": "停止监看",
+      "sampling": "正在测量上传速度…",
+      "active": "正在上传或中继",
+      "idle": "近期无上传",
+      "openTasks": "进行中 {{amount}} 项",
       "uploaded": "互助上传 · {{size}}",
       "trafficHint": "仅统计本次登录期间成功发出的互助数据，含重传，不含个人流量和网络协议开销。",
       "refresh": "刷新",
-      "until": "互助已暂停至 {{time}}，可从托盘提前恢复。",
+      "until": "互助已暂停至 {{time}}，约剩 {{remaining}} 分钟。可从托盘提前恢复。",
       "confirmations": "发件代存 · 本次登录",
       "grant": "最近验证代存授权",
       "held": "最近确认已代存",

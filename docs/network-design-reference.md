@@ -854,6 +854,13 @@ pairwise mailbox and expiration. A sender checks this grant before offering a
 relay-specific opaque envelope. Approved volunteers can see device IDs, mailbox
 identifiers, sizes and timing. Their profile database holds isolated grants and
 ciphertext, outside replicated history. They have no permission to rebroadcast.
+A Held response can confirm an existing duplicate marker. The sender records
+its first confirmation for the exact pending destination under the observed
+grant, without deriving a retention deadline from the grant. The account query
+can return one observation per logical message in the current runtime, separately
+from post-office custody. Recipient evidence remains authoritative. Clear this
+projection on mailbox policy changes and privacy generation replacement.
+
 The sender retains ordinary delivery work. Successful office custody takes
 priority over fallback to the selected volunteer. A recipient can only fetch
 and acknowledge its own queue. Verify the inner signature, scope, author and

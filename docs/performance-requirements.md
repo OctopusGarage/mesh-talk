@@ -1119,8 +1119,13 @@ Flush the last change on completion. Park queued reads and automatic placement
 between files while hidden. Retire waits on navigation without freeing an
 in-flight native slot early. The 20-source regression checks the first result,
 the 80 ms batch and the final result, then no extra reads over 60 idle seconds.
-These are deterministic scheduling bounds. Native CPU, memory and network
-latency still require device measurements.
+The group catalog uses the same serial queue and 2,000-entry window.
+Page the local archive by 100 and remote sources by 20. Read existing
+digests with the archive rows. Opening, refreshing and successfully keeping
+a group copy each start a bounded scan. No persistent index or background
+polling is required. DriveActions exercises independent offsets, membership
+retirement and late responses. These are deterministic scheduling bounds.
+Native CPU, memory and network latency still require device measurements.
 
 On foreground activation or explicit copy, check one issued grant against
 successive 50-row pages, stopping on the exact match, the last page or read
@@ -1133,9 +1138,16 @@ Check public-grant ordering across pages and revalidation before link creation.
 ### Device assistance settings
 
 Keep four upload counters, two confirmation times and one pause deadline per
-runtime. Charge only completed writes, without duplicating payloads. Read
-snapshots on panel open, explicit refresh and pause changes. Use one
-runtime-owned waiter with no recurring timer or disk writes. End its deadline
+runtime. An open export, replica turn, mailbox send or media relay holds one
+counter lease. Charge only completed writes, without duplicating payloads.
+Read snapshots on panel open, explicit refresh and pause changes. An explicit
+one-minute watch owns one serial read every two seconds while visible.
+Retire the watch on hide, minimize, unmount, failure or owner replacement.
+Do not probe peers or write to disk. Keep at most 256 volatile volunteer
+confirmations, evict oldest first, and use existing delivery invalidations.
+Use the shared visible deadline for remaining minutes and grant expiry.
+Recheck wall time on activation without another IPC call.
+Use one runtime-owned pause waiter with no recurring timer. End its deadline
 on resume or runtime retirement. Exercise the group chain, peer mailbox and
 member media fixtures and the NetworkSettings refresh and owner-change tests.
 

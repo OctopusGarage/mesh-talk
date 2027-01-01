@@ -471,7 +471,8 @@ When **Send via a trusted device** is enabled, open **Messaging & delivery**
 to check the last outgoing permission verified and the last storage confirmation
 in this session. These are separate observations across all contacts and can
 refer to different messages. Neither proves current storage or recipient
-delivery. Check the message in chat for recipient status.
+delivery. Open [delivery details](../help/topics/delivery.md#inspect-delivery-details)
+in chat to inspect a specific pending message.
 
 Open **Network assistance** to see uploads for others since this runtime
 started. Refresh to read the latest group history, cached attachment, call
@@ -479,8 +480,16 @@ and local mailbox totals. These count successfully sent application data,
 including retransmissions. They exclude personal traffic and transport overhead.
 They are not a carrier data meter. No per-contact ledger is kept.
 
+Choose **Watch for 1 min** to see open sends or relay paths and recent
+upload speed for each service. A path can be open without sending data,
+and a short transfer may finish between samples. Speeds use the change in
+successful uploads over the actual interval between snapshots, normally two
+seconds. Stop watching, leave the panel, hide or minimize the window to end
+sampling. The last session totals remain visible until another refresh.
+
 While signed in and unlocked, choose **Pause Network Assistance for 1 Hour**
-from the tray. Choose **Resume Network Assistance** to end the pause early.
+from the tray. Settings show the end time and remaining minutes. Choose
+**Resume Network Assistance** to end the pause early.
 Incoming help and personal sends continue. Resuming applies the latest saved
 choices, including restrictions added during the pause. Signing out or restarting
 clears the temporary pause, counters and confirmation times.

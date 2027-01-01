@@ -649,6 +649,12 @@ test("pausing assistance keeps incoming sources and saved upload choices separat
   await enterChat(page);
   await openSidebarMenuAction(page, "sidebar-nav-settings");
   await selectSettingsCategory(page, "assistance");
+  const watch = page.getByRole("button", { name: "Watch for 1 min" });
+  await watch.click();
+  await expect(page.getByText("No recent uploads")).toBeVisible();
+  await expect(page.getByText("Open tasks · 0")).toHaveCount(4);
+  await page.getByRole("button", { name: "Stop watching" }).click();
+  await expect(watch).toBeVisible();
   const master = page.locator("#setting-assistance-enabled");
   const files = page.locator("#setting-assistance-files");
   await expect(files).toHaveValue("auto");

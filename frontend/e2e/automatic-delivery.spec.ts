@@ -14,8 +14,8 @@ import type { Page } from "@playwright/test";
 // Successful portable scenarios retain evidence in the full Chromium run.
 test.use({ trace: "on" });
 
-async function observeLocalDelivery(page: Page) {
-  await page.evaluate(() => {
+async function observeLocalDelivery(page: Page, volunteer = false) {
+  await page.evaluate((withVolunteer) => {
     const scope = window as unknown as {
       __TAURI_INTERNALS__: {
         invoke: (
@@ -55,6 +55,15 @@ async function observeLocalDelivery(page: Page) {
       const rows = (result as Array<{ id: string; status: string }>).map(
         (row) => ({
           ...row,
+          ...(row.status === "awaiting" && withVolunteer
+            ? {
+                peer_mailbox: {
+                  helper: "ab".repeat(16),
+                  confirmed_at: 1700000000,
+                  grant_until: 1700000123,
+                },
+              }
+            : {}),
           ...(row.status === "awaiting" && state.observation
             ? { observation: state.observation }
             : {}),
@@ -66,7 +75,7 @@ async function observeLocalDelivery(page: Page) {
         state.release = () => resolve(rows);
       });
     };
-  });
+  }, volunteer);
 }
 
 async function notifyDeliveryChanged(page: Page) {
@@ -338,11 +347,20 @@ test("delivery details close on navigation and app lock, including a late status
 }) => {
   await enterChat(page);
   await openBobDm(page);
-  await observeLocalDelivery(page);
+  await observeLocalDelivery(page, true);
   await page.getByTestId("composer-input").fill("Owner-scoped delivery detail");
   await page.getByTestId("composer-send").click();
   const trigger = page.getByTestId("delivery-details-trigger");
+  await expect(trigger).toHaveAccessibleName(
+    "Trusted device confirmed storage",
+  );
   await trigger.click();
+  await expect(page.getByTestId("delivery-details")).toContainText(
+    "Permission expired",
+  );
+  await expect(page.getByTestId("delivery-details")).toContainText(
+    "Awaiting receipt",
+  );
   await expect(page.getByTestId("delivery-details")).toBeVisible();
   await expandOfflineContacts(page);
   await page.getByTestId("conversation-row-acc_carol_cccc3333").click();

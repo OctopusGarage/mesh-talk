@@ -13,6 +13,13 @@ import { invokeSensitive } from "./sensitiveInvoke";
 /** Local scheduling facts only; absence means unknown. */
 export type DeliveryCustody = "post_office" | "recipient_registered_office";
 
+/** Local runtime evidence. Times are Unix seconds. */
+export interface PeerMailboxDetail {
+  helper: string;
+  confirmed_at: number;
+  grant_until: number;
+}
+
 export interface DeliveryObservation {
   kind: "attempting" | "retry_scheduled";
   age_ms: number;
@@ -517,6 +524,7 @@ export const chat = {
         timing?: { confirmed_at: number; receipt_received_at: number };
         observation?: DeliveryObservation;
         custody?: DeliveryCustody;
+        peer_mailbox?: PeerMailboxDetail;
         file_progress?: OutgoingFileStatus;
       }>
     >("owner_delivery_statuses", { owner, account, ids }),
@@ -699,6 +707,7 @@ export const chat = {
           grant: number;
           held: number;
           pause_until: number;
+          active?: Record<"history" | "files" | "calls" | "mailbox", number>;
         };
       }
     >("group_file_sharing_status", { owner }),

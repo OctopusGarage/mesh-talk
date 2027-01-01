@@ -168,6 +168,7 @@ impl FanoutRelay {
             // Release downstream grants and wake pending attaches immediately.
             let mut track = active.lock().expect("track lock");
             track.closed = true;
+            track.meter = None;
             track.subscribers.clear();
             track.upstream.take();
         });

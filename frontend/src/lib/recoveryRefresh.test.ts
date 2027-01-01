@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   startRecoveryRefresh,
+  observeVisibleDeadline,
   RECOVERY_REFRESH_MS,
   subscribeRefreshActivation,
 } from "./recoveryRefresh";
@@ -192,4 +193,18 @@ it("keeps activation and deadline delivery live after a synchronous observer fai
     release();
     diagnostic.mockRestore();
   }
+});
+
+it("rechecks wall time after a sleeping window returns without hidden ticks", async () => {
+  const tick = vi.fn();
+  stop = observeVisibleDeadline(Date.now() + 75_000, tick, 60_000);
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(tick).toHaveBeenCalledOnce();
+  setMinimized(true);
+  expect(vi.getTimerCount()).toBe(0);
+  vi.setSystemTime(Date.now() + 90_000);
+  setMinimized(false);
+  expect(tick).toHaveBeenCalledTimes(2);
+  expect(native.listeners.size).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
 });

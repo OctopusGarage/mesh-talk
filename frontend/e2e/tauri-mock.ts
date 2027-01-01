@@ -2713,6 +2713,7 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           },
           group_file_sharing_status: () => ({
             activity: {
+              active: { history: 0, files: 0, calls: 0, mailbox: 0 },
               history: 0,
               files: 0,
               calls: 0,

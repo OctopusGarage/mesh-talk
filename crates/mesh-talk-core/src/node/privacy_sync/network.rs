@@ -1850,7 +1850,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         } else {
             return Default::default();
         };
-        mesh_talk_protocol::legacy_round::ExportMeter::new(counter.clone(), bytes)
+        mesh_talk_protocol::legacy_round::ExportMeter::new(counter.begin(), bytes)
     }
     fn bind_session_peer(&mut self, peer: &PublicIdentity) {
         self.use_node_preparation = peer == &self.peer && !self.node.runtime_work.is_closed();
