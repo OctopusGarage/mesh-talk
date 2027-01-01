@@ -94,7 +94,7 @@
             "reference": "docs/decisions.md#keep-phone-message-actions-compatible-with-desktop-text-chat"
           },
           {
-            "name": "Signed directory refreshes may skip only absent conversation keys under the same live committed source. Capped prefix reads and possible matches require exact lookups. Eligibility and presence grants always require current evidence.",
+            "name": "Signed directory refreshes reuse only absent keys from one live source. A page may survive a write only after comparing two complete, stable, identical sets of full history keys before expiry. Capped samples and possible matches require exact lookups. Eligibility and presence grants always require current evidence.",
             "reference": "docs/performance-requirements.md#local-storage-under-mixed-load"
           },
           {

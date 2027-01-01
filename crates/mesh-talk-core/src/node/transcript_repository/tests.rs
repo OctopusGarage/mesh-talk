@@ -1842,6 +1842,98 @@ fn phone_history_sparse_page_avoids_rebinding_every_absent_batch() {
 }
 
 #[test]
+fn phone_history_sparse_page_survives_unrelated_writes_without_replaying_batches() {
+    use crate::storage::database::observations::READ_GUARDS;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    store.record_durable(&sent(1)).unwrap();
+    let history = PhoneHistory::new(owner.clone());
+    let keys: Vec<_> = (0..12_544_u32)
+        .map(|n| {
+            let mut id = [0; 32];
+            id[..4].copy_from_slice(&n.to_le_bytes());
+            ConversationId::new(id)
+        })
+        .collect();
+    let mut passes = 0;
+    let before = READ_GUARDS.get();
+    history
+        .checked_page(|page| -> Result<(), LogError> {
+            passes += 1;
+            for (i, batch) in keys.chunks(128).enumerate() {
+                assert!(page.read(batch)?.is_empty());
+                if passes == 1 && matches!(i, 3 | 65) {
+                    owner.database().transaction(|c| {
+                        c.execute(
+                            "UPDATE transcript_conversations SET revision=revision+1",
+                            [],
+                        )?;
+                        Ok(())
+                    })?;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    let guards = READ_GUARDS.get() - before;
+    assert_eq!((passes, guards), (1, 4));
+}
+
+#[test]
+fn phone_history_rejects_same_prefix_replacement_during_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let _store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    let keys = phone_miss_keys();
+    let replacement = keys[319];
+    let mut prior = *replacement.as_bytes();
+    prior[31] ^= 1;
+    // A cleared conversation still qualifies. Replacing it preserves both
+    // the cardinality and every four-byte prefix in the sampled index.
+    owner.database().transaction(|c| {
+        c.execute(
+            "INSERT INTO transcript_conversations(kind,conversation,record_count,body_bytes,revision) VALUES(?1,?2,0,0,1)",
+            params![SENT, prior.as_slice()],
+        )?;
+        Ok(())
+    }).unwrap();
+    let history = PhoneHistory::new(owner.clone());
+    let mut passes = 0;
+    let found = history
+        .checked_page(|page| -> Result<_, LogError> {
+            passes += 1;
+            assert!(page.read(&keys[..128])?.is_empty());
+            assert!(page.read(&keys[128..256])?.is_empty());
+            let matches = page.read(&keys[256..320])?;
+            if passes == 1 {
+                assert!(matches.is_empty());
+                owner.database().transaction(|c| {
+                    c.execute(
+                        "UPDATE transcript_conversations SET conversation=?1 WHERE kind=?2",
+                        params![replacement.as_bytes().as_slice(), SENT],
+                    )?;
+                    Ok(())
+                })?;
+            }
+            Ok(matches)
+        })
+        .unwrap();
+    assert_eq!(passes, 2);
+    assert_eq!(found, std::collections::HashSet::from([replacement]));
+}
+
+#[test]
 fn phone_history_sparse_index_checks_possible_hits_and_rejects_late_changes() {
     let dir = tempfile::tempdir().unwrap();
     let owner = profile(
@@ -1862,7 +1954,7 @@ fn phone_history_sparse_index_checks_possible_hits_and_rejects_late_changes() {
             })
             .unwrap()
     };
-    let _ = read_runs(metadata::HISTORY_PREFIXES);
+    let _ = read_runs(metadata::PHONE_HISTORY_KEYS);
     let _ = read_runs(metadata::history_lookup_sql(2));
     let passes = std::cell::Cell::new(0);
     let mut collision = [1; 32];
@@ -1882,7 +1974,7 @@ fn phone_history_sparse_index_checks_possible_hits_and_rejects_late_changes() {
             let latest = page.read(&[conv(2)])?;
             if passes.get() == 1 {
                 assert!(latest.is_empty());
-                assert_eq!(read_runs(metadata::HISTORY_PREFIXES), 1);
+                assert_eq!(read_runs(metadata::PHONE_HISTORY_KEYS), 1);
                 assert_eq!(read_runs(metadata::history_lookup_sql(2)), 1);
                 store
                     .record_durable(&SentEntry {
@@ -1897,9 +1989,9 @@ fn phone_history_sparse_index_checks_possible_hits_and_rejects_late_changes() {
     assert_eq!(passes.get(), 2);
     assert_eq!(result, std::collections::HashSet::from([conv(2)]));
     assert_eq!(
-        read_runs(metadata::HISTORY_PREFIXES),
-        0,
-        "no sample on the fallback"
+        read_runs(metadata::PHONE_HISTORY_KEYS),
+        1,
+        "one comparison at validation and no sample on the fallback"
     );
 }
 
@@ -1935,7 +2027,7 @@ fn phone_history_final_sample_is_checked_even_without_a_following_batch() {
 }
 
 #[test]
-fn phone_history_full_prefix_sample_never_hides_the_tail() {
+fn phone_history_full_index_sample_never_hides_the_tail() {
     let dir = tempfile::tempdir().unwrap();
     let owner = profile(
         dir.path(),
@@ -1968,7 +2060,7 @@ fn phone_history_full_prefix_sample_never_hides_the_tail() {
     owner
         .database()
         .read(|c| {
-            let stmt = c.prepare_cached(metadata::HISTORY_PREFIXES)?;
+            let stmt = c.prepare_cached(metadata::PHONE_HISTORY_KEYS)?;
             assert_eq!(stmt.reset_status(rusqlite::StatementStatus::Run), 1);
             assert_eq!(
                 stmt.reset_status(rusqlite::StatementStatus::FullscanStep),

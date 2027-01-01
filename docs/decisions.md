@@ -1147,7 +1147,9 @@ lookup checks the leased connection and committed version. Keep live
 account, channel, policy and protocol checks with their respective owners.
 For empty file windows, reuse the binding only between matching committed
 source observations. Probe the requested range and capture a fresh cutoff
-on every request. Neither observation survives reopening the profile.
+on every request. Check that cutoff and the live offer while capturing
+participant authority. Keep separate checks immediately before and after
+the send. Neither observation survives reopening the profile.
 
 ## Retain the pending child while advancing a repair scan
 
@@ -1340,12 +1342,14 @@ Roster heartbeats can repeat the same sparse directory. The listener may
 remember only absent transcript keys, subject to the [bounded source
 check](performance-requirements.md#local-storage-under-mixed-load).
 For a synchronous page, verify negative batches from one observation
-together before returning any rows. Discard a stale page and repeat once
-with normal per-batch checks. Keep the selection free of external effects.
-For a long run of cold misses, the same page may exclude absent keys
-using a complete bounded set of conversation prefixes. Discard it at
-the end of selection. A full sample or any possible match requires the
-ordinary exact lookup. Never use a prefix as evidence of contact history.
+together before returning any rows. For a long run of cold misses, the
+page may exclude absent keys using a complete bounded set of conversation
+IDs. When another writer advances the source, an identical complete set
+can requalify those exclusions for this page only. This avoids replaying
+thousands of candidates on unrelated writes. Discard the set at the end
+of selection. A saturated sample or possible match requires an exact lookup.
+Discard an unverified page and retry once with normal per-batch checks.
+Keep the selection free of external effects.
 Keep call results, positive transcript matches and contact decisions local
 to each batch. Desktop eligibility and phone presence grants retain fresh
 index probes.
