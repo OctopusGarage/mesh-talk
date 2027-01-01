@@ -4284,6 +4284,12 @@ authorizations and account-signed withdrawals remain ordered. List active
 phone grants from that same signed directory. A sibling can accept a phone
 without a local pairing record and must also be able to revoke it.
 
+On desktop, label grant and sync rows with account-private device information.
+Load it once per visible roster and discard late results after an account or
+view change. Only the gateway inventory supplies revocation targets. Confirm
+the full device ID even when a name is available. Keep sync progress distinct
+from presence and surface failures and pending transfers outside idle groups.
+
 Enroll a phone once. Each full desktop holds the account signing key and
 its own device keys. A browser keeps its own keys and receives only a
 device certificate. The account signs a separate messaging grant binding

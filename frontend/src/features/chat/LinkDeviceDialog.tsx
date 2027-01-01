@@ -42,6 +42,7 @@ import { auth, chat, diag } from "@/lib/api";
 import { accountDocuments } from "@/lib/api/accountDocuments";
 import type {
   AccountLoginSyncStatus,
+  DeviceDirectory,
   DeviceSyncPolicy,
   DeviceSyncStatus,
   SyncCategory,
@@ -56,6 +57,8 @@ import { publishContactsBeforeLink } from "@/lib/linkedContacts";
 import { publishDraftsBeforeLink, useDrafts } from "@/store/drafts";
 import { useCopyFeedback } from "./useCopyFeedback";
 import { useSerialPoll } from "./useSerialPoll";
+import { deviceTitle } from "./personalDevice";
+import { DeviceIdentity } from "./PersonalDeviceRow";
 import { useChat } from "@/store/chat";
 import { useAuth } from "@/store/auth";
 import { CompatibilityNotice } from "./CompatibilityNotice";
@@ -89,6 +92,97 @@ function combinedSyncPhase(
   return device.document_phase && device.document_phase !== "up_to_date"
     ? device.document_phase
     : device.phase;
+}
+
+// The directory supplies display hints only. The native gateway owns the
+// revocable list and the full device ID remains the only action target.
+function PairingDevice({
+  id,
+  directory,
+  grant = false,
+  confirming = false,
+}: {
+  id: string;
+  directory?: DeviceDirectory;
+  grant?: boolean;
+  confirming?: boolean;
+}) {
+  const { t } = useTranslation();
+  const info = directory?.info[id];
+  const web = grant || directory?.phones.includes(id) || info?.client === "pwa";
+  const title = deviceTitle(
+    directory?.names[id],
+    info,
+    false,
+    t(web ? "linkDevice.webDevice" : "personal.linkedDevice"),
+  );
+  const identity = <DeviceIdentity device={{ id, title, phone: web, info }} />;
+  if (grant) {
+    return (
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">{identity}</div>
+        {!confirming && (
+          <div className="ms-11 text-xs text-muted-foreground">
+            {t("memberProfile.deviceId")}{" "}
+            <bdi className="whitespace-nowrap font-mono">…{id.slice(-6)}</bdi>
+          </div>
+        )}
+      </div>
+    );
+  }
+  return (
+    <details className="min-w-0 flex-1 text-sm">
+      <DisclosureSummary className="flex cursor-pointer items-center gap-2 py-1 text-foreground before:shrink-0">
+        {identity}
+        {!directory?.names[id] && (
+          <span className="shrink-0 text-xs text-muted-foreground">
+            ID <bdi className="font-mono">…{id.slice(-6)}</bdi>
+          </span>
+        )}
+      </DisclosureSummary>
+      <div className="mt-1 text-xs text-muted-foreground">
+        {t("memberProfile.deviceId")}{" "}
+        <code dir="ltr" className="block select-all break-all text-foreground">
+          {id}
+        </code>
+      </div>
+    </details>
+  );
+}
+
+function syncGroups(statuses: DeviceSyncStatus[], directory?: DeviceDirectory) {
+  const current: DeviceSyncStatus[] = [],
+    waiting: DeviceSyncStatus[] = [],
+    web: DeviceSyncStatus[] = [];
+  const revoked = new Set(directory?.revoked);
+  const grants = new Set(directory?.phones);
+  for (const device of statuses) {
+    const id = device.device_id;
+    if (revoked.has(id)) continue;
+    // Only collapse inert rows. Issues and pending transfers must stay visible.
+    if (
+      combinedSyncPhase(device) !== "offline" ||
+      device.error ||
+      device.pending_attachments ||
+      device.legacy_file_metadata ||
+      device.document_requires_upgrade ||
+      device.document_error ||
+      device.document_phase === "error" ||
+      device.document_phase === "disabled"
+    ) {
+      current.push(device);
+    } else if (grants.has(id)) {
+      web.push(device);
+    } else {
+      waiting.push(device);
+    }
+  }
+  return {
+    current,
+    waiting,
+    web,
+    count: current.length + waiting.length + web.length,
+  };
 }
 
 function linkFailureKey(error: unknown) {
@@ -469,6 +563,7 @@ function OwnedLinkDeviceDialog({
   const gatewayEdited =
     Object.keys(gatewayChanges(gatewayDraft, gateway)).length > 0;
   const [gatewayBusy, setGatewayBusy] = useState(false);
+  const [grantsVisible, setGrantsVisible] = useState(false);
   // A native save or revocation outlives a dismissed panel. New inventory
   // reads wait for that write, while earlier read results remain visit-scoped.
   const gatewayVisit = useRef(0);
@@ -631,6 +726,35 @@ function OwnedLinkDeviceDialog({
     null,
   );
   const [loginStatusFailed, setLoginStatusFailed] = useState(false);
+  // Read once for a visible roster, never per row or per sync status tick.
+  // The enclosing dialog is keyed by login, account and runtime. Retire a
+  // visit before accepting labels for the next one, even for identical IDs.
+  const ids =
+    pane === "sync"
+      ? [...syncStatus, ...(loginStatus?.devices ?? [])].map((d) => d.device_id)
+      : pane === "web" && grantsVisible
+        ? gateway?.phones
+        : undefined;
+  const roster =
+    open && ids?.length ? pane + "/" + [...new Set(ids)].sort().join(",") : "";
+  const [directory, setDirectory] = useState<DeviceDirectory>();
+  useLayoutEffect(() => {
+    setDirectory(undefined);
+    if (!roster || !myAccountId) return;
+    let active = true;
+    void chat.getDeviceDirectory(owner, myAccountId).then(
+      (result) => {
+        if (active) setDirectory(result);
+      },
+      () => {
+        /* Offline or older hosts can still identify a device by ID. */
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [owner, myAccountId, roster]);
+  const groups = syncGroups(syncStatus, directory);
   const linkCompatibility = clientCompatibilityIssue(linkError);
 
   useEffect(() => {
@@ -807,6 +931,7 @@ function OwnedLinkDeviceDialog({
     }
     openRef.current = v;
     setOpen(v);
+    setGrantsVisible(false);
     if (v) {
       recheckGateway.current = false;
       // Keep edits, but never carry availability or grant inventory from a
@@ -1644,6 +1769,16 @@ function OwnedLinkDeviceDialog({
           }
         }}
         onEscapeKeyDown={(event) => {
+          // Initial focus can move into the confirmation before its Escape
+          // listener takes over from the outer layer.
+          if (
+            confirmIdentity ||
+            document.activeElement?.closest("[data-rekey-dialog]")
+          ) {
+            event.preventDefault();
+            setConfirmIdentity(false);
+            return;
+          }
           if (
             document.activeElement
               ?.closest('[data-testid="phone-gateway"]')
@@ -1876,6 +2011,8 @@ function OwnedLinkDeviceDialog({
               setWriting={setWritingGateway}
               phoneGrant={phoneGrant}
               snapshot={gateway}
+              onDisclosure={setGrantsVisible}
+              directory={directory}
               unverified={gatewayUnverified}
               onMismatch={invalidateGateway}
               setValue={(next) => {
@@ -2342,30 +2479,33 @@ function OwnedLinkDeviceDialog({
                         : "linkDevice.loginSyncApplying",
               )}
             </p>
-            {loginStatus?.devices.map((device) => (
-              <p
-                key={device.device_id}
-                className="text-xs leading-relaxed text-muted-foreground"
-              >
-                <span className="font-mono">
-                  {shortId(device.device_id, 8)}
-                </span>
-                {" · "}
-                {t(
-                  device.phase === "unsupported"
-                    ? "linkDevice.credentialsUpgrade"
-                    : device.phase === "permission_denied"
-                      ? "linkDevice.loginSyncAccessDenied"
-                      : device.phase === "retry_scheduled"
-                        ? "linkDevice.loginSyncRetry"
-                        : device.phase === "up_to_date"
-                          ? "linkDevice.loginSyncReceived"
-                          : device.phase === "synchronizing"
-                            ? "linkDevice.loginSyncReceiving"
-                            : "linkDevice.loginSyncWaiting",
-                )}
-              </p>
-            ))}
+            {loginStatus?.devices
+              .filter(
+                (device) => !directory?.revoked.includes(device.device_id),
+              )
+              .map((device) => (
+                <div
+                  key={device.device_id}
+                  className="space-y-1 border-t pt-2 text-xs leading-relaxed"
+                >
+                  <PairingDevice id={device.device_id} directory={directory} />
+                  <p className="ms-11 text-muted-foreground">
+                    {t(
+                      device.phase === "unsupported"
+                        ? "linkDevice.credentialsUpgrade"
+                        : device.phase === "permission_denied"
+                          ? "linkDevice.loginSyncAccessDenied"
+                          : device.phase === "retry_scheduled"
+                            ? "linkDevice.loginSyncRetry"
+                            : device.phase === "up_to_date"
+                              ? "linkDevice.loginSyncReceived"
+                              : device.phase === "synchronizing"
+                                ? "linkDevice.loginSyncReceiving"
+                                : "linkDevice.loginSyncWaiting",
+                    )}
+                  </p>
+                </div>
+              ))}
           </section>
 
           <section className="space-y-3 rounded-lg border p-4">
@@ -2407,19 +2547,35 @@ function OwnedLinkDeviceDialog({
                 {syncError}
               </p>
             )}
-            {syncStatus.length > 0 && (
-              <div className="space-y-1 border-t pt-3" aria-live="polite">
-                {syncStatus.map((device) => (
+          </section>
+          {(groups.count > 0 || syncStatusError) && (
+            <section
+              className="space-y-2 rounded-lg border p-4"
+              data-sync-devices=""
+            >
+              <h3 className="font-display text-sm font-semibold">
+                {t("linkDevice.syncDevices")}
+                {!syncStatusError && " · " + groups.count}
+              </h3>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {t("linkDevice.syncDevicesHint")}
+              </p>
+              <div className="divide-y" aria-live="polite">
+                {groups.current.map((device) => (
                   <div
                     key={device.device_id}
-                    className="text-xs text-muted-foreground"
+                    data-sync-device={device.device_id}
+                    className="space-y-1 py-2 text-xs text-muted-foreground"
                   >
-                    <span className="font-mono">
-                      {shortId(device.device_id, 8)}
-                    </span>{" "}
-                    <span>
-                      {t(`linkDevice.syncPhase.${combinedSyncPhase(device)}`)}
-                    </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-foreground">
+                      <PairingDevice
+                        id={device.device_id}
+                        directory={directory}
+                      />
+                      <span className="max-w-[45%]">
+                        {t(`linkDevice.syncPhase.${combinedSyncPhase(device)}`)}
+                      </span>
+                    </div>
                     {combinedSyncPhase(device) === "waiting_for_files" && (
                       <p>{t("linkDevice.waitingForFilesHint")}</p>
                     )}
@@ -2435,13 +2591,11 @@ function OwnedLinkDeviceDialog({
                       <p>{t("linkDevice.legacyFileMetadata")}</p>
                     )}
                     {device.pending_attachments > 0 && (
-                      <span>
-                        {" "}
-                        ·{" "}
+                      <p>
                         {t("linkDevice.pendingAttachments", {
                           count: device.pending_attachments,
                         })}
-                      </span>
+                      </p>
                     )}
                     {device.error && (
                       <p role="alert" className="text-destructive">
@@ -2451,13 +2605,57 @@ function OwnedLinkDeviceDialog({
                   </div>
                 ))}
               </div>
-            )}
-            {syncStatusError && (
-              <p role="alert" className="text-xs text-destructive">
-                {t("linkDevice.syncStatusFailed", { error: syncStatusError })}
-              </p>
-            )}
-          </section>
+              {(
+                [
+                  ["waiting", groups.waiting],
+                  ["web", groups.web],
+                ] as const
+              ).map(
+                ([kind, devices]) =>
+                  devices.length > 0 && (
+                    <details
+                      key={kind}
+                      data-idle-sync={kind === "waiting" ? "" : undefined}
+                      data-web-sync={kind === "web" ? "" : undefined}
+                      className="border-t text-sm"
+                    >
+                      <DisclosureSummary className="cursor-pointer py-2 font-medium">
+                        {t(
+                          kind === "web"
+                            ? "linkDevice.webDevices"
+                            : "linkDevice.syncPhase.offline",
+                        )}{" "}
+                        · {devices.length}
+                      </DisclosureSummary>
+                      {kind === "web" && (
+                        <p className="mb-2 text-xs leading-relaxed text-muted-foreground">
+                          {t("linkDevice.webSyncHint")}
+                        </p>
+                      )}
+                      <div className="divide-y">
+                        {devices.map(({ device_id }) => (
+                          <div
+                            key={device_id}
+                            data-sync-device={device_id}
+                            className="py-2"
+                          >
+                            <PairingDevice
+                              id={device_id}
+                              directory={directory}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  ),
+              )}
+              {syncStatusError && (
+                <p role="alert" className="text-xs text-destructive">
+                  {t("linkDevice.syncStatusFailed", { error: syncStatusError })}
+                </p>
+              )}
+            </section>
+          )}
 
           {/* Lost / compromised device — rotate the account identity. */}
           <section className="flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4">
@@ -2485,6 +2683,7 @@ function OwnedLinkDeviceDialog({
                 </Button>
               </DialogTrigger>
               <DialogContent
+                data-rekey-dialog=""
                 onOpenAutoFocus={(event) => {
                   event.preventDefault();
                   document.getElementById("cancel-rekey")?.focus();
@@ -2620,6 +2819,8 @@ function PhoneGateway({
   owner,
   panel,
   phoneGrant,
+  directory,
+  onDisclosure,
   snapshot,
   setValue,
   busy,
@@ -2635,6 +2836,8 @@ function PhoneGateway({
   refresh: React.RefObject<(() => Promise<void>) | null>;
   panel: React.RefObject<HTMLDetailsElement | null>;
   phoneGrant?: string;
+  directory?: DeviceDirectory;
+  onDisclosure: (visible: boolean) => void;
   snapshot: GatewaySettings | undefined;
   onMismatch: () => void;
   unverified: boolean;
@@ -2750,7 +2953,7 @@ function PhoneGateway({
             ? "linkDevice.gatewayRemoved"
             : "linkDevice.gatewayUnknown",
       );
-      setNotice(device + " · " + result);
+      setNotice(t("memberProfile.deviceId") + " " + device + " · " + result);
     } catch (error) {
       if (!isVerificationCanceled(error)) setNotice(errorMessage(error));
     } finally {
@@ -2854,6 +3057,7 @@ function PhoneGateway({
         data-testid="phone-gateway"
         className="text-sm"
         onToggle={(event) => {
+          onDisclosure(event.currentTarget.open);
           if (expanded.current === event.currentTarget.open) return;
           expanded.current = event.currentTarget.open;
           if (expanded.current && !busy) {
@@ -2984,44 +3188,92 @@ function PhoneGateway({
             </div>
           )
         )}
-        {value?.phones?.map((device) => (
-          <div key={device} className="flex flex-wrap items-center gap-2 py-2">
-            <code className="break-all">{device}</code>
-            {selected === device ? (
-              <>
-                <Button
-                  disabled={writeDisabled}
-                  variant="destructive"
-                  aria-label={t("linkDevice.gatewayRevoke") + " · " + device}
-                  onClick={() => void revoke(device)}
-                >
-                  {t("linkDevice.gatewayRevoke")}
-                </Button>
-                <Button
-                  disabled={busy}
-                  variant="outline"
-                  data-cancel-revoke=""
-                  onClick={() => select("")}
-                >
-                  {t("common.cancel")}
-                </Button>
-              </>
-            ) : (
-              <Button
-                disabled={writeDisabled}
-                variant="outline"
-                aria-label={t("common.remove") + " · " + device}
-                data-revoke-device={device}
-                onClick={() => {
-                  setNotice("");
-                  select(device);
-                }}
-              >
-                {t("common.remove")}
-              </Button>
-            )}
-          </div>
-        ))}
+        {value?.phones && (
+          <section className="mt-3 space-y-2 border-t pt-3" data-web-grants="">
+            <h3 className="font-display font-semibold">
+              {t("linkDevice.webDevices")} · {value.phones.length}
+            </h3>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {t(
+                value.phones.length
+                  ? "linkDevice.grantHint"
+                  : "linkDevice.noGrants",
+              )}
+            </p>
+            <div className="divide-y">
+              {value.phones.map((device) => (
+                <div key={device} className="space-y-2 py-3">
+                  <div className="flex items-center gap-2">
+                    <PairingDevice
+                      id={device}
+                      directory={directory}
+                      grant
+                      confirming={selected === device}
+                    />
+                    {selected !== device && (
+                      <Button
+                        disabled={writeDisabled}
+                        variant="outline"
+                        aria-label={[
+                          t("linkDevice.reviewGrant"),
+                          directory?.names[device],
+                          t("memberProfile.deviceId") + " " + device,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        data-revoke-device={device}
+                        onClick={() => {
+                          setNotice("");
+                          select(device);
+                        }}
+                      >
+                        {t("linkDevice.reviewGrant")}
+                      </Button>
+                    )}
+                  </div>
+                  {selected === device && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 p-3">
+                      <p className="w-full text-xs text-muted-foreground">
+                        {t("memberProfile.deviceId")}{" "}
+                        <code
+                          dir="ltr"
+                          className="block select-all break-all text-foreground"
+                        >
+                          {device}
+                        </code>
+                      </p>
+                      <p className="w-full text-sm leading-relaxed">
+                        {t("linkDevice.revokeScope")}
+                      </p>
+                      <Button
+                        disabled={writeDisabled}
+                        variant="destructive"
+                        aria-label={[
+                          t("linkDevice.gatewayRevoke"),
+                          directory?.names[device],
+                          t("memberProfile.deviceId") + " " + device,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        onClick={() => void revoke(device)}
+                      >
+                        {t("linkDevice.gatewayRevoke")}
+                      </Button>
+                      <Button
+                        disabled={busy}
+                        variant="outline"
+                        data-cancel-revoke=""
+                        onClick={() => select("")}
+                      >
+                        {t("common.cancel")}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
         {mismatch && <p role="alert">{t("linkDevice.gatewayMismatch")}</p>}
         <p role="status" className="[overflow-wrap:anywhere]">
           {busy

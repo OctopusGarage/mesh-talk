@@ -3222,6 +3222,11 @@ When an opening menu focuses a control with a tooltip, suppress automatic
 tooltip activation during focus restoration. Check that one Escape dismisses
 the menu and returns focus without closing the underlying workspace. See the
 [workspace navigation check](../frontend/e2e/ui-audit-shell.spec.ts).
+For a nested confirmation, dispatch Escape from the first focus event as
+well as after mount. The outer dialog may still own the document listener.
+It must leave its own panel open and return focus to the confirmation trigger.
+The [device dialog test](../frontend/src/features/chat/LinkDeviceDialog.test.ts)
+exercises this handoff before changing account identity.
 After an asynchronous retry or reset, verify both keyboard focus and visibility
 inside the scrollable panel. A focused control can remain clipped when focus
 restoration suppresses scrolling. The [minimum window test](../frontend/e2e/minimum-window.spec.ts)

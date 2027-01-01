@@ -909,3 +909,162 @@ for (const language of ["en", "zh-Hans"]) {
     await expect(dialog.getByTestId("link-phone")).toBeDisabled();
   });
 }
+
+for (const language of ["en", "zh-Hans"]) {
+  test(`pairing distinguishes web access from sync with this computer (${language})`, async ({
+    page,
+  }, testInfo) => {
+    const chinese = language === "zh-Hans";
+    await page.addInitScript(
+      (lang) => localStorage.setItem("mesh-talk-lang", lang),
+      language,
+    );
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await enterChat(page);
+    await page.evaluate(() => {
+      const host = (
+        window as unknown as {
+          __TAURI_INTERNALS__: {
+            invoke: (
+              command: string,
+              args: Record<string, unknown>,
+            ) => Promise<unknown>;
+          };
+        }
+      ).__TAURI_INTERNALS__;
+      const invoke = host.invoke.bind(host);
+      const ids = Array.from(
+        { length: 10 },
+        (_, i) => "ab12cd34" + i.toString().repeat(24),
+      );
+      const phones = ids.slice(0, 4);
+      const names = [
+        "Work iPad",
+        "Home iPhone",
+        "Chrome on Mac",
+        "",
+        "Family Mac",
+        "Study PC",
+        "Travel laptop",
+        "Library",
+        "Laptop",
+        "Ubuntu",
+      ];
+      const directory = {
+        names: Object.fromEntries(ids.map((id, i) => [id, names[i]])),
+        phones,
+        info: Object.fromEntries(
+          ids
+            .filter((_, i) => i !== 3)
+            .map((id, i) => [
+              id,
+              {
+                client: phones.includes(id) ? "pwa" : "desktop",
+                platform:
+                  ["ipad", "iphone", "macos", "macos", "windows"][i] ?? "linux",
+                systemVersion: ["18.3", "18.4", "15", "15", "11"][i] ?? null,
+                version: null,
+                channel: i === 0 ? "dev" : "stable",
+              },
+            ]),
+        ),
+        revoked: [],
+      };
+      host.invoke = (command, args) => {
+        if (command === "get_device_hostnames")
+          return Promise.resolve(directory);
+        if (command === "phone_gateway_settings")
+          return Promise.resolve({
+            host: "desktop.local",
+            enabled: true,
+            running: true,
+            origin: "https://example.test",
+            phones,
+          });
+        if (command === "get_device_sync_status")
+          return Promise.resolve(
+            ids.map((device_id) => ({
+              device_id,
+              phase: "offline",
+              pending_attachments: 0,
+              error: null,
+            })),
+          );
+        if (command === "revoke_phone_access")
+          document.body.dataset.unexpectedRevoke = "true";
+        return invoke(command, args);
+      };
+    });
+    const action = page.getByTestId("sidebar-action-link");
+    if (!(await action.isVisible()))
+      await page.getByTestId("sidebar-overflow").click();
+    await action.click();
+    const dialog = page.getByTestId("link-device-dialog");
+    const gateway = dialog.getByTestId("phone-gateway");
+    await gateway.locator(":scope > summary").press("Enter");
+    const grants = gateway.locator("[data-web-grants]");
+    await expect(grants.getByRole("heading")).toHaveText(
+      chinese ? "已授权的网页设备 · 4" : "Web devices with access · 4",
+    );
+    await expect(grants.getByText("Work iPad")).toBeVisible();
+    await expect(grants.getByText("Home iPhone")).toBeVisible();
+    await expect(grants.locator("[data-revoke-device]")).toHaveCount(4);
+    await expect(grants.locator("code:visible")).toHaveCount(0);
+    await grants.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath("grants.png") });
+    const review = grants.locator("[data-revoke-device]").nth(1);
+    await review.press("Enter");
+    const cancel = grants.locator("[data-cancel-revoke]");
+    await expect(cancel).toBeFocused();
+    await expect(grants.locator("code:visible")).toHaveText(
+      "ab12cd34" + "1".repeat(24),
+    );
+    await expect(grants).toContainText(
+      chinese ? "独立邮局授权" : "post office permissions",
+    );
+    await page.setViewportSize({ width: 390, height: 720 });
+    await cancel.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() => dialog.evaluate((el) => el.scrollWidth - el.clientWidth))
+      .toBeLessThan(2);
+    const fullId = grants.locator("code:visible");
+    expect(
+      await fullId.evaluate((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getClientRects().length;
+      }),
+    ).toBe(1);
+    await page.screenshot({ path: testInfo.outputPath("review-narrow.png") });
+    await page.keyboard.press("Escape");
+    await expect(review).toBeFocused();
+    await expect(page.locator("body")).not.toHaveAttribute(
+      "data-unexpected-revoke",
+      "true",
+    );
+    await page.setViewportSize({ width: 760, height: 600 });
+    await dialog.locator("#link-view-sync").click();
+    const sync = dialog.locator("[data-sync-devices]");
+    await expect(sync.getByRole("heading")).toHaveText(
+      chinese ? "与本机的同步状态 · 10" : "Sync with this computer · 10",
+    );
+    await expect(
+      sync.locator("[data-idle-sync] [data-sync-device]"),
+    ).toHaveCount(6);
+    await expect(
+      sync.locator("[data-web-sync] [data-sync-device]"),
+    ).toHaveCount(4);
+    await expect(sync.locator("[data-sync-device]:visible")).toHaveCount(0);
+    await sync.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath("sync.png") });
+    const web = sync.locator("[data-web-sync]");
+    await web.locator(":scope > summary").press("Enter");
+    await expect(web.getByText("Home iPhone")).toBeVisible();
+    await expect(web).not.toContainText("Family Mac");
+    await expect(sync).not.toContainText(chinese ? "离线" : "Offline");
+    await web.locator("[data-sync-device] summary").first().press("Enter");
+    await expect(web.locator("code:visible")).toHaveText(
+      "ab12cd34" + "0".repeat(24),
+    );
+  });
+}

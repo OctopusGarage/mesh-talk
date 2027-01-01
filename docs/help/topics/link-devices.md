@@ -462,9 +462,25 @@ needs its own fresh code. Both sites can use the same trusted LAN certificate
 when the computer name and root fingerprint are unchanged. Each installation
 keeps its own device keys, drafts and pending messages.
 **Turn off** takes effect on restart. It keeps the certificate and grants.
-To withdraw a specific grant while the gateway is running, compare its
-device ID with the phone, select **Remove**, then **Revoke phone gateway
-access**. Independent post offices have separate access rules.
+
+### Identify a device before revoking access
+
+**Web devices with access** lists authorizations for this account. A browser
+and a Home Screen app on the same phone can each have a different device ID.
+The name and system are the last details reported by that device. An older
+installation may have only a device ID.
+
+1. In the app or browser you want to check, open **Settings → My computer** and find **This device ID**.
+2. On the computer, open **Mobile & web → LAN phone access**. Choose **Review access** beside the matching entry. Compare the full device ID. Choose **Cancel** if you only wanted to check it.
+3. To stop that installation from using the desktop gateway, choose **Revoke access** and verify your identity. Other computers apply the change when they sync. Saved chats and independent post office permissions remain.
+
+**Sync with this computer** shows progress for the other devices this computer
+knows on your account. Its count can differ from the web access list.
+Expand **No sync connection** to inspect idle devices. They can still be
+online. Web apps can receive messages through a gateway or post office.
+Pending transfers and failures stay visible outside the collapsed lists.
+
+### Configure a gateway with a launcher
 
 Launcher settings take precedence, including incomplete overrides.
 Use a stable HTTPS app origin with the PWA at `/mesh-talk/pwa/`. Choose a separate HTTPS gateway origin. Use either the built-in LAN listener below or an HTTPS reverse proxy forwarding to the loopback port. Set the following environment variables for the desktop app before launching it.

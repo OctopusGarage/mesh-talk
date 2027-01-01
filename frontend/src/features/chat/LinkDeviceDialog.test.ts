@@ -107,6 +107,12 @@ beforeEach(() => {
     applied_revision: null,
     devices: [],
   });
+  vi.spyOn(chat, "getDeviceDirectory").mockResolvedValue({
+    names: {},
+    info: {},
+    revoked: [],
+    phones: [],
+  });
   vi.spyOn(chat, "getDeviceSyncPolicy").mockResolvedValue(policy());
   vi.spyOn(chat, "getDeviceSyncStatus").mockResolvedValue([
     status("new-device"),
@@ -483,6 +489,44 @@ it("authenticates source sync expansion before publishing snapshots", async () =
   expect(document.activeElement).toBe(
     dialog()!.querySelector('[data-testid="link-show-code"]'),
   );
+});
+
+it("closes only the identity confirmation when Escape arrives during its initial focus", async () => {
+  const rotate = vi.spyOn(chat, "rekeyAccount").mockResolvedValue("unused");
+  await render();
+  await open("sync");
+  const review = dialog()!.querySelector<HTMLButtonElement>(
+    '[data-testid="review-rekey"]',
+  )!;
+  review.focus();
+  let escaped = false;
+  const onFocus = (event: FocusEvent) => {
+    if (
+      !(event.target instanceof HTMLElement) ||
+      event.target.id !== "cancel-rekey" ||
+      escaped
+    )
+      return;
+    escaped = true;
+    event.target.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  };
+  document.addEventListener("focusin", onFocus);
+  try {
+    await act(async () => review.click());
+  } finally {
+    document.removeEventListener("focusin", onFocus);
+  }
+  expect(escaped).toBe(true);
+  expect(rotate).not.toHaveBeenCalled();
+  expect(dialog()).not.toBeNull();
+  expect(document.getElementById("cancel-rekey")).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement).toBe(review));
 });
 
 it("requires an explicit decision before changing account identity", async () => {
@@ -1180,9 +1224,7 @@ it("does not claim up to date while account documents are still catching up", as
   ]);
   await render();
   await open("sync");
-  const device = Array.from(dialog()!.querySelectorAll("span.font-mono")).find(
-    (element) => element.textContent === "new-devi",
-  )?.parentElement;
+  const device = dialog()!.querySelector('[data-sync-device="new-device"]');
   expect(device?.textContent).toContain("Catching up");
   expect(device?.textContent).not.toContain("Up to date");
 });
@@ -1198,9 +1240,7 @@ it("keeps account document progress visible while file bytes are waiting", async
   ]);
   await render();
   await open("sync");
-  const device = Array.from(dialog()!.querySelectorAll("span.font-mono")).find(
-    (element) => element.textContent === "new-devi",
-  )?.parentElement;
+  const device = dialog()!.querySelector('[data-sync-device="new-device"]');
   expect(device?.textContent).toContain("Catching up");
   expect(device?.textContent).toContain("9 attachments pending");
   expect(device?.textContent).not.toContain("Up to date");
@@ -1217,9 +1257,7 @@ it("explains waiting file bytes without claiming messages or settings are blocke
   ]);
   await render();
   await open("sync");
-  const device = Array.from(dialog()!.querySelectorAll("span.font-mono")).find(
-    (element) => element.textContent === "new-devi",
-  )?.parentElement;
+  const device = dialog()!.querySelector('[data-sync-device="new-device"]');
   expect(device?.textContent).toContain("Waiting for files");
   expect(device?.textContent).toContain("Messages and settings can still sync");
   expect(device?.textContent).toContain("9 attachments pending");
@@ -1256,9 +1294,7 @@ it.each<[Partial<DeviceSyncStatus>, string, string]>([
     ]);
     await render();
     await open("sync");
-    const device = Array.from(
-      dialog()!.querySelectorAll("span.font-mono"),
-    ).find((element) => element.textContent === "new-devi")?.parentElement;
+    const device = dialog()!.querySelector('[data-sync-device="new-device"]');
     expect(device?.textContent).toContain(caption);
     expect(device?.textContent).toContain(i18n.t(`linkDevice.${hint}`));
     expect(device?.textContent).toContain("9 attachments pending");
@@ -1315,9 +1351,7 @@ it.each<[Partial<DeviceSyncStatus>, string, string]>([
     ]);
     await render();
     await open("sync");
-    const device = Array.from(
-      dialog()!.querySelectorAll("span.font-mono"),
-    ).find((element) => element.textContent === "new-devi")?.parentElement;
+    const device = dialog()!.querySelector('[data-sync-device="new-device"]');
     expect(device?.textContent).toContain(caption);
     expect(device?.textContent).toContain(i18n.t(`linkDevice.${hint}`));
     expect(device?.textContent).not.toContain(change.document_error);
@@ -1334,10 +1368,10 @@ it("retains ordinary offline status while documents have not settled", async () 
   ]);
   await render();
   await open("sync");
-  const device = Array.from(dialog()!.querySelectorAll("span.font-mono")).find(
-    (element) => element.textContent === "new-devi",
-  )?.parentElement;
-  expect(device?.textContent).toContain("Offline");
+  const device = dialog()!.querySelector('[data-sync-device="new-device"]');
+  expect(device?.closest("[data-idle-sync]")?.textContent).toContain(
+    "No sync connection",
+  );
   expect(device?.textContent).not.toContain("Catching up");
 });
 
@@ -1493,6 +1527,7 @@ it("refreshes device sync on its owner signal and retains the visible fallback",
   expect(chat.getAccountLoginSyncStatus).toHaveBeenCalledTimes(2);
   await act(async () => vi.advanceTimersByTimeAsync(5_000));
   expect(chat.getDeviceSyncStatus).toHaveBeenCalledTimes(4);
+  expect(chat.getDeviceDirectory).toHaveBeenCalledTimes(1);
 });
 
 it("does not issue a phone invitation after changing sessions during QR loading", async () => {
@@ -2333,9 +2368,14 @@ it.each(["ready", "error"])(
     expect(dialog()!.textContent).not.toContain(
       i18n.t("linkDevice.gatewayReady"),
     );
-    expect(panel.textContent).not.toMatch(/obsolete|old response/);
+    expect(panel.textContent).not.toContain("old response");
+    expect(panel.querySelector("[data-revoke-device]")).toBeNull();
     await act(async () => after.resolve({ ...ready, phones: ["current"] }));
-    expect(panel.textContent).toContain("current");
+    expect(
+      panel
+        .querySelector("[data-revoke-device]")
+        ?.getAttribute("data-revoke-device"),
+    ).toBe("current");
     expect(button.disabled).toBe(false);
     expect(
       dialog()!.querySelector("#link-pane-web [role=alert]")?.textContent,
@@ -3559,6 +3599,140 @@ it("loads LAN access on demand and disables only this owner's listener on restar
     await i18n.changeLanguage("zh-Hans");
   });
   expect(status.textContent).toContain("局域网接入将关闭");
+});
+
+it("identifies each web grant without using a name or an abbreviated ID to revoke it", async () => {
+  const a = "abcd1234" + "a".repeat(24);
+  const b = "abcd1234" + "b".repeat(24);
+  const ipad = {
+    platform: "ipad",
+    systemVersion: "18.3",
+    channel: "dev",
+    version: "1.0.0",
+    client: "pwa",
+  } as const;
+  vi.mocked(chat.getDeviceDirectory).mockResolvedValue({
+    names: { [a]: "Study", [b]: "Study" },
+    info: { [a]: ipad, [b]: ipad },
+    phones: [a, b, "not-in-this-gateway"],
+    revoked: [],
+  });
+  vi.spyOn(chat, "phoneGatewaySettings").mockResolvedValue({
+    managed: true,
+    enabled: true,
+    running: true,
+    host: "",
+    origin: "",
+    phones: [a, b],
+  });
+  const revoke = vi.spyOn(chat, "revokePhoneAccess").mockResolvedValue(true);
+  await render();
+  await open("web");
+  expect(chat.getDeviceDirectory).not.toHaveBeenCalled();
+  const panel = dialog()!.querySelector<HTMLDetailsElement>(
+    '[data-testid="phone-gateway"]',
+  )!;
+  await act(async () => {
+    panel.open = true;
+    panel.dispatchEvent(new Event("toggle"));
+  });
+  expect(chat.getDeviceDirectory).toHaveBeenCalledWith(
+    "owner-a",
+    "our-account",
+  );
+  expect(chat.getDeviceDirectory).toHaveBeenCalledTimes(1);
+  expect(panel.textContent).toContain("Web devices");
+  expect(panel.textContent).toContain("This device ID");
+  expect(panel.textContent).toContain("Study");
+  expect(panel.textContent).toContain("iPadOS 18.3");
+  expect(panel.textContent).toContain("Development");
+  expect(panel.textContent).not.toContain("not-in-this-gateway");
+  const buttons = panel.querySelectorAll<HTMLButtonElement>(
+    "[data-revoke-device]",
+  );
+  expect(buttons).toHaveLength(2);
+  expect(buttons[0].getAttribute("aria-label")).not.toBe(
+    buttons[1].getAttribute("aria-label"),
+  );
+  await act(async () => buttons[1].click());
+  expect(revoke).not.toHaveBeenCalled();
+  const confirmation = panel.querySelector(
+    "[data-cancel-revoke]",
+  )!.parentElement!;
+  expect(confirmation.textContent).toContain(b);
+  expect(confirmation.textContent).not.toContain(a);
+  expect(confirmation.textContent).toContain("post office");
+  await act(async () => confirmation.querySelector("button")!.click());
+  expect(revoke).toHaveBeenCalledWith("owner-a", b);
+});
+
+it("separates web grants, idle sync and actionable failures without inventing presence", async () => {
+  const idle = { ...status("tablet"), phase: "offline" as const };
+  vi.mocked(chat.getDeviceDirectory).mockResolvedValue({
+    names: {
+      tablet: "Study iPad",
+      laptop: "Family laptop",
+      stale: "Old tablet",
+      broken: "Work Mac",
+    },
+    info: {},
+    phones: ["tablet"],
+    revoked: ["stale"],
+  });
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([
+    idle,
+    { ...idle, device_id: "laptop" },
+    { ...idle, device_id: "stale" },
+    {
+      ...idle,
+      device_id: "broken",
+      pending_attachments: 2,
+      error: "retry needed",
+    },
+  ]);
+  await render();
+  await open("sync");
+  const pane = dialog()!.querySelector("#link-pane-sync")!;
+  expect(pane.textContent).toContain("Sync with this computer");
+  expect(pane.textContent).not.toContain("Old tablet");
+  expect(pane.textContent).not.toContain("Offline");
+  expect(pane.querySelector("[data-idle-sync]")?.textContent).toContain(
+    "Family laptop",
+  );
+  expect(pane.querySelector("[data-idle-sync]")?.textContent).not.toContain(
+    "Study iPad",
+  );
+  expect(pane.querySelector("[data-web-sync]")?.textContent).toContain(
+    "Study iPad",
+  );
+  const issue = pane.querySelector('[data-sync-device="broken"]')!;
+  expect(issue.textContent).toContain("Work Mac");
+  expect(issue.textContent).toContain("2 attachments pending");
+  expect(issue.textContent).toContain("retry needed");
+  expect(issue.closest("details")).toBeNull();
+});
+
+it("discards retired names and keeps device IDs available when a directory read fails", async () => {
+  const old = deferred<Awaited<ReturnType<typeof chat.getDeviceDirectory>>>();
+  vi.mocked(chat.getDeviceDirectory)
+    .mockReturnValueOnce(old.promise)
+    .mockRejectedValueOnce(new Error("names unavailable"));
+  await render();
+  await open("sync");
+  await replaceSession("owner-b", 2, "sync");
+  await act(async () =>
+    old.resolve({
+      names: { "new-device": "Private name" },
+      info: {},
+      phones: [],
+      revoked: [],
+    }),
+  );
+  expect(dialog()!.textContent).not.toContain("Private name");
+  expect(dialog()!.textContent).toContain("Linked device");
+  expect(dialog()!.textContent).toContain("Device ID");
+  expect(dialog()!.textContent).toContain("new-device");
+  expect(chat.getDeviceDirectory).toHaveBeenCalledTimes(2);
 });
 
 it("opens the requested phone's current grant without acting on a similarly named device", async () => {

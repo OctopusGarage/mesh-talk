@@ -27,16 +27,17 @@ export interface PersonalDevice {
   duplicate: boolean;
 }
 
-export function PersonalDeviceRow({
+/** Shared device identity. Presence and sync come from different owners. */
+export function DeviceIdentity({
   device,
   details = false,
 }: {
-  device: PersonalDevice;
+  device: Pick<PersonalDevice, "id" | "title" | "phone" | "info"> &
+    Partial<Pick<PersonalDevice, "own" | "duplicate">>;
   details?: boolean;
 }) {
-  const { t, i18n } = useTranslation();
-  const { id, own, phone, info, title, age, online, unknown, duplicate } =
-    device;
+  const { t } = useTranslation();
+  const { id, own, phone, info, title, duplicate } = device;
   const Icon =
     info?.platform === "ipad"
       ? Tablet
@@ -54,15 +55,6 @@ export function PersonalDeviceRow({
   const system = systemName(info, true);
   const client = phone ? "PWA" : info ? t("personal.desktop") : "";
   const subtitle = [system, client].filter((v) => v && v !== title).join(" · ");
-  const duration =
-    age === null || age < 60 || online || details || unknown
-      ? ""
-      : new Intl.RelativeTimeFormat(i18n.resolvedLanguage || "en", {
-          style: "narrow",
-        }).format(
-          -Math.floor(age / (age >= 86400 ? 86400 : age >= 3600 ? 3600 : 60)),
-          age >= 86400 ? "day" : age >= 3600 ? "hour" : "minute",
-        );
   return (
     <>
       <span
@@ -104,6 +96,31 @@ export function PersonalDeviceRow({
           </span>
         )}
       </span>
+    </>
+  );
+}
+
+export function PersonalDeviceRow({
+  device,
+  details = false,
+}: {
+  device: PersonalDevice;
+  details?: boolean;
+}) {
+  const { t, i18n } = useTranslation();
+  const { age, online, unknown } = device;
+  const duration =
+    age === null || age < 60 || online || details || unknown
+      ? ""
+      : new Intl.RelativeTimeFormat(i18n.resolvedLanguage || "en", {
+          style: "narrow",
+        }).format(
+          -Math.floor(age / (age >= 86400 ? 86400 : age >= 3600 ? 3600 : 60)),
+          age >= 86400 ? "day" : age >= 3600 ? "hour" : "minute",
+        );
+  return (
+    <>
+      <DeviceIdentity device={device} details={details} />
       <span
         className={
           "max-w-[30%] text-right text-xs " +

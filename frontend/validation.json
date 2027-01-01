@@ -2140,6 +2140,10 @@
             "reference": "docs/decisions.md#keep-phone-pairing-scannable-at-minimum-desktop-size"
           },
           {
+            "name": "Web grants and sibling sync progress use account-scoped names. Compare full device IDs before withdrawal. Sync availability never establishes presence. Keep actionable progress visible and reuse names across status-only refreshes.",
+            "reference": "docs/help/topics/link-devices.md#identify-a-device-before-revoking-access"
+          },
+          {
             "name": "Device linking makes account replacement explicit, invalidates stale consent, prepares source preferences before complete-sync enrollment, excludes mailbox-only peers and preserves scoped recovery",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
