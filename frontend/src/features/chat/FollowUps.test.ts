@@ -77,6 +77,7 @@ let host: HTMLDivElement, root: Root, items: FollowUp[];
 const previous = useChat.getState(),
   auth = useAuth.getState();
 const open = vi.fn();
+const back = vi.fn();
 const find = (selector: string) =>
   host.querySelector<HTMLButtonElement>(selector)!;
 const click = async (selector: string) =>
@@ -93,7 +94,7 @@ async function render(list = true, row = message, hidden = false) {
               owner: "me",
               key: "list",
               conversations,
-              back: vi.fn(),
+              back,
             }),
         ],
       }),
@@ -107,6 +108,7 @@ beforeEach(() => {
   concealed.clear();
   items = [];
   open.mockReset();
+  back.mockReset();
   useAuth.setState({ user: { id: "me", username: "me", display_name: "Me" } });
   useChat.setState({ open, active: conversation, messages: {}, deleted: {} });
   vi.spyOn(followUps, "load").mockImplementation(async () => items);
@@ -338,5 +340,73 @@ it("bounds previews and ignores a delayed lookup after changing accounts", async
     return context(first);
   });
   await click("[data-testid=follow-up-open]");
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("coalesces changes during a preview read and retries only the current history", async () => {
+  items = [first];
+  let finish!: (rows: (typeof preview)[]) => void;
+  const previews = vi.mocked(followUps.previews);
+  previews
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockRejectedValueOnce(new Error("History unavailable"));
+  await render();
+  const revision = useChat.getState().historyRevision ?? 0;
+  await act(async () => {
+    useChat.setState({ historyRevision: revision + 1 });
+    useChat.setState({ historyRevision: revision + 2 });
+  });
+  expect(previews).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    finish([{ ...preview, text: "Obsolete preview" }]);
+  });
+  expect(previews).toHaveBeenCalledTimes(2);
+  expect(host.textContent).not.toContain("Obsolete preview");
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  await click('[role="alert"] button');
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(previews).toHaveBeenCalledTimes(3);
+  expect(host.textContent).toContain(preview.text);
+  expect(find("[data-testid=follow-up-open]").disabled).toBe(false);
+  expect(open).not.toHaveBeenCalled();
+});
+
+it("pages through the flagged messages and goes back when the last page empties", async () => {
+  items = Array.from({ length: 21 }, (_, i) => ({
+    ...first,
+    message_id: String(i),
+  }));
+  const last = items[20];
+  await render();
+  const page = () => vi.mocked(followUps.previews).mock.lastCall![1];
+  const buttons = () =>
+    host.querySelectorAll<HTMLButtonElement>(
+      "[data-testid=follow-up-list] > div:first-child button[aria-label]",
+    );
+  expect(buttons()[0].disabled).toBe(true);
+  expect(page()).toEqual(items.slice(0, 20));
+  await act(async () => buttons()[1].click());
+  expect(page()).toEqual([last]);
+  expect(buttons()[1].disabled).toBe(true);
+  await act(async () => buttons()[0].click());
+  expect(page()).toEqual(items.slice(0, 20));
+  await act(async () => buttons()[1].click());
+  await click("[data-testid=follow-up-done]");
+  expect(followUps.set).toHaveBeenCalledWith("me", last, false);
+  expect(page()).toEqual(items);
+  expect(buttons()).toHaveLength(0);
+  const escape = new KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  });
+  find("[data-testid=follow-up-open]").dispatchEvent(escape);
+  expect(escape.defaultPrevented).toBe(true);
+  expect(back).toHaveBeenCalledOnce();
   expect(open).not.toHaveBeenCalled();
 });

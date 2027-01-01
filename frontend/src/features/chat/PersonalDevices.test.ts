@@ -1221,3 +1221,104 @@ it("separates channels, grant-only phones, duplicate names, revocations and live
     panel.querySelector('[data-device-id="phone-bbb222"]'),
   );
 });
+
+it("uses platform names for unnamed computers and tablets and keeps private names intact", async () => {
+  const desktop = {
+    client: "desktop",
+    channel: "stable",
+    version: "1.2.3",
+    systemVersion: null,
+  } as const;
+  vi.mocked(chat.getDeviceDirectory).mockResolvedValue({
+    ...directory({
+      ubuntu: "linux",
+      debian: "linux",
+      fedora: "linux",
+      laptop: "Kitchen",
+    }),
+    phones: ["tablet", "browser"],
+    info: {
+      "this-device": { ...desktop, platform: "macos" },
+      tablet: { ...desktop, client: "pwa", platform: "ipad" },
+      ubuntu: { ...desktop, platform: "ubuntu" },
+      debian: { ...desktop, platform: "debian" },
+      fedora: { ...desktop, platform: "fedora" },
+      laptop: { ...desktop, platform: "macos" },
+    },
+  });
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue(
+    ["ubuntu", "debian", "fedora", "laptop"].map((id) => status(id)),
+  );
+  await render();
+  const panel = await open();
+  for (const [id, label] of Object.entries({
+    "this-device": "Mac",
+    ubuntu: "Ubuntu",
+    debian: "Debian",
+    fedora: "Fedora",
+    tablet: "iPad",
+    browser: "PWA",
+    laptop: "Kitchen",
+  })) {
+    const row = panel.querySelector(`button[data-device-id="${id}"]`)!;
+    expect(row.querySelector("bdi")?.textContent).toBe(label);
+  }
+});
+
+it("lets Escape return to the selected device and leaves unrelated shortcuts to their owner", async () => {
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([status("other")]);
+  await render();
+  const panel = await open();
+  const row = () =>
+    panel.querySelector<HTMLButtonElement>('button[data-device-id="other"]')!;
+  const list = panel.querySelector("ul")!;
+  const key = (target: Element, key: string, flags: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+      ...flags,
+    });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  row().focus();
+  expect(key(row(), "Home", { ctrlKey: true })).toBe(false);
+  expect(key(row(), "Home", { metaKey: true })).toBe(false);
+  expect(key(row(), "Home", { altKey: true })).toBe(false);
+  expect(key(row(), "Tab")).toBe(false);
+  expect(key(list, "Home")).toBe(false);
+  expect(document.activeElement).toBe(row());
+  list.scrollTop = 57;
+  const details = await detail(panel, "other");
+  expect(details.contains(document.activeElement)).toBe(true);
+  await act(async () => {
+    expect(key(document.activeElement!, "Escape")).toBe(true);
+  });
+  expect(panel.querySelector('[data-testid="device-details"]')).toBeNull();
+  expect(document.activeElement).toBe(row());
+  expect(panel.querySelector("ul")?.scrollTop).toBe(57);
+});
+
+it("returns focus to this device when the displayed web grant is revoked", async () => {
+  const { notifySyncInvalidation } = await import("@/lib/syncInvalidation");
+  vi.mocked(chat.getDeviceDirectory).mockResolvedValue({
+    ...directory(),
+    phones: ["tablet"],
+  });
+  await render();
+  const panel = await open();
+  const details = await detail(panel, "tablet");
+  vi.mocked(chat.getDeviceDirectory).mockResolvedValue({
+    ...directory(),
+    revoked: ["tablet"],
+  });
+  await act(async () => {
+    notifySyncInvalidation({ owner: "owner", kind: "state" });
+  });
+  expect(details.isConnected).toBe(false);
+  expect(panel.querySelector('[data-device-id="tablet"]')).toBeNull();
+  expect(document.activeElement).toBe(
+    panel.querySelector('button[data-device-id="this-device"]'),
+  );
+});

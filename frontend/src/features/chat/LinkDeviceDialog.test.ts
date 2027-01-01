@@ -3473,6 +3473,10 @@ it("normalizes trusted installation URLs and rejects duplicate, ambiguous or pri
     "http://preview.test",
     "https://user@preview.test",
     "https://%2A.test",
+    "https://preview.test:65536",
+    // URL canonicalization maps these full-width characters to separators.
+    "https://a＊.test",
+    "https://a，b.test",
     "https://a.test,https://b.test",
   ]) {
     typeSite(site);
