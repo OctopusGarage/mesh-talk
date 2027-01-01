@@ -617,8 +617,9 @@ for the platform behavior.
 Review both Linux dependency paths when updating D-Bus crates. The
 [Tauri plugins](https://github.com/tauri-apps/plugins-workspace/issues/3716)
 use the blocking zbus 5.x API. Native network cost and portal clients use 6.x.
-[RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740.html)
-requires zbus 5.19.2 or later in 5.x and 6.10.0 or later in 6.x.
+Keep zbus at 5.19.3 or later in 5.x and 6.12.0 or later in 6.x. These
+versions fix the [D-Bus service deadlock](https://rustsec.org/advisories/RUSTSEC-2026-0752.html)
+and retain the [earlier fix](https://rustsec.org/advisories/RUSTSEC-2026-0740.html).
 The plugin path also needs [zvariant 5.15.2 or later](https://rustsec.org/advisories/RUSTSEC-2026-0741.html).
 
 Inspect `cargo tree --locked --target x86_64-unknown-linux-gnu -i zbus@5`
