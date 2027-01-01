@@ -6887,6 +6887,11 @@ a consumer before its generated inputs exist. The [source build owner](operation
 and `standards-wiring.test.mjs` cover dependency preparation and local CLI dispatch;
 real development launch and package generation remain separate acceptance evidence.
 
+For a builder shared by independent npm installations, run each consumer with
+only its declared dependencies available. The [public site builder](development/help-system.md#public-discovery-and-factual-accuracy)
+uses `site-dependencies.test.mjs` to check the locked minifier. The Pages build
+and frontend-only browser fixtures exercise module resolution in each direction.
+
 On macOS, run [native updater tests](../src-tauri/src/updates/native.rs) through
 the physical executable path. When a checkout shares a symlinked Cargo target,
 set `CARGO_TARGET_DIR="$(realpath target)"` for the validation command. Tauri

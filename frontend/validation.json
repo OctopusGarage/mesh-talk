@@ -709,7 +709,8 @@
       ],
       "node": [
         "scripts/diagnostics/react-singleton.test.mjs",
-        "frontend/scripts/theme-alpha.test.mjs"
+        "frontend/scripts/theme-alpha.test.mjs",
+        "tools/help/site-dependencies.test.mjs"
       ],
       "capability": {
         "summary": "Keep the production React renderer and hooks bound to one runtime across dependency layouts.",
@@ -2578,6 +2579,7 @@
         "frontend/e2e/site-downloads.spec.ts",
         "frontend/e2e/helpers/public-site.ts",
         "tools/help/site-fixture.mjs",
+        "tools/help/site-dependencies.test.mjs",
         "tools/help/site.mjs",
         "tools/help/navigation.mjs",
         "site/404.html",
@@ -2620,6 +2622,10 @@
         "summary": "Present the public product tour and searchable versioned user guide with accessible progressive interactions.",
         "guide": "docs/development/documentation-guidelines.md#public-documentation-styling",
         "invariants": [
+          {
+            "name": "Pages and browser fixtures build the same PWA with only their own locked build dependencies installed.",
+            "reference": "docs/development/help-system.md#public-discovery-and-factual-accuracy"
+          },
           {
             "name": "The static site and current/versioned help share the public theme and self-hosted font; content, download destinations and guide navigation remain usable without JavaScript.",
             "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
@@ -2669,6 +2675,7 @@
       "node": [
         "tools/help/help.test.mjs",
         "tools/help/corpus.test.mjs",
+        "tools/help/site-dependencies.test.mjs",
         "tools/help/public-language.test.mjs",
         "tools/help/discovery.test.mjs"
       ]

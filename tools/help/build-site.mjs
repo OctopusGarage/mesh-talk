@@ -1,4 +1,3 @@
-import { transform } from "esbuild";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { cp, readdir, readFile, writeFile } from "node:fs/promises";
@@ -74,9 +73,13 @@ export async function buildPublicSite({
   const pwa = join(destination, "pwa");
   // Keep classic scripts (shell and decoder worker) and ESM at their
   // installed URLs. Derive the precache from this build, never stale output.
-  const compiler = createRequire(import.meta.url).resolve("typescript/bin/tsc", {
-    paths: [import.meta.dirname, join(root, "frontend")],
-  });
+  // Pages installs tools/help alone. Browser and native fixtures install
+  // frontend without tools/help. Resolve the same locked tools in either case.
+  const require = createRequire(import.meta.url);
+  const resolveTool = (name) =>
+    require.resolve(name, { paths: [import.meta.dirname, join(root, "frontend")] });
+  const compiler = resolveTool("typescript/bin/tsc");
+  const { transform } = require(resolveTool("esbuild"));
   // Service workers run without DOM globals. Compile each environment
   // separately and include only the files emitted by these invocations.
   const emitted = [];
@@ -137,11 +140,7 @@ export async function buildPublicSite({
     `<meta name="mesh-talk-build" content="${channel}/${escapeHtml(data.version)}" />\n  </head>`));
   files.push(...launch.icons);
   // Self-host the decoder and its license. No runtime CDN or frame uploads.
-  // Pages installs tools/help. The native E2E cohort installs frontend.
-  // Both lockfiles pin the same decoder already used by desktop QR reading.
-  const decoder = pathToFileURL(createRequire(import.meta.url).resolve("jsqr", {
-    paths: [import.meta.dirname, join(root, "frontend")],
-  }));
+  const decoder = pathToFileURL(resolveTool("jsqr"));
   // Keep jsQR a classic script in the page and scanner worker. Compact the
   // decoder before hashing, leaving its license in the offline installation.
   const { code } = await transform(await readFile(decoder, "utf8"), {
