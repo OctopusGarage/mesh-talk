@@ -3482,6 +3482,17 @@ it("normalizes trusted installation URLs and rejects duplicate, ambiguous or pri
     typeSite(site);
     expect(save.disabled, site).toBe(true);
   }
+  const preview = "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev";
+  const addPreview = () => panel.querySelector("[data-add-preview]");
+  for (const site of [preview + ".example.org", preview + ":8443"]) {
+    typeSite(site);
+    expect(addPreview(), site).not.toBeNull();
+  }
+  typeSite(preview.toUpperCase() + ":443/mesh-talk/pwa/");
+  expect(addPreview()).toBeNull();
+  typeSite(preview + "/other");
+  expect(save.disabled).toBe(true);
+  expect(addPreview()).not.toBeNull();
   expect(settings).toHaveBeenCalledOnce();
   typeSite(" https://PREVIEW.test:8443/mesh-talk/pwa/ ");
   await act(async () => save.click());

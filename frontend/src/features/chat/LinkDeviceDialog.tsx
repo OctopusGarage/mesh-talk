@@ -2870,9 +2870,10 @@ function PhoneGateway({
   const sites =
     draft.sites ?? (snapshot?.origin || productionOrigin).split(",");
   const origins = sites.map(trustedOrigin);
+  const uniqueOrigins = new Set(origins);
   const valid =
     origins.every(Boolean) &&
-    new Set(origins).size === origins.length &&
+    uniqueOrigins.size === origins.length &&
     origins.join(",").length <= 2048;
   const setSites = (sites: string[]) => setDraft({ ...draft, sites });
   const restart = needsGatewayRestart(snapshot);
@@ -3135,7 +3136,7 @@ function PhoneGateway({
                 ))}
                 {sites.length < 8 && (
                   <div className="flex flex-wrap gap-2">
-                    {!origins.includes(previewOrigin) && (
+                    {!uniqueOrigins.has(previewOrigin) && (
                       <Button
                         data-add-preview=""
                         variant="outline"
