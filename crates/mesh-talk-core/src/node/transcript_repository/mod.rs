@@ -9,7 +9,7 @@ use std::{path::Path, sync::Arc};
 
 mod metadata;
 pub(in crate::node) use metadata::{
-    EventMembership, PhoneHistory, PhoneHistoryPage, ever_history_conversations,
+    EventMembership, HistoryPrefixes, PhoneHistory, PhoneHistoryPage, ever_history_conversations,
 };
 mod pages;
 #[cfg(test)]

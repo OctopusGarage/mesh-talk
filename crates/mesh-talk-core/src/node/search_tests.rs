@@ -1963,6 +1963,45 @@ fn account_ever_history_preserves_verified_route_less_legacy_transcripts() {
 }
 
 #[test]
+fn account_ever_history_sparse_desktop_bounds_one_roster_observation() {
+    use crate::storage::database::observations::READ_GUARDS;
+    let dir = tempfile::tempdir().unwrap();
+    let node = recent_search_node(dir.path());
+    let candidates: Vec<_> = (0..83 * 128).map(|n| format!("{n:032x}")).collect();
+    let before = READ_GUARDS.get();
+    let found = node.contact_history_account_ids(&candidates).unwrap();
+    let guards = READ_GUARDS.get() - before;
+    assert!(found.is_empty());
+    assert_eq!(guards, 4, "two empty pages each validate their source");
+
+    // Commits after the empty observation must be visible on both pages.
+    let own = node.account_id();
+    let across_pages = [candidates[0].clone(), candidates.last().unwrap().clone()];
+    for account in &across_pages {
+        let message = DmEnvelope::new(
+            own.clone(),
+            account.clone(),
+            [8; 32],
+            MessageBody::new(b"recent".to_vec(), None).encode(),
+        );
+        node.sentlog
+            .lock()
+            .unwrap()
+            .record(
+                account_conversation_id(&own, account),
+                1,
+                1,
+                &message.encode(),
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        node.contact_history_account_ids(&candidates).unwrap(),
+        std::collections::HashSet::from(across_pages)
+    );
+}
+
+#[test]
 fn account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches() {
     use super::super::queries::take_contact_history_keys;
     use crate::eventlog::{Author, event::EventId};
@@ -2143,6 +2182,49 @@ fn account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches(
         HashSet::from([requested[0].clone(), positive])
     );
     assert!(take_contact_history_keys() >= 3);
+
+    // One cleared legacy conversation among 162 peers and 65 local authors.
+    // No canonical candidates: this isolates the offline device-pair expansion.
+    use crate::storage::database::observations::READ_GUARDS;
+    for _ in 3..162 {
+        let peer = DeviceIdentity::generate();
+        let account = crate::identity::account::Account::generate();
+        assert!(
+            reopened
+                .roster
+                .lock()
+                .unwrap()
+                .update(
+                    &Announce::new_with_account(&peer, &account, "Sparse", 1),
+                    IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    &reopened.user_id(),
+                )
+                .accepted()
+        );
+    }
+    let before = READ_GUARDS.get();
+    assert_eq!(reopened.contact_history_account_ids(&[]).unwrap(), legacy);
+    let guards = READ_GUARDS.get() - before;
+    assert_eq!(guards, 3, "sample, exact confirmation, source validation");
+    assert_eq!(LAST_SITE.take().unwrap().file(), file!());
+    // An incomplete prefix set must never hide the cleared legacy match.
+    reopened.storage.database().transaction(|c| {
+        let mut put = c.prepare(
+            "INSERT INTO transcript_conversations(kind,conversation,record_count,body_bytes,revision) VALUES(?1,?2,0,0,1)"
+        )?;
+        for i in 1..=128u8 {
+            put.execute(rusqlite::params![super::super::transcript_repository::SENT, &[i; 32]])?;
+        }
+        Ok(())
+    }).unwrap();
+    take_contact_history_keys();
+    let before = READ_GUARDS.get();
+    assert_eq!(reopened.contact_history_account_ids(&[]).unwrap(), legacy);
+    assert_eq!(
+        READ_GUARDS.get() - before,
+        1 + (162_usize * 65).div_ceil(128)
+    );
+    assert_eq!(take_contact_history_keys(), 162 * 65);
 }
 
 fn configure_ever_history_privacy(node: &Node, directory: &std::path::Path) {

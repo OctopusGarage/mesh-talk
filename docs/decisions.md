@@ -1162,6 +1162,12 @@ Apply the same rule to committed call history before deriving either
 account or legacy transcript keys. Attribute each batch to its host call
 site using the existing [diagnostic labels](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 
+For large desktop rosters, use a complete, bounded sample of conversation
+prefixes from the current profile to rule out absent account or legacy
+conversations. Check possible matches exactly and verify the committed
+source before accepting any exclusions. A full sample or a racing commit
+requires an exact lookup. Discard the sample after use. See the [limits](performance-requirements.md#local-storage-under-mixed-load).
+
 A signed phone directory page already has its candidate devices. Query
 history only for their distinct accounts beyond the cursor, excluding
 hidden and restored accounts. Try current roster proofs for the first

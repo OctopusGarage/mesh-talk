@@ -38,7 +38,7 @@ impl LegacyContactBindings {
     fn conversations<'a>(
         &'a self,
         account: &'a str,
-    ) -> impl Iterator<Item = (String, ConversationId)> + 'a {
+    ) -> impl Iterator<Item = (&'a str, ConversationId)> + Clone + 'a {
         self.devices
             .get(account)
             .into_iter()
@@ -46,7 +46,7 @@ impl LegacyContactBindings {
             .flat_map(move |peer| {
                 self.own_authors.iter().map(move |author| {
                     (
-                        account.to_owned(),
+                        account,
                         super::conversation::dm_conversation_id_from_ed25519(author, peer),
                     )
                 })
@@ -108,7 +108,7 @@ impl ContactHistoryLookup<'_> {
             accounts
                 .iter()
                 .filter(|account| !result.contains(*account))
-                .map(|account| (account.clone(), account_conversation_id(&own, account))),
+                .map(|account| (account.as_str(), account_conversation_id(&own, account))),
         )?;
         result.extend(canonical);
         let pending: std::collections::HashSet<_> = accounts
@@ -170,26 +170,74 @@ impl Node {
             .cloned()
             .collect();
         let own = self.account.account_id();
-        let canonical = self.indexed_history_accounts(
-            None,
-            accounts
-                .into_iter()
-                .filter(|account| needed(account) && !result.contains(*account))
-                .map(|account| (account.to_owned(), account_conversation_id(&own, account))),
-        )?;
+        // The public input can be a single-pass iterator. Keep only borrowed
+        // names for one replayable page, deriving keys lazily in batches.
+        const ACCOUNT_PAGE: usize = 8192;
+        let accounts = accounts.into_iter();
+        let wide = accounts.size_hint().0 > 2 * CONTACT_HISTORY_BATCH;
+        let mut pending = accounts.filter(|account| needed(account) && !result.contains(*account));
+        let canonical_key = |account: &'a str| (account, account_conversation_id(&own, account));
+        let canonical = if wide {
+            let mut found = std::collections::HashSet::new();
+            loop {
+                let page: Vec<_> = pending.by_ref().take(ACCOUNT_PAGE).collect();
+                found.extend(self.roster_history_accounts(
+                    page.len(),
+                    page.iter().copied().map(canonical_key),
+                )?);
+                if page.len() < ACCOUNT_PAGE {
+                    break;
+                }
+            }
+            found
+        } else {
+            self.indexed_history_accounts(None, pending.map(canonical_key))?
+        };
         result.extend(canonical);
         // Filter each verified peer before expanding the local signing keys.
         let bindings = self.legacy_contact_bindings();
-        let legacy = self.indexed_history_accounts(
-            None,
-            bindings
-                .devices
-                .keys()
-                .filter(|account| needed(account) && !result.contains(*account))
-                .flat_map(|account| bindings.conversations(account)),
-        )?;
+        let eligible = bindings
+            .devices
+            .iter()
+            .filter(|(account, _)| needed(account) && !result.contains(*account));
+        let devices = eligible
+            .clone()
+            .map(|(_, peers)| peers.len())
+            .sum::<usize>();
+        let count = devices.saturating_mul(bindings.own_authors.len());
+        let pairs = eligible.flat_map(|(account, _)| bindings.conversations(account));
+        let legacy = self.roster_history_accounts(count, pairs)?;
         result.extend(legacy);
         Ok(result)
+    }
+
+    #[track_caller]
+    fn roster_history_accounts<'a>(
+        &self,
+        count: usize,
+        pairs: impl Iterator<Item = (&'a str, ConversationId)> + Clone,
+    ) -> Result<std::collections::HashSet<String>, super::NodeError> {
+        // Only sample for wide reads. A restored identity can multiply
+        // a handful of peer devices into thousands of conversation keys.
+        if count > 2 * CONTACT_HISTORY_BATCH
+            && let Some(index) =
+                super::transcript_repository::HistoryPrefixes::for_roster(&self.storage)?
+        {
+            let possible = if index.is_empty() {
+                // No transcript rows: skip deriving the IDs too.
+                Default::default()
+            } else {
+                self.indexed_history_accounts(
+                    None,
+                    pairs.clone().filter(|(_, key)| index.may_contain(key)),
+                )?
+            };
+            if index.still_current(&self.storage)? {
+                return Ok(possible);
+            }
+            // Discard the provisional selection and replay once after a write.
+        }
+        self.indexed_history_accounts(None, pairs)
     }
 
     fn legacy_contact_bindings(&self) -> LegacyContactBindings {
@@ -229,10 +277,10 @@ impl Node {
     }
 
     #[track_caller]
-    fn indexed_history_accounts(
+    fn indexed_history_accounts<'a>(
         &self,
         phone: Option<&super::transcript_repository::PhoneHistoryPage<'_>>,
-        associations: impl IntoIterator<Item = (String, ConversationId)>,
+        associations: impl IntoIterator<Item = (&'a str, ConversationId)>,
     ) -> Result<std::collections::HashSet<String>, super::NodeError> {
         let mut associations = associations.into_iter();
         let mut result = std::collections::HashSet::new();
@@ -254,9 +302,14 @@ impl Node {
                     &conversations,
                 )?,
             };
-            result.extend(batch.into_iter().filter_map(|(account, conversation)| {
-                known.contains(&conversation).then_some(account)
-            }));
+            result.extend(
+                batch
+                    .into_iter()
+                    .filter_map(|(account, conversation)| {
+                        known.contains(&conversation).then_some(account)
+                    })
+                    .map(str::to_owned),
+            );
         }
     }
 

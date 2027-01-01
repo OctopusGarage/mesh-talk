@@ -370,7 +370,7 @@ type MissingStamp = (
 pub(super) const HISTORY_PREFIXES: &str = "SELECT substr(conversation,1,4)
     FROM transcript_conversations WHERE kind IN (1,2,3) LIMIT 128";
 
-struct HistoryPrefixes {
+pub(in crate::node) struct HistoryPrefixes {
     stamp: MissingStamp,
     occupied: Vec<[u8; 4]>,
 }
@@ -392,12 +392,36 @@ impl HistoryPrefixes {
     }
 
     fn excludes(&self, stamp: MissingStamp, keys: &[ConversationId]) -> bool {
-        self.stamp == stamp
-            && keys.iter().all(|key| {
-                self.occupied
-                    .binary_search_by(|prefix| prefix.as_slice().cmp(&key.as_bytes()[..4]))
-                    .is_err()
-            })
+        self.stamp == stamp && keys.iter().all(|key| !self.may_contain(key))
+    }
+
+    pub(in crate::node) fn is_empty(&self) -> bool {
+        self.occupied.is_empty()
+    }
+
+    pub(in crate::node) fn may_contain(&self, key: &ConversationId) -> bool {
+        self.occupied
+            .binary_search_by(|prefix| prefix.as_slice().cmp(&key.as_bytes()[..4]))
+            .is_ok()
+    }
+
+    /// A synchronous desktop roster read owns its sample. Do not retain
+    /// negative keys between observations or carry a guard into selection.
+    #[track_caller]
+    pub(in crate::node) fn for_roster(profile: &ProfileStorage) -> Result<Option<Self>, LogError> {
+        let database = profile.database();
+        database.read(|c| {
+            let Some(source) = database.committed_source_on(c)? else {
+                return Ok(None);
+            };
+            Self::load(c, (source, std::time::Instant::now()))
+        })
+    }
+
+    #[track_caller]
+    pub(in crate::node) fn still_current(self, profile: &ProfileStorage) -> Result<bool, LogError> {
+        let database = profile.database();
+        database.read(|c| Ok(database.committed_source_on(c)? == Some(self.stamp.0)))
     }
 }
 

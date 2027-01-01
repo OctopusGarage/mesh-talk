@@ -3142,31 +3142,11 @@ impl Node {
         } else {
             SIGNED_PULL_MULTI_SOURCE_WINDOW
         };
-        let Some(manifest) = self
-            .active_attachment_manifest(file)
-            .map_err(|_| SessionError::UnexpectedMessage)?
-        else {
-            return Ok(SignedPull::Unchanged);
-        };
         let mut outcome = SignedPull::Unchanged;
         for _ in 0..SIGNED_PULL_WINDOWS_PER_TURN {
-            let Some((base, _)) =
-                self.signed_attachment_prefix(file, author, manifest.chunk_count())?
-            else {
-                // Irregular retained history is reconciled by the existing
-                // range/inventory path, which does not assume a dense prefix.
-                break;
-            };
             let started = tokio::time::Instant::now();
             let step = self
-                .try_pull_signed_file_chunk(
-                    channel,
-                    store,
-                    file,
-                    author,
-                    (base, sources, round),
-                    window,
-                )
+                .try_pull_signed_file_chunk(channel, store, file, author, (sources, round), window)
                 .await?;
             if step != SignedPull::Advanced {
                 if outcome == SignedPull::Unchanged {
@@ -3192,7 +3172,7 @@ impl Node {
         store: &std::sync::Mutex<super::privacy_sync::GuardedSyncStore<'_>>,
         file: ConversationId,
         author: Author,
-        lane: (u32, u32, &ChunkRound),
+        lane: (u32, &ChunkRound),
         window: u32,
     ) -> Result<SignedPull, SessionError> {
         let Some(progress) = self
@@ -3204,7 +3184,13 @@ impl Node {
         if progress.done >= progress.total {
             return Ok(SignedPull::Unchanged);
         }
-        let (base, source_count, round) = lane;
+        // Progress already validated the live manifest for this window.
+        // Recheck the original author's prefix before each network wait.
+        let Some((base, _)) = self.signed_attachment_prefix(file, author, progress.total)? else {
+            // Irregular retained history needs ordinary range reconciliation.
+            return Ok(SignedPull::Unchanged);
+        };
+        let (source_count, round) = lane;
         let claims = &round.claims;
         let count = progress
             .total
@@ -6895,7 +6881,7 @@ mod file_recovery_tests {
                 &store,
                 file,
                 author,
-                (1, 1, &ChunkRound::default()),
+                (1, &ChunkRound::default()),
                 crate::eventlog::repository::STAGING_BATCH as u32,
             )
             .await
@@ -6924,7 +6910,7 @@ mod file_recovery_tests {
                 &store,
                 file,
                 author,
-                (1, 2, &ChunkRound::default()),
+                (2, &ChunkRound::default()),
                 crate::eventlog::repository::STAGING_BATCH as u32,
             )
             .await
@@ -6949,6 +6935,26 @@ mod file_recovery_tests {
             b.file_progress(file).unwrap().unwrap().done,
             70,
             "one admitted connection must drain multiple independently durable request windows"
+        );
+        // A queued pass can observe completion after admission. Check the
+        // manifest once even when no request remains to send.
+        let bodies = crate::node::filebook::indexed::MANIFEST_BODY_READS.get();
+        assert_eq!(
+            b.pull_signed_file_turn(
+                &mut channel,
+                &store,
+                file,
+                author,
+                (1, &ChunkRound::default()),
+            )
+            .await
+            .unwrap(),
+            super::SignedPull::Unchanged
+        );
+        assert_eq!(
+            crate::node::filebook::indexed::MANIFEST_BODY_READS.get() - bodies,
+            1,
+            "a completed signed turn needs one live manifest"
         );
         let export = target.path().join("export.bin");
         b.save_file(file, &export).unwrap();

@@ -4283,6 +4283,10 @@ read must preserve presentation rather than authorizing expiry.
 For desktop eligibility, apply current positive call evidence before
 expanding transcript keys. Exercise removal and caller attribution in
 `account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches`.
+Verify wide desktop lookup against a cleared conversation among many
+unrelated device pairs. A complete prefix set can exclude absent keys
+only within that read. Check a colliding prefix, a new commit and a
+saturated sample in `ever_history_roster_sample_rejects_stale_exclusions`.
 When paging an authenticated device directory, deduplicate only the keys
 for account history. Preserve per-device alternatives until a live proof
 passes. Filter both device sources with the signed cursor before deriving

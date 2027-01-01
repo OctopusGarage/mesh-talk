@@ -1850,6 +1850,25 @@ zero transcript keys for these three peers. Removing that evidence restores
 all 65 legacy checks on the next refresh. Keep call history in the existing
 account document owner and release its lock before querying storage.
 
+When more than 256 eligible account IDs or legacy device pairs need a
+history check, the desktop can sample up to 128 four-byte conversation
+prefixes from the transcript index. For account iterators with a lower
+bound above 256, buffer at most 8,192 borrowed IDs per page for a retry
+(128 KiB of references on a 64-bit host). Smaller or unknown-length
+inputs keep streaming. With an empty index, skip deriving candidate
+conversation IDs. The two pages of 10,624 absent accounts
+in `account_ever_history_sparse_desktop_bounds_one_roster_observation`
+must cost at most four connection reads with an empty index. The sample
+uses at most 512 bytes of prefix data for one synchronous observation.
+Discard the sample at the limit. Match possible hits in ordinary batches
+and recheck the original writer epoch and MAIN version before publishing.
+On a mismatch or missing version, run the exact selection once. Discard
+the sample before the next refresh, including any new expiry check.
+In the recovery-origin regression above, 162 devices and 65 signing
+identities produce 10,530 pairs. With one cleared legacy match, require
+at most three read guards instead of 83. A larger index falls back to
+the existing exact reads plus one capped sample per wide selection.
+
 An authenticated phone directory may retain up to 8,192 absent conversation
 IDs per listener for up to 30 seconds of reuse from the first observation.
 Allocate on demand and discard on the next lookup after expiry or source
@@ -3497,8 +3516,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    and progress checks and check space before a transfer.
    Scope a confirmed empty result to one source.
    Leave the first 500 ms repair available. Eight unrelated wakes in the next
-   three seconds must add zero admissions for that peer. On consecutive
-   empty rounds, double the 3-second per-source delay up to the receiver's
+   three seconds must add zero admissions for that peer. A queued turn
+   that discovers completion must read the active manifest once, as in
+   `encrypted_signed_pull_commits_a_window_in_one_transaction`. Recheck
+   progress and the original author prefix before each new request.
+   On consecutive empty rounds, double the 3-second per-source delay up to the receiver's
    300-second idle repair interval without recording peer failures. In 9,000
    simulated wakes 100 ms apart, admit ten attempts (63 at the previous
    15-second cap). Ordinary wakes can be less frequent. Silent availability

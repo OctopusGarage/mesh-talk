@@ -2040,6 +2040,47 @@ fn phone_history_bounds_negative_keys_across_sparse_pages() {
 }
 
 #[test]
+fn ever_history_roster_sample_rejects_stale_exclusions() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    let sample = || HistoryPrefixes::for_roster(&owner).unwrap();
+    let empty = sample().unwrap();
+    assert!(empty.is_empty());
+    assert!(!empty.may_contain(&conv(1)));
+    store.record_durable(&sent(1)).unwrap();
+    assert!(!empty.still_current(&owner).unwrap());
+
+    let mut bytes = [1; 32];
+    bytes[31] = 2;
+    let collision = ConversationId::new(bytes);
+    let current = sample().unwrap();
+    assert!(current.may_contain(&conv(1)));
+    assert!(current.may_contain(&collision));
+    assert_eq!(
+        ever_history_conversations(&owner, &[collision, conv(1)]).unwrap(),
+        std::collections::HashSet::from([conv(1)])
+    );
+    assert!(current.still_current(&owner).unwrap());
+    // A full sample cannot prove absence, even at the exact row limit.
+    owner.database().transaction(|c| {
+        let mut put = c.prepare(
+            "INSERT INTO transcript_conversations(kind,conversation,record_count,body_bytes,revision) VALUES(?1,?2,0,0,1)"
+        )?;
+        for i in 2..=128 {
+            put.execute(params![SENT,conv(i).as_bytes().as_slice()])?;
+        }
+        Ok(())
+    }).unwrap();
+    assert!(sample().is_none());
+}
+
+#[test]
 fn ever_history_batches_reuse_plans_without_reusing_keys_or_answers() {
     let dir = tempfile::tempdir().unwrap();
     let owner = profile(
