@@ -6786,11 +6786,13 @@ signed event and parent cut. Do not chain unrelated controls and reconnection
 requirements onto an already complete invitation scenario.
 
 Use the desktop account-owned channel factory for the
-[cloud archive command](../src-tauri/src/google_drive/command_tests.rs) and
+[cloud archive command](../src-tauri/src/google_drive/command_tests.rs),
+[follow-up IPC fixture](../src-tauri/src/reception_host/ipc_tests.rs) and
 [silent join-history loopback](../crates/mesh-talk-core/src/node/join_history_tests.rs).
 Assert the owner account before seeding content. Keep the real file, archive
 and restart checks in the desktop regression. Local creation of a device-only
-group authorizes background migration, which can change the required invitation
+group authorizes background migration. It can invalidate a history read before
+the follow-up command resolves the exact message, or change the invitation
 proof between preparation and commit. Exercise that transition separately in
 [`account_maintenance_rejects_inflight_legacy_invitation_after_migration`](../crates/mesh-talk-core/src/node/channel_account_maintenance.rs).
 Require rejection without a grant, then verify that a fresh invitation remains

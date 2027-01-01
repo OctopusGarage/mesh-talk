@@ -503,10 +503,17 @@ fn follow_ups_keep_only_references_across_reopen_and_recheck_authority() {
     let fixture = Fixture::with_owner(owner);
     let (channel, id) = tauri::async_runtime::block_on(async {
         let handle = fixture.node.0.read().await.as_ref().unwrap().handle();
+        // A legacy group's background migration can invalidate the message
+        // lookup between reading history and flagging the reference over IPC.
         let channel = handle
-            .create_channel("follow-up group", vec![])
+            .create_account_channel_invited_if("follow-up group", vec![], |commit| commit())
             .await
             .unwrap();
+        assert_eq!(
+            handle.channel_owner_account_id(channel),
+            Some(handle.account_id()),
+            "the follow-up group must have desktop account authority before sending"
+        );
         handle
             .send_channel_message(channel, b"private original")
             .await
