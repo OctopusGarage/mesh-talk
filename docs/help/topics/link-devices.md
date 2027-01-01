@@ -264,6 +264,7 @@ Windows. Return to the web app and paste the image with **Command + V** or
 and choose **Link this device** within two minutes. Keep the screenshot
 private, including clipboard history and synced screenshot folders.
 
+**Connection help** in **Mobile & web** lists browser and LAN checks.
 If the connection fails, open the computer address from the help panel
 in the same browser. Stop at any certificate warning. A 404 without a
 warning means HTTPS answered. Check local network access in the site
@@ -424,7 +425,9 @@ can resolve the suggested `.local` name. The production site is prefilled
 on first setup. **Preview PWA** adds the development site. **Add another site**
 accepts a trusted HTTPS origin or its `/mesh-talk/pwa/` installation URL.
 Only add sites whose publishers you trust across the entire origin. You can
-enable up to eight sites. The first is selected by default for QR codes.
+enable up to eight sites. The site selected above the QR code comes from
+the invitation. Check that it matches the site open on the device you're
+linking. If it differs, select the matching site before scanning or pasting.
 
 Choose **Save**, quit Mesh Talk completely, reopen it and sign in. The message
 by **Show QR code** indicates when a restart is pending. If the gateway is

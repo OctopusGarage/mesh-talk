@@ -2235,9 +2235,18 @@ of durable state so replay cannot consume the interactive reservation.
 
 Separate mobile and browser enrollment, computer account linking and sync
 settings. Only the visible sync pane observes sync status. A changed source
-invalidates the input and consent. On a failed QR cancellation, hide the
-code and offer a retry until the original deadline. Keep issuance disabled
-while an unscoped cancellation is pending so it cannot reach a newer code.
+invalidates the input and consent, including submissions still waiting for
+drafts to save. Retiring a launcher with a visible invitation requests
+cancellation only while the issuing runtime still owns it.
+Keep gateway reads available during QR issuance and block conflicting writes.
+On a failed cancellation, hide the code and offer a retry until the original
+display deadline. Block issuance during a pending cancellation. If the host
+cannot confirm cancellation, wait until two minutes after its issuance reply,
+even when the code appeared late or the display deadline has passed.
+Request cancellation when display ends before that bound. Reveal the
+retry control if a background gateway recheck fails on returning to the pane.
+Focus the QR title on entry so optional controls cannot change the starting
+point or put the site shortcut under an immediate Enter keypress.
 Only open the public installation URL from the site shortcut. Count from before
 native issuance. The open dialog owns one deadline timer. Update only
 the countdown text while visible, recheck wall time after wake and

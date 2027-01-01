@@ -328,6 +328,8 @@ function OwnedLinkDeviceDialog({
   }>();
   const [phoneUrl, setPhoneUrl] = useState<string | null>(null);
   const invitationDeadline = useRef(0);
+  const latestHostExpiry = useRef(0);
+  const releaseInvitation = useRef<(() => void) | null>(null);
   const timeLeft = useRef<HTMLTimeElement>(null);
   // The dialog portal can mount after the deadline effect's first tick.
   const mountTimer = useCallback((element: HTMLTimeElement | null) => {
@@ -338,8 +340,11 @@ function OwnedLinkDeviceDialog({
   const expiryNotice = useRef<HTMLParagraphElement>(null);
   const focusExpiry = useRef(false);
   const [failedSite, setFailedSite] = useState("");
+  const [qrFailed, setQrFailed] = useState(false);
+  const cancelRetry = useRef<HTMLButtonElement>(null);
   const siteAttempt = useRef(0);
   const phoneButton = useRef<HTMLButtonElement>(null);
+  const phoneTitle = useRef<HTMLHeadingElement>(null);
   const [invitation, setInvitation] = useState<{
     value: string;
     until: number;
@@ -397,7 +402,9 @@ function OwnedLinkDeviceDialog({
   const targetLabel = selectedPeer
     ? `${selectedPeer.name || t("common.unnamed")} (${shortId(selectedPeer.user_id)})`
     : "";
+  const consentRevision = useRef(0);
   useEffect(() => {
+    consentRevision.current++;
     setAccountChangeConfirmed(false);
     setJoinCode("");
   }, [open, joinPeer, selectedPeer?.user_id, selectedPeer?.account_id]);
@@ -545,6 +552,7 @@ function OwnedLinkDeviceDialog({
   // Conceal the code while stopping it and leave its original deadline intact.
   const cancelInvitation = (close: boolean) => {
     if ((!phoneUrl && !code) || stopping() || !ownsSession()) return;
+    releaseInvitation.current = null;
     const session = dialogSession.current;
     const expires = invitation?.until ?? invitationDeadline.current;
     setCancellation({ stopping: true, close });
@@ -555,7 +563,7 @@ function OwnedLinkDeviceDialog({
       session === dialogSession.current &&
       Date.now() < expires;
     stopLinking(
-      expires,
+      latestHostExpiry.current,
       () => {
         if (!current()) return;
         returnToPhone.current = !close && !!phoneUrl;
@@ -593,6 +601,7 @@ function OwnedLinkDeviceDialog({
     }
     if (!v) {
       setCancellation(undefined);
+      setQrFailed(false);
       setPhoneUrl(null);
       setExpiredRoot(undefined);
       setInvitation(null);
@@ -612,6 +621,8 @@ function OwnedLinkDeviceDialog({
     () => () => {
       openRef.current = false;
       dialogSession.current++;
+      releaseInvitation.current?.();
+      releaseInvitation.current = null;
     },
     [],
   );
@@ -632,18 +643,24 @@ function OwnedLinkDeviceDialog({
       window.clearTimeout(timer);
       const ms = deadline - Date.now();
       if (ms <= 0) {
+        // A slow reply can leave the native code valid after we hide it.
+        // An explicit cancellation has already consumed this callback.
+        const release = releaseInvitation.current;
+        releaseInvitation.current = null;
+        release?.();
         if (invitation) {
-          focusExpiry.current = stopping();
+          focusExpiry.current = !release && stopping();
           returnToGenerate.current =
             !focusExpiry.current &&
-            !!activeInvitation.current?.contains(document.activeElement);
+            (cancelRetry.current === document.activeElement ||
+              !!activeInvitation.current?.contains(document.activeElement));
           setInvitation(null);
           setCancellation(undefined);
           setCodeExpired(true);
           return;
         }
         focusExpiry.current =
-          stopping() ||
+          (!release && stopping()) ||
           !!document.activeElement?.closest(
             "select, [data-review-certificate]",
           );
@@ -681,6 +698,7 @@ function OwnedLinkDeviceDialog({
   }, [creatingCode, expiredRoot, waitingForStop]);
   const showCode = async (phone = false) => {
     if (
+      (phone && gatewayWrite.current) ||
       stopping() ||
       waitingForStop ||
       isIssuing() ||
@@ -692,16 +710,26 @@ function OwnedLinkDeviceDialog({
       return;
     const session = dialogSession.current;
     const sourceAccount = myAccountId;
-    const ownsSourceAccount = () =>
-      ownsSession() && useChat.getState().myAccountId === sourceAccount;
+    const { runEpoch, identityEpoch } = useChat.getState();
+    // An unscoped native stop must never reach a replacement runtime.
+    const ownsSourceAccount = () => {
+      const current = useChat.getState();
+      return (
+        ownsSession() &&
+        current.myAccountId === sourceAccount &&
+        current.runEpoch === runEpoch &&
+        current.identityEpoch === identityEpoch
+      );
+    };
     setIssuance(phone ? "phone" : "computer");
+    setQrFailed(false);
     setCancellation(undefined);
     setExpiredRoot(undefined);
     setCodeExpired(false);
     setMsg(null);
     setMsgIsError(false);
-    // For unseen codes, use the latest possible issuance time (host reply).
-    // This never extends a displayed code's deadline.
+    // The host may create the invitation anytime up to its reply. Bound
+    // failed revocation from that reply, but display from the earlier request.
     let cleanupDeadline = 0;
     let displayed = false;
     try {
@@ -841,6 +869,8 @@ function OwnedLinkDeviceDialog({
           (errorKind(e) === "invalid-input" || errorKind(e) === "validation") &&
           gatewayPanel.current
         ) {
+          // Host readiness cannot turn a rejected issuance into a success.
+          setQrFailed(true);
           setGateway(undefined);
           gatewayPanel.current.open = true;
           void refreshGateway.current?.();
@@ -851,7 +881,17 @@ function OwnedLinkDeviceDialog({
         }
       }
     } finally {
-      if (cleanupDeadline && !displayed && ownsSourceAccount())
+      if (displayed) {
+        latestHostExpiry.current = cleanupDeadline;
+        releaseInvitation.current = () => {
+          if (
+            ownsSourceAccount() &&
+            Date.now() < cleanupDeadline &&
+            !stopping()
+          )
+            stopLinking(cleanupDeadline);
+        };
+      } else if (cleanupDeadline && ownsSourceAccount())
         stopLinking(cleanupDeadline);
       setIssuance(null);
     }
@@ -864,6 +904,7 @@ function OwnedLinkDeviceDialog({
 
   const doLink = async () => {
     const pairingCode = joinCode.replace(/\s+/g, "");
+    const consent = consentRevision.current;
     if (
       !selectedPeer ||
       !pairingCode ||
@@ -889,7 +930,8 @@ function OwnedLinkDeviceDialog({
       } catch {
         draftFailed = true;
       }
-      if (!current()) return;
+      // Reappearing with the same IDs cannot restore a withdrawn confirmation.
+      if (!current() || consent !== consentRevision.current) return;
       if (draftFailed || useDrafts.getState().error) {
         setMsgIsError(true);
         setMsg(t("drafts.saveFailed") + " " + t("contactVisibility.retry"));
@@ -1048,6 +1090,7 @@ function OwnedLinkDeviceDialog({
               <p role="alert">{t("linkDevice.cancelFailed")}</p>
               <Button
                 autoFocus
+                ref={cancelRetry}
                 onClick={() => cancelInvitation(cancellation.close)}
               >
                 {t("contactVisibility.retry")}
@@ -1063,9 +1106,17 @@ function OwnedLinkDeviceDialog({
         <DialogContent
           data-testid="link-device-dialog"
           className="phone-pairing transition-none"
+          onOpenAutoFocus={(event) => {
+            // The first action varies with the available sites and contacts.
+            if (!phoneTitle.current) return;
+            event.preventDefault();
+            phoneTitle.current.focus({ preventScroll: true });
+          }}
         >
           <DialogHeader>
-            <DialogTitle>{t("linkDevice.webTitle")}</DialogTitle>
+            <DialogTitle ref={phoneTitle} tabIndex={-1}>
+              {t("linkDevice.webTitle")}
+            </DialogTitle>
             <DialogDescription>
               {t("linkDevice.thisAccount")}{" "}
               {myAccountId && shortId(myAccountId, 12)}
@@ -1181,6 +1232,11 @@ function OwnedLinkDeviceDialog({
         </DialogContent>
       </Dialog>
     );
+  // A late reply can outlive the display deadline. Until the host's code
+  // expires, keep the cleanup outcome visible even in an expiry notice.
+  const stopNotice = waitingForStop
+    ? t(unconfirmed ? "linkDevice.unconfirmed" : "linkDevice.stopPending")
+    : null;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>
@@ -1208,18 +1264,18 @@ function OwnedLinkDeviceDialog({
             event.preventDefault();
             focusExpiry.current = false;
             expiryNotice.current.focus();
-          } else if (
-            returnToPhone.current &&
-            phoneButton.current &&
-            !phoneButton.current.disabled
-          ) {
+          } else if (returnToPhone.current && phoneButton.current) {
             event.preventDefault();
-            returnToPhone.current = false;
-            phoneButton.current.focus();
+            if (phoneButton.current.disabled) expiryNotice.current?.focus();
+            else {
+              returnToPhone.current = false;
+              phoneButton.current.focus();
+            }
           } else if (returnToGenerate.current && generate.current) {
             event.preventDefault();
             returnToGenerate.current = false;
-            generate.current.focus();
+            if (generate.current.disabled) expiryNotice.current?.focus();
+            else generate.current.focus();
           }
         }}
         onEscapeKeyDown={(event) => {
@@ -1289,15 +1345,11 @@ function OwnedLinkDeviceDialog({
             </button>
           ))}
         </div>
-        {waitingForStop &&
+        {stopNotice &&
           (expiredRoot === undefined || pane !== "web") &&
           (!codeExpired || pane !== "computer") && (
             <p role="status" className="text-sm">
-              {t(
-                unconfirmed
-                  ? "linkDevice.unconfirmed"
-                  : "linkDevice.stopPending",
-              )}
+              {stopNotice}
             </p>
           )}
         <div id="link-pane-web" hidden={pane !== "web"} className="space-y-3">
@@ -1308,6 +1360,11 @@ function OwnedLinkDeviceDialog({
             <p className="text-sm leading-relaxed text-muted-foreground">
               {t("linkDevice.webSteps")}
             </p>
+            {qrFailed && (
+              <p role="alert" className="text-sm font-medium text-destructive">
+                {t("linkDevice.qrIssueFailed")}
+              </p>
+            )}
             {!code && expiredRoot !== undefined && (
               <>
                 <p
@@ -1316,11 +1373,7 @@ function OwnedLinkDeviceDialog({
                   ref={expiryNotice}
                   className="text-sm"
                 >
-                  {t(
-                    waitingForStop
-                      ? "linkDevice.stopPending"
-                      : "linkDevice.phoneExpired",
-                  )}
+                  {stopNotice ?? t("linkDevice.phoneExpired")}
                 </p>
                 {expiredRoot && rootInfo(expiredRoot)}
               </>
@@ -1354,6 +1407,14 @@ function OwnedLinkDeviceDialog({
               </Button>
             )}
           </section>
+          <details className="text-sm">
+            <DisclosureSummary className="cursor-pointer py-1">
+              {t("redesign.connectionHelp")}
+            </DisclosureSummary>
+            <p className="leading-relaxed text-muted-foreground">
+              {t("linkDevice.webRecovery")}
+            </p>
+          </details>
           {!code && (
             <PhoneGateway
               owner={owner}
@@ -1367,6 +1428,7 @@ function OwnedLinkDeviceDialog({
                 if (ownsPanel()) setGateway(next);
               }}
               busy={gatewayBusy}
+              issuing={creatingPhone}
               setBusy={(next) => {
                 if (ownsPanel()) setGatewayBusy(next);
               }}
@@ -1391,11 +1453,7 @@ function OwnedLinkDeviceDialog({
               tabIndex={-1}
               className="text-sm"
             >
-              {t(
-                waitingForStop
-                  ? "linkDevice.stopPending"
-                  : "linkDevice.codeExpired",
-              )}
+              {stopNotice ?? t("linkDevice.codeExpired")}
             </p>
           )}
           <label
@@ -2017,6 +2075,7 @@ function PhoneGateway({
   snapshot,
   setValue,
   busy,
+  issuing,
   setBusy,
   draft,
   setDraft,
@@ -2031,12 +2090,16 @@ function PhoneGateway({
   snapshot: GatewaySettings | undefined;
   setValue: (next: GatewaySettings | undefined) => void;
   busy: boolean;
+  issuing: boolean;
   setBusy: (next: boolean) => void;
   clearSaved: (saved: GatewayDraft) => void;
   draft: GatewayDraft;
   setDraft: (next: GatewayDraft) => void;
 }) {
   const { t } = useTranslation();
+  // Reading the panel during native verification is safe. Mutating the
+  // gateway could make the pending invitation describe the wrong settings.
+  const writeDisabled = busy || issuing;
   const expanded = useRef(false);
   // Issuance can be rejected after the user opens the disclosure. Invalidate
   // that earlier read, including its failure, without overlapping host calls.
@@ -2061,7 +2124,11 @@ function PhoneGateway({
   const setSites = (sites: string[]) => setDraft({ ...draft, sites });
   const restart = needsGatewayRestart(snapshot);
   const status = restart
-    ? t("linkDevice.gatewayRestart")
+    ? t(
+        snapshot?.enabled
+          ? "linkDevice.gatewayRestart"
+          : "linkDevice.gatewayRestartOff",
+      )
     : snapshot?.running
       ? t("linkDevice.gatewayReady")
       : snapshot?.enabled || snapshot?.managed
@@ -2113,7 +2180,7 @@ function PhoneGateway({
     return chat.phoneGatewaySettings(owner, undefined);
   }
   async function revoke(device: string) {
-    if (!value || busy) return;
+    if (!value || writeDisabled) return;
     setBusy(true);
     setNotice("");
     try {
@@ -2137,7 +2204,8 @@ function PhoneGateway({
     }
   }
   async function update(change?: [string, string]) {
-    if (busy) return;
+    if (busy || (change && issuing)) return;
+    const collapsed = !change && !panel.current?.open ? panel.current : null;
     if (!change) setValue(undefined);
     select("");
     setBusy(true);
@@ -2159,7 +2227,15 @@ function PhoneGateway({
       }
     } catch (error) {
       if (!change) setValue(undefined);
-      if (!isVerificationCanceled(error)) setNotice(errorMessage(error));
+      if (!isVerificationCanceled(error)) {
+        setNotice(errorMessage(error));
+        if (collapsed && collapsed === panel.current) {
+          // Reveal Retry on a failed pane recheck. Consume the resulting
+          // toggle so it cannot issue another read and erase the error.
+          expanded.current = true;
+          collapsed.open = true;
+        }
+      }
     } finally {
       setBusy(false);
     }
@@ -2290,7 +2366,7 @@ function PhoneGateway({
               </fieldset>
               <div className="flex gap-2">
                 <Button
-                  disabled={busy || !value.host.trim() || !valid}
+                  disabled={writeDisabled || !value.host.trim() || !valid}
                   onClick={() =>
                     void update([
                       value.host.trim().toLowerCase(),
@@ -2303,7 +2379,7 @@ function PhoneGateway({
                 {value.enabled && (
                   <Button
                     variant="outline"
-                    disabled={busy}
+                    disabled={writeDisabled}
                     onClick={() => void update(["", ""])}
                   >
                     {t("linkDevice.gatewayOff")}
@@ -2319,7 +2395,7 @@ function PhoneGateway({
             {selected === device ? (
               <>
                 <Button
-                  disabled={busy}
+                  disabled={writeDisabled}
                   variant="destructive"
                   aria-label={t("linkDevice.gatewayRevoke") + " · " + device}
                   onClick={() => void revoke(device)}

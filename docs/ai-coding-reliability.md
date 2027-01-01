@@ -3138,8 +3138,22 @@ delay issuance across the deadline and check that no stale code appears
 and focus returns to the trigger. When cancellation targets a runtime,
 keep outstanding issuance and stops above all launchers for that runtime.
 Replace the launcher before each reply and verify that a new code waits
-for late issuance and its cleanup. Supply sites in a different order from
-the issued URL and compare the selector, QR and browser shortcut. A validation failure also invalidates a gateway
+for late issuance and its cleanup. Reject cleanup after the display deadline
+and verify that both invitation panes replace the pending status with the
+unconfirmed warning until the host deadline. Also delay a visible code,
+fail cancellation on user request and automatic expiry and check that
+crossing the earlier display deadline cannot release the host guard.
+Fail a collapsed gateway recheck and expose Retry without another read.
+During issuance, allow gateway reads and
+verify that saving and disabling LAN access stay unavailable.
+Test QR entry with and without
+site choices and tab from the title to the first available control.
+Remove the launcher with a visible invitation. Expect one stop for its
+original runtime and none for a replacement login or runtime. Suspend draft
+saving, remove and restore the selected source, then check that account
+adoption requires fresh confirmation. Supply sites in a different order
+from the issued URL and compare the selector, QR and browser shortcut.
+A validation failure also invalidates a gateway
 inventory read that started earlier. Hold the read across that failure, then
 return stale success and stale error in separate runs. Keep issuance blocked
 until a fresh read settles and only display the new grants.

@@ -701,11 +701,20 @@ test("sidebar phone pairing keeps the entire LAN QR scannable and cancels on clo
   await expect(page.getByTestId("link-show-code")).toBeHidden();
   await expect(page.locator("#link-sync-all")).toBeHidden();
   await expect(page.getByTestId("account-login-sync-status")).toBeHidden();
+  const help = page.locator("#link-pane-web summary", {
+    hasText: "Connection help",
+  });
+  await help.click();
+  await expect(page.getByText(/root fingerprint.*QR code/)).toBeVisible();
+  await help.click();
   await page.getByTestId("link-phone").click();
   const dialog = page.getByTestId("link-device-dialog");
   const qr = dialog.getByTestId("phone-qr");
   const site = dialog.getByRole("combobox", { name: "Trusted PWA sites" });
   await expect(site).toHaveValue("https://example.test");
+  await expect(dialog.getByRole("heading")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(site).toBeFocused();
   await site.selectOption(
     "https://mesh-talk-preview-12345678.example.workers.test",
   );
