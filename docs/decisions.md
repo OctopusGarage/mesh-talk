@@ -1376,9 +1376,23 @@ its own source identity and revision and pin the digest before publication.
 Offline access requires an independently authorized host or a saved copy.
 A personal grant allows an authorized reader to request a file from its
 publisher. Sending an independent copy uses ordinary attachment admission.
+Build each group catalog on demand from the local archive and group-scoped
+pages on directly reachable, accepted member devices. Match both device and
+account before sending the group selector. Keep local archive IDs out of
+remote transfer candidates and leave deletion with each host.
 Members can explicitly retain a separately encrypted group file. Each host
 checks membership per read and can remove its own copy. This permits offline
 handoff without assigning group membership authority to the post office.
+For [group file withdrawal](features/mesh-drive.md#group-files), native Drive
+records the serving account, device, group, publication ID and verified digest
+when a member keeps a copy. A retained source refers the next host to the
+original publisher. Register directly with that publisher before serving,
+so removal can bypass offline intermediaries. Only the authenticated source
+or matching publisher can withdraw the linked copy. Removal, pending cleanup
+and downstream notices commit together. A tombstone answers late registration
+and suppresses stale catalog entries for that exact publication. Ordinary
+downloads, exports and legacy copies have no inferred relationship. Each
+receipt covers one responding device.
 An office publication has its own explicit reader list and no mailbox
 lifetime. Standalone storage uses explicit device pins without mailbox
 discovery. Placement is opt-in per object and runs on page access.

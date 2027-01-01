@@ -13,6 +13,14 @@ export interface Entry {
   modified: number;
 }
 
+interface Listing {
+  archive_waiting?: string[];
+  entries: Entry[];
+  more: boolean;
+  bytes: number;
+  sharing_disabled?: boolean;
+}
+
 export function listRemote(
   owner: string,
   source: string,
@@ -20,15 +28,17 @@ export function listRemote(
   offset: number,
   group?: string,
 ) {
-  return invoke<{
-    entries: Entry[];
-    more: boolean;
-    bytes: number;
-    sharing_disabled?: boolean;
-  }>("owner_drive_remote", {
+  return invoke<Listing>("owner_drive_remote", {
     owner,
     source,
     device,
     action: { op: "list", offset, ...(group ? { group } : {}) },
+  });
+}
+
+export function listArchive(owner: string, group: string, offset: number) {
+  return invoke<Listing>("owner_drive", {
+    owner,
+    action: { op: "archiveList", group, offset },
   });
 }

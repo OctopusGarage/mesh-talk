@@ -1113,14 +1113,37 @@ Hide and minimize cancel the deadline. Recompute absolute expiry on activation
 before reading. The synthetic-clock regression checks 32 reviews sharing one
 WebView timer, zero while hidden and zero after retirement.
 
-Drive creates no reader at startup. In Network resources, render the first
+Drive creates no reader at startup. When Drive sharing is enabled, the
+participant service checks for an existing Drive directory on a tracked
+blocking task and loads outstanding [group file notices](features/mesh-drive.md#group-files)
+only for an existing store. The durable bounds are 4,096 local origins and
+8,192 host registrations. Keep at most one publisher link per active copy
+or retained withdrawal and one intermediate device per registration.
+Coalesce commits and feature changes. Watch roster changes only with pending
+work. Send serially with a three-second attempt budget. An online failure
+rotates the next publication for that destination and backs off from two
+seconds to one minute. One shared deadline covers all failed routes. Drop
+that state on route loss or change, feature disablement and runtime retirement.
+No idle timer or WebView state is needed. Inventory reads never trigger sends.
+The Drive loopback exercises restart, intermediate loss and online retry. Measure native startup,
+memory under a full queue and return to idle separately.
+
+In Network resources, render the first
 page immediately and batch subsequent changes behind one fixed 80 ms deadline.
 Flush the last change on completion. Park queued reads and automatic placement
 between files while hidden. Retire waits on navigation without freeing an
 in-flight native slot early. The 20-source regression checks the first result,
 the 80 ms batch and the final result, then no extra reads over 60 idle seconds.
-These are deterministic scheduling bounds. Native CPU, memory and network
-latency still require device measurements.
+The group catalog uses the same serial queue and 2,000-entry window.
+Page the local archive by 100 and remote sources by 20. Read existing
+digests with the archive rows. Opening, refreshing and successfully keeping
+a group copy each start a bounded scan. Archive changes retire the visible
+catalog and its fallback sources. Batch desktop changes over 100 ms. Receipt
+changes refresh the local inventory alone. Check up to 20 advertised identities
+against indexed withdrawal records per remote page on a tracked blocking task.
+No persistent catalog index or background polling is required. DriveActions exercises independent offsets, membership
+retirement and late responses. These are deterministic scheduling bounds.
+Native CPU, memory and network latency still require device measurements.
 
 On foreground activation or explicit copy, check one issued grant against
 successive 50-row pages, stopping on the exact match, the last page or read

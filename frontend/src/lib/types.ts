@@ -832,6 +832,8 @@ export interface NodeStateChangedEvent {
     | "delivery"
     | "private_delivery"
     | "files"
+    | "archive"
+    | "archive_receipts"
     | "documents"
     | "sync_status"
     | "read_receipts";

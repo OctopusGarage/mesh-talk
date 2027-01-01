@@ -11,7 +11,14 @@ export type SyncInvalidation = {
   rosterObservation?: RosterTicket;
   scope?: "documents" | "sync_status" | "read_receipts";
   kind:
-    "state" | "roster" | "delivery" | "files" | "contacts" | "account_profile";
+    | "state"
+    | "roster"
+    | "delivery"
+    | "files"
+    | "archive"
+    | "archive_receipts"
+    | "contacts"
+    | "account_profile";
 };
 const listeners = new Set<(change: SyncInvalidation) => void>();
 export function subscribeSyncInvalidation(

@@ -4,7 +4,7 @@ import { isRefreshVisible } from "@/lib/recoveryRefresh";
 import { waitForDriveWindow } from "./driveScheduling";
 import { SourceAvatar } from "./DriveAvatar";
 import { DriveNetwork, type Origin } from "./DriveNetwork";
-import { listRemote, type Entry } from "./driveRemote";
+import { listArchive, listRemote, type Entry } from "./driveRemote";
 import { readWithDeadline } from "@/lib/readDeadline";
 import {
   workspacePosition,
@@ -61,6 +61,7 @@ import {
 import { humanSize } from "@/lib/format";
 import { errorMessage } from "@/lib/error";
 import { displayName, useChat } from "@/store/chat";
+import { subscribeSyncInvalidation } from "@/lib/syncInvalidation";
 import type { AccountInfo, ChannelInfo } from "@/lib/types";
 
 type NameRange = {
@@ -76,6 +77,16 @@ function sameFile(candidate: Entry, previous: Entry) {
 const noPeers: ReturnType<typeof useChat.getState>["peers"] = [];
 type Folder = Pick<Entry, "id" | "name">;
 interface Page {
+  archive_receipts?: [number, number];
+  archive_hosts?: {
+    id: string;
+    device: string;
+    via?: string | null;
+    withdrawn: boolean;
+    confirmed: boolean;
+  }[];
+  archive_links?: string[];
+  archive_waiting?: string[];
   sharing_disabled?: boolean;
   trail?: [string, string][];
   folders?: Record<string, string>;
@@ -107,6 +118,7 @@ type Editor =
   | "send"
   | "revoke"
   | "trash"
+  | "withdraw"
   | "purge";
 function closeDisclosure(e: React.KeyboardEvent<HTMLDetailsElement>) {
   if (
@@ -172,6 +184,20 @@ export default function Contents({
   const [trash, setTrash] = useState(false);
   const [offset, setOffset] = useState(0);
   const [refresh, reload] = useState(0);
+  useEffect(() => {
+    if (!archive && !network && !remote) return;
+    return subscribeSyncInvalidation((change) => {
+      if (
+        change.owner === owner &&
+        (change.kind === "archive" ||
+          (change.kind === "archive_receipts" &&
+            archive &&
+            !network &&
+            !remote))
+      )
+        reload((n) => n + 1);
+    });
+  }, [owner, archive, network, remote]);
   const [page, setPage] = useState<Page>();
   const [removeStore, confirmStore] = useState<string>();
   const storeTrigger = useRef<HTMLButtonElement | null>(null);
@@ -263,6 +289,7 @@ export default function Contents({
     edit((mode) =>
       mode === "trash" ||
       mode === "purge" ||
+      mode === "withdraw" ||
       mode === "revoke" ||
       mode === "release"
         ? undefined
@@ -441,14 +468,14 @@ export default function Contents({
       readWithDeadline<Page>(() =>
         remote
           ? listRemote(owner, source, device, offset, group)
-          : invoke<Page>("owner_drive", {
-              owner,
-              action: archive
-                ? { op: "archiveList", group, offset }
-                : myShares
+          : archive
+            ? listArchive(owner, group, offset)
+            : invoke<Page>("owner_drive", {
+                owner,
+                action: myShares
                   ? { op: "sharedList", offset }
                   : { op: "list", parent, query, trash, offset },
-            }),
+              }),
       );
     function applyListing(result: Page) {
       if (result.trail)
@@ -940,6 +967,7 @@ export default function Contents({
       "restore",
       "release",
       "purge",
+      "withdraw",
       "revoke",
     ].includes(op);
     const editorWrite =
@@ -1065,14 +1093,18 @@ export default function Contents({
         dispatched = true;
         savingEditor.current = true;
       }
-      if (archive) {
+      if (archive && (!origin || origin.local)) {
         const action =
           op === "import"
             ? { op: "archiveImport", group, path }
             : op === "export"
               ? { op: "archiveExport", group: item?.parent, id: item?.id, path }
-              : { op: "archiveRemove", group: item?.parent, id: item?.id };
-        if (!["import", "export", "purge"].includes(op)) return;
+              : {
+                  op: op === "withdraw" ? "archiveWithdraw" : "archiveRemove",
+                  group: item?.parent,
+                  id: item?.id,
+                };
+        if (!["import", "export", "purge", "withdraw"].includes(op)) return;
         await invoke("owner_drive", { owner, action });
       } else if (op === "resume") {
         await invoke("owner_drive_remote", {
@@ -1150,14 +1182,15 @@ export default function Contents({
             .filter(Boolean)
             .join(" · ")
         : "";
+      if (op === "pin" && archive) reload((n) => n + 1);
       if (op === "rename" || op === "folder") changeName(editingKey.current);
       if (op === "grant") recipientFilter.current = { key: "", query: "" };
       if (op === "move") move(undefined);
-      if (["import", "restore", "trash", "purge"].includes(op))
+      if (["import", "restore", "trash", "purge", "withdraw"].includes(op))
         returnToList.current = true;
       const top = retryScroll.current ?? rows.current?.scrollTop ?? 0;
       if (!origin) reset(op === "rename" || op === "folder");
-      if (["trash", "restore", "purge"].includes(op) && item) {
+      if (["trash", "restore", "purge", "withdraw"].includes(op) && item) {
         retryScroll.current = top;
         neighbor.current = Math.max(
           0,
@@ -1170,14 +1203,20 @@ export default function Contents({
         op !== "grant"
       )
         setOffset(0);
-      if (["trash", "restore", "purge"].includes(op) && item)
+      if (["trash", "restore", "purge", "withdraw"].includes(op) && item)
         notify(
           [
             t("common.done"),
-            t("meshDrive." + op),
+            t(
+              op === "withdraw"
+                ? "meshDrive.withdrawSent"
+                : archive && op === "purge"
+                  ? "meshDrive.localOnly"
+                  : "meshDrive." + op,
+            ),
             item.name,
             "#" + item.id.slice(-8),
-            op === "restore" || op === "purge"
+            op === "restore" || op === "purge" || op === "withdraw"
               ? item.parent
                 ? archive
                   ? (channels.find((c) => c.channel_id === item.parent)?.name ??
@@ -1242,7 +1281,7 @@ export default function Contents({
           ].join(" · "),
         );
     } catch (e) {
-      if (item && ["trash", "purge", "restore"].includes(op)) {
+      if (item && ["trash", "purge", "withdraw", "restore"].includes(op)) {
         const top = retryScroll.current ?? rows.current?.scrollTop ?? 0;
         reset();
         retryScroll.current = top;
@@ -1337,6 +1376,19 @@ export default function Contents({
     ];
   }, [targets, editor, channels, t, ownAccount]);
   const validRecipient = audiences.some((choice) => choice.id === value);
+  const catalog =
+    archive && group && targets.some((c) => c.id === "group/" + group)
+      ? channels.find(
+          (c) =>
+            c.channel_id === group &&
+            c.owner_account_id &&
+            !c.directory_reconciling,
+        )
+      : undefined;
+  // Never turn a retired group visit into an unscoped network scan.
+  useEffect(() => {
+    if (network && archive && !catalog) setNetwork(false);
+  }, [network, archive, catalog]);
   if (linkMode && (linkMode === "open" || selected))
     return (
       <DriveLinks
@@ -1379,9 +1431,11 @@ export default function Contents({
         }}
       />
     );
-  if (network)
+  if (network && (!archive || catalog))
     return (
       <DriveNetwork
+        catalog={catalog}
+        catalogRevision={refresh}
         channels={channels}
         owner={owner}
         busy={busy}
@@ -1742,6 +1796,7 @@ export default function Contents({
             editor === "rename" ||
             editor === "trash" ||
             editor === "purge" ||
+            editor === "withdraw" ||
             editor === "revoke" ||
             editor === "release" ||
             editor === "retain" ||
@@ -1806,7 +1861,7 @@ export default function Contents({
                 {t("meshDrive.archive")}
               </Button>
             )}
-            {!moving && !archive && (
+            {!moving && (!archive || catalog) && (
               <Button
                 ref={networkTrigger}
                 size="sm"
@@ -1819,7 +1874,7 @@ export default function Contents({
                 }}
               >
                 <Network />
-                {t("meshDrive.network")}
+                {t(catalog ? "meshDrive.groupCatalog" : "meshDrive.network")}
               </Button>
             )}
             {!moving && !archive && (
@@ -2010,9 +2065,48 @@ export default function Contents({
             </p>
           )}
           {archive && (
-            <p className="text-sm text-muted-foreground">
-              {t("meshDrive.archiveHint")}
-            </p>
+            <div className="text-sm text-muted-foreground">
+              {t("meshDrive.archiveHint")}{" "}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy || !!editor}
+                onClick={() => reload((n) => n + 1)}
+              >
+                {t("meshDrive.refreshArchive")}
+              </Button>
+              {!!page?.archive_hosts?.some((h) => h.withdrawn) && (
+                <details onKeyDown={closeDisclosure}>
+                  <DisclosureSummary className="cursor-pointer text-primary">
+                    {t("meshDrive.withdrawStatus")}
+                  </DisclosureSummary>
+                  {page.archive_receipts && (
+                    <p>
+                      {t("meshDrive.withdrawConfirmed")} ·{" "}
+                      {page.archive_receipts[0]} /{" "}
+                      {t("meshDrive.withdrawPending")} ·{" "}
+                      {page.archive_receipts[1]}
+                    </p>
+                  )}
+                  <div className="max-h-28 overflow-y-auto">
+                    {page.archive_hosts
+                      .filter((h) => h.withdrawn)
+                      .map((h) => (
+                        <div className="break-all" key={h.id + "/" + h.device}>
+                          #{h.id.slice(-8)} · {h.device.slice(-8)}
+                          {h.via && " ← " + h.via.slice(-8)} ·{" "}
+                          {t(
+                            h.confirmed
+                              ? "meshDrive.withdrawConfirmed"
+                              : "meshDrive.withdrawPending",
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                </details>
+              )}
+            </div>
           )}
           {sibling && (
             <div className="flex flex-wrap gap-2 items-center">
@@ -2318,8 +2412,37 @@ export default function Contents({
                     variant="destructive"
                     onClick={() => begin("purge")}
                   >
-                    {t("meshDrive.purge")}
+                    {t("meshDrive.localOnly")}
                   </Button>
+                  {!page?.archive_links?.includes(selected.id) &&
+                    targets.some(
+                      (c) => c.id === "group/" + selected.parent,
+                    ) && (
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={!page}
+                        onClick={() => begin("withdraw")}
+                      >
+                        {t("meshDrive.withdraw")}
+                      </Button>
+                    )}
+                  <span className="basis-full break-all text-xs">
+                    {page?.archive_waiting?.includes(selected.id) && (
+                      <span role="status" className="block">
+                        {t("meshDrive.registrationPending")}
+                      </span>
+                    )}
+                    {t("meshDrive.knownHosts")} ·{" "}
+                    {page?.archive_hosts
+                      ?.filter((h) => h.id === selected.id)
+                      .map(
+                        (h) =>
+                          h.device.slice(-8) +
+                          (h.via ? " ← " + h.via.slice(-8) : ""),
+                      )
+                      .join(", ") || "—"}
+                  </span>
                 </>
               ) : remote ? (
                 <>
@@ -2690,16 +2813,21 @@ export default function Contents({
               )}
               {editor === "trash" ||
               editor === "purge" ||
+              editor === "withdraw" ||
               editor === "revoke" ? (
                 <span className="max-w-full break-all">
                   {t(
                     editor === "trash"
                       ? "meshDrive.trashWarning"
-                      : editor === "purge"
-                        ? archive || selected?.folder
-                          ? "meshDrive.confirm"
-                          : "meshDrive.purgeHistory"
-                        : "meshDrive.revoke",
+                      : editor === "withdraw"
+                        ? "meshDrive.withdrawWarning"
+                        : editor === "purge"
+                          ? archive
+                            ? "meshDrive.localWarning"
+                            : selected?.folder
+                              ? "meshDrive.confirm"
+                              : "meshDrive.purgeHistory"
+                          : "meshDrive.revoke",
                   )}{" "}
                   ·{" "}
                   {[
@@ -2838,7 +2966,9 @@ export default function Contents({
                 size="sm"
                 type="submit"
                 data-skip-restore={
-                  ["trash", "release", "purge", "revoke"].includes(editor)
+                  ["trash", "release", "purge", "withdraw", "revoke"].includes(
+                    editor,
+                  )
                     ? ""
                     : undefined
                 }
@@ -2853,13 +2983,18 @@ export default function Contents({
                 variant={
                   editor === "trash" ||
                   editor === "purge" ||
+                  editor === "withdraw" ||
                   editor === "revoke" ||
                   editor === "release"
                     ? "destructive"
                     : "default"
                 }
               >
-                {t("meshDrive." + editor)}
+                {t(
+                  archive && editor === "purge"
+                    ? "meshDrive.localOnly"
+                    : "meshDrive." + editor,
+                )}
               </Button>
               <Button
                 type="button"
@@ -2868,6 +3003,7 @@ export default function Contents({
                 autoFocus={
                   editor === "trash" ||
                   editor === "purge" ||
+                  editor === "withdraw" ||
                   editor === "revoke" ||
                   editor === "release"
                 }

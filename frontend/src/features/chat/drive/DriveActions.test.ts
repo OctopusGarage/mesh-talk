@@ -7,6 +7,7 @@ import { useAvatars } from "@/store/avatars";
 import { useAuth } from "@/store/auth";
 import { useSettings } from "@/store/settings";
 import { useChat } from "@/store/chat";
+import { notifySyncInvalidation } from "@/lib/syncInvalidation";
 import { DriveDialog } from "./DriveDialog";
 
 const bridge = vi.hoisted(() => ({
@@ -407,9 +408,76 @@ it("publishes to the selected group and exports and removes from the owning grou
   await click("export");
   local("archiveExport", { group, id: ref.id, path: "/out" });
   await pick();
-  await click("purge");
-  await click("purge");
+  await click("localOnly");
+  expect(document.body.textContent).toContain(key("localWarning"));
+  await click("localOnly");
   local("archiveRemove", { group, id: ref.id });
+});
+it("confirms group withdrawal separately and addresses the selected publication in all groups", async () => {
+  await click("archive");
+  await pick();
+  await click("withdraw");
+  expect(document.body.textContent).toContain(key("withdrawWarning"));
+  await click("cancel");
+  expect(
+    bridge.invoke.mock.calls.some(
+      ([, args]) => args?.action?.op === "archiveWithdraw",
+    ),
+  ).toBe(false);
+  await click("withdraw");
+  await click("withdraw");
+  local("archiveWithdraw", { group, id: ref.id });
+});
+it("refreshes withdrawal receipts only in the selected local group", async () => {
+  await click("archive");
+  await change("group", group);
+  bridge.invoke.mockClear();
+  await click("refreshArchive");
+  local("archiveList", { group, offset: 0 });
+  bridge.invoke.mockClear();
+  await act(async () =>
+    notifySyncInvalidation({ owner, kind: "archive_receipts" }),
+  );
+  local("archiveList", { group, offset: 0 });
+  expect(
+    bridge.invoke.mock.calls.some(([cmd]) => cmd === "owner_drive_remote"),
+  ).toBe(false);
+});
+
+it("shows outstanding and confirmed devices but never offers a host the publisher action", async () => {
+  bridge.invoke.mockResolvedValue({
+    entries: [{ ...file, parent: group }],
+    bytes: 42,
+    archive_links: [file.id],
+    archive_waiting: [file.id],
+    archive_receipts: [11, 110],
+    archive_hosts: [
+      { id: file.id, device: "active", withdrawn: false, confirmed: false },
+      {
+        id: "old",
+        device: "waiting",
+        via: "middle",
+        withdrawn: true,
+        confirmed: false,
+      },
+      { id: "old", device: "done", withdrawn: true, confirmed: true },
+    ],
+  });
+  await click("archive");
+  await pick();
+  expect(document.body.textContent).toContain(key("registrationPending"));
+  expect(document.body.textContent).toContain(key("withdrawPending"));
+  expect(document.body.textContent).toContain("waiting ← middle");
+  expect(document.body.textContent).toContain(
+    key("withdrawPending") + " · 110",
+  );
+  expect(document.body.textContent).toContain(key("withdrawConfirmed"));
+  expect(document.body.textContent).toContain("active");
+  expect(
+    Array.from(document.querySelectorAll("button")).some(
+      (el) => el.textContent === key("withdraw"),
+    ),
+  ).toBe(false);
 });
 it("registers a trimmed pin and keeps storage device IDs separate from office downloads", async () => {
   await act(async () => document.querySelector("summary")!.click());
@@ -2979,4 +3047,233 @@ it("restores the saved scroll offset when the prioritized network page loses its
 
   expect(host.querySelectorAll("[data-drive-file]")).toHaveLength(21);
   expect(pane.scrollTop).toBe(225);
+});
+
+async function openGroupCatalog() {
+  const base = useChat.getState().peers[0];
+  const members = ["here", "bob", "cam", "pending"].map((user_id) => ({
+    user_id,
+    name: user_id,
+    account_id: user_id === "here" ? "self" : user_id,
+    pending: user_id === "pending",
+  }));
+  await act(async () =>
+    useChat.setState({
+      channelMembersById: { [group]: members },
+      peers: [
+        base,
+        ...[
+          ...members.slice(1),
+          { user_id: "stranger", name: "Stranger", account_id: "other" },
+        ].map((m) => ({ ...base, ...m, post_office: false })),
+      ],
+    }),
+  );
+  await click("archive");
+  await change("group", group);
+  await click("groupCatalog");
+}
+
+it("builds the group catalog from this archive and current members only, keeping each version scoped", async () => {
+  const sha256 = "c".repeat(64);
+  const same = { ...file, parent: group, sha256 };
+  const other = { ...same, id: "other", sha256: "d".repeat(64) };
+  bridge.invoke.mockImplementation(async (cmd, { device, action }) => {
+    if (cmd === "owner_drive_remote" && action.op === "list")
+      return {
+        entries: [
+          { ...same, id: device, name: device + ".txt" },
+          { ...other, id: device + "-other" },
+          { ...same, id: "bad", parent: "b".repeat(64), name: "elsewhere.pdf" },
+        ],
+      };
+    return { entries: action.op === "archiveList" ? [same] : [], bytes: 42 };
+  });
+  await openGroupCatalog();
+  expect(
+    bridge.invoke.mock.calls
+      .filter(([cmd]) => cmd === "owner_drive_remote")
+      .map(([, args]) => [args.source, args.device, args.action]),
+  ).toEqual(
+    ["bob", "cam"].map((id) => [id, id, { op: "list", group, offset: 0 }]),
+  );
+  const entries = document.querySelectorAll("[data-drive-file]");
+  expect(entries).toHaveLength(2);
+  expect(entries[0].textContent).toContain(key("onDevice"));
+  expect(entries[0].textContent).toContain("bob.txt");
+  expect(entries[0].textContent).toContain("cam.txt");
+  expect(document.body.textContent).not.toContain("elsewhere.pdf");
+  expect(entries[0].querySelector("details")).toBeNull();
+  bridge.save.mockResolvedValue("/out");
+  await act(async () =>
+    entries[0]
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label^="' + key("export") + '"]',
+      )!
+      .click(),
+  );
+  local("archiveExport", { group, id: file.id, path: "/out" });
+  await act(async () =>
+    entries[1]
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label^="' + key("saveIn") + '"]',
+      )!
+      .click(),
+  );
+  expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive_remote", {
+    owner,
+    source: "bob",
+    device: "bob",
+    action: {
+      op: "save",
+      id: "bob-other",
+      revision: 7,
+      name: file.name,
+      sha256: other.sha256,
+      alternatives: [
+        { source: "cam", device: "cam", id: "cam-other", revision: 7 },
+      ],
+    },
+  });
+  await change("findLoaded", "cam");
+  expect(document.body.textContent).not.toContain("bob.txt");
+  await act(async () => useChat.setState({ channelMembersById: {} }));
+  expect(document.body.textContent).not.toContain("cam.txt");
+  await click("back");
+  expect(button("publish")).toBeDefined();
+});
+
+it("retires withdrawn catalog sources and keeps pending copies private", async () => {
+  const same = { ...file, parent: group, sha256: "e".repeat(64) };
+  let removed = false;
+  bridge.invoke.mockImplementation(async (cmd, { device, action }) => {
+    if (cmd === "owner_drive_remote" && action.op === "list")
+      return {
+        entries:
+          removed && device === "bob"
+            ? []
+            : [{ ...same, id: device, name: device + ".txt" }],
+      };
+    return {
+      entries: [{ ...same, name: "pending.txt" }],
+      archive_waiting: [file.id],
+      bytes: 42,
+    };
+  });
+  await openGroupCatalog();
+  expect(document.body.textContent).not.toContain("pending.txt");
+  expect(document.body.textContent).toContain("bob.txt");
+  removed = true;
+  await act(async () =>
+    notifySyncInvalidation({ owner, kind: "archive_receipts" }),
+  );
+  expect(document.body.textContent).toContain("bob.txt");
+  await act(async () =>
+    notifySyncInvalidation({ owner: "other", kind: "archive" }),
+  );
+  expect(document.body.textContent).toContain("bob.txt");
+  await act(async () => notifySyncInvalidation({ owner, kind: "archive" }));
+  expect(document.body.textContent).not.toContain("bob.txt");
+  expect(document.body.textContent).toContain("cam.txt");
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>(
+        '[data-drive-file] button[aria-label^="' + key("saveIn") + '"]',
+      )!
+      .click(),
+  );
+  expect(bridge.invoke).toHaveBeenLastCalledWith(
+    "owner_drive_remote",
+    expect.objectContaining({
+      device: "cam",
+      action: expect.objectContaining({ id: "cam", alternatives: [] }),
+    }),
+  );
+  await change("findLoaded", "bob.txt");
+  expect(document.querySelector("[data-drive-file]")).toBeNull();
+});
+
+it("ignores a retired group catalog page and keeps local and remote offsets independent", async () => {
+  let finish!: (page: object) => void;
+  const delayed = new Promise<object>((resolve) => {
+    finish = resolve;
+  });
+  bridge.invoke.mockImplementation(async (cmd, { device, action }) => {
+    if (cmd === "owner_drive_remote" && device === "cam") return delayed;
+    return {
+      entries: [{ ...file, parent: group, id: "page-" + action.offset }],
+      more: !action.offset,
+    };
+  });
+  await openGroupCatalog();
+  await act(async () =>
+    useChat.setState((s) => ({
+      peers: s.peers.filter((p) => p.user_id !== "cam"),
+    })),
+  );
+  await act(async () =>
+    finish({ entries: [{ ...file, parent: group, name: "stale" }] }),
+  );
+  expect(document.body.textContent).not.toContain("stale");
+  await click("moreFiles");
+  local("archiveList", { group, offset: 100 });
+  expect(bridge.invoke).toHaveBeenCalledWith("owner_drive_remote", {
+    owner,
+    source: "bob",
+    device: "bob",
+    action: { op: "list", group, offset: 20 },
+  });
+});
+
+it("pins a group catalog grant from the chosen member and shows the new local copy", async () => {
+  const grant = { ...file, parent: "", access_mask: 8, sha256: "9".repeat(64) };
+  let held = false;
+  bridge.invoke.mockImplementation(async (cmd, { device, action }) => {
+    if (cmd === "owner_drive_remote") {
+      if (action.op === "save") {
+        held = true;
+        return {};
+      }
+      return {
+        entries: [
+          { ...grant, id: device },
+          {
+            ...grant,
+            access_mask: 1,
+            name: "private-only-file.txt",
+            id: "personal",
+          },
+        ],
+      };
+    }
+    return {
+      entries: held ? [{ ...grant, parent: group, id: "local" }] : [],
+      bytes: 0,
+    };
+  });
+  await openGroupCatalog();
+  expect(document.body.textContent).not.toContain("private-only-file.txt");
+  const pins = document.querySelectorAll<HTMLButtonElement>(
+    "[data-drive-file] details button",
+  );
+  expect(pins).toHaveLength(2);
+  await act(async () => pins[1].click());
+  expect(bridge.invoke).toHaveBeenCalledWith("owner_drive_remote", {
+    owner,
+    source: "cam",
+    device: "cam",
+    action: {
+      op: "save",
+      name: file.name,
+      group,
+      id: "cam",
+      revision: file.revision,
+      sha256: grant.sha256,
+      alternatives: [],
+    },
+  });
+  expect(document.querySelector("[data-drive-file]")?.textContent).toContain(
+    key("onDevice"),
+  );
+  expect(document.querySelector("[data-drive-file] details")).toBeNull();
 });

@@ -503,10 +503,11 @@ separate routes and clients with their own acceptance evidence.
 
 ## Decentralized shared storage for groups
 
-[Group files](features/mesh-drive.md#group-files) supports explicit replication between
-members. A current member can retain and serve a separate copy while the
-uploader is offline. A unified cross-host catalog, coordinated deletion
-and delegated group hosting without a member device remain open.
+[Group files](features/mesh-drive.md#group-files) includes a unified catalog
+of local and reachable member files. Members can retain copies for offline
+availability. Publishers can withdraw linked copies across multiple hops
+and see per-device receipts. Delegated group hosting without a member
+device remains open.
 
 ## Music playback on Mesh Drive
 

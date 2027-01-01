@@ -1,5 +1,6 @@
 //! Device-local personal files, independent of chat retention.
 mod archive;
+mod archive_sync;
 mod catalog;
 mod import;
 mod links;
@@ -11,6 +12,7 @@ pub use replica::ReplicaAction;
 mod share;
 mod stores;
 mod versions;
+mod withdrawal;
 pub(crate) use share::{PREFIX, Request};
 // Never a legacy "ready" or eight-byte resume offset. Only before Retain data.
 pub(crate) const RETAIN_BUSY: &[u8] = b"MTDR1-busy";
@@ -83,6 +85,10 @@ pub enum DriveAction {
     ArchiveImport {
         group: String,
         path: PathBuf,
+    },
+    ArchiveWithdraw {
+        group: String,
+        id: String,
     },
     ArchiveRemove {
         group: String,
@@ -184,11 +190,13 @@ pub struct DriveEntry {
     pub shared: bool,
     #[serde(default)]
     pub replicas: u32,
-    /// Optional on pre-aggregation peers. Only advertised for readable remote files.
+    /// Optional on pre-aggregation peers. Present on readable remote files and local archive rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
     #[serde(default)]
     pub access_mask: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication: Option<String>,
 }
 #[derive(Default, Serialize)]
 pub struct DrivePage {
@@ -207,6 +215,15 @@ pub struct DrivePage {
     pub protection: Vec<(String, u32)>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stores: Vec<(String, String)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub archive_hosts: Vec<withdrawal::ArchiveHost>,
+    /// Full history totals (confirmed, outstanding) before the detail limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archive_receipts: Option<(u32, u32)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub archive_links: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub archive_waiting: Vec<String>,
     pub entries: Vec<DriveEntry>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub access: Vec<(String, Option<i64>)>,
@@ -314,6 +331,28 @@ fn setup(c: &Connection) -> Result<(), LogError> {
             owner TEXT NOT NULL,id TEXT NOT NULL,space TEXT NOT NULL,name TEXT NOT NULL,
             size INTEGER NOT NULL,secret BLOB NOT NULL,digest BLOB NOT NULL,modified INTEGER NOT NULL,
             PRIMARY KEY(owner,id),UNIQUE(owner,space,name COLLATE NOCASE));
+        CREATE TABLE IF NOT EXISTS drive_origin_v1(
+            owner TEXT NOT NULL,id TEXT NOT NULL,source TEXT NOT NULL,device TEXT NOT NULL,
+            remote TEXT NOT NULL,registered INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(owner,id));
+        CREATE INDEX IF NOT EXISTS drive_origin_source ON drive_origin_v1(owner,source,device,remote);
+        CREATE VIEW IF NOT EXISTS drive_served_archive_v1 AS
+            SELECT a.* FROM drive_archive_v1 a WHERE NOT EXISTS(
+                SELECT 1 FROM drive_origin_v1 o WHERE o.owner=a.owner AND o.id=a.id AND o.registered=0);
+        CREATE TABLE IF NOT EXISTS drive_follower_v1(
+            owner TEXT NOT NULL,id TEXT NOT NULL,account TEXT NOT NULL,device TEXT NOT NULL,
+            confirmed INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(owner,id,account,device));
+        CREATE TABLE IF NOT EXISTS drive_withdrawn_v1(
+            owner TEXT NOT NULL,id TEXT NOT NULL,space TEXT NOT NULL,digest BLOB NOT NULL,
+            withdrawn INTEGER NOT NULL,PRIMARY KEY(owner,id));
+        CREATE TABLE IF NOT EXISTS drive_chain_v2(
+            owner TEXT NOT NULL,id TEXT NOT NULL,source TEXT NOT NULL,device TEXT NOT NULL,
+            remote TEXT NOT NULL,verified INTEGER NOT NULL,PRIMARY KEY(owner,id));
+        CREATE INDEX IF NOT EXISTS drive_chain_root ON drive_chain_v2(owner,device,remote);
+        CREATE TABLE IF NOT EXISTS drive_via_v2(
+            owner TEXT NOT NULL,id TEXT NOT NULL,device TEXT NOT NULL,via TEXT NOT NULL,
+            PRIMARY KEY(owner,id,device));
         CREATE TABLE IF NOT EXISTS drive_replica_v1(owner TEXT NOT NULL,id TEXT NOT NULL,office TEXT NOT NULL,PRIMARY KEY(owner,id,office));
         CREATE TABLE IF NOT EXISTS drive_pending_v1(owner TEXT NOT NULL,id TEXT NOT NULL,process TEXT NOT NULL,PRIMARY KEY(owner,id));
         CREATE TABLE IF NOT EXISTS drive_grant_v1(owner TEXT NOT NULL,id TEXT NOT NULL,account TEXT NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(owner,id,account));
@@ -333,7 +372,7 @@ impl Node {
         let db = self.storage.database();
         if !db.read(|c| {
             Ok(c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drive_policy_v1')",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drive_chain_v2')",
                 [],
                 |r| r.get::<_, bool>(0),
             )?)
@@ -430,10 +469,15 @@ impl Node {
                     catalog::list(c, owner, String::new(), "", *offset, false, true)
                 });
             }
-            ArchiveList { group, offset } => return self.archive_list(group, *offset),
-            ArchiveImport { group, path } => return self.archive_import(group, path, &mut guard),
-            ArchiveRemove { group, id } => {
-                guard(&mut || self.archive_remove(group, id))?;
+            ArchiveList { group, offset } => {
+                return self.archive_list(group, *offset);
+            }
+            ArchiveImport { group, path } => {
+                return self.archive_import(group, path, None, &mut guard);
+            }
+            ArchiveRemove { group, id } | ArchiveWithdraw { group, id } => {
+                let withdraw = matches!(action, ArchiveWithdraw { .. });
+                guard(&mut || self.archive_remove(group, id, withdraw))?;
                 self.drive_remove_pending(id)?;
                 return Ok(DrivePage::default());
             }

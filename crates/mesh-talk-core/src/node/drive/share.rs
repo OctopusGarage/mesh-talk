@@ -18,6 +18,9 @@ pub(crate) enum Request {
     List(u32),
     Group(String, u32),
     Get(String, i64),
+    FollowVia(String, String, String, String),
+    Follow(String, String, String),
+    Withdraw(String, String, String),
     Link(String, String),
     Retain(Uuid, u64),
     Retrieve(Uuid),
@@ -60,6 +63,28 @@ struct PublicAudience {
 }
 
 impl Node {
+    pub(super) fn archive_member(
+        &self,
+        reader: &str,
+        public: &crate::identity::device::PublicIdentity,
+        group: &str,
+    ) -> Result<bool, NodeError> {
+        let Some(channel) = super::super::favorites::conversation(group) else {
+            return Ok(false);
+        };
+        let book = self.channels.lock().map_err(|_| unavailable())?;
+        if let Some(state) = book.state(&channel)
+            && !state.is_dissolved()
+            && state.owner_account_id().is_some()
+            && state.is_accepted_member(&public.user_id())
+            && state.members().contains(public)
+            && state.member_account_id(&public.user_id()) == Some(reader)
+            && self.channel_identity_is_current(state)?
+        {
+            return Ok(true);
+        }
+        Ok(false)
+    }
     // Resolve group state outside SQL. A request never supplies its own audience.
     fn drive_audience(
         &self,
@@ -78,7 +103,7 @@ impl Node {
             let sql = "SELECT account FROM drive_grant_v1
                 WHERE owner=?1 AND length(account)=64 AND (?2 IS NULL OR id=?2)
                     AND expires>?3 AND (?4 IS NULL OR account=?4)
-                UNION SELECT space FROM drive_archive_v1
+                UNION SELECT space FROM drive_served_archive_v1
                 WHERE owner=?1 AND (?2 IS NULL OR id=?2) AND (?4 IS NULL OR space=?4)
                 ORDER BY 1 LIMIT 128";
             let mut select = c.prepare(sql)?;
@@ -94,18 +119,7 @@ impl Node {
             audience.push("public:reachable".into());
         }
         for group in groups.into_iter().take(128) {
-            let Some(channel) = super::super::favorites::conversation(&group) else {
-                continue;
-            };
-            let book = self.channels.lock().map_err(|_| unavailable())?;
-            if let Some(state) = book.state(&channel)
-                && !state.is_dissolved()
-                && state.owner_account_id().is_some()
-                && state.is_accepted_member(&public.user_id())
-                && state.members().contains(public)
-                && state.member_account_id(&public.user_id()) == Some(reader)
-                && self.channel_identity_is_current(state)?
-            {
+            if self.archive_member(reader, public, &group)? {
                 audience.push(group);
             }
         }
@@ -132,11 +146,13 @@ impl Node {
             let sql = "SELECT d.id,d.name,d.size,d.revision,d.modified,'',d.digest,
                 max(g.account=?5) + 2*max(g.account='public:lan') +
                 4*max(g.account='public:reachable') +
-                8*max(g.account NOT IN (?5,'public:lan','public:reachable')) FROM drive_v1 d
+                8*max(g.account NOT IN (?5,'public:lan','public:reachable')),NULL FROM drive_v1 d
                 JOIN drive_grant_v1 g ON g.owner=d.owner AND g.id=d.id
                 WHERE d.owner=?1 AND g.account IN (SELECT value FROM json_each(?2))
                 AND g.expires>?3 AND d.trash=0 AND d.secret IS NOT NULL
-                GROUP BY d.id UNION ALL SELECT id,name,size,1,modified,space,digest,8 FROM drive_archive_v1
+                GROUP BY d.id UNION ALL SELECT id,name,size,1,modified,space,digest,8,
+                coalesce((SELECT device||remote FROM drive_chain_v2 v WHERE v.owner=a.owner AND v.id=a.id AND verified=1),?6||a.id)
+                FROM drive_served_archive_v1 a
                 WHERE owner=?1 AND space IN (SELECT value FROM json_each(?2))
                 ORDER BY 1 LIMIT 21 OFFSET ?4";
             let mut stmt = c.prepare(sql)?;
@@ -145,10 +161,10 @@ impl Node {
                 audience,
                 super::super::node::now_millis() as i64,
                 offset,
-                reader
+                reader,self.user_id()
             ];
             let rows = stmt.query_map(bindings, |r| {
-                Ok(DriveEntry {
+                Ok(DriveEntry { publication:r.get(8)?,
                     sha256: Some(hex::encode(r.get::<_, [u8; 32]>(6)?)),
                     access_mask: r.get(7)?,
                     id: r.get(0)?,
@@ -185,7 +201,7 @@ impl Node {
             let sql="SELECT d.size,d.secret,d.digest FROM drive_v1 d JOIN drive_grant_v1 g
                 ON g.owner=d.owner AND g.id=d.id WHERE d.owner=?1 AND d.id=?2 AND d.revision=?3
                 AND d.trash=0 AND g.account IN (SELECT value FROM json_each(?4)) AND g.expires>?5
-                UNION ALL SELECT size,secret,digest FROM drive_archive_v1
+                UNION ALL SELECT size,secret,digest FROM drive_served_archive_v1
                 WHERE owner=?1 AND id=?2 AND ?3=1 AND space IN (SELECT value FROM json_each(?4)) LIMIT 1";
             let args=params![owner,id,revision,audience,super::super::node::now_millis() as i64];
             Ok(c.query_row(sql,args,|r|Ok(Object{
@@ -234,6 +250,25 @@ impl Node {
             let who = reader.clone();
             let public = ch.peer_identity().clone();
             match req {
+                Request::FollowVia(..) | Request::Follow(..) | Request::Withdraw(..) => {
+                    let lease = self.feature_lease(super::super::OptionalFeature::DriveSharing)?;
+                    let reply = self
+                        .runtime_work
+                        .admit()?
+                        .spawn_blocking(move || {
+                            if lease.has_changed().unwrap_or(true) {
+                                return None;
+                            }
+                            node.archive_notice(&who, &public, req).ok()
+                        })
+                        .await
+                        .ok()?
+                        .into_inner()?;
+                    if self.authenticated_peer_account(ch).as_ref() != Some(&reader) {
+                        return None;
+                    }
+                    ch.send(&reply).await.ok()?;
+                }
                 Request::Range(..)
                 | Request::Retain(..)
                 | Request::Retrieve(..)
@@ -449,6 +484,9 @@ impl Node {
                         || e.sha256.as_ref().is_some_and(|d| {
                             d.len() != 64 || !d.bytes().all(|b| b.is_ascii_hexdigit())
                         })
+                        || e.publication
+                            .as_ref()
+                            .is_some_and(|key| key.len() != 68 || !key.is_ascii())
                         || e.size > 64 << 30
                         || Uuid::parse_str(&e.id).is_err()
                         || name_ok(&e.name).is_err()
@@ -457,6 +495,25 @@ impl Node {
                 return Err(unavailable());
             }
             let more = crate::node::catalog::take_page(&mut entries, 20);
+            // Advance by the wire page, even when every entry is suppressed.
+            if entries.iter().any(|e| e.publication.is_some()) {
+                let storage = self.storage.clone();
+                let owner = self.account_id();
+                let local = self.user_id();
+                entries = self
+                    .runtime_work
+                    .admit()
+                    .ok_or_else(unavailable)?
+                    .spawn_blocking(move || {
+                        storage.database().read(|c| {
+                            storage.check_participant_account_on(c)?;
+                            withdrawal::visible_entries(c, &owner, &local, entries)
+                        })
+                    })
+                    .await
+                    .map_err(|_| unavailable())?
+                    .into_inner()?;
+            }
             Ok(DrivePage {
                 entries,
                 more,
@@ -487,6 +544,7 @@ impl Node {
             guard,
         )
         .await
+        .map(|_| ())
     }
     /// Each alternate must independently authorize the same content. Local IO
     /// and session failures stop the transfer instead of contacting another host.
@@ -498,6 +556,18 @@ impl Node {
         path: &Path,
         guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
     ) -> Result<(), NodeError> {
+        self.drive_fetch_source(primary, alternatives, sha256, path, guard)
+            .await
+            .map(|_| ())
+    }
+    pub async fn drive_fetch_source(
+        &self,
+        primary: DriveSource,
+        alternatives: Vec<DriveSource>,
+        sha256: Option<String>,
+        path: &Path,
+        guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
+    ) -> Result<DriveSource, NodeError> {
         let digest = sha256
             .map(|hex| {
                 hex::decode(hex)
@@ -512,7 +582,17 @@ impl Node {
         let sources = std::iter::once(primary)
             .chain(alternatives)
             .map(|h| (h.source, h.device, Request::Get(h.id, h.revision)));
-        self.download_sources(sources, path, digest, guard).await
+        let (source, device, Request::Get(id, revision)) =
+            self.download_sources(sources, path, digest, guard).await?
+        else {
+            return Err(unavailable());
+        };
+        Ok(DriveSource {
+            source,
+            device,
+            id,
+            revision,
+        })
     }
 
     // One activation and one deadline for all attempts. The host may revoke
@@ -523,7 +603,7 @@ impl Node {
         path: &Path,
         digest: Option<[u8; 32]>,
         mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
-    ) -> Result<(), NodeError> {
+    ) -> Result<(String, String, Request), NodeError> {
         let lease = self
             .feature_lease(crate::node::OptionalFeature::Drive)
             .ok_or_else(unavailable)?;
@@ -540,7 +620,14 @@ impl Node {
         };
         for (source, device, request) in sources {
             guarded(&mut || Ok(()))?;
-            let work = self.download_request(&source, &device, request, path, digest, &mut guarded);
+            let work = self.download_request(
+                &source,
+                &device,
+                request.clone(),
+                path,
+                digest,
+                &mut guarded,
+            );
             // Once persist_noclobber succeeds the result is committed. Do not
             // turn it into a failure if the service closes on the same poll.
             let result = tokio::select! {
@@ -550,7 +637,11 @@ impl Node {
             };
             match result {
                 Err(FetchError::Source) => continue,
-                other => return other.map_err(Into::into),
+                other => {
+                    return other
+                        .map(|()| (source, device, request))
+                        .map_err(Into::into);
+                }
             }
         }
         Err(unavailable())
