@@ -40,6 +40,8 @@ diff and dismiss stale approvals when that diff changes.
 need complete verification of their own commit before enabling a queue.
 Keep [capacity comparisons and scheduled observations](testing-feedback-loop.md#measure-feedback-before-tuning-capacity)
 read-only. They have no role in recovery, review, merging or release authorization.
+Keep provider-confirmed job timeouts visible even when the run was cancelled.
+Match main costs to the actual merge commits before declaring trial savings.
 Run historical ASan push comparisons on demand while no push producer exists.
 
 Keep Windows release and test-driver Cargo invocations separate. Verify

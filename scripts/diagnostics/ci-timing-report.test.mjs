@@ -823,6 +823,7 @@ test("offline trial compares complete lifetimes, first failures, PR terminals an
   assert.equal(view.trial.mainDispatchSeconds.n, 1);
   assert.equal(view.trial.mainRunnerMinutes.total, 2);
   assert.equal(view.trial.matchedMainPushes, 1);
+  assert.equal(view.trial.matchedMainRunnerMinutes.total, 2);
   assert.equal(view.trial.mergeGroupRunnerMinutes.total, 3);
   assert.equal(view.trial.matrix.peak.max, 3);
   assert.equal(view.trial.matrix.firstActionableFailure.p50, 480);
@@ -885,6 +886,21 @@ test("missing tolerances, weak samples, unverified cache and incomplete observat
   assert.equal(view.trial.lifetimeRunnerMinutes.mean, 8);
 });
 
+test("unrelated main traffic cannot certify overhead for merged PRs", async () => {
+  const { compareTrial } = await import("../ci/timing-trial.mjs");
+  for (const merge of [null, "e".repeat(40)]) {
+    const input = await trialInput();
+    input.trial.prCosts[0].prCost.mergeCommit = merge;
+    const report = compareTrial(trialRepo, input);
+    assert.equal(report.trial.mainRunnerMinutes.total, 2);
+    assert.equal(report.trial.matchedMainPushes, 0);
+    assert.equal(report.trial.matchedMainRunnerMinutes.missing, 1);
+    assert.equal(report.trial.lifetimeRunnerMinutes.mean, 8);
+    assert.equal(report.runnerMinuteReductionPercent, null);
+    assert.equal(report.outcome, "insufficient");
+  }
+});
+
 test("trial input rejects mixed conditions, multiple changes, duplicate records and foreign or missing reports", async () => {
   const { compareTrial } = await import("../ci/timing-trial.mjs");
   const original = await trialInput();
@@ -909,5 +925,67 @@ test("trial input rejects mixed conditions, multiple changes, duplicate records 
     const input = structuredClone(original);
     alter(input);
     assert.throws(() => compareTrial(trialRepo, input), message);
+  }
+});
+
+test("assigned job cancellations retain provider causes without inferring test failures or retry authority", async () => {
+  const path = ".github/workflows/e2e-ui.yml";
+  const name = "Extended Chromium portable (extended-a)";
+  const source = prRun(12, [], { path, event: "schedule", run_attempt: 2, run_started_at: stamp(1244), updated_at: stamp(2450) });
+  const url = "https://api.github.com/repos/example/repo/check-runs/77";
+  const timeout = "The job has exceeded the maximum execution time of 20m0s";
+  const priority = "Canceling since a higher priority waiting request for private-group exists";
+  const error = message => ({ path: ".github", annotation_level: "failure", message });
+  const observe = (notes, patch = {}) => collectWindow("example/repo", 1, async route => {
+    if (route.endsWith("actions/runs?per_page=1")) return { workflow_runs: [source] };
+    if (route.endsWith("/actions/runs/12")) return source;
+    if (route.endsWith("required_status_checks")) return policy;
+    if (route.endsWith("/attempts/1")) return { ...source, run_attempt: 1, conclusion: "cancelled" };
+    const meta = { name, run_id: 12, head_sha: source.head_sha };
+    if (route.includes("/attempts/1/jobs?")) return { jobs: [
+      sampleJob(77, 30, 1237, { ...meta, run_attempt: 1, check_run_url: url, conclusion: "cancelled",
+        steps: [{ name: "Run tests", conclusion: "success" }], ...patch }),
+      sampleJob(78, 1237, 1240, { ...meta, name: "Playwright UI E2E", run_attempt: 1, conclusion: "failure",
+        steps: [{ name: "Require complete selected UI matrices", conclusion: "failure" }] }),
+    ] };
+    if (route.includes("/attempts/2/jobs?")) return { jobs: [sampleJob(79, 1250, 2442, { ...meta, run_attempt: 2 })] };
+    if (route.includes("/check-runs/77/annotations?") && notes) return notes;
+    throw Error("unavailable");
+  });
+  const report = await observe([error(timeout), { annotation_level: "warning", path: ".github" },
+    error("The operation was canceled.")]);
+  assert.deepEqual(report.gaps, []);
+  assert.equal(report.jobs.cancellations.timeout.knownSeconds, 1207);
+  assert.equal(report.jobs.cancelledSeconds, 1207);
+  assert.equal(report.jobs.retrySeconds, 1192);
+  assert.equal(report.jobs.knownSeconds, 2402);
+  assert.equal(report.candidates[0].firstActionableFailure, 1237);
+  assert.equal(report.candidates[0].firstTestFailure, null);
+  assert.equal(report.reliability.firstFailures, 1);
+  assert.equal(report.reliability.recovered, 1);
+  assert.deepEqual(report.rankings.failuresBeforeRerun, [{ name, value: 1 }]);
+  const { disconnectMessage } = await import("../ci/runner-recovery.mjs");
+  const disconnected = await observe([error(disconnectMessage)]);
+  assert.equal(disconnected.jobs.cancellations.disconnected.count, 1);
+  assert.equal(disconnected.candidates[0].firstActionableFailure, 1237);
+  assert.equal(disconnected.candidates[0].firstTestFailure, null);
+  const stale = await observe([error(priority), error("The operation was canceled.")]);
+  assert.equal(stale.jobs.cancellations.superseded.count, 1);
+  assert.equal(stale.candidates[0].firstActionableFailure, null);
+  assert.ok(!JSON.stringify(stale).includes("private-group"));
+  const manual = await observe([error("The run was canceled by private-user.")]);
+  assert.equal(manual.jobs.cancellations.actor.count, 1);
+  assert.ok(!JSON.stringify(manual).includes("private-user"));
+  assert.equal(manual.candidates[0].firstActionableFailure, null);
+  for (const notes of [[], [error("The operation was canceled.")], [error(timeout), error(priority)],
+    [error(timeout + " extra")], [{ ...error(timeout), path: "test.log" }], [error("The job has exceeded the maximum execution time of 40m0s")]]) {
+    const unknown = await observe(notes);
+    assert.equal(unknown.jobs.cancellations.unknown.count, 1);
+    assert.deepEqual(unknown.rankings.failuresBeforeRerun, []);
+  }
+  for (const incomplete of [await observe(null), await observe([error(timeout)], { check_run_url: url + "0" })]) {
+    assert.equal(incomplete.gaps.length, 1);
+    assert.equal(incomplete.jobs.cancellations.unknown.count, 1);
+    assert.equal(incomplete.jobs.knownSeconds, 2402);
   }
 });

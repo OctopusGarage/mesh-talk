@@ -39,6 +39,13 @@ filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::selected_
 priority = 100
 threads-required = 4
 
+# Keep the live partial read and its eight-second receipt in one isolated slot group.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::selected_same_source_control_latency::selected_source_lower_key_receipt_preserves_both_partial_control_comparisons)'
+priority = 100
+threads-required = 4
+
 # Keep competing macOS tests out of the private-copy and custody exchanges.
 [[profile.default.overrides]]
 platform = 'cfg(target_os = "macos")'

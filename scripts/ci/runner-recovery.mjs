@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { archiveProfile } from "./windows-coverage.mjs";
 
 export const allocationMessage = "The job was not acquired by Runner of type hosted even after multiple attempts";
+export const disconnectMessage = "The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error.";
 export const macArchive = "macOS remaining archive";
 export const macNativeGuard = "Accept native-only macOS validation when remaining archive is unnecessary";
 export const macMatrix = "macOS remaining tests (${{ matrix.shard }}/" + archiveProfile("macos-remaining").partitions.length + ")";
