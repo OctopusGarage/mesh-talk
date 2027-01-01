@@ -4209,7 +4209,11 @@ Retain at most 4,096 temporary matches per selection and reuse the existing
 members in a scope, widen to the affected group. Full repair remains the
 fallback for queue overflow. No timer or persistent state is added.
 `group_recovery_unrelated_routes_leave_quiet_groups_parked` exercises the
-real scheduler and loopback connection. `group_recovery_route_scope_coalesces_and_keeps_fresh_group_work`
+real scheduler and loopback connection. After initial settlement, require
+zero further plaintext, group metadata and join history scan entries on
+both arrival and removal of an unrelated device. Both wakes must still
+check sibling membership. A matching member must still receive a dial.
+`group_recovery_route_scope_coalesces_and_keeps_fresh_group_work`
 covers member selection and concurrent queue entries.
 
 In `failed_group_repair_does_not_revisit_a_quiet_group_before_its_deadline`,
