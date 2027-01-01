@@ -3021,7 +3021,10 @@ impl Node {
                 () => {
                     async {
                         tokio::select! {
-                            _ = changes.notified() => { roster_wake = true; },
+                            _ = changes.notified() => {
+                                roster_wake = true;
+                                input = false;
+                            },
                             _ = network.changed() => { discovered = true; },
                             _ = self.channel_recovery_notify.notified() => {},
                             change = metadata.recv() => match change {
@@ -3124,7 +3127,7 @@ impl Node {
             let fallback_due = self.channel_recovery_periodic_enabled(periodic)
                 && (discovered || now >= fallback_at);
             let full_due = discovered || now >= full_repair_at;
-            input |= local_retry_at.is_some_and(|at| at <= now.into_std());
+            input |= discovered || local_retry_at.is_some_and(|at| at <= now.into_std());
             if !input && fallback_due && fallback_remaining == 0 {
                 // A Group failure can include local repair errors. A members-only
                 // sweep still reconciles each failed group before dialing.
@@ -3133,11 +3136,15 @@ impl Node {
                         .values()
                         .any(|retry| matches!(retry, ChannelRetry::Group));
             }
-            if input {
+            // Even a withdrawal can reveal a sibling route. Recheck invitations
+            // without invalidating settled local scans for a roster change alone.
+            if input || roster_wake {
                 membership_needed = true;
+                membership_retry_at = None;
+            }
+            if input {
                 history_retry_at = None;
                 metadata_retry_at = None;
-                membership_retry_at = None;
             }
             let mut work = self.prepare_local_channel_recovery_owned(input).await;
             let remote = async {
@@ -13230,6 +13237,23 @@ mod fanout_tests {
         .await;
         node.channel_recovery.lock().unwrap().clear();
         while probe.local_idle.try_recv().is_ok() {}
+        let local_passes = |probe: &ControlRetryProbe| {
+            let lanes = probe.local_lanes.lock().unwrap();
+            let count = |phase: &str| lanes.get(phase).copied().unwrap_or_default();
+            (
+                [
+                    count("channel_recovery_plaintext_entered"),
+                    count("channel_recovery_metadata_entered"),
+                    count("channel_recovery_history_entered"),
+                ],
+                count("channel_recovery_membership_entered"),
+            )
+        };
+        let before = local_passes(&probe);
+        assert!(
+            before.0.iter().all(|&n| n > 0),
+            "initial local scans: {before:?}"
+        );
         let stranger = Announce::new(&DeviceIdentity::generate(), "stranger", 9);
         node.roster.lock().unwrap().update(
             &stranger,
@@ -13240,6 +13264,13 @@ mod fanout_tests {
             probe.local_idle.try_recv().is_ok()
         })
         .await;
+        let added = local_passes(&probe);
+        node.roster.lock().unwrap().forget(&stranger.public());
+        let removed = await_owner_phase(Duration::from_secs(5), || {
+            probe.local_idle.try_recv().is_ok()
+        })
+        .await;
+        let withdrawn = local_passes(&probe);
         let quiet = node.channel_recovery.lock().unwrap().is_empty();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -13264,6 +13295,15 @@ mod fanout_tests {
         assert!(
             startup && settled && quiet,
             "stranger wake: startup={startup}, settled={settled}, quiet={quiet}"
+        );
+        assert!(
+            removed && before.1 < added.1 && added.1 < withdrawn.1,
+            "sibling discovery must see arrivals and withdrawals: {before:?} {added:?} {withdrawn:?}"
+        );
+        assert_eq!(before.0, added.0, "arrival reopened settled local work");
+        assert_eq!(
+            before.0, withdrawn.0,
+            "withdrawal reopened settled local work"
         );
         assert!(
             connected && attempted && untouched,

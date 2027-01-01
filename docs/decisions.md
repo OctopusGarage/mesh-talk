@@ -3718,8 +3718,11 @@ network scheduler correctly skipped every quiet group. Retain per-group
 reception on each failed-member retry and a separate full repair deadline.
 A roster notification carries changed devices into the existing targeted
 queue. Restrict route repair to matching accepted members of joined groups.
-An unrelated discovery must neither reset the broad backoff nor advance
-the full repair deadline. Network restoration still reconciles every group.
+Roster changes still affect sibling invitation and acceptance, including
+when a live route disappears. They do not by themselves invalidate settled
+local plaintext, metadata or join history. An unrelated discovery must
+neither reset the broad backoff nor advance the full repair deadline.
+Network restoration still reconciles every group.
 Control replay coalesces queued metadata notifications by group before
 reading current state. A change while reading requires another pass. Scope this work
 independently of pending retries and preserve the original repair deadline.
