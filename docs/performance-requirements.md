@@ -4147,6 +4147,13 @@ fallback for queue overflow. No timer or persistent state is added.
 real scheduler and loopback connection. `group_recovery_route_scope_coalesces_and_keeps_fresh_group_work`
 covers member selection and concurrent queue entries.
 
+In `failed_group_repair_does_not_revisit_a_quiet_group_before_its_deadline`,
+one refused loopback connection must retry its own group with zero new
+plaintext discovery passes and zero join-history selections for a quiet
+group after both scans settle. Advance through the five-minute deadline
+and require both scans and the quiet group's own repair to run again.
+Measure connection visits and physical reads separately on the desktop.
+
 Production `node::session::request_sync_turn_paged` negotiates bounded range turns.
 Only unsupported old peers use private `request_legacy_turn_paged`, capped at 200
 transferred events, 1 MiB encoded bodies and eight steps. Preparation yields after

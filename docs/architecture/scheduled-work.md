@@ -349,6 +349,15 @@ Between full repairs, retry the admitted members whose exchanges failed. Recheck
 membership and routes at admission. A local repair failure retains group-wide
 work; a route change or five-minute full repair can select healthy members again.
 
+Keep the early retry on the fallback timer alone when periodic repair is
+enabled. Retrying just failed members still runs reception and file repair
+for each affected group. Leave completed plaintext discovery, metadata,
+join history and sibling checks parked. A group-wide failure can include
+local errors. Preserve local invalidation for it, a real local deadline,
+new input and the first batch of a full sweep. Decide whether that sweep
+is due before starting local work so a deadline crossed during a slow
+turn remains eligible on the next wake.
+
 The local recovery owner drains the roster's changed device set independently
 of DM delivery. Resolve current identities against accepted group members on
 the existing blocking repair lane, releasing the roster before taking the

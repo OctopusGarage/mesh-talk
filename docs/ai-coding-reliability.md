@@ -471,7 +471,12 @@ initial wake decision and a later selection after a confirmed exchange.
 Keep relay eligibility, binding changes, real address changes and expired
 leases independent. See `profile_publisher_direct_delivery_survives_redundant_routes`
 and `profile_owner_dependency_cache_inputs_persist_without_heartbeat_work`.
-Test both ends of a retry decision. A filtered wake can still reach
+Test both ends of a retry decision. Count shared discovery passes as well as
+targeted attempts. A correctly scoped retry can still invalidate every
+settled source if another timer treats the same deadline as fresh input.
+Exercise both the early retry and the eventual full repair in
+`failed_group_repair_does_not_revisit_a_quiet_group_before_its_deadline`.
+A filtered wake can still reach
 the network through another queue's notification. Feed the same
 directory changes to the receive wait and the per-source check. Keep
 senders that rank offices sensitive to introductions. Exercise

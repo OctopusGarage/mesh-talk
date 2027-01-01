@@ -3707,6 +3707,10 @@ The recovery owner retains failed member identities for early retries within a
 group. A quiet member that just completed a clean exchange is eligible again on
 a fresh group wake, route change or periodic full repair. The
 [scheduled work guide](architecture/scheduled-work.md) owns the retry bounds.
+The early member retry shares no deadline with local discovery. Duplicating
+its deadline in the local queue restarted completed scans even when the
+network scheduler correctly skipped every quiet group. Retain per-group
+reception on each failed-member retry and a separate full repair deadline.
 A roster notification carries changed devices into the existing targeted
 queue. Restrict route repair to matching accepted members of joined groups.
 An unrelated discovery must neither reset the broad backoff nor advance

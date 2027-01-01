@@ -3030,7 +3030,7 @@ impl Node {
                                 Err(tokio::sync::broadcast::error::RecvError::Closed) => return false,
                             },
                             _ = tokio::time::sleep_until(local_at.unwrap_or_else(tokio::time::Instant::now)), if local_at.is_some() => { input = !local_continuation; },
-                            _ = tokio::time::sleep_until(fallback_at), if self.channel_recovery_periodic_enabled(periodic) => { input = fallback_remaining == 0; },
+                            _ = tokio::time::sleep_until(fallback_at), if self.channel_recovery_periodic_enabled(periodic) => { input = false; },
                         }
                         true
                     }
@@ -3116,6 +3116,22 @@ impl Node {
                     // Capacity overflow or a failed worker keeps full repair.
                     discovered = !matches!(scoped, Ok(true));
                 }
+            }
+            // Check both deadlines together. A timer that becomes due
+            // during local work must not silently promote a member retry into
+            // a full sweep without also checking the local owners.
+            let now = tokio::time::Instant::now();
+            let fallback_due = self.channel_recovery_periodic_enabled(periodic)
+                && (discovered || now >= fallback_at);
+            let full_due = discovered || now >= full_repair_at;
+            input |= local_retry_at.is_some_and(|at| at <= now.into_std());
+            if !input && fallback_due && fallback_remaining == 0 {
+                // A Group failure can include local repair errors. A members-only
+                // sweep still reconciles each failed group before dialing.
+                input = full_due
+                    || failed_groups
+                        .values()
+                        .any(|retry| matches!(retry, ChannelRetry::Group));
             }
             if input {
                 membership_needed = true;
@@ -3273,9 +3289,7 @@ impl Node {
                     "channel_recovery_targets_done".into()
                 });
                 // Notification-only tests exclude discovery-triggered repair as well.
-                if self.channel_recovery_periodic_enabled(periodic)
-                    && (discovered || tokio::time::Instant::now() >= fallback_at)
-                {
+                if fallback_due {
                     #[cfg(test)]
                     self.trace_account_client(&self.identity.public(), || {
                         "channel_recovery_fallback_begin".into()
@@ -3287,7 +3301,7 @@ impl Node {
                     }
                     if fallback_remaining == 0 {
                         sweep = RecoverySweep::default();
-                        retry_sweep = tokio::time::Instant::now() < full_repair_at;
+                        retry_sweep = !full_due;
                         if retry_sweep {
                             sweep_groups.extend(failed_groups.keys().copied());
                             sweep_groups.sort_unstable_by_key(|id: &ConversationId| *id.as_bytes());
@@ -3410,11 +3424,13 @@ impl Node {
                     // Successful target invalidations do not rearm quiet scans.
                     fallback_retry = self.channel_recovery_periodic_enabled(periodic);
                     fallback_at = fallback_at.min(tokio::time::Instant::now() + delay);
+                    // The periodic owner already has the retry deadline. Copying
+                    // it to local work would reopen all completed scans. Only
+                    // notification-only workers lack a fallback timer.
+                    if !fallback_retry {
+                        result.retry_after = Some(delay);
+                    }
                 }
-                result.merge(LocalRecoveryWork {
-                    more: false,
-                    retry_after: failure_delay,
-                });
                 for deadline in [history_retry_at, metadata_retry_at, membership_retry_at]
                     .into_iter()
                     .flatten()
@@ -13091,15 +13107,26 @@ mod fanout_tests {
         node.channel_recovery_pending.lock().unwrap().clear();
         let quiet_attempts = Arc::new(AtomicUsize::new(0));
         let failed_attempts = Arc::new(AtomicUsize::new(0));
+        // Per-group control repair and the shared local scans are distinct.
+        // A failed member must still receive its own control checks on retry.
+        let scans = Arc::new(std::sync::Mutex::new((0usize, 0usize)));
         let retry_wait = Arc::new(AtomicBool::new(false));
         *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
             let quiet_attempts = quiet_attempts.clone();
             let failed_attempts = failed_attempts.clone();
             let retry_wait = retry_wait.clone();
+            let scans = scans.clone();
+            let quiet_history = format!("channel_recovery_history_selected {quiet:?}");
             let quiet_begin = format!("channel_recovery_local_begin channel={quiet:?}");
             let failed_begin = format!("channel_recovery_local_begin channel={failed:?}");
             move |_, phase| {
-                if phase.contains("fallback_retry=true") {
+                if phase == quiet_history {
+                    scans.lock().unwrap().0 += 1;
+                }
+                if phase == "channel_recovery_plaintext_entered" {
+                    scans.lock().unwrap().1 += 1;
+                }
+                if phase.contains("fallback_retry=true") && phase.contains("continuation=false") {
                     retry_wait.store(true, Ordering::Relaxed);
                 }
                 if phase == quiet_begin {
@@ -13118,6 +13145,7 @@ mod fanout_tests {
             retry_wait.load(Ordering::Relaxed)
         })
         .await;
+        let before = *scans.lock().unwrap();
         let quiet_before = quiet_attempts.load(Ordering::Relaxed);
         let failed_before = failed_attempts.load(Ordering::Relaxed);
         retry_wait.store(false, Ordering::Relaxed);
@@ -13127,6 +13155,16 @@ mod fanout_tests {
                 && failed_attempts.load(Ordering::Relaxed) > failed_before
         })
         .await;
+        let after = *scans.lock().unwrap();
+        let quiet_after = quiet_attempts.load(Ordering::Relaxed);
+        tokio::time::advance(CHANNEL_RECOVERY_QUIET_INTERVAL).await;
+        let repaired = await_owner_phase(Duration::from_secs(10), || {
+            let (history, plaintext) = *scans.lock().unwrap();
+            history > after.0
+                && plaintext > after.1
+                && quiet_attempts.load(Ordering::Relaxed) > quiet_after
+        })
+        .await;
         worker.abort();
         let _ = worker.await;
         refusing_peer.abort();
@@ -13134,9 +13172,17 @@ mod fanout_tests {
         node.runtime_work.drain().await;
         assert!(started && quiet_before > 0 && failed_before > 0);
         assert!(retried, "the failed peer must still receive a retry");
+        assert!(before.0 > 0 && before.1 > 0, "startup must run both scans");
         assert_eq!(
-            quiet_attempts.load(Ordering::Relaxed),
-            quiet_before,
+            after, before,
+            "member retries must leave settled local scans parked"
+        );
+        assert!(
+            repaired,
+            "full repair must still recheck the quiet group and both scans"
+        );
+        assert_eq!(
+            quiet_after, quiet_before,
             "a peer failure must not force an unrelated healthy group to rerun local recovery"
         );
     }
