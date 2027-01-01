@@ -718,7 +718,7 @@ mod tests {
             .unwrap()
             .update(&announce, address.ip(), &target.user_id());
 
-        let mut worker = Box::pin(target.clone().run_account_access_loop());
+        let mut worker = std::pin::pin!(target.clone().run_account_access_loop());
         let wakes = Arc::new(Wakes::default());
         let waker = Waker::from(wakes.clone());
         assert!(
