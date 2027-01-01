@@ -17,6 +17,36 @@ test("browser evidence retains nested causes and preserves the strict error gate
   browser,
 }, testInfo) => {
   await enterChat(page);
+  if (browser.browserType().name() === "firefox") {
+    // Keep this probe on loopback even if catalog isolation breaks.
+    let requests = 0;
+    page.on("request", (request) => {
+      if (request.url().endsWith("/marketplace/catalog.json")) requests++;
+    });
+    const result = await page.evaluate(async () => {
+      const url = new URL("/marketplace/catalog.json", location.href);
+      const response = await fetch(url);
+      const controller = new AbortController();
+      controller.abort();
+      const aborted = await fetch(
+        new Request(url, { signal: controller.signal }),
+      ).then(
+        () => false,
+        (error) => error.name === "AbortError",
+      );
+      return {
+        origin: response.url === url.href,
+        catalog: await response.json(),
+        aborted,
+      };
+    });
+    expect(result).toEqual({
+      origin: true,
+      catalog: { schemaVersion: 1, packs: [] },
+      aborted: true,
+    });
+    expect(requests).toBe(0);
+  }
   const probe = await browser.newPage();
   try {
     await installBrowserErrorDetails(probe);

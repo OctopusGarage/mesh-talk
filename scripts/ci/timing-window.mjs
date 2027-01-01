@@ -1,5 +1,6 @@
 // Read-only, bounded observations. No acceptance result or recovery authority.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { attemptExecutions, collectAttempts, jobTiming, percentile, readPages } from "./timing-report.mjs";
 import { stepArea } from "./pr-feedback.mjs";
@@ -11,7 +12,7 @@ const time = s => typeof s === "string" && Number.isFinite(Date.parse(s)) ? Date
 const delta = (a, b) => a !== null && b !== null && b >= a ? b - a : null;
 const earliest = times => times.filter(Number.isFinite).sort((a, b) => a - b)[0] ?? null;
 const total = times => times.reduce((sum, seconds) => sum + (seconds ?? 0), 0);
-function stats(samples) {
+export function stats(samples) {
   const values = samples.filter(Number.isFinite);
   return { n: values.length, missing: samples.length - values.length,
     missingFraction: samples.length ? 1 - values.length / samples.length : null,
@@ -104,15 +105,21 @@ function usage(rows) {
 
 // The current strict configuration is a reference for the sample, not a
 // reconstruction of historical branch rules. Ignore similarly named apps.
+function strictBindings(policy) {
+  const bindings = policy?.checks;
+  if (policy?.strict !== true || !Array.isArray(bindings) || !bindings.length ||
+      !bindings.every(item => positive(item?.app_id) && typeof item.context === "string" && item.context.trim()) ||
+      new Set(bindings.map(item => item.context)).size !== bindings.length) return null;
+  return bindings;
+}
+
 function required(policy, checks, head, start, runs) {
   const empty = { requiredTerminal: null, requiredGreen: null };
-  const bindings = policy?.checks;
-  if (policy?.strict !== true || !bindings?.length || !checks ||
-      new Set(bindings.map(item => item.context)).size !== bindings.length) return empty;
+  const bindings = strictBindings(policy);
+  if (!bindings || !checks) return empty;
   const actions = new Set(runs.flatMap(run => run.jobs.map(job => job.id)));
   const selected = [];
   for (const { context, app_id } of bindings) {
-    if (!positive(app_id) || !context) return empty;
     const check = checks.filter(c => c.head_sha === head && c.name === context && c.app?.id === app_id)
       .sort((a, b) => b.id - a.id)[0];
     if (!positive(check?.id) || check.status !== "completed" || !check.conclusion ||
@@ -167,6 +174,31 @@ function asanTiming(runs, rows) {
     wallSeconds: Math.max(...shards.map(row => row.end)) - start };
 }
 
+// Observe complete first-attempt shard sets. Overlap is evidence of actual
+// execution, never proof of the configured max-parallel value.
+export const trialMatrices = {
+  asan: { platform: "linux", workflow: "sanitizers", pattern: /^ASan core shard \((\d+)\/(\d+)\)$/u },
+  chromium: { platform: "linux", workflow: "e2e-ui", pattern: /^ui-lane-a \/ Full UI regression \(shard (\d+)\/(\d+)\)$/u },
+  windows: { platform: "windows", workflow: "ci", pattern: /^windows \/ Windows workspace tests \((\d+)\/(\d+)\)$/u },
+  macos: { platform: "macos", workflow: "ci", pattern: /^macOS remaining tests \((\d+)\/(\d+)\)$/u },
+};
+function matrixTimings(first, start) {
+  const result = {};
+  for (const [name, { platform, workflow, pattern }] of Object.entries(trialMatrices)) {
+    const jobs = first.filter(row => row.path === ".github/workflows/" + workflow + ".yml" && pattern.test(row.name));
+    if (!jobs.length || jobs.some(row => row.platform !== platform || row.run !== jobs[0].run ||
+        row.duration === null || !["success", "failure", "timed_out"].includes(row.conclusion))) continue;
+    const shards = jobs.map(row => row.name.match(pattern));
+    if (shards.some(([, index, count]) => Number(count) !== jobs.length || Number(index) < 1 || Number(index) > jobs.length) ||
+        new Set(shards.map(([, index]) => Number(index))).size !== jobs.length) continue;
+    result[name] = { platform, shards: jobs.length, peak: peak(jobs), runnerMinutes: total(jobs.map(row => row.duration)) / 60,
+      maxDispatchSeconds: jobs.some(row => row.dispatch === null) ? null : Math.max(...jobs.map(row => row.dispatch)),
+      completionSeconds: delta(start, Math.max(...jobs.map(row => row.end))),
+      firstActionableFailure: delta(start, earliest(jobs.filter(row => row.failure).map(row => row.failureAt))) };
+  }
+  return result;
+}
+
 function summarizeCandidate(runs, rows, policy, checks, uncertainRuns) {
   const { event, head_sha: head } = runs[0];
   const starts = runs.map(run => time(run.created_at));
@@ -186,6 +218,7 @@ function summarizeCandidate(runs, rows, policy, checks, uncertainRuns) {
   const firstFailure = earliestResult(row => row.failure && row.duration !== null, "failureAt");
   const firstAllocationFailure = earliestResult(row => row.allocation, "end");
   return { head, event, scope: observedScope(rows), asan: asanTiming(runs, rows),
+    mainPush: event === "push" && runs[0].head_branch === "main", matrices: matrixTimings(first, start),
     pr: event === "pull_request" && !ambiguous && options.size === 1 ? [...options][0] : null,
     runs: runs.map(run => run.id), incomplete, ...costs,
     platformMinutes: group(rows, row => row.platform, items => total(items.map(row => row.duration)) / 60),
@@ -246,19 +279,24 @@ export function summarizeWindow({ runs, checks = {}, policy, allocations = new S
   const attempts = runs.flatMap(attemptExecutions);
   const uncertainRuns = new Set(attempts.filter(row => row.unknownJobs > 0).map(row => row.id));
   const jobs = attempts.flatMap(run => run.jobs.map(job => measure(job, run, allocations)));
+  const cacheUsage = cacheGroups(jobs, cache);
   const candidates = [...Map.groupBy(runs, candidateKey).values()].map(items => {
     const ids = new Set(items.map(item => item.id));
-    return summarizeCandidate(items, jobs.filter(job => ids.has(job.run)), policy, checks, uncertainRuns);
+    const cacheStates = [...new Set(cache.filter(item => ids.has(item.run)).map(item => item.state))].sort();
+    return { ...summarizeCandidate(items, jobs.filter(job => ids.has(job.run)), policy, checks, uncertainRuns), cacheStates };
   });
   const keys = ["firstTestFailure", "firstFailure", "firstAllocationFailure", "firstActionableFailure", "firstQuickGreen", "requiredTerminal", "requiredGreen"];
   const observed = candidates.filter(row => row.pr !== null);
   const finalAttempts = new Map(runs.map(run => [run.id, run.run_attempt]));
+  const bindings = strictBindings(policy)?.map(item => JSON.stringify([item.context, item.app_id])).sort();
   return { runs: runs.length, attempts: attempts.length, peak: peak(jobs), reliability: reliability(runs),
     from: runs.map(run => run.created_at).sort()[0] ?? null, policyBindings: policy?.checks?.length ?? null,
+    policyFingerprint: bindings
+      ? createHash("sha256").update(JSON.stringify(bindings)).digest("hex") : null,
     jobs: { ...usage(jobs), copies: total(attempts.map(run => run.copiedJobs)),
       ambiguousCopies: total(attempts.map(run => run.unknownJobs)),
       steps: group(jobs.flatMap(row => row.steps), step => step.phase, items => stats(items.map(item => item.seconds))) },
-    platforms: group(jobs, job => job.platform, usage), cache: cacheGroups(jobs, cache),
+    platforms: group(jobs, job => job.platform, usage), cache: cacheUsage,
     events: group(runs, run => run.event, items => {
       const groups = candidates.filter(row => row.event === items[0].event);
       return { ...usage(jobs.filter(row => row.event === items[0].event)), candidates: groups.length, ...workload(groups), reliability: reliability(items),
@@ -331,6 +369,7 @@ export async function collectPullRequestCost(repo, number, get, cache = []) {
   const complete = final && !report.gaps.length && !report.jobs.ambiguousCopies &&
     report.candidates.every(candidate => !candidate.incomplete && candidate.pr === number);
   return { ...report, prCost: { number, head: pr.head.sha, elapsedSeconds,
+    mergeCommit: /^[0-9a-f]{40}$/u.test(pr.merge_commit_sha) ? pr.merge_commit_sha : null,
     runnerMinutes: complete ? report.jobs.runnerMinutes : null } };
 }
 
@@ -415,6 +454,6 @@ async function observe(repo, get, cache, loadIndex) {
     delete checks[run.head_sha];
     return false;
   });
-  return { observedAt: new Date().toISOString(), sampled: runs.length, gaps,
+  return { repo, observedAt: new Date().toISOString(), sampled: runs.length, gaps,
     ...summarizeWindow({ runs: stable, checks, policy, allocations, cache }) };
 }

@@ -132,6 +132,11 @@ function render(summary) {
           ")",
       );
     }
+    if (item.review?.foregroundPaintMs)
+      details.push(
+        "- " + engine + " foreground dispatch / first frame / second frame / composer — " +
+          item.review.foregroundPaintMs.join(" / ") + " ms from resume",
+      );
     if (item.review?.fixtureFailure) {
       const { phase, frame } = item.review.fixtureFailure;
       details.push(

@@ -322,11 +322,11 @@ must first supply equivalent bundled test seams, preserve negative controls and
 validate source-mapped coverage. Changing only the server command drops those
 contracts and is not a qualified optimization.
 
-Dedicated WebKit and Firefox core run on ordinary PR, main and merge candidates
-through `scripts/evals/portable-runner.mjs`. Scheduled/manual extended runs add
-Chromium and Firefox extended inventories. Firefox uses the same complete evidence
-validator and existing job budget in both modes; browser-specific core regressions
-must be detected before source acceptance, rather than first by the next scheduled run.
+Full PR and merge-group candidates run dedicated WebKit and Firefox core
+checks. Scheduled and extended manual runs also exercise extended Chromium
+and Firefox inventories. Firefox uses the same evidence validator and job
+budget in both modes. Ordinary main pushes follow the
+[coverage publication rules](development/pr-merge-flow.md#desktop-chromium-reuse).
 Windows derives sequential process count from the actual inventory, retaining at
 least four processes and at most 20 scenarios per process; other platforms use one.
 Browser/dev-server lifetimes remain separate. Each shard writes a unique nested evidence
@@ -1824,10 +1824,10 @@ cannot reuse. A PR changing dependencies may rebuild them until its lockfile lan
 on main; normal main checks refresh the shared baseline. Existing caches are not
 deleted by this policy. See [GitHub cache scope](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache).
 
-The protected `mutants` check verifies the pinned runner on PRs, merge groups
-and main pushes using real tiny-crate caught, survivor, baseline-failure, hanging
-and empty-selection scenarios. Broad workspace mutation sampling is daily/manual
-assurance, outside merge acceptance; it is not claimed as PR mutation coverage.
+The protected `mutants` check verifies the pinned runner on PRs and merge groups
+using real tiny-crate caught, survivor, baseline-failure, hanging and empty-selection
+scenarios. Broad workspace mutation sampling runs daily and on manual dispatch.
+Ordinary main pushes have no mutation workflow.
 The gate requires runner-contract success on every event. It requires complete
 successful deep shards on daily/manual runs and an explicitly skipped deep job
 on other events; unexpected missing, cancelled or failed work never passes.
@@ -2359,6 +2359,39 @@ and a 20% reduction in comparable lifetime runner minutes per merged PR as
 proposed trial goals only. Show sample counts, missing values, P50, P95 and
 maximum. Separate main and queue overhead. When the sample or tolerance is
 missing, leave the outcome open.
+
+Use `node scripts/ci/timing-report.mjs OWNER/REPO --compare-trial FILE`
+for an offline comparison. Store one JSON object under ignored `tmp/` with
+these fields.
+
+| Field | Input |
+| --- | --- |
+| `change` | A declaration such as `{"platform":"linux","matrix":"asan","parameter":"max-parallel","before":2,"after":3}`. Supported pairs are Linux with `asan` or `chromium`, Windows with `windows` and macOS with `macos`. Use lowercase platform names. |
+| `minimumSamples` | A positive integer agreed before the trial |
+| `mainDispatchToleranceSeconds`, `prRequiredToleranceSeconds` | Separate nonnegative P95 allowances |
+| `baseline`, `trial` | Each holds `scope` of `cross-platform`, the same `cacheLayer` and `cacheState`, a complete `window` object from `--window` and an array of complete `--pr-cost` objects in `prCosts`. Include `null` for a missing cost report. |
+
+Use disjoint observations. Each lifetime must match a final PR head and
+its runs in that window. Supply log evidence for a single cache layer
+across both windows and every charged candidate. Use `unknown` for missing
+cache conditions. Inspect omitted samples. Limits are declared by the
+operator, while overlap is observed from complete first-attempt matrices.
+Check the actual configurations, toolchain and workload separately. The
+main latency sample is the longest job dispatch per main push, including
+dependency wait. The comparison checks the current app bindings and leaves
+targets open for missing parameters or inadequate evidence. It cannot
+reconstruct historical policy or attribute a change to one variable.
+
+Run `node scripts/ci/timing-report.mjs OWNER/REPO MAIN_SHA --scheduled`
+from a trusted checkout after merging. Use a full commit ID. The read-only
+report pins the default branch, then checks the latest scheduled and manual
+runs separately for each scheduled workflow in the checkout except branch
+pruning. Check first and latest conclusions, job outcomes, AI Eval product
+and model steps and the Nightly publication step. It inspects at most 300
+jobs per relevant run. A missing, pending, incomplete, earlier or unrelated
+run leaves a gap. A descendant includes the change along with later work.
+A manual success cannot replace a scheduled run. Release and protected
+checks still require their own exact-source evidence.
 
 Revert the individual scheduling change if it misses failures, transfers
 excessive delays or loses evidence. Restore full execution immediately for a

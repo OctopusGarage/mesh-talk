@@ -455,7 +455,7 @@ try {
   } finally {
     await rollout.close();
   }
-  const { verifyShell } = await import("../validation/pwa-shell.mjs");
+  const { verifyShell, verifyForegroundPaint } = await import("../validation/pwa-shell.mjs");
   if (useWebKit) await verifyWebKitNotices(browser, contextOptions, origin);
   await verifyShell(browser, contextOptions, origin, useWebKit);
   if (process.env.PWA_RUNTIME_REPORT && !useWebKit) {
@@ -2223,30 +2223,8 @@ try {
   await page.waitForFunction(
     () => !document.getElementById("refresh").disabled,
   );
-  // Measure the visible chat's next paint independently of network latency.
-  // Headless tabs need a simulated lifecycle transition.
-  const resumeMs = await page.evaluate(async () => {
-    Object.defineProperty(document, "hidden", {
-      configurable: true,
-      value: true,
-    });
-    try {
-      document.dispatchEvent(new Event("visibilitychange"));
-    } finally {
-      delete document.hidden;
-    }
-    if (document.hidden) throw Error("Chat must be in the foreground");
-    const start = performance.now();
-    document.dispatchEvent(new Event("visibilitychange"));
-    await new Promise((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(resolve)),
-    );
-    if (!document.getElementById("message-text").getClientRects().length)
-      throw Error("Composer missing on resume");
-    return performance.now() - start;
-  });
-  console.log("Simulated foreground chat paint (ms)", resumeMs);
-  assert.ok(resumeMs < 300);
+  // Keep the real foreground refresh, both animation frames and reply check.
+  await verifyForegroundPaint(page);
   await page.getByText("Native reply for phone", { exact: true }).waitFor();
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await page.waitForFunction(

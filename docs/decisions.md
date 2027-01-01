@@ -38,6 +38,9 @@ determines review eligibility. Require one independent approval on the current
 diff and dismiss stale approvals when that diff changes.
 [Merge groups](testing-feedback-loop.md#merge-queues-and-required-merge-checks)
 need complete verification of their own commit before enabling a queue.
+Keep [capacity comparisons and scheduled observations](testing-feedback-loop.md#measure-feedback-before-tuning-capacity)
+read-only. They have no role in recovery, review, merging or release authorization.
+Run historical ASan push comparisons on demand while no push producer exists.
 
 Keep Windows release and test-driver Cargo invocations separate. Verify
 the test-only feature boundary from the actual compiler records. Tune

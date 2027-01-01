@@ -1,7 +1,41 @@
 import { createRequire } from "node:module";
-import { checkRuntime } from "../evals/pwa-runtime.mjs";
+import { checkRuntime, paintBudgetMs, recordForegroundPaint } from "../evals/pwa-runtime.mjs";
 import { capturePhone } from "./pwa-capture.mjs";
 import assert from "node:assert/strict";
+
+// Keep the entire transition inside the browser clock. A fast first frame
+// alone cannot establish that the composer was still visible after layout.
+export async function verifyForegroundPaint(page) {
+  const offsets = await page.evaluate(async ({
+    document, Event, performance, requestAnimationFrame,
+  } = globalThis) => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    try {
+      document.dispatchEvent(new Event("visibilitychange"));
+    } finally {
+      delete document.hidden;
+    }
+    if (document.hidden) throw Error("Chat must be in the foreground");
+    const start = performance.now();
+    document.dispatchEvent(new Event("visibilitychange"));
+    const dispatch = performance.now() - start;
+    if (!document.getElementById("refresh").disabled)
+      throw Error("Missing foreground refresh");
+    const [first, second] = await new Promise((resolve) =>
+      requestAnimationFrame(() => {
+        const first = performance.now() - start;
+        requestAnimationFrame(() => resolve([first, performance.now() - start]));
+      }),
+    );
+    if (document.hidden || !document.getElementById("message-text").getClientRects().length)
+      throw Error("Composer missing on resume");
+    return [dispatch, first, second, performance.now() - start];
+  });
+  recordForegroundPaint(offsets);
+  console.log("Simulated foreground chat paint (ms)", offsets[3]);
+  assert.ok(offsets[3] < paintBudgetMs, "Foreground paint must take under " + paintBudgetMs + " ms");
+  return offsets;
+}
 
 async function pinch(page) {
   const cdp = await page.context().newCDPSession(page);

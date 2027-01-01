@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Read-only GitHub Actions timing observations. No workflow dispatches or writes.
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { coordinate, prFeedback } from "./pr-feedback.mjs";
 import { unallocated } from "./runner-recovery.mjs";
 import assert from "node:assert/strict";
@@ -319,6 +319,14 @@ export function formatReport(report) {
 
 async function main(args) {
   const [repo, sha, ...flags] = args;
+  if (sha === "--compare-trial") {
+    assert.equal(flags.length, 1, "Usage: timing-report.mjs OWNER/REPO --compare-trial FILE");
+    const file = statSync(flags[0]);
+    assert.ok(file.isFile() && file.size <= 64 * 1024 * 1024, "Expected a trial JSON file of at most 64 MiB");
+    const { compareTrial } = await import("./timing-trial.mjs");
+    console.log(JSON.stringify(compareTrial(repo, JSON.parse(readFileSync(flags[0], "utf8"))), null, 2));
+    return;
+  }
   if (["--window", "--pr-cost"].includes(sha)) {
     assert.ok(flags.length === 1 || (flags.length === 3 && flags[1] === "--cache-evidence"),
       "Usage: timing-report.mjs OWNER/REPO (--window COUNT | --pr-cost NUMBER) [--cache-evidence FILE]");
@@ -337,6 +345,11 @@ async function main(args) {
     console.log(JSON.stringify(await prFeedback(repo, Number(flags[1]), sha, githubGet, collectReport), null, 2));
     return;
   }
+  if (flags[0] === "--scheduled" && flags.length === 1) {
+    const { collectScheduledAssurance } = await import("./scheduled-assurance.mjs");
+    console.log(JSON.stringify(await collectScheduledAssurance(repo, sha, githubGet), null, 2));
+    return;
+  }
   if (flags[0] === "--main-push-history" && flags.length === 2) {
     console.log(JSON.stringify(await mainPushHistory(repo, sha, Number(flags[1])), null, 2));
     return;
@@ -346,7 +359,7 @@ async function main(args) {
     const flag = flags.shift();
     if (flag === "--json") json = true;
     else if (flag === "--history" && flags.length) history = Number(flags.shift());
-    else throw new Error("Usage: timing-report.mjs OWNER/REPO SHA [--pr NUMBER | --history 0..100] [--json]");
+    else throw new Error("Usage: timing-report.mjs OWNER/REPO SHA [--pr NUMBER | --scheduled | --history 0..100] [--json]");
   }
   const report = await collectReport(repo, sha, { history });
   process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : formatReport(report));

@@ -149,6 +149,14 @@ the report. Discard empty or malformed files after interruption. Existing
 files are never reused. Keep screenshots, model verdicts and device reviews
 separate.
 
+The enrollment report records `foregroundPaintMs` as four elapsed times
+in milliseconds from one simulated foreground event. They mark the return from dispatch, two
+successive animation callbacks and the visible composer layout check. Refresh
+must start during dispatch. The final offset must be below 300 ms. A slower
+sample is retained with its failure. Missing offsets in older reports or
+earlier failures give no timing evidence. Keep the actual native reply and
+duplicate checks independent of these browser timings.
+
 Use a fresh `PWA_EVAL_DIR` per browser, synthetic accounts, and both office
 fixtures. The capture helper checks horizontal overflow and 44 CSS pixel
 control targets and masks sensitive fields. Run the configured model on the

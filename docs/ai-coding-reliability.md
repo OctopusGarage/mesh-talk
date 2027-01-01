@@ -6801,6 +6801,13 @@ readiness separate from the measured held-work progress condition.
 
 ### Bounded diagnostics and reproducible evidence
 
+Record elapsed offsets before enforcing a timing budget so the first failed
+attempt remains diagnosable. Keep the original trigger, last observation and
+deadline. Validate ordering and emit only bounded fields. The
+[foreground paint check](../scripts/validation/pwa-shell.mjs) and its
+[report controls](../scripts/evals/run.test.mjs) exercise a slow frame,
+an absent composer and malformed or contradictory timing evidence.
+
 When extending sparse host work counters, check the [relay review reader](../scripts/diagnostics/relay-review.mjs)
 against the emitting labels. Exercise a mixed success and failure window in
 [its tests](../scripts/diagnostics/relay-review.test.mjs) so an omitted phase cannot

@@ -14,6 +14,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { configuredProvider, commandProvider } from "../ai-eval.mjs";
 import {
   fixtureFrame,
+  foregroundPaintMs,
+  paintBudgetMs,
   initialCases,
   registryDigest,
   runtimeRegistry,
@@ -263,6 +265,11 @@ export function review(report) {
     }
   }
   const outcome = report.outcome;
+  const paint = report.foregroundPaintMs === undefined
+    ? null
+    : foregroundPaintMs(report.foregroundPaintMs);
+  assert.ok(!paint || paint[3] < paintBudgetMs || outcome === "failed",
+    "Over-budget foreground paint requires a failed run");
   if (report.failure !== undefined) {
     const { phase, frame } = report.failure;
     assert.ok(
@@ -290,6 +297,7 @@ export function review(report) {
     },
     outcome,
     counts,
+    foregroundPaintMs: paint,
     fixtureFailure: report.failure
       ? { phase: report.failure.phase, frame: report.failure.frame }
       : null,

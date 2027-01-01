@@ -142,6 +142,18 @@ test("ASan reserves the required name for admitted candidates and verifies a ful
 });
 
 
+test("weekly ASan executes the instrumented suite without scheduling a historical push comparison", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/sanitizers.yml", import.meta.url), "utf8");
+  assert.match(workflow, /^  schedule:\n    - cron: /mu);
+  assert.match(workflow, /^  workflow_dispatch:/mu);
+  assert.doesNotMatch(workflow, /asan-reuse-audit\.mjs/u);
+  for (const job of ["scope", "cohort", "shards", "asan"]) {
+    const body = workflow.split("  " + job + ":\n")[1]?.split(/^  [\w-]+:\n/mu)[0];
+    assert.ok(body, "missing " + job);
+    assert.doesNotMatch(body.match(/^    if: .*$/mu)?.[0] ?? "", /schedule|workflow_dispatch/u);
+  }
+});
+
 test("the ASan collector defers main drafts and accepts reused evidence only on a verified main push", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/sanitizers.yml", import.meta.url), "utf8");
   const selector = workflow.slice(workflow.indexOf("  scope:\n"), workflow.indexOf("  cohort:\n"));
@@ -150,7 +162,7 @@ test("the ASan collector defers main drafts and accepts reused evidence only on 
     "vars.MAIN_CI_REUSE != 'off'"]) assert.ok(selector.includes(condition));
   assert.ok(selector.includes("steps.evidence.outcome == 'success' && steps.evidence.outputs.source || ''"));
   assert.equal(workflow.match(/if: needs.scope.outputs.full == 'true' && needs.scope.outputs.source == ''/gu)?.length, 2);
-  const gate = workflow.slice(workflow.indexOf("  asan:\n"), workflow.indexOf("  reuse-audit:\n"));
+  const gate = workflow.split(/^  asan:\n/mu)[1].split(/^  [\w-]+:\n/mu)[0];
   assert.equal(gate.match(/^    if: (.*)$/mu)?.[1], "${{ !cancelled() && !(" + mainDraft + ") }}");
   const verify = gate.indexOf("asan.mjs verify");
   assert.ok(verify >= 0 && verify < gate.indexOf("Verified asan for PR"));

@@ -12,6 +12,9 @@ export function requireNoUncaughtBrowserErrors(errors: readonly string[]) {
 
 // Browser evidence only: this fixture never starts the Rust/Tauri runtime.
 export const test = mocked.extend<{ portableEvidence: void }>({
+  catalogFixture: async ({ browserName }, provide) => {
+    await provide(browserName === "firefox" ? "fetch" : "route");
+  },
   portableEvidence: [
     async ({ page, browserName }, provide, testInfo) => {
       const errors: string[] = [];
@@ -19,15 +22,6 @@ export const test = mocked.extend<{ portableEvidence: void }>({
       let fixtureError: string | undefined;
       let screenshotError: string | undefined;
       const sourceSha = sourceIdentity();
-      // Portable scenarios are offline and must not depend on the public catalog.
-      // WebKit reports failed cross-origin catalog requests as page errors.
-      await page.route("**/marketplace/catalog.json", (route) =>
-        route.fulfill({
-          contentType: "application/json",
-          headers: { "access-control-allow-origin": "*" },
-          body: JSON.stringify({ schemaVersion: 1, packs: [] }),
-        }),
-      );
       page.on("pageerror", (error) => errors.push(error.message));
       try {
         await installBrowserErrorDetails(page);
