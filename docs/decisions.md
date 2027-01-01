@@ -13,6 +13,13 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Recheck an encrypted own-device offer once while reception catches up
+
+Another connection can acknowledge the manifest before local reception
+opens it. Reuse the [file scheduler's first recheck](network-design-reference.md#ordinary-file-custody)
+for this case. Keep explicit decisions and other accounts on their existing
+schedule so a slow approval cannot cause frequent queries.
+
 ## Keep desktop installation separate from phone authorization
 
 A phone can share a fixed [public download link](updates.md#public-website-downloads)

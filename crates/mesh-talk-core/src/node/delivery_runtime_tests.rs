@@ -2570,7 +2570,17 @@ async fn certified_account_rekey_bounds_unadvertised_receipt_sync_without_claimi
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn account_file_own_copy_first_stays_canonical_and_never_confirms_target() {
+    account_file_own_copy_first(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn account_file_own_copy_first_recovers_when_consent_precedes_manifest_open() {
+    account_file_own_copy_first(true).await;
+}
+
+async fn account_file_own_copy_first(delay_open: bool) {
     use super::test_support::IndependentPeerRuntime;
+    use crate::eventlog::sync::FileConsentStatus;
 
     let ad = tempfile::tempdir().unwrap();
     let bd = tempfile::tempdir().unwrap();
@@ -2627,6 +2637,16 @@ async fn account_file_own_copy_first_stays_canonical_and_never_confirms_target()
     let message = a.delivery.lock().unwrap().message(id).unwrap().clone();
     assert_eq!(message.destinations[0].device, cp.public());
     assert_eq!(message.destinations[0].event.id, id);
+    let own_offer = &message.destinations[0].event;
+    if delay_open {
+        // A parallel sync has committed this exact event, but its reception
+        // turn has not opened the manifest yet. Durable Have already succeeds.
+        c.log
+            .lock()
+            .unwrap()
+            .append_durable(own_offer.clone())
+            .unwrap();
+    }
     let actual = message
         .destinations
         .iter()
@@ -2683,8 +2703,19 @@ async fn account_file_own_copy_first_stays_canonical_and_never_confirms_target()
         at = Some(source);
         ct = Some(own_copy);
         let mut own_copy_pending = true;
+        let mut opened_after_pending = false;
         let own_received = tokio::time::timeout(std::time::Duration::from_secs(15), async {
             loop {
+                if delay_open && !opened_after_pending
+                    && a.outgoing_file_consent_status(id, id).unwrap() == Some(FileConsentStatus::Pending)
+                {
+                    c.process_file_events(own_offer.conversation_id);
+                    assert_eq!(
+                        c.attachment_consent_for_peer(file, id, &ap.public()).unwrap(),
+                        super::attachment_consent::ReceiveDecision::Accepted
+                    );
+                    opened_after_pending = true;
+                }
                 own_copy_pending = a.delivery.lock().unwrap().contains_file_destination(
                     id,
                     id,
@@ -2722,8 +2753,9 @@ async fn account_file_own_copy_first_stays_canonical_and_never_confirms_target()
         .await;
         assert!(
             own_received.is_ok(),
-            "own-copy confirmation failed: phase={phase} pending_destination={own_copy_pending}"
+            "own-copy confirmation failed: phase={phase} pending_destination={own_copy_pending} opened_after_pending={opened_after_pending}"
         );
+        assert_eq!(opened_after_pending, delay_open);
         // Once its copy is durable, the sibling may become unresponsive. Hold
         // both of its actual host workers: target delivery must still progress.
         // The real-time cutoff only retires a broken negative-control fixture;

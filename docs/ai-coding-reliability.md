@@ -604,6 +604,11 @@ The [fresh-handshake and own-copy controls](../crates/mesh-talk-core/src/node/de
 exercise recovery of the same accepted message without resending; the latter
 holds both sibling workers after its durable copy completes and requires target
 confirmation while they remain held; unrelated devices cannot share that stall.
+Also exercise the gap between committing a manifest and opening it. In
+`account_file_own_copy_first_recovers_when_consent_precedes_manifest_open`,
+hold reception until the sender observes the pending decision for that offer.
+Then open the same offer and require automatic recovery within the original
+deadline. A successful first query cannot exercise this ordering.
 In `two_nodes_exchange_a_channel_message_over_loopback_tcp`, keep the receiver
 on its own peer runtime while the observer drives the sender. Verify the
 receiver retained the exact signed membership and key events and projected

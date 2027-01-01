@@ -1493,6 +1493,16 @@ framing, storage and resume evidence. Immediate and
 background private sends use the same exact-device and eligible-relay route
 selection. Optional capacity previews affect route choice when an alternate
 exists. The selected relay applies its payload-specific write admission.
+
+A durable manifest can be visible to a second connection before the receiver
+has opened the offer. For an encrypted copy to the sender's own account or a
+plain TCP transfer, the first pending answer without a signed decision permits
+one earlier consent query. The [delivery scheduler](../crates/mesh-talk-core/src/node/delivery_runtime.rs)
+uses its existing 500 ms tick. A repeated pending answer or an explicit
+decision keeps the ordinary 30-second fallback. Each attempt checks the exact
+destination and current permission. The copy cannot confirm delivery to a
+different account.
+
 Signed payload capacity estimates share the same per-record allowance, with
 receiver-specific write margin applied separately. Incoming private completion
 controls and subsequent completion queries use the same manifest-bound proof

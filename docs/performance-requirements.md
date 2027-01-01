@@ -3361,6 +3361,12 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    and on failure, eviction, cancellation or completion. Startup and redial
    always begin with a fresh observation. This adds no idle work.
    Exercise `file_scheduler_continuation_rechecks_changed_inputs_and_live_refusal`.
+   For an active encrypted same-account copy or plain TCP transfer, allow
+   one 500 ms recheck after the first pending reply without a signed decision.
+   Release the socket and scheduling slot while parked. Further pending
+   answers use the 30-second fallback. Add no timer or idle work. Verify
+   `file_scheduler_rechecks_only_first_unconfirmed_plain_or_own_copy_pending`
+   and `account_file_own_copy_first_recovers_when_consent_precedes_manifest_open`.
    See `failed_file_routes_release_capacity_and_do_not_retry_on_unrelated_wakes`.
    Require one file receive and media pass for a direct repair and the
    matching endpoint observation. A different endpoint inside the cooldown

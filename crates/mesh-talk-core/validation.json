@@ -4381,6 +4381,7 @@
             "private_file_restart_advances_twenty_four_pending_scopes_fairly",
             "queued_private_file_work_stops_on_permission_revoke_and_exact_account_rebind",
             "node::delivery_runtime_tests::account_file_own_copy_first_stays_canonical_and_never_confirms_target",
+            "node::delivery_runtime_tests::account_file_own_copy_first_recovers_when_consent_precedes_manifest_open",
             "node::participant_runtime_tests::"
           ]
         }
@@ -4446,7 +4447,11 @@
             "reference": "docs/performance-requirements.md#outgoing-file-preparation"
           },
           {
-            "name": "Ciphertext custody may precede approval; recipient durable chunk admission and direct pushes still require approval. Only verified recipient completion retires recipient-delivery work; actual durable HAVE settles its finite group custody dispatch without claiming current custody. A canonical own-device copy cannot confirm external recipient delivery, and a stalled sibling host cannot prevent target confirmation; the full-host fixture keeps independent two-worker reactors and both original five-second confirmation windows.",
+            "name": "Ciphertext custody may precede approval. Recipient durable chunk admission and direct pushes still require approval. Only verified recipient completion retires recipient-delivery work. Actual durable HAVE settles its finite group custody dispatch without claiming current custody. A canonical own-device copy cannot confirm external recipient delivery, and a stalled sibling host cannot prevent target confirmation. The full-host fixture keeps independent two-worker reactors and separate 15-second confirmation windows.",
+            "reference": "docs/network-design-reference.md#ordinary-file-custody"
+          },
+          {
+            "name": "Only the first pending reply without a signed decision gets one early recheck for an encrypted same-account copy or a plain transfer. Repeated pending replies, explicit decisions and encrypted transfers to other accounts retain their ordinary retry budget.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {

@@ -307,10 +307,14 @@ enum FilePhase {
 fn consent_retry_after(
     reply: &super::file_consent::ConsentReply,
     mode: crate::file::TransferMode,
+    same_account: bool,
 ) -> std::time::Duration {
-    // The receiver may still be opening the synced offer. Reuse the delivery
-    // tick once, without holding a worker or socket.
-    if reply.first_unconfirmed_pending && mode == crate::file::TransferMode::PlainTcp {
+    // A parallel sync can acknowledge a durable offer before the receiver
+    // opens it. Recheck once on the delivery clock, without retaining a socket
+    // or treating that acknowledgement as permission to send chunks.
+    if reply.first_unconfirmed_pending
+        && (mode == crate::file::TransferMode::PlainTcp || (same_account && mode.is_encrypted()))
+    {
         std::time::Duration::from_millis(500)
     } else {
         FILE_CONSENT_RETRY
@@ -6042,7 +6046,7 @@ mod diagnostic_tests {
     }
 
     #[tokio::test]
-    async fn file_scheduler_rechecks_only_first_unconfirmed_plain_pending() {
+    async fn file_scheduler_rechecks_only_first_unconfirmed_plain_or_own_copy_pending() {
         use super::super::test_support::node_with_files;
         use crate::discovery::Announce;
         use crate::eventlog::{EventId, sync::FileConsentStatus};
@@ -6064,13 +6068,23 @@ mod diagnostic_tests {
         };
         let first = observe(2, FileConsentStatus::Pending, true);
         assert_eq!(first.status, FileConsentStatus::Pending);
-        assert_eq!(
-            super::consent_retry_after(&first, TransferMode::PlainTcp),
-            std::time::Duration::from_millis(500)
-        );
-        for mode in [TransferMode::Raw, TransferMode::Encrypted] {
+        for (mode, same_account) in [
+            (TransferMode::PlainTcp, false),
+            (TransferMode::PlainTcp, true),
+            (TransferMode::Encrypted, true),
+        ] {
             assert_eq!(
-                super::consent_retry_after(&first, mode),
+                super::consent_retry_after(&first, mode, same_account),
+                std::time::Duration::from_millis(500)
+            );
+        }
+        for (mode, same_account) in [
+            (TransferMode::Raw, false),
+            (TransferMode::Raw, true),
+            (TransferMode::Encrypted, false),
+        ] {
+            assert_eq!(
+                super::consent_retry_after(&first, mode, same_account),
                 super::FILE_CONSENT_RETRY
             );
         }
@@ -6080,7 +6094,11 @@ mod diagnostic_tests {
             observe(4, FileConsentStatus::Declined, true),
         ] {
             assert_eq!(
-                super::consent_retry_after(&reply, TransferMode::PlainTcp),
+                super::consent_retry_after(&reply, TransferMode::PlainTcp, false),
+                super::FILE_CONSENT_RETRY
+            );
+            assert_eq!(
+                super::consent_retry_after(&reply, TransferMode::Encrypted, true),
                 super::FILE_CONSENT_RETRY
             );
         }
@@ -6957,7 +6975,7 @@ mod diagnostic_tests {
                     crate::eventlog::sync::FileConsentStatus::Pending
                 );
                 assert_eq!(
-                    super::consent_retry_after(&reply, card.transfer_mode),
+                    super::consent_retry_after(&reply, card.transfer_mode, false),
                     delay
                 );
             }

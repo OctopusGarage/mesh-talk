@@ -638,7 +638,12 @@ impl Node {
                                 transfer.phase = FilePhase::Dial;
                             } else {
                                 transfer.phase = FilePhase::ConsentWait {
-                                    retry_after: consent_retry_after(&reply, file.transfer_mode),
+                                    retry_after: consent_retry_after(
+                                        &reply,
+                                        file.transfer_mode,
+                                        binding.account.as_deref()
+                                            == Some(self.account_id().as_str()),
+                                    ),
                                 };
                             }
                         }
