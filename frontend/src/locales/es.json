@@ -1841,6 +1841,8 @@
     "videoPolicy": "Los vídeos tienen su propio ajuste. Si eliges preguntar en un chat privado o grupo, los vídeos también requerirán aprobación allí."
   },
   "linkDevice": {
+    "connectPhone": "Conectar un teléfono",
+    "setupPhone": "Configurar el acceso del teléfono por LAN",
     "webPane": "Móvil y web",
     "computerPane": "Ordenadores",
     "syncPane": "Sincronización y seguridad",

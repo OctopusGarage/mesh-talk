@@ -13,13 +13,17 @@ declare global {
 
 type Lookup = {
   (id: "public-address"): HTMLInputElement;
-  (id: "public-link"): HTMLDetailsElement;
+  (id: "desktop-address"): HTMLTextAreaElement;
+  (id: "public-link" | "desktop-code"): HTMLDetailsElement;
   (id: string): HTMLElement;
 };
 
 const developmentHome =
   "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/pwa/";
 const publicHome = "https://octopusgarage.github.io/mesh-talk/pwa/";
+
+// This URL is public and independent of the current installation, account and invitation.
+export const desktopDownload = "https://octopusgarage.github.io/mesh-talk/?phone=1#download";
 
 export const hostedHomes = Object.freeze([developmentHome, publicHome]);
 
@@ -69,35 +73,86 @@ export function sharedOffice(office: { url: string; key: string }) {
   return new URL(office.url).origin === shared.url && office.key === shared.key;
 }
 
-// Only share the public directory. Never forward search parameters, a private
-// invitation fragment, contact data, or the current navigation state.
+// Share only an explicit public destination. A cancelled share is not an error
+// and a successful share does not say whether another device opened the URL.
+function shareLink(
+  $: Lookup, t: Translate, kind: "home" | "desktop",
+  address: HTMLInputElement | HTMLTextAreaElement, url: string,
+) {
+  const status = $(kind === "home" ? "share-feedback" : "desktop-feedback");
+  const share = $("share-" + kind);
+  address.value = url;
+  let attempt = 0;
+  const fallback = () => {
+    address.focus();
+    address.select();
+    status.textContent = t("Copy the selected link.", "请复制已选中的链接。");
+  };
+  $("copy-" + kind).onclick = async () => {
+    const id = ++attempt;
+    status.textContent = "";
+    try {
+      await navigator.clipboard.writeText(url);
+      if (id === attempt) status.textContent = t("Link copied", "已复制链接");
+    } catch {
+      if (id === attempt) fallback();
+    }
+  };
+  share.hidden = typeof navigator.share !== "function";
+  share.onclick = async () => {
+    const id = ++attempt;
+    status.textContent = "";
+    try {
+      const title = kind === "home" ? document.title :
+        t("Download Mesh Talk on your computer", "在电脑上下载 Mesh Talk");
+      await navigator.share({ title, url });
+    } catch (error) {
+      if (id === attempt && !(error instanceof DOMException && error.name === "AbortError"))
+        fallback();
+    }
+  };
+  $("details").addEventListener("close", () => {
+    attempt++;
+    status.textContent = "";
+  });
+}
+
+function publicCode(panel: HTMLDetailsElement, figure: HTMLElement, src: string, t: Translate) {
+  const image = figure.querySelector("img")!;
+  const error = panel.querySelector<HTMLElement>("[data-code-error]")!;
+  image.onload = () => {
+    error.hidden = true;
+    figure.hidden = false;
+  };
+  image.onerror = () => {
+    image.removeAttribute("src");
+    figure.hidden = true;
+    error.hidden = false;
+    error.textContent = t("Code unavailable. Copy the link instead.", "暂时无法显示二维码，请复制链接。");
+  };
+  panel.addEventListener("toggle", () => {
+    if (panel.open && !image.hasAttribute("src")) image.src = src;
+  });
+}
+
 export function installControls($: Lookup, t: Translate) {
   const home = new URL("./", location.href).href;
   const prompt = $("install"),
     tip = $("install-tip"),
     feedback = $("install-feedback");
-  const address = $("public-address");
-  address.value = home;
-  // Codes are public artwork. Never encode the current URL or a private fragment.
-  const code = new Map([
-    [
-      developmentHome,
-      "./install-dev.svg",
-    ],
-    [publicHome, "./install.svg"],
-  ]).get(home);
-  if (code) {
-    const image = $("install-qr").querySelector("img")!;
-    image.onload = () => {
-      $("install-qr").hidden = false;
-    };
-    $("public-link").addEventListener("toggle", () => {
-      if ($("public-link").open && !image.hasAttribute("src")) image.src = code;
-    });
-  }
+  shareLink($, t, "home", $("public-address"), home);
+  shareLink($, t, "desktop", $("desktop-address"), desktopDownload);
+  const code = home === developmentHome ? "./install-dev.svg" :
+    home === publicHome ? "./install.svg" : undefined;
+  if (code) publicCode($("public-link"), $("install-qr"), code, t);
+  const downloadCode = $("desktop-code");
+  publicCode(downloadCode, downloadCode.querySelector("figure")!, "./desktop.svg", t);
   // Only choose help copy here. Browser capability still owns installation.
   const os = pairingPlatform();
   const platform = os === "ios" || os === "android" ? os : "desktop";
+  $("desktop-start").hidden = platform !== "desktop";
+  $("desktop-start").querySelector("a")!.href = desktopDownload;
+  $("get-desktop").hidden = platform === "desktop";
   const steps = tip.querySelectorAll<HTMLElement>("[data-platform]");
   const screenshots = platform === "desktop" && typeof createImageBitmap === "function";
   $("qr-image").hidden = !screenshots;
@@ -114,9 +169,16 @@ export function installControls($: Lookup, t: Translate) {
     const standalone = document.documentElement.hasAttribute("data-standalone");
     tip.hidden = standalone;
     $("install-label").textContent = platform === "desktop"
-      ? t("Install on this computer", "安装到这台电脑")
+      ? t("Install the web app", "安装网页版")
       : t("Add to Home Screen first", "先添加到主屏幕");
     const site = home === developmentHome ? t("Preview PWA", "开发版 PWA") : location.host;
+    const siteHelp = $("desktop-site");
+    siteHelp.hidden = home === publicHome;
+    siteHelp.textContent = home === developmentHome
+      ? t("Using Mesh Talk Dev? Enable Preview PWA on the computer and select it before scanning.",
+          "正在使用开发版。请在电脑上启用「开发版 PWA」，扫码前选择该站点。")
+      : t("This site is self-hosted. Ask your administrator which desktop build and site to use.",
+          "这是自托管站点。请向管理员确认适用的电脑版和受信任站点。");
     $("site-choice").textContent = t(
       "If asked, choose “" + site + "”. Keep the code open until linked.",
       "如有站点选项，选「" + site + "」。配对完成前请勿关闭二维码窗口。",
@@ -127,8 +189,8 @@ export function installControls($: Lookup, t: Translate) {
       : platform === "ios" && !standalone
         ? t("For notifications, pair from the Home Screen. Pairing in Safari may need a second scan.",
             "需要通知时，请从主屏幕打开再配对。在浏览器里配对后可能需要重扫。")
-        : t("Join your computer’s Wi-Fi. Scan once to stay linked.",
-            "连接电脑所在的 Wi-Fi。配对一次，以后直接打开聊天。");
+        : t("For first setup, join the same network as your computer.",
+            "首次连接需要电脑版。请让手机和电脑连接同一网络。");
     if (screenshots) {
       const keys = os === "macos" ? "⌃ ⇧ ⌘ 4" : os === "windows" ? "Win + Shift + S" : "";
       $("scan-instruction").textContent = keys
@@ -175,33 +237,6 @@ export function installControls($: Lookup, t: Translate) {
         "Use the browser menu to install.",
         "请从浏览器菜单安装。",
       );
-    }
-  };
-  const status = $("share-feedback");
-  function fallback() {
-    address.focus();
-    address.select();
-    status.textContent = t(
-      "Copy the selected app link.",
-      "请复制已选中的应用链接。",
-    );
-  }
-  $("copy-home").onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(home);
-      status.textContent = t("Link copied", "已复制链接");
-    } catch {
-      fallback();
-    }
-  };
-  $("share-home").hidden = typeof navigator.share !== "function";
-  $("share-home").onclick = async () => {
-    status.textContent = "";
-    try {
-      await navigator.share({ title: document.title, url: home });
-    } catch (error) {
-      if (!(error instanceof DOMException && error.name === "AbortError"))
-        fallback();
     }
   };
   return render;

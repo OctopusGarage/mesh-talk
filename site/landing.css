@@ -958,6 +958,31 @@ body:has(.image-viewer[open]) {
 }
 
 /* Direct downloads and first-run help stay within the public theme. */
+#download:has(#phone-setup:not([hidden])) .download-intro,
+#phone-setup .package-action:has(a[href="#download"]),
+.checking-phone :is(.platform-tabs, .platforms, #release-notes) {
+  display: none;
+}
+.phone-guide {
+  max-width: 620px;
+  margin: 20px auto;
+  padding: 16px 20px;
+  background: var(--ink-2);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--paper);
+  font-size: 0.93rem;
+  line-height: 1.6;
+}
+#phone-setup .package-action {
+  margin-top: 14px;
+}
+.phone-guide strong {
+  color: var(--signal);
+}
+.phone-guide p {
+  margin: 5px 0 0;
+}
 .release-summary {
   max-width: 740px;
   margin: 24px auto 0;

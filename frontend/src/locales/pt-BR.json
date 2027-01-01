@@ -1841,6 +1841,8 @@
     "videoPolicy": "Os vídeos têm um ajuste próprio. Se escolher perguntar em uma conversa privada ou grupo, os vídeos também exigirão aprovação ali."
   },
   "linkDevice": {
+    "connectPhone": "Conectar celular",
+    "setupPhone": "Configurar acesso do celular pela rede local",
     "webPane": "Celular e web",
     "computerPane": "Computadores",
     "syncPane": "Sincronização e segurança",

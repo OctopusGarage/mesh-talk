@@ -62,6 +62,10 @@
         "guide": "docs/help/topics/link-devices.md",
         "invariants": [
           {
+            "name": "Sharing, copying and scanning the public desktop download link cannot transfer an invitation or start pairing. Returning to the scanner still requires an explicit camera action.",
+            "reference": "docs/help/topics/link-devices.md#connect-a-phone"
+          },
+          {
             "name": "Office pause and removal apply across local chat routes and desktop suggestions. Deletion preserves pending messages and requires individual verification to rejoin. Retire only the exact hosted test identity.",
             "reference": "docs/decisions.md#keep-office-choices-local-to-each-browser-installation"
           },

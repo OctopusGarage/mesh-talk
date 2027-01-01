@@ -1162,6 +1162,14 @@
           <p class="download-intro">
             Choose a desktop package for your operating system.
           </p>
+          <aside id="phone-setup" class="phone-guide" hidden>
+            <strong>Connecting a phone?</strong>
+            <p role="status"></p>
+            <div class="package-action">
+              <a class="btn btn--primary" aria-describedby="phone-package" href="#download">Get Mesh-Talk</a>
+              <small class="package-summary" id="phone-package" role="status" hidden></small>
+            </div>
+          </aside>
           <div
             class="platform-tabs"
             role="tablist"
@@ -1613,6 +1621,10 @@ make tauri-dev</code></pre>
           </li>
         </ol>
       </div>
+      <aside id="phone-next" class="phone-guide" hidden>
+        <strong>Connecting a phone?</strong>
+        <p>Sign in or create an identity. Open More → Link a device → Mobile &amp; web. If prompted, enable LAN phone access, restart and sign in again. Choose Show QR code and scan it in Mesh Talk on your phone.</p>
+      </aside>
       <a class="download-again" data-download-again hidden>Download again</a>
       <div class="install-footer">
         <a

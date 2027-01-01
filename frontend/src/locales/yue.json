@@ -1841,6 +1841,8 @@
     "videoPolicy": "影片有獨立接收設定。喺私聊或群組揀「先問」，嗰個對話嘅影片都要確認先可以接收。"
   },
   "linkDevice": {
+    "connectPhone": "連接手機",
+    "setupPhone": "設定手機區域網絡存取",
     "webPane": "手機同網頁",
     "computerPane": "電腦互連",
     "syncPane": "同步同安全",

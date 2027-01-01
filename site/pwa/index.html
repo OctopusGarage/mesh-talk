@@ -454,6 +454,10 @@
             </svg>
             <h1 data-zh="连接电脑，开始聊天">Link this device</h1>
             <p id="pair-hint"></p>
+            <div id="desktop-start" hidden>
+              <a target="_blank" rel="noopener noreferrer" data-zh="下载 Mesh Talk 电脑版">Download Mesh Talk for desktop</a>
+              <small data-zh="首次使用？在电脑版创建身份。已有电脑版可直接关联此网页。">New here? Create your identity in the desktop app. Already signed in there? Link this browser with a code.</small>
+            </div>
             <details id="install-tip">
               <summary>
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -512,7 +516,7 @@
               <ol>
                 <li><div>
                   <strong data-zh="在电脑上打开 Mesh Talk 并登录">Sign in to Mesh Talk on your computer</strong>
-                  <span data-zh="更多 → 关联设备 → 显示二维码（旧版为「连接手机」）">More → Link a device → Show QR code (Link a phone on older versions)</span>
+                  <span data-zh="更多 → 关联设备 → 手机与网页 → 显示二维码">More → Link a device → Mobile &amp; web → Show QR code</span>
                 </div></li>
                 <li><div>
                   <strong id="scan-instruction" data-zh="保持二维码窗口打开">Keep the QR window open</strong>
@@ -534,6 +538,11 @@
                 ><span data-zh="扫描电脑二维码">Scan computer code</span>
               </button>
               <small id="code-life" data-zh="一次性配对码，2 分钟内有效，请勿分享。配对后会保存在本机。">Keep this one-use code private. It expires in 2 minutes. Your connection stays saved.</small>
+              <button id="get-desktop" aria-haspopup="dialog" aria-controls="details" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+                <span data-zh="还没安装电脑版？">Need the desktop app?</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg>
+              </button>
             </div>
             <form id="pair">
               <p id="scan-host" tabindex="-1" hidden></p>
@@ -741,6 +750,10 @@
               ><span data-zh="版本与离线资源">Updates and offline access</span
               ><small id="settings-build"></small
             ></span>
+          </button>
+          <button data-detail="desktop-download">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+            <span data-zh="获取电脑版">Get the desktop app</span>
           </button>
           <button data-detail="public-link">
             <svg aria-hidden="true" viewBox="0 0 24 24">
@@ -1346,6 +1359,30 @@
           Repair offline launch online
         </button>
       </section>
+      <section id="desktop-download" hidden>
+        <h2 hidden data-zh="获取电脑版">Get the desktop app</h2>
+        <h3 data-zh="在电脑上打开下载页">Open the download page on your computer</h3>
+        <p data-zh="把链接发给自己，在电脑上选择 Windows、macOS 或 Linux 安装包。">Send yourself the link and choose a Windows, macOS or Linux installer on your computer.</p>
+        <p id="desktop-site" hidden></p>
+        <label for="desktop-address" data-zh="官方下载网址 · 不含配对邀请">Official download link · No pairing invitation</label>
+        <textarea id="desktop-address" dir="ltr" rows="2" readonly spellcheck="false"></textarea>
+        <button id="share-desktop" class="primary" hidden data-zh="分享下载链接">Share download link</button>
+        <button id="copy-desktop" data-zh="复制下载网址">Copy download link</button>
+        <p role="status" id="desktop-feedback"></p>
+        <details id="desktop-code">
+          <summary data-zh="用电脑摄像头扫码打开">Scan with your computer’s camera</summary>
+          <p role="status" data-code-error hidden></p>
+          <figure hidden>
+            <img width="225" height="225" alt="" draggable="false" />
+            <figcaption data-zh="仅打开下载页。Windows 可使用「相机」的条形码模式。">Opens the download page only. On Windows, use Barcode mode in Camera.</figcaption>
+          </figure>
+        </details>
+        <div id="desktop-return">
+          <h3 data-zh="安装后，回到这里扫码">Come back here to scan</h3>
+          <p data-zh="在电脑版登录或创建身份，选择「连接手机」，也可从「更多 → 关联设备 → 手机与网页」进入。如需开启手机局域网接入，请保存设置，完全退出并重新登录后再显示二维码。">Sign in or create an identity on desktop. Choose Connect a phone or More → Link a device → Mobile &amp; web. If prompted, enable LAN phone access, save, quit the app and sign back in before showing the code.</p>
+          <button id="desktop-ready" data-zh="电脑已显示配对码，返回扫码">I have the code · Return to pairing</button>
+        </div>
+      </section>
       <details id="public-link">
         <summary data-zh="分享应用链接">Share app link</summary>
         <label
@@ -1353,6 +1390,7 @@
             >Home page only, without a pairing invitation</span
           ><input id="public-address" readonly dir="ltr"
         /></label>
+        <p role="status" data-code-error hidden></p>
         <figure id="install-qr" hidden>
           <img width="225" height="225" alt="" draggable="false" />
           <figcaption data-zh="扫码打开应用并按提示安装。此码不含账号授权。">

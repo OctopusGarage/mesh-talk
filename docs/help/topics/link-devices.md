@@ -259,6 +259,23 @@ again on an available public office.
 
 ### Connect a phone
 
+**Need the desktop app?** On your phone, choose **Need the desktop app?**
+Share the official download link with yourself or copy it and open it on
+your computer. If your computer can scan QR codes, it can also read the
+download code on your phone. In a desktop browser, choose **Download Mesh
+Talk for desktop**. Once linked, find the same link under **Settings →
+Get the desktop app**. The public download code cannot grant account access.
+
+Choose the installer for your computer. If the site cannot confirm support
+for phone pairing, try again later. Open the desktop app and sign in.
+Create an identity only if you are new. If you already have a signed-in
+computer, you can pair from it directly.
+
+Choose **Connect a phone** on the welcome screen or **More → Link a device
+→ Mobile & web**. If LAN phone access is off, review the settings, enable
+access and save. Fully quit Mesh Talk, reopen it, sign in and choose
+**Connect a phone** again. Keep both devices on the same trusted network.
+
 1. Open Mesh Talk where you plan to chat. For a Home Screen app, add it first and open its icon. Browser tabs and Home Screen apps can have independent device keys.
 2. On your computer, choose **Link a device → Mobile & web → Show QR code** and verify your identity. If several sites are enabled, select the one open on your phone above the QR. Keep the code private. Choosing a contact here is optional.
 3. On your phone or tablet, tap **Scan computer code**, allow camera access and point it at your computer. Confirm the address, then tap **Link this device**. The code works once within two minutes. A lost confirmation or expired code needs a fresh invitation.

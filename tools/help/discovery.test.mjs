@@ -449,7 +449,7 @@ test("PWA channels differ only in installation artwork, labels, build metadata a
   const worker = await asset("sw.js");
   const precache = JSON.parse(worker.match(/^const files = (.+);$/m)[1]);
   for (const file of [
-    "shell.js", "scanner.js", "install.js", "scan-worker.js", "jsqr.js", "jsqr-license.txt",
+    "shell.js", "scanner.js", "install.js", "desktop.svg", "scan-worker.js", "jsqr.js", "jsqr-license.txt",
     "office.js", "office-access.js", "live-call.js", "voice-session.js", "connection.js", "routes.js", "alerts.js", "notifications.js", "root-setup.js", "device.js", "enroll.js",
     "ratchet.js", "message.js", "receipt.js", "privacy.js", "offline.js", "recipient.js", "chat-tools.js",
     "notification-preview.js",

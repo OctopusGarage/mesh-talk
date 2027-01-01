@@ -4312,3 +4312,41 @@ it("clears an expired phone invitation without retaining an absent fingerprint",
   expect(dialog()!.querySelector("[data-testid=phone-root]")).toBeNull();
   expect(dialog()!.querySelector("[data-testid=link-phone]")).not.toBeNull();
 });
+
+it("checks LAN readiness only when the welcome shortcut opens and never issues a code during setup", async () => {
+  const settings = vi.spyOn(chat, "phoneGatewaySettings").mockResolvedValue({
+    enabled: false,
+    running: false,
+    host: "desk.local",
+    origin: "",
+  });
+  const start = vi.spyOn(chat, "startPhoneLinking");
+  await act(async () =>
+    root.render(
+      createElement(PairingFeedbackProvider, {
+        children: createElement(LinkDeviceDialog, { welcome: true }),
+      }),
+    ),
+  );
+  expect(settings).not.toHaveBeenCalled();
+  const trigger = host.querySelector<HTMLButtonElement>(
+    '[data-testid="welcome-link-phone"]',
+  )!;
+  expect(trigger?.textContent).toBe("Connect a phone");
+  await act(async () => trigger.click());
+  expect(settings).toHaveBeenCalledExactlyOnceWith("owner-a", undefined);
+  expect(
+    dialog()!.querySelector<HTMLButtonElement>('[data-testid="link-phone"]')!
+      .disabled,
+  ).toBe(true);
+  const setup =
+    dialog()!.querySelector<HTMLButtonElement>("[data-setup-phone]")!;
+  await act(async () => setup.click());
+  const panel = dialog()!.querySelector<HTMLDetailsElement>(
+    '[data-testid="phone-gateway"]',
+  )!;
+  expect(panel.open).toBe(true);
+  expect(document.activeElement).toBe(panel.querySelector("summary"));
+  expect(start).not.toHaveBeenCalled();
+  expect(settings.mock.calls.every(([, change]) => !change)).toBe(true);
+});

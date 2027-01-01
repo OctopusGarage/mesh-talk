@@ -655,6 +655,75 @@ test("pairing preference seeds preserve existing values and reject retired accou
   expect(result.rows).toEqual([result.first]);
 });
 
+test("welcome phone setup asks before enabling access and can renew a cancelled code", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.evaluate(() => {
+    const host = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            name: string,
+            args: Record<string, unknown>,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = host.invoke.bind(host);
+    const state = document.body.dataset;
+    host.invoke = (name, args) => {
+      if (name === "phone_gateway_settings") {
+        if (args.change) state.phoneWrite = "true";
+        const ready = !!state.phoneReady;
+        return Promise.resolve({
+          enabled: ready,
+          running: ready,
+          phones: [],
+          host: "desktop.local",
+          origin: "https://example.test",
+        });
+      }
+      if (name === "start_phone_linking") {
+        state.phoneIssues = String(Number(state.phoneIssues ?? 0) + 1);
+        return Promise.resolve(
+          "https://example.test/mesh-talk/pwa/#link=private",
+        );
+      }
+      return invoke(name, args);
+    };
+  });
+  const open = page.getByTestId("welcome-link-phone");
+  await open.click();
+  const show = page.getByTestId("link-phone");
+  const setup = page.locator("[data-setup-phone]");
+  await expect(setup).toBeVisible();
+  await expect(show).toBeHidden();
+  await setup.click();
+  await expect(
+    page.getByTestId("phone-gateway").locator("summary"),
+  ).toBeFocused();
+  await expect(page.locator("body")).not.toHaveAttribute("data-phone-write");
+  await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
+  await page.evaluate(() => {
+    document.body.dataset.phoneReady = "true";
+  });
+  await open.click();
+  await expect(page.locator("[data-gateway-status]")).toBeVisible();
+  await expect(setup).toBeHidden();
+  await expect(page.locator("body")).not.toHaveAttribute("data-phone-issues");
+  for (const count of ["1", "2"]) {
+    await show.click();
+    await page.locator("[data-cancel-phone]").click();
+    await expect(show).toBeEnabled();
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-phone-issues",
+      count,
+    );
+  }
+});
+
 for (const language of ["en", "zh-Hans"]) {
   test(`sidebar phone pairing keeps the entire LAN QR scannable and cancels on close (${language})`, async ({
     page,

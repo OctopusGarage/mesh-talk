@@ -194,6 +194,8 @@ export function phoneCode(link) {
   return { markup: svg, size, decoder: require.resolve("jsqr") };
 }
 
+const desktopDownload = "https://octopusgarage.github.io/mesh-talk/?phone=1#download";
+
 async function verifyDesktopCode(browser, options, home) {
   const page = await browser.newPage({
     ...options, serviceWorkers: "block", viewport: { width: 1100, height: 790 },
@@ -217,6 +219,12 @@ async function verifyDesktopCode(browser, options, home) {
     await page.locator("#choose-qr").waitFor();
     assert.match(await page.locator("#paste-key").innerText(), /(?:⌘|Ctrl).*V/);
     assert.ok(await page.locator("#qr-drop").isVisible());
+    const native = page.locator("#desktop-start a");
+    assert.equal(await native.getAttribute("href"), desktopDownload);
+    assert.equal(await native.getAttribute("rel"), "noopener noreferrer");
+    assert.ok(await native.isVisible());
+    assert.ok(await page.locator("#get-desktop").isHidden());
+    assert.equal(await page.locator("#install-label").innerText(), "Install the web app");
     assert.ok(await page.locator("#install-tip").isVisible());
     const instructions = await page.evaluate(async () => {
       const { rootSetup } = await import("./root-setup.js");
@@ -244,6 +252,10 @@ async function verifyDesktopCode(browser, options, home) {
     await status.filter({ hasText: "PNG" }).waitFor();
     await select(code("https://other.invalid/"));
     await status.filter({ hasText: "Invalid desktop invitation" }).waitFor();
+    await select(new Resvg(phoneCode(desktopDownload).markup).render().asPng());
+    await status.filter({ hasText: "private code" }).waitFor();
+    assert.ok(await page.locator("#scan-host").isHidden());
+    assert.deepEqual(requests, []);
     const image = code(home);
     await select(image);
     const verify = async () => {
@@ -256,6 +268,7 @@ async function verifyDesktopCode(browser, options, home) {
       assert.deepEqual(requests, []);
     };
     await verify();
+    assert.ok(await native.isHidden());
     await page.locator("#rescan").click();
     await page.locator("#choose-qr").waitFor();
     // Dropping a screenshot shares the paste decoder and never navigates or
@@ -471,6 +484,9 @@ export async function verifyShell(browser, options, origin, useWebKit) {
   for (const standalone of [true, false]) {
     const context = await browser.newContext({
       ...options,
+      userAgent: useWebKit
+        ? "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15"
+        : "Mozilla/5.0 (Linux; Android 14) Chrome/140.0 Mobile",
       isMobile: true,
       hasTouch: true,
       viewport: { width: 390, height: 844 },
@@ -696,6 +712,27 @@ export async function verifyShell(browser, options, origin, useWebKit) {
         "none",
         "Saved contact status must not expose selection handles",
       );
+      // Both share actions must ignore current search parameters and private
+      // navigation state. No permission or release lookup on the phone.
+      await page.evaluate(() => history.replaceState(history.state, "", "?source=private#link=private"));
+      assert.ok(await page.locator("#desktop-start").isHidden());
+      await page.locator("#get-desktop").click();
+      await page.locator("#desktop-download").waitFor();
+      assert.equal(await page.locator("#desktop-address").inputValue(), desktopDownload);
+      assert.equal(await page.locator("#desktop-code img").getAttribute("src"), null);
+      await page.locator("#share-desktop").click();
+      assert.equal(await page.evaluate(() => window.shared), desktopDownload);
+      assert.equal(await page.locator("#desktop-feedback").textContent(), "");
+      await page.locator("#copy-desktop").click();
+      assert.equal(await page.locator("#desktop-address").evaluate(
+        el => el.value.slice(el.selectionStart, el.selectionEnd)), desktopDownload);
+      await page.locator("#desktop-code summary").click();
+      await page.locator("#desktop-code img").waitFor();
+      await page.locator("#desktop-ready").click();
+      await page.waitForFunction(() => !history.state?.view);
+      assert.equal(await page.evaluate(() => document.activeElement.id), "scan");
+      assert.ok(await page.locator("#camera").isHidden());
+      await page.evaluate(() => history.replaceState(history.state, "", location.pathname));
       await page.locator("#settings").click();
       assert.equal(await page.locator("#large-text, #text-switch").count(), 0);
       const initialSize = await page.evaluate(() => {
@@ -730,6 +767,7 @@ export async function verifyShell(browser, options, origin, useWebKit) {
             "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/pwa/",
           ],
           ["install.svg", "https://octopusgarage.github.io/mesh-talk/pwa/"],
+          ["desktop.svg", desktopDownload],
         ]) {
           const decoded = await page.evaluate(async (file) => {
             const image = new Image();
@@ -754,7 +792,7 @@ export async function verifyShell(browser, options, origin, useWebKit) {
           }, asset);
           assert.equal(decoded, url);
         }
-        console.log("Passed both public install codes and margins.");
+        console.log("Passed public app and desktop download codes and margins.");
       }
       await page.locator("#close").tap();
       await page.waitForFunction(() => !history.state?.view);
@@ -1537,11 +1575,13 @@ export async function verifyTablet(page, home, worker) {
   try {
     await page.locator("#send[aria-busy]").waitFor();
     await page.locator("#prefs-tab").click();
-    for (const detail of ["device-settings", "notifications", "app-updates", "public-link", "nodes"]) {
+    for (const detail of ["device-settings", "notifications", "app-updates", "desktop-download", "public-link", "nodes"]) {
       await page.locator('[data-detail="' + detail + '"]').click();
       await page.locator("#details[open]").waitFor({ timeout: 2000 });
       const section = detail === "nodes" ? "connections" : detail;
       assert.ok(await page.locator("#" + section).isVisible());
+      if (detail === "desktop-download")
+        assert.ok(await page.locator("#desktop-return").isHidden());
       assert.ok(await page.locator("#relink").isDisabled());
       assert.ok(await page.locator("#deposit").isDisabled());
       await page.locator("#close").click();
@@ -1553,7 +1593,7 @@ export async function verifyTablet(page, home, worker) {
     await page.waitForFunction(() => history.state?.view === "chat");
     assert.ok(await page.locator("#send[aria-busy]").isVisible());
     await page.locator("#reply-list li.own").filter({ hasText: "River's pending send" }).waitFor();
-    console.log("Passed all five settings pages and chat details during a held reconnect submission.");
+    console.log("Passed all six settings pages and chat details during a held reconnect submission.");
     await page.locator("#people-tab").click();
     await page.locator("#contacts button").filter({ hasText: "Valley" }).click();
     await checkChat("Valley", "Valley's unsent text");

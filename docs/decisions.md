@@ -13,6 +13,14 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Keep desktop installation separate from phone authorization
+
+A phone can share a fixed [public download link](updates.md#public-website-downloads)
+or show it as a QR code before a computer is ready. The PC chooses its own
+package. No account data, installation callback or short-lived invitation is
+needed. Only an explicit [pairing request](help/topics/link-devices.md#connect-a-phone)
+on the signed-in computer can create a private code.
+
 ## Wait for a busy endpoint before sending a pairing proof
 
 A device can start a [pairing dial](network-design-reference.md#g-linking-and-ongoing-account-synchronization)

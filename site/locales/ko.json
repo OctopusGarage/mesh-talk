@@ -431,5 +431,11 @@
   "Disappearing messages": "읽으면 사라지는 메시지",
   "Allow the AppImage to run as a program in file permissions, then open it.": "파일 권한에서 AppImage 실행을 허용한 후 엽니다.",
   "Open the package with your distribution’s package manager.": "배포판의 패키지 관리자로 패키지를 엽니다.",
-  "Quit Mesh-Talk, then run the downloaded EXE installer.": "Mesh-Talk을 종료하고 다운로드한 EXE 설치 프로그램을 실행합니다."
+  "Quit Mesh-Talk, then run the downloaded EXE installer.": "Mesh-Talk을 종료하고 다운로드한 EXE 설치 프로그램을 실행합니다.",
+  "Connecting a phone?": "휴대폰을 연결하시나요?",
+  "This release doesn’t support phone pairing. Wait for a compatible Stable release before installing.": "이 버전은 휴대폰 페어링을 지원하지 않습니다. 호환되는 안정 버전이 출시되면 설치하세요.",
+  "Install the desktop app, then open More → Link a device → Mobile & web. Keep your phone nearby.": "데스크톱 앱을 설치하고 더 보기 → 기기 연결 → 모바일 및 웹을 여세요. 휴대폰을 준비하세요.",
+  "We couldn’t confirm phone pairing support. Try again before downloading.": "휴대폰 페어링 지원 여부를 확인할 수 없습니다. 다운로드하기 전에 다시 시도하세요.",
+  "Sign in or create an identity. Open More → Link a device → Mobile & web. If prompted, enable LAN phone access, restart and sign in again. Choose Show QR code and scan it in Mesh Talk on your phone.": "로그인하거나 ID를 만든 후 더 보기 → 기기 연결 → 모바일 및 웹을 여세요. 안내에 따라 휴대폰 LAN 액세스를 켜고 앱을 다시 시작한 후 로그인하세요. QR 코드 표시를 선택하고 휴대폰의 Mesh Talk로 스캔하세요.",
+  "Stable {version}": "안정 버전 {version}"
 }

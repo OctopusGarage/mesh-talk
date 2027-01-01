@@ -1841,6 +1841,8 @@
     "videoPolicy": "视频有独立的接收设置。若在某个私聊或群聊中选择「接收前询问」，该会话的视频也需要确认。"
   },
   "linkDevice": {
+    "connectPhone": "连接手机",
+    "setupPhone": "设置手机局域网接入",
     "webPane": "手机与网页",
     "computerPane": "电脑互联",
     "syncPane": "同步与安全",

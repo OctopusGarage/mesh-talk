@@ -476,9 +476,11 @@ function LoginPairingFeedback({
 
 export function LinkDeviceDialog({
   menuItem = false,
+  welcome = false,
   phoneGrant,
 }: {
   menuItem?: boolean;
+  welcome?: boolean;
   phoneGrant?: string;
 }) {
   const owner = useAuth((state) => state.user?.id);
@@ -495,6 +497,7 @@ export function LinkDeviceDialog({
       key={`${owner}:${generation}:${runtime}`}
       owner={owner}
       menuItem={menuItem}
+      welcome={welcome}
       phoneGrant={phoneGrant}
       pairing={pairing}
     />
@@ -504,6 +507,7 @@ export function LinkDeviceDialog({
 function OwnedLinkDeviceDialog({
   owner,
   menuItem,
+  welcome,
   phoneGrant,
   pairing: {
     isIssuing,
@@ -539,6 +543,7 @@ function OwnedLinkDeviceDialog({
 }: {
   owner: string;
   menuItem: boolean;
+  welcome: boolean;
   phoneGrant?: string;
   pairing: PairingScope;
 }) {
@@ -1727,23 +1732,44 @@ function OwnedLinkDeviceDialog({
   const stopNotice = waitingForStop
     ? t(unconfirmed ? "linkDevice.unconfirmed" : "linkDevice.stopPending")
     : null;
+  const triggerLabel = t(
+    welcome
+      ? "linkDevice.connectPhone"
+      : phoneGrant
+        ? "linkDevice.gateway"
+        : "linkDevice.trigger",
+  );
+  const setupNeeded =
+    gateway &&
+    !gateway.managed &&
+    !gateway.running &&
+    !gateway.enabled &&
+    !needsGatewayRestart(gateway);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>
         <Button
-          variant="ghost"
-          size={menuItem ? "sm" : "icon"}
-          className={menuItem ? "w-full justify-start gap-2.5 px-2" : undefined}
+          variant={welcome ? "outline" : "ghost"}
+          size={menuItem || welcome ? "sm" : "icon"}
+          className={
+            welcome
+              ? "h-auto min-h-9 gap-2 whitespace-normal"
+              : menuItem
+                ? "w-full justify-start gap-2.5 px-2"
+                : undefined
+          }
           {...QRCodeSVG.intent}
-          data-testid={phoneGrant ? "phone-access-link" : "sidebar-action-link"}
-          title={t(phoneGrant ? "linkDevice.gateway" : "linkDevice.trigger")}
+          data-testid={
+            welcome
+              ? "welcome-link-phone"
+              : phoneGrant
+                ? "phone-access-link"
+                : "sidebar-action-link"
+          }
+          title={triggerLabel}
         >
           <Smartphone className="h-4 w-4" />
-          {menuItem && (
-            <span>
-              {t(phoneGrant ? "linkDevice.gateway" : "linkDevice.trigger")}
-            </span>
-          )}
+          {(menuItem || welcome) && <span>{triggerLabel}</span>}
         </Button>
       </DialogTrigger>
       <DialogContent
@@ -1766,6 +1792,10 @@ function OwnedLinkDeviceDialog({
             returnToGenerate.current = false;
             if (generate.current.disabled) expiryNotice.current?.focus();
             else generate.current.focus();
+          } else if (welcome && pane === "web" && !gateway && !gatewayBusy) {
+            // The welcome action explicitly requests phone setup. Reuse the
+            // panel's visit-scoped read without issuing an invitation.
+            void refreshGateway.current?.();
           }
         }}
         onEscapeKeyDown={(event) => {
@@ -1964,6 +1994,7 @@ function OwnedLinkDeviceDialog({
             )}
             {!code && (
               <Button
+                hidden={!!setupNeeded && !gatewayUnverified}
                 disabled={
                   busy ||
                   creatingCode ||
@@ -2000,6 +2031,28 @@ function OwnedLinkDeviceDialog({
                 )}
               </Button>
             )}
+            {!code &&
+              !gatewayUnverified &&
+              (setupNeeded || (!welcome && !gateway)) && (
+                <Button
+                  data-setup-phone=""
+                  variant={setupNeeded ? "default" : "ghost"}
+                  className="h-auto min-h-9 whitespace-normal"
+                  disabled={
+                    busy || gatewayBusy || writingGateway || creatingCode
+                  }
+                  onClick={() => {
+                    const panel = gatewayPanel.current;
+                    if (!panel) return;
+                    panel.open = true;
+                    const summary = panel.querySelector("summary");
+                    summary?.focus();
+                    summary?.scrollIntoView?.({ block: "center" });
+                  }}
+                >
+                  {t("linkDevice.setupPhone")}
+                </Button>
+              )}
           </section>
           {connectionHelp}
           {!code && (

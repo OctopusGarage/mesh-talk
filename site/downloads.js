@@ -45,6 +45,13 @@
   const status = document.querySelector("#release-status");
   const retry = document.querySelector("#release-retry");
   const notes = document.querySelector("#release-notes");
+  const phoneSetup = new URLSearchParams(location.search).get("phone") === "1";
+  const setup = document.querySelector("#phone-setup");
+  const phoneNext = document.querySelector("#phone-next");
+  if (phoneSetup) {
+    setup.hidden = false;
+    setup.closest("#download").classList.add("checking-phone");
+  }
   const dialog = document.querySelector(".install-dialog");
   const picker = dialog.querySelector(".install-package-picker");
   const canShowDialog = typeof dialog.showModal === "function";
@@ -124,9 +131,11 @@
     primary.href = "#download";
     put(
       primary,
-      selectedPlatform
-        ? "Download for {platform}"
-        : "Choose a desktop download",
+      phoneSetup && !releaseTag
+        ? "Connecting a phone?"
+        : selectedPlatform
+          ? "Download for {platform}"
+          : "Choose a desktop download",
       { platform: platforms[selectedPlatform]?.name },
     );
     const key = selectedKey();
@@ -293,6 +302,10 @@
     loading = true;
     retry.hidden = true;
     put(status, "Loading the latest Stable packages…");
+    if (phoneSetup) {
+      status.hidden = true;
+      put(setup.querySelector("p"), "Loading the latest Stable packages…");
+    }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
     try {
@@ -304,6 +317,21 @@
       });
       if (!response.ok) throw Error("Release lookup failed");
       const selected = parseRelease(await response.json());
+      status.hidden = false;
+      // Historical feature boundary, independent of the current build version.
+      // The fourth (maintenance) component cannot enable browser enrollment.
+      const [major, minor, patch] = selected.tag.slice(1).split(".").map(Number);
+      const supportsPhone = major > 0 || minor > 4 || (minor === 4 && patch >= 10);
+      if (phoneSetup && !supportsPhone) {
+        put(setup.querySelector("p"), "This release doesn’t support phone pairing. Wait for a compatible Stable release before installing.");
+        put(status, "Stable {version}", { version: selected.tag.slice(1) });
+        return;
+      }
+      if (phoneSetup) {
+        setup.closest("#download").classList.remove("checking-phone");
+        put(setup.querySelector("p"), "Install the desktop app, then open More → Link a device → Mobile & web. Keep your phone nearby.");
+      }
+      phoneNext.hidden = !supportsPhone;
       releaseTag = selected.tag;
       packages = selected.packages;
       document.querySelectorAll("[data-packages]").forEach((container) => {
@@ -339,6 +367,8 @@
       });
       refreshPrimary();
     } catch {
+      if (phoneSetup)
+        put(setup.querySelector("p"), "We couldn’t confirm phone pairing support. Try again before downloading.");
       put(
         status,
         "We couldn’t load direct downloads. Try again or browse the Stable release on GitHub.",

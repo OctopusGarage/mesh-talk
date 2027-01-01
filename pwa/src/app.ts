@@ -13,7 +13,7 @@ import { privacy } from "./privacy.js";
 import { alerts } from "./alerts.js";
 import { notificationSettings, notificationTarget, watchNoticeWake } from "./notifications.js";
 import { prepareOfflineLaunch } from "./offline.js";
-import { hostedOffice, retiredOffice, sharedOffice, installControls } from "./install.js";
+import { hostedOffice, retiredOffice, sharedOffice, hostedHomes, desktopDownload, installControls } from "./install.js";
 import { chatNavigation } from "./chat-navigation.js";
 import { chatTools } from "./chat-tools.js";
 import {
@@ -336,7 +336,7 @@ function $(
     | "public-address",
 ): HTMLElementTagNameMap["input"];
 function $(
-  id: "invitation" | "message-text" | "selection" | "grant-data",
+  id: "desktop-address" | "invitation" | "message-text" | "selection" | "grant-data",
 ): HTMLElementTagNameMap["textarea"];
 function $(
   id: "lock-delay" | "language" | "offices",
@@ -352,6 +352,7 @@ function $(
     | "office-settings"
     | "alerts"
     | "manual-office"
+    | "desktop-code"
     | "public-link"
     | "device-settings",
 ): HTMLElementTagNameMap["details"];
@@ -1504,6 +1505,9 @@ function detailPage(page: string) {
   notices?.show(page);
   $("connections").hidden = !network;
   $("app-updates").hidden = !linking && page !== "app-updates";
+  $("desktop-download").hidden = page !== "desktop-download";
+  $("desktop-return").hidden = screen !== "link" || !!linked;
+  $("desktop-code").open = false;
   $("public-link").hidden = !linking && page !== "public-link";
   $("device-settings").hidden = !(
     linking ||
@@ -1574,6 +1578,11 @@ function openDetails(
     history.pushState({ view: "details", page }, "");
 }
 $("settings").onclick = () => openDetails($("settings"));
+$("get-desktop").onclick = () => openDetails($("get-desktop"), "desktop-download");
+$("desktop-ready").onclick = () => {
+  dialog.close();
+  $("scan").focus();
+};
 $("chat-find").onclick = () => {
   dialog.close();
   if ($("lookup").hidden) $("find").click();
@@ -1780,6 +1789,12 @@ $("rescan").onclick = () => {
   }
 };
 async function acceptCode(text: string, current: () => boolean) {
+  if (text === desktopDownload || hostedHomes.includes(text) ||
+      text === new URL("./", location.href).href)
+    throw Error(t(
+      "This code opens an app page. Scan the private code under Link a device → Mobile & web on your computer.",
+      "这是应用链接。请扫描电脑版「关联设备 → 手机与网页」中的私密配对码。",
+    ));
   if (text.length > 2304 || !text.startsWith(location.origin + location.pathname + "#link="))
     throw Error("Invalid desktop invitation");
   const next = await scannedInvitation(new URL(text).hash);
