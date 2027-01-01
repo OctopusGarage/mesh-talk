@@ -30,6 +30,9 @@ including maintenance revisions. Keep three-part parsing scoped to native packag
 versions. Exercise both absent and existing refs through the real Git lookup in
 [version automation tests](../scripts/diagnostics/version-automation.test.mjs)
 so draft creation and recovery accept the same identities as preflight.
+Use the same exact remote tag lookup for post-publication maintenance.
+Reading a full commit to obtain its SHA can overflow a subprocess buffer on
+large merges. Exercise the maintenance command with a response larger than 1 MiB.
 
 ## Verify publication across filesystem and database commits
 

@@ -175,10 +175,6 @@ function output(name, value) {
   console.log(`${name}=${value}`);
 }
 
-function tagSource(repo, tag) {
-  return JSON.parse(gh(["api", `repos/${repo}/commits/${tag}`])).sha;
-}
-
 /** Prepare an unpublished Stable candidate only after validating its complete intent. */
 export function prepareStableDraft(input, effects) {
   const { repo, tag, version, sha, tagSha, release, latestStableTag } = input;
@@ -384,7 +380,9 @@ function prepareDevelopment(repo, tag) {
   nextDevelopmentVersion(readVersion(), tag); // Validate user/event input before API use.
   const latest = getLatestPublishedStable(repo);
   assert.ok(latest, "no published Stable release found");
-  const sha = tagSource(repo, latest.tag_name);
+  // Commit API responses include patches that can exceed the subprocess buffer.
+  const sha = existingTagSource(latest.tag_name);
+  assert.ok(sha, "published Stable tag missing on origin");
   if (stableParts(latest.tag_name.slice(1))[3]) {
     const approval = JSON.parse(git(["show", "HEAD:.github/hotfix.json"]));
     assert.equal(approvedHotfix(latest.tag_name, approval), sha);
