@@ -2373,8 +2373,10 @@ One runtime-owned essential worker shares transport capacity and the adaptive
 control deadline (initially 15 seconds, bounded to 60 seconds), independently of
 bulk history and optional profile/preferences. Transient failures retry after
 2, 5, 15 then 30 seconds; unsupported or invalid protocol responses cool down for
-60 seconds. A verified route, key or privacy-generation change resets cooldown;
-ordinary presence heartbeats do not. Typed per-device status exposes phase,
+60 seconds. Changes to participant listeners, identity, account binding,
+role or privacy generation reset cooldown. Ordinary heartbeats, preference
+renewals and changes to introducing offices preserve it. Every attempt uses
+the current routes and authorization. Typed per-device status exposes phase,
 revision, static failure reason, attempts and retry delay, never payloads or raw
 errors. Runtime retirement cancels the worker and its admitted operation.
 `identity/account_login.rs` maps the shared login to the retained local-user UUID

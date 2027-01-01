@@ -488,6 +488,10 @@ independently. Exercise the account owner through a settled turn,
 change only the introducing office, then move the listener. Check both
 `unchanged_roster_heartbeat_does_not_admit_local_maintenance` and
 `sibling_wake_retry_only_reopens_for_a_changed_participant_listener`.
+For a direct exchange, share the roster's listener comparison and count
+requests at the receiving socket throughout cooldown. Check the failure
+status and recovery on a new listener in
+`access_known_route_preference_renewals_preserve_backoff_and_current_dial`.
 Check observers of the same device in different roles. An ordinary
 participant's directory entry can change while every office endpoint
 stays fixed. Exercise the settled custody loop and a deferred member

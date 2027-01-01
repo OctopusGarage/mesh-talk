@@ -503,8 +503,7 @@ impl Node {
 struct AccessPeerBinding {
     public: crate::identity::device::PublicIdentity,
     account: Option<String>,
-    post_office: bool,
-    routes: crate::discovery::roster::SchedulingEndpoints,
+    routes: crate::discovery::roster::DirectSchedulingRoutes,
     generation: u64,
 }
 impl AccessPeerBinding {
@@ -512,8 +511,7 @@ impl AccessPeerBinding {
         Self {
             public: peer.public.clone(),
             account: peer.account_id.clone(),
-            post_office: peer.post_office,
-            routes: peer.scheduling_endpoints(),
+            routes: peer.direct_scheduling_routes(),
             generation,
         }
     }
@@ -1010,18 +1008,31 @@ mod tests {
             .await
             .expect("initial unsupported result");
             let before = target.account_access_sync_status();
-            for ip in ["127.0.0.1", "127.0.0.2", "127.0.0.1", "127.0.0.2"] {
-                target.roster.lock().unwrap().update(
-                    &proof,
-                    ip.parse().unwrap(),
-                    &target.user_id(),
-                );
+            for (index, ip) in ["127.0.0.1", "127.0.0.2", "127.0.0.1", "127.0.0.2"]
+                .into_iter()
+                .enumerate()
+            {
+                {
+                    let mut roster = target.roster.lock().unwrap();
+                    roster.update(&proof, ip.parse().unwrap(), &target.user_id());
+                    // Keep both direct listeners. A directory introduction cannot
+                    // carry this private request or end the protocol cooldown.
+                    if index >= 2 {
+                        let relay =
+                            std::net::SocketAddr::from(([127, 0, 0, 3], 41000 + index as u16));
+                        assert!(
+                            roster
+                                .update_relayed(&proof, relay, &target.user_id())
+                                .accepted()
+                        );
+                    }
+                }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
             assert_eq!(
                 accepted.load(Ordering::SeqCst),
                 1,
-                "known route preference renewals must not bypass unsupported cooldown"
+                "preference renewals and directory introductions must preserve unsupported cooldown"
             );
             let after = target.account_access_sync_status();
             assert_eq!(
@@ -1112,6 +1123,16 @@ mod tests {
         }
         let peer = roster.peers().remove(0);
         let binding = AccessPeerBinding::new(&peer, 1);
+        for port in 41000..41006 {
+            let relay = std::net::SocketAddr::from(([127, 0, 0, 3], port));
+            assert!(roster.update_relayed(&proof, relay, "local").accepted());
+            assert!(
+                AccessPeerBinding::new(roster.get(&proof.user_id).unwrap(), 1) == binding,
+                "introducing a directory route must preserve the direct retry deadline"
+            );
+        }
+        roster.forget_relayed(&proof.user_id);
+        assert!(AccessPeerBinding::new(roster.get(&proof.user_id).unwrap(), 1) == binding);
         let mut changed = peer.clone();
         changed.account_id = Some("replacement-account".into());
         assert!(AccessPeerBinding::new(&changed, 1) != binding);

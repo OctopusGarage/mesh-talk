@@ -125,7 +125,7 @@ pub struct PeerRecord {
 /// The fallback remains distinct instead of inventing provenance for legacy records.
 pub(crate) type SchedulingEndpoints = (Vec<(SocketAddr, u8)>, Option<SocketAddr>);
 
-/// Addresses a participant download or direct publication can try.
+/// Addresses a direct participant exchange can try.
 /// Directory introductions belong to the office, and multiple observations
 /// of one socket do not change its identity. Never use this for admission.
 pub(crate) fn participant_addresses(endpoints: &SchedulingEndpoints) -> Vec<SocketAddr> {
@@ -143,7 +143,25 @@ pub(crate) fn participant_addresses(endpoints: &SchedulingEndpoints) -> Vec<Sock
     addresses
 }
 
+/// Retry inputs for work sent directly to a peer. An introducing office
+/// is a separate carrier. Preserve the full route set for the office itself.
+/// Admission and dialing always use the live peer and current policy.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum DirectSchedulingRoutes {
+    Office(SchedulingEndpoints),
+    Participant(Vec<SocketAddr>),
+}
+
 impl PeerRecord {
+    pub(crate) fn direct_scheduling_routes(&self) -> DirectSchedulingRoutes {
+        let endpoints = self.scheduling_endpoints();
+        if self.post_office {
+            DirectSchedulingRoutes::Office(endpoints)
+        } else {
+            DirectSchedulingRoutes::Participant(participant_addresses(&endpoints))
+        }
+    }
+
     pub(crate) fn scheduling_endpoints(&self) -> SchedulingEndpoints {
         let canonical = |mut addr: SocketAddr| {
             addr.set_ip(crate::transport::net::canonical_peer_ip(addr.ip()));

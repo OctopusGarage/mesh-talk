@@ -3,11 +3,10 @@
 //! holds the handles. Tauri-agnostic — inbound DMs are delivered via an injected
 //! `on_dm` callback, so this is unit-testable without a GUI.
 
-use super::profile_io::{
-    PreparedProfile, ProfileCompletion, ProfilePublicationOutcome, ProfileRoutes,
-};
+use super::profile_io::{PreparedProfile, ProfileCompletion, ProfilePublicationOutcome};
 use super::{ParticipantConfig, ParticipantRuntime, PreparedParticipant};
 use crate::discovery::candidates::CandidateSource;
+use crate::discovery::roster::DirectSchedulingRoutes;
 use crate::discovery::{PeerRecord, Roster};
 #[cfg(test)]
 use crate::eventlog::ConversationId;
@@ -87,7 +86,7 @@ impl ProfilePreparation {
 struct ProfilePublicationTarget {
     public: PublicIdentity,
     account: Option<String>,
-    routes: ProfileRoutes,
+    routes: DirectSchedulingRoutes,
 }
 
 impl ProfilePublicationTarget {
@@ -95,7 +94,7 @@ impl ProfilePublicationTarget {
         Self {
             public: peer.public.clone(),
             account: peer.account_id.clone(),
-            routes: ProfileRoutes::observe(peer),
+            routes: peer.direct_scheduling_routes(),
         }
     }
 }

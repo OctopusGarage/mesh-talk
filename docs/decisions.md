@@ -2120,7 +2120,10 @@ See [attachment scheduling](architecture/scheduled-work.md).
 Apply the same distinction to account sync. Keep introducing offices
 visible to group control fanout without admitting a local maintenance
 turn or cancelling an in-flight sibling Wake solely for a directory
-change. See [account scheduling](architecture/scheduled-work.md).
+change. Profile publication and private account access share the roster's
+direct route comparison. Only a change to the actual listener set can
+reset a participant's retry deadline on the strength of routes alone.
+See [account scheduling](architecture/scheduled-work.md).
 
 For group copies, use the member's distinct listener addresses both
 when deciding whether to reopen a settled custody sweep and when

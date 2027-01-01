@@ -3668,7 +3668,7 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "A single runtime-owned essential worker uses the shared adaptive control budget, retries transient failures promptly and resets cooldown on verified route or identity changes. Without eligible peers it waits for roster or committed linked-device membership changes without a periodic wake. Certifying an already-observed sibling starts work without a new announcement. Failed or duplicate inserts publish no membership change.",
+            "name": "A single runtime-owned essential worker uses the shared adaptive control budget, retries transient failures promptly and resets cooldown on listener, identity, account binding, role or policy changes. Preference renewals and directory introductions preserve the direct retry deadline and failure count. Without eligible peers it waits for roster or committed linked-device membership changes without a periodic wake. Certifying an already-observed sibling starts work without a new announcement. Failed or duplicate inserts publish no membership change.",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           }
         ]

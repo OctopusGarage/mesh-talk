@@ -5,7 +5,7 @@
 //! one-shot push. Split out of `node.rs` (one `impl Node` block per domain).
 
 use super::*;
-use crate::discovery::roster::{PeerRecord, SchedulingEndpoints, participant_addresses};
+use crate::discovery::roster::{DirectSchedulingRoutes, PeerRecord};
 use crate::eventlog::event::{Author, ConversationId, Event, EventId, EventKind};
 use crate::eventlog::{LogError, PersistentEventLog};
 use crate::identity::device::PublicIdentity;
@@ -25,26 +25,6 @@ pub(super) enum ProfilePublicationLookup {
 const PROFILE_COMPACTION_INTERVAL: Duration = Duration::from_secs(3);
 
 const PROFILE_REPAIR_INTERVAL: Duration = Duration::from_secs(300);
-
-/// Inputs shared by profile publication and the discovery cache observer.
-/// A directory introduction changes relay preference, not the participant's
-/// listening sockets. The office itself has an independent eligibility owner.
-#[derive(PartialEq, Eq)]
-pub(super) enum ProfileRoutes {
-    Office(SchedulingEndpoints),
-    Participant(Vec<std::net::SocketAddr>),
-}
-
-impl ProfileRoutes {
-    pub(super) fn observe(peer: &PeerRecord) -> Self {
-        let endpoints = peer.scheduling_endpoints();
-        if peer.post_office {
-            Self::Office(endpoints)
-        } else {
-            Self::Participant(participant_addresses(&endpoints))
-        }
-    }
-}
 
 struct ProfileRetrySweep {
     upper: Option<(i64, EventId)>,
@@ -816,7 +796,7 @@ impl Node {
         &self,
     ) -> (
         Vec<crate::discovery::Announce>,
-        Vec<(PublicIdentity, ProfileRoutes)>,
+        Vec<(PublicIdentity, DirectSchedulingRoutes)>,
         u64,
     ) {
         // Capture the complete cache input under one short in-memory guard.
@@ -826,7 +806,7 @@ impl Node {
         announcements.sort_by_key(|proof| (proof.ed25519_pub, proof.x25519_pub));
         let mut routes: Vec<_> = roster
             .peer_records()
-            .map(|peer| (peer.public.clone(), ProfileRoutes::observe(peer)))
+            .map(|peer| (peer.public.clone(), peer.direct_scheduling_routes()))
             .collect();
         routes.sort_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
         let generation = self

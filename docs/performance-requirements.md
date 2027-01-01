@@ -2840,6 +2840,12 @@ privacy generation must immediately admit a new check. Exercise
 waker and two loopback revisions. Preserve transient failure recovery in
 `essential_exchange_retries_transient_close_without_five_minute_stall`.
 Count timer wakes separately from database connection visits.
+After an unsupported response, require zero additional exchanges on
+preference renewals or directory introductions. Keep the original deadline
+and failure count. A replacement listener must resume synchronization
+within the three-second loopback deadline in
+`access_known_route_preference_renewals_preserve_backoff_and_current_dial`.
+Use the existing per-sibling retry entry and drop it on loss of membership.
 
 Count presentation-only notifications at the sending boundary. Discarding a
 hint in a hidden renderer still incurs delivery and JavaScript work. Require
