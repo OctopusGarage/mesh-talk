@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { sourceIdentity } from "./source-identity.mjs";
@@ -113,6 +114,26 @@ export function startReport() {
       cases,
     },
   };
+}
+
+// Elapsed milliseconds from the visible transition. Accept only four
+// monotone offsets, including in reports from a failed browser process.
+export const paintBudgetMs = 300;
+
+export function foregroundPaintMs(value) {
+  assert.ok(
+    Array.isArray(value) && value.length === 4 &&
+      [...value].every((ms, i) => Number.isFinite(ms) && ms >= (i ? value[i - 1] : 0)),
+    "Invalid foreground paint measurement",
+  );
+  return value;
+}
+
+export function recordForegroundPaint(value) {
+  foregroundPaintMs(value);
+  if (!run) return;
+  assert.equal(run.report.foregroundPaintMs, undefined, "Duplicate foreground paint");
+  run.report.foregroundPaintMs = value;
 }
 
 export async function checkRuntime(id, layer, assertion) {

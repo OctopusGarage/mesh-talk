@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { coordinate, prFeedback, stepArea, triage } from "../ci/pr-feedback.mjs";
 import test from "node:test";
 import { percentile, summarizeRun, buildReport, readPages, collectReport, mainPushHistory } from "../ci/timing-report.mjs";
-import { collectWindow, summarizeWindow } from "../ci/timing-window.mjs";
+import { collectPullRequestCost, collectWindow, summarizeWindow } from "../ci/timing-window.mjs";
 
 const stamp = seconds => new Date(Date.UTC(2026, 0, 1) + seconds * 1000).toISOString();
 const run = (overrides = {}) => ({ id: 1, workflow_id: 10, name: "CI", event: "pull_request", head_sha: "a".repeat(40), run_attempt: 1, status: "completed", conclusion: "success", created_at: stamp(0), updated_at: stamp(120), ...overrides });
@@ -576,6 +579,7 @@ test("window verifies attempts against a stable index and strips untrusted metad
     throw Error("unexpected endpoint " + route);
   };
   const report = await collectWindow("example/repo", 50, get);
+  assert.equal(report.repo, "example/repo");
   assert.equal(report.candidates[0].firstAllocationFailure, 922);
   assert.equal(report.prs[487].heads, 1);
   assert.ok(!JSON.stringify(report).includes("not-in-report"));
@@ -598,6 +602,7 @@ test("cache observations bind to original jobs and cannot turn unknown or copied
   const runs = [prRun(1, [sampleJob(1, 1, 11), sampleJob(2, 0, 20)])];
   const entry = { head, run: 1, job: 2, attempt: 1, state: "cold" };
   const report = summarizeWindow({ runs, cache: [entry] });
+  assert.deepEqual(report.candidates[0].cacheStates, ["cold"]);
   assert.equal(report.cache.cold.knownSeconds, 20);
   assert.equal(report.cache.unknown.knownSeconds, 10);
   for (const patch of [{ job: 9 }, { run: 8 }, { head: "b".repeat(40) }, { attempt: 2 }, { state: "inferred" }])
@@ -622,9 +627,8 @@ test("Windows admission projection charges overlap to a passing candidate withou
 });
 
 test("merged PR cost binds the whole branch window and rejects unprovable heads and changing membership", async () => {
-  const { collectPullRequestCost } = await import("../ci/timing-window.mjs");
   const repo = "example/repo", branch = "fix/trial&event=push", last = "b".repeat(40);
-  const pr = { number: 81, state: "closed", created_at: stamp(0), merged_at: stamp(200), commits: 2,
+  const pr = { number: 81, state: "closed", created_at: stamp(0), merged_at: stamp(200), commits: 2, merge_commit_sha: "e".repeat(40),
     head: { repo: { full_name: repo }, ref: branch, sha: last }, base: { ref: "main" } };
   const source = [run({ id: 1, pull_requests: [] }), run({ id: 2, head_sha: last, pull_requests: [{ number: 81 }] })]
     .map(item => ({ ...item, head_branch: branch, head_repository: pr.head.repo }));
@@ -659,6 +663,7 @@ test("merged PR cost binds the whole branch window and rejects unprovable heads 
   const sample = await inspect();
   assert.equal(sample.prs[81].heads, 2);
   assert.equal(sample.prCost.runnerMinutes, 2);
+  assert.equal(sample.prCost.mergeCommit, pr.merge_commit_sha);
   assert.equal(sample.prCost.elapsedSeconds, 200);
   assert.ok(!JSON.stringify(sample).includes(branch));
   incomplete = true;
@@ -692,4 +697,217 @@ test("ASan timing separates waiting after archive publication from shard executi
   assert.equal(result.runnerSeconds, 80);
   for (const invalid of [shards.slice(1), [...shards, shards[0]], [{ ...shards[0], conclusion: "cancelled" }, ...shards.slice(1)],
     [{ ...shards[0], started_at: stamp(99) }, ...shards.slice(1)]]) assert.equal(measure(invalid), null);
+});
+
+test("window distinguishes main pushes and reports the actual platform and intact first-attempt matrices", () => {
+  const pushes = ["main", "private-feature-name"].map((head_branch, i) =>
+    run({ id: 90 + i, event: "push", head_branch, jobs: [sampleJob(90 + i, 1 + i, 10)] }));
+  const shards = Array.from({ length: 8 }, (_, i) =>
+    sampleJob(10 + i, 10 * Math.floor(i / 2), 10 * Math.floor(i / 2) + 10, { name: "ASan core shard (" + (i + 1) + "/8)" }));
+  const measure = jobs => summarizeWindow({ runs: [...pushes, prRun(80, jobs, { path: ".github/workflows/sanitizers.yml" })] });
+  const sample = measure(shards);
+  assert.deepEqual(sample.candidates.map(row => row.mainPush), [true, false, false]);
+  assert.ok(!JSON.stringify(sample).includes("private-feature-name"));
+  assert.deepEqual(sample.candidates[2].matrices.asan, { platform: "linux", shards: 8, peak: 2,
+    runnerMinutes: 80 / 60, maxDispatchSeconds: 30, completionSeconds: 40, firstActionableFailure: null });
+  for (const jobs of [shards.slice(1), [...shards, shards[0]]])
+    assert.equal(measure(jobs).candidates[2].matrices.asan, undefined);
+  for (const change of [{ labels: ["windows-2022"] }, { conclusion: "skipped" },
+    { runner_id: null }, { conclusion: "cancelled" }]) {
+    const first = { ...shards[0], ...change };
+    assert.equal(measure([first, ...shards.slice(1)]).candidates[2].matrices.asan, undefined);
+  }
+});
+
+test("only a strict policy with unique app-bound contexts can identify comparable windows", () => {
+  const check = { context: "CodeQL", app_id: 57789 };
+  const fingerprint = checks => summarizeWindow({ runs: [], policy: { strict: true, checks } }).policyFingerprint;
+  assert.match(fingerprint([check]), /^[a-f0-9]{64}$/);
+  for (const checks of [[], [check, check], [{ ...check, app_id: null }], [{ ...check, context: "" }]])
+    assert.equal(fingerprint(checks), null);
+});
+
+test("window fingerprint ignores binding order and distinguishes the app and context under strict policy", () => {
+  const fingerprint = (checks, strict = true) => summarizeWindow({ runs: [], policy: { strict, checks } }).policyFingerprint;
+  const value = fingerprint(policy.checks);
+  assert.match(value, /^[0-9a-f]{64}$/u);
+  assert.equal(fingerprint([...policy.checks].reverse()), value);
+  assert.equal(fingerprint(policy.checks, false), null);
+  for (const change of [{ context: "other" }, { app_id: 123 }])
+    assert.notEqual(fingerprint([{ ...policy.checks[0], ...change }, policy.checks[1]]), value);
+});
+
+const trialRepo = "example/repo";
+const trialCli = (...args) => spawnSync(process.execPath, [
+  fileURLToPath(new URL("../ci/timing-report.mjs", import.meta.url)), trialRepo, "--compare-trial", ...args,
+], { encoding: "utf8", env: { ...process.env, PATH: "" } });
+
+test("offline trial CLI requires exactly one local evidence file", () => {
+  for (const args of [[], ["one.json", "two.json"]]) {
+    const result = trialCli(...args);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /--compare-trial FILE/);
+  }
+});
+
+// Exercise both real collectors. The earlier draft belongs only to the lifetime
+// report, while a feature push shares the main SHA and has a much longer wait.
+async function trialArm(number, width, failure, required, wait, draftSeconds) {
+  const offset = number * 10000, base = number * 100;
+  const sha = index => (base + index).toString(16).padStart(40, "0");
+  const source = { head_repository: { full_name: trialRepo }, head_branch: "feature", pull_requests: [{ number }] };
+  const task = (id, name, start, end, extra = {}) =>
+    job(base + id, offset, offset + start, offset + end, { ...assigned, name, ...extra });
+  const suite = (id, event, head, workflow, jobs, extra = {}) => run({
+    id: base + id, event, head_sha: sha(head), created_at: stamp(offset), updated_at: stamp(offset + 1000),
+    path: ".github/workflows/" + workflow + ".yml", jobs, ...extra,
+  });
+  const quick = ["scope", "health / Source and supply-chain checks", "health / Portable checks (portable-a)", "Frontend unit coverage"];
+  const shards = Array.from({ length: 8 }, (_, i) => {
+    const end = failure + 10 * Math.floor(i / width);
+    return task(i, "ASan core shard (" + (i + 1) + "/8)", end - 10, end, { conclusion: i ? "success" : "failure" });
+  });
+  const current = [
+    suite(1, "pull_request", 1, "sanitizers", shards, { ...source, conclusion: "failure" }),
+    suite(2, "pull_request", 1, "e2e-ui", quick.map((name, i) => task(10 + i, name, 0, 10)), source),
+    suite(3, "pull_request", 1, "ci", [task(20, "windows / Windows workspace tests (1/8)", 0, 60, { labels: ["windows-2022"] })], source),
+  ];
+  const windowRuns = [...current,
+    suite(4, "push", 2, "ci", [task(21, "build", 1, 61), task(22, "checks", wait, wait + 60)], { head_branch: "main" }),
+    suite(5, "push", 2, "ci", [task(23, "feature", 900, 960)], { head_branch: "feature" }),
+    suite(6, "merge_group", 3, "ci", [task(24, "queued", 0, 180)]),
+  ];
+  const draft = suite(7, "pull_request", 4, "ci", [task(25, "preview (draft)", 0, draftSeconds)], source);
+  const costRuns = [...current, draft];
+  const get = async path => {
+    if (path.endsWith("/pulls/" + number)) return { number, created_at: stamp(offset), merged_at: stamp(offset + 1500),
+      state: "closed", base: { ref: "main" }, head: { repo: source.head_repository, ref: source.head_branch, sha: sha(1) },
+      commits: 2, merge_commit_sha: sha(2) };
+    if (path.includes("/commits?")) return [{ sha: sha(1) }, { sha: sha(4) }];
+    if (path.includes("/actions/runs?")) return { workflow_runs: path.includes("event=pull_request") ? costRuns : windowRuns };
+    if (path.endsWith("/required_status_checks")) return { strict: true, checks: policy.checks.slice(0, 1) };
+    if (path.includes("/check-runs?")) return { check_runs: [bound(base, "CodeQL", 57789, offset + required, { head_sha: sha(1), conclusion: "failure" })] };
+    const item = [...windowRuns, draft].find(row => path.includes("/runs/" + row.id + "/attempts/1/jobs?"));
+    assert.ok(item, path);
+    return { jobs: item.jobs.map(job => ({ ...job, run_id: item.id, run_attempt: 1, head_sha: item.head_sha })) };
+  };
+  const cache = rows => rows.map(row => ({ head: row.head_sha, run: row.id, attempt: 1, job: row.jobs[0].id, state: "warm" }));
+  return { scope: "cross-platform", cacheLayer: "rust", cacheState: "warm",
+    window: await collectWindow(trialRepo, 50, get, cache(windowRuns)),
+    prCosts: [await collectPullRequestCost(trialRepo, number, get, cache(costRuns)), null] };
+}
+const trialInput = async () => ({
+  change: { platform: "linux", matrix: "asan", parameter: "max-parallel", before: 2, after: 3 },
+  minimumSamples: 1, prRequiredToleranceSeconds: 14, mainDispatchToleranceSeconds: 5,
+  baseline: await trialArm(10, 2, 510, 900, 100, 420), trial: await trialArm(20, 3, 480, 914, 105, 300),
+});
+
+test("offline trial compares complete lifetimes, first failures, PR terminals and per-main-push dispatch separately", async t => {
+  mkdirSync("tmp", { recursive: true });
+  const work = mkdtempSync("tmp/ci-timing-trial-");
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const input = await trialInput();
+  writeFileSync(work + "/trial.json", JSON.stringify(input));
+  const result = trialCli(work + "/trial.json");
+  assert.equal(result.status, 0, result.stderr);
+  const view = JSON.parse(result.stdout);
+  assert.equal(view.outcome, "met");
+  assert.equal(view.baseline.lifetimeRunnerMinutes.mean, 10);
+  assert.equal(view.trial.lifetimeRunnerMinutes.mean, 8);
+  assert.equal(view.trial.lifetimeRunnerMinutes.missing, 1);
+  assert.equal(view.runnerMinuteReductionPercent, 20);
+  assert.equal(view.trial.firstQuickGreen.p50, 10);
+  assert.equal(view.trial.firstActionableFailure.p50, 480);
+  assert.equal(view.trial.requiredTerminal.p95, 914);
+  assert.equal(view.trial.mainDispatchSeconds.p95, 105);
+  assert.equal(view.trial.mainDispatchSeconds.n, 1);
+  assert.equal(view.trial.mainRunnerMinutes.total, 2);
+  assert.equal(view.trial.matchedMainPushes, 1);
+  assert.equal(view.trial.mergeGroupRunnerMinutes.total, 3);
+  assert.equal(view.trial.matrix.peak.max, 3);
+  assert.equal(view.trial.matrix.firstActionableFailure.p50, 480);
+});
+
+test("a rapid pass cannot rescue a late failure, a cost increase or a P95 regression", async () => {
+  const { compareTrial } = await import("../ci/timing-trial.mjs");
+  const input = await trialInput();
+  input.trial = await trialArm(20, 3, 481, 915, 106, 480);
+  const view = compareTrial(trialRepo, input);
+  assert.equal(view.outcome, "missed");
+  assert.equal(view.runnerMinuteReductionPercent, -10);
+  assert.deepEqual(view.targets, { lifetimeRunnerMinutes: "missed", firstActionableFailure: "missed",
+    requiredTerminal: "missed", mainDispatchSeconds: "missed" });
+});
+
+test("an exact 20 percent saving survives fractional runner minutes", async () => {
+  const { compareTrial } = await import("../ci/timing-trial.mjs");
+  const input = await trialInput();
+  input.baseline = await trialArm(10, 2, 510, 900, 100, 355);
+  input.trial = await trialArm(20, 3, 480, 914, 105, 248);
+  const view = compareTrial(trialRepo, input);
+  assert.equal(view.targets.lifetimeRunnerMinutes, "met");
+  assert.equal(view.runnerMinuteReductionPercent, 20);
+});
+
+test("missing tolerances, weak samples, unverified cache and incomplete observations leave trial goals open", async () => {
+  const { compareTrial } = await import("../ci/timing-trial.mjs");
+  const original = await trialInput();
+  for (const alter of [
+    data => delete data.minimumSamples,
+    data => delete data.mainDispatchToleranceSeconds,
+    data => delete data.prRequiredToleranceSeconds,
+    data => data.minimumSamples++,
+    data => { data.baseline.cacheState = data.trial.cacheState = "unknown"; },
+    data => { data.trial.window.candidates[0].cacheStates = []; },
+    data => { data.trial.window.candidates[0].cacheStates.push("cold"); },
+    data => { data.trial.window.candidates[0].incomplete = true; },
+    data => { data.trial.window.candidates[0].firstActionableFailure = null; },
+    data => { data.trial.window.candidates[0].requiredTerminal = null; },
+    data => { data.trial.window.candidates[1].dispatch.missing = 1; },
+    data => { data.trial.window.candidates[0].matrices = {}; },
+    data => { data.trial.window.candidates[0].matrices.asan.peak = 4; },
+    data => { data.trial.window.gaps.push("missing checks"); },
+    data => { data.trial.window.policyFingerprint = "f".repeat(64); },
+    data => { data.trial.window.candidates[0].knownSeconds++; },
+    data => { data.trial.prCosts[0].prCost.runnerMinutes = null; },
+    data => { data.trial.prCosts[0].candidates[0].scope = "draft"; },
+    data => { data.trial.prCosts[0].candidates[0].incomplete = true; },
+    data => { data.trial.window.candidates[0].head = "f".repeat(40); },
+  ]) {
+    const input = structuredClone(original);
+    alter(input);
+    assert.equal(compareTrial(trialRepo, input).outcome, "insufficient", String(alter));
+  }
+  original.baseline.cacheState = original.trial.cacheState = "unknown";
+  const view = compareTrial(trialRepo, original);
+  assert.equal(view.runnerMinuteReductionPercent, null);
+  assert.equal(view.trial.firstQuickGreen.n, 1);
+  assert.equal(view.trial.lifetimeRunnerMinutes.mean, 8);
+});
+
+test("trial input rejects mixed conditions, multiple changes, duplicate records and foreign or missing reports", async () => {
+  const { compareTrial } = await import("../ci/timing-trial.mjs");
+  const original = await trialInput();
+  for (const [alter, message] of [
+    [data => delete data.trial.window, /window/],
+    [data => data.trial.window = data.trial.prCosts[0], /window/],
+    [data => data.trial.window.repo = "other/repo", /window/],
+    [data => data.trial.window.runs++, /window/],
+    [data => data.trial.window = data.baseline.window, /duplicate/],
+    [data => data.trial.prCosts.push(data.trial.prCosts[0]), /duplicate/],
+    [data => data.trial.prCosts = data.baseline.prCosts, /duplicate/],
+    [data => data.trial.prCosts = [data.trial.window], /pr-cost/],
+    [data => data.trial.cacheLayer = "npm", /cache/],
+    [data => data.trial.cacheState = "partial", /cache/],
+    [data => data.trial.scope = "draft", /scope/],
+    [data => data.change.after = data.change.before, /change/],
+    [data => data.change.parallelism = 9, /change/],
+    [data => data.change.platform = "macos", /change/],
+    [data => data.minimumSamples = 0, /minimum/],
+    [data => data.prRequiredToleranceSeconds = -1, /tolerance/],
+  ]) {
+    const input = structuredClone(original);
+    alter(input);
+    assert.throws(() => compareTrial(trialRepo, input), message);
+  }
 });

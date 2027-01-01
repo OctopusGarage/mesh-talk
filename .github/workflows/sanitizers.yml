@@ -18,7 +18,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main]
   schedule:
-    - cron: "17 7 * * 1" # Mondays 07:17 UTC, after the CI and Health starts.
+    - cron: "17 7 * * 1" # Mondays at 07:17 UTC.
   workflow_dispatch:
 
 # Read-only: just checks out and runs the test suite under the sanitizer.
@@ -285,23 +285,3 @@ jobs:
           test "$MESH_ASAN_BUILD_RESULT" = skipped
           test "$MESH_ASAN_SHARDS_RESULT" = skipped
           echo "Full ASan union and eight instrumentation controls passed on $VERIFIED_SOURCE." >> "$GITHUB_STEP_SUMMARY"
-
-  reuse-audit:
-    name: Observe recent main ASan comparisons
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 22
-      - name: Compare retained PR evidence with independent main executions
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: timeout 5m node scripts/ci/asan-reuse-audit.mjs >> "$GITHUB_STEP_SUMMARY"

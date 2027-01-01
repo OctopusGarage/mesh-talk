@@ -38,7 +38,9 @@ function inspect(jobs, notes = [annotation], source = run, options = {}) {
     run: source,
     repository,
     advisoryOnly: options.advisoryOnly,
+    readLog: options.readLog,
     pages(route) {
+      options.routes?.push(route);
       if (route === `repos/${repository}/actions/runs/25/attempts/1/jobs`) {
         return jobs.map((job) => ({ total_count: jobs.length, jobs: [job] }));
       }
@@ -109,6 +111,124 @@ test("#487 keeps executed Linux and ASan assertions distinct from unallocated ma
     assert.ok(result.summary.includes("tests [" + step));
     assert.ok(!result.summary.includes(error));
     if (source === run) assert.match(result.summary, /no runner or steps/);
+  }
+});
+
+const sanitizers = { ...run, name: "Sanitizers", path: ".github/workflows/sanitizers.yml" };
+const smokeStep = { number: 3, name: "Prove actual AddressSanitizer instrumentation", conclusion: "success" };
+const partition = {
+  number: 4, name: "Test serial ASan partition", conclusion: "failure",
+  started_at: "2026-12-10T11:20:00Z", completed_at: "2026-12-10T11:21:00Z",
+};
+const shard = { ...completed, id: 99, name: "ASan core shard (5/8)", conclusion: "failure", steps: [smokeStep, partition] };
+const record = (stdout, fields = {}, time = "11:20:20.0000000") =>
+  "2026-12-10T" + time + "Z " + JSON.stringify({
+    type: "test", event: "failed", name: "mesh-talk-core::mesh_talk_core$node::tests::private_case", stdout, ...fields,
+  });
+
+test("an unallocated Mac and a Linux assertion both retain evidence without granting recovery", () => {
+  const mac = { ...archive, name: "macOS native Host" };
+  const linux = { ...shard, name: "Linux default tests (2/2) / execute",
+    steps: [{ ...partition, name: "Execute the exact archive cohort" }] };
+  for (const advisoryOnly of [false, true]) {
+    const source = advisoryOnly ? { ...run, head_repository: { full_name: "outside/repo" } } : run;
+    const routes = [], logs = [];
+    const result = inspect([mac, linux], [capacityNotice, allocationFailure], source, {
+      advisoryOnly, routes, readLog: id => {
+        logs.push(id);
+        return record("peer socket capacity busy\nprivate output " + message);
+      },
+    });
+    assert.deepEqual(logs, [linux.id]);
+    assert.deepEqual(routes, ["repos/example/repo/actions/runs/25/attempts/1/jobs", "repos/example/repo/check-runs/60/annotations"]);
+    assert.equal(result.rerunJob, undefined);
+    assert.match(result.summary, /job\/60\).*GitHub confirmed allocation failure/);
+    assert.match(result.summary, /job\/99#step:4:1/);
+    assert.match(result.summary, /transport assertion .*socket capacity/);
+    assert.doesNotMatch(result.summary, /private|outside|peer socket capacity busy|retry job|awaiting provider/);
+  }
+  for (const notes of [[capacityNotice], [annotation], [allocationFailure, allocationFailure],
+    [{ ...allocationFailure, path: "src/test.rs" }], [null]]) {
+    const result = inspect([mac, linux], notes);
+    assert.equal(result.rerunJob, undefined);
+    assert.match(result.summary, /job\/60\).*allocation unconfirmed/);
+    assert.doesNotMatch(result.summary, /GitHub confirmed/);
+  }
+});
+
+test("failed ASan cases distinguish the intentional smoke control, sanitizer reports and assertions", () => {
+  const asan = "==543==ERROR: AddressSanitizer: heap-use-after-free";
+  const smoke = record(asan, { name: "mesh-asan-smoke::mesh_asan_smoke$intentional_asan_error" });
+  for (const [output, category] of [
+    ["Transport(Io(Kind(UnexpectedEof)))", /transport assertion .*unexpected EOF/],
+    ["thread 'node' panicked at src/test.rs", /test assertion or panic/],
+    ["assertion failed: actual == expected", /test assertion or panic/],
+    [asan, /AddressSanitizer report/],
+    ["==82==ERROR: LeakSanitizer: detected memory leaks", /LeakSanitizer report/],
+  ]) {
+    const result = inspect([shard], [], sanitizers, { readLog: () =>
+      [smoke, record(asan, {}, "11:19:58"), record(output + "\nprivate [link](https://invalid)")].join("\n") });
+    assert.equal(result.rerunJob, undefined);
+    assert.match(result.summary, category);
+    assert.match(result.summary, /intentional ASan smoke check passed/);
+    assert.match(result.summary, /job\/99#step:4:1/);
+    assert.doesNotMatch(result.summary, /ERROR:|private|invalid|intentional_asan_error|UnexpectedEof/);
+    if (output !== asan) assert.doesNotMatch(result.summary, /AddressSanitizer report/);
+  }
+  const failedSmoke = { ...shard, steps: [{ ...smokeStep, conclusion: "failure" }, { ...partition, conclusion: "skipped" }] };
+  let reads = 0;
+  const result = inspect([failedSmoke], [], sanitizers, { readLog: () => { reads++; return smoke; } });
+  assert.equal(reads, 0);
+  assert.equal(result.rerunJob, undefined);
+  assert.match(result.summary, /smoke control.*intentional/);
+  assert.doesNotMatch(result.summary, /AddressSanitizer report/);
+});
+
+test("mixed case evidence is advisory and diagnostic reads stop at the per-run limits", () => {
+  const jobs = Array.from({ length: 9 }, (_, i) => ({ ...shard, id: 101 + i, name: "ASan core shard (" + (i % 8 + 1) + "/8)" }));
+  const logs = [];
+  const result = inspect(jobs, [], sanitizers, { readLog(id) {
+    logs.push(id);
+    return [record("UnexpectedEof"), record("ERROR: AddressSanitizer: stack-overflow",
+      { name: "mesh-talk-core::mesh_talk_core$other" })].join("\n");
+  } });
+  assert.equal(result.rerunJob, undefined);
+  assert.deepEqual(logs, jobs.slice(0, 8).map(job => job.id));
+  assert.match(result.summary, /unexpected EOF.*AddressSanitizer report/);
+  assert.match(result.summary, /job\/109#step:4:1.*\n.*unknown cause/);
+
+  const unallocated = archiveProfile("windows").partitions.map(i => ({
+    ...allocation, id: 100 + i, name: "windows / Windows workspace tests (" + i + "/8)",
+  }));
+  const routes = [];
+  const unavailable = inspectPrFailure({ run, repository, pages(route) {
+    if (route.endsWith("/attempts/1/jobs")) return [{ total_count: unallocated.length, jobs: unallocated }];
+    routes.push(route);
+    throw new Error("private provider error");
+  } });
+  assert.deepEqual(routes, [101, 102, 103, 104].map(id => "repos/example/repo/check-runs/" + id + "/annotations"));
+  assert.equal(unavailable.rerunJob, undefined);
+  assert.match(unavailable.summary, /job\/108/);
+  assert.doesNotMatch(unavailable.summary, /GitHub confirmed|private/);
+});
+
+test("malformed, out-of-step or unavailable evidence remains unknown and never erases links", () => {
+  const report = "ERROR: AddressSanitizer: heap-use-after-free";
+  for (const readLog of [
+    () => { throw new Error("private API error"); },
+    () => record(report) + "\n" + "x".repeat(8 * 1024 * 1024),
+    () => [
+      report, message, record(report, { event: "ok" }), record(report, { type: "suite" }),
+      record(report, {}, "11:20:00.998"), record(report, {}, "11:21:00"),
+      record(report, { name: "other::binary$test" }), record(report, { name: "bad" }),
+      record(report + "x".repeat(262144)), record("private unrelated error"), record(report).slice(0, -1),
+    ].join("\n"),
+  ]) {
+    const result = inspect([shard], [], sanitizers, { readLog });
+    assert.equal(result.rerunJob, undefined);
+    assert.match(result.summary, /unknown cause/);
+    assert.match(result.summary, /job\/99#step:4:1/);
+    assert.doesNotMatch(result.summary, /private|ERROR:|AddressSanitizer report|GitHub confirmed/);
   }
 });
 

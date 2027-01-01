@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { eligibleAsanInputs, verifyAsanResults } from "./verified-asan-results.mjs";
-import { archivePair, compareMacArchives, finalTailMinutes, runnerImage, shardEvidence } from "./asan-reuse-audit.mjs";
+import { archivePair, compareMacArchives, finalTailMinutes, historicalPushSummary, runnerImage, shardEvidence } from "./asan-reuse-audit.mjs";
+
+test("the manual metadata audit discloses empty and historical main push comparisons", () => {
+  assert.match(historicalPushSummary([]), /no .*push comparisons/i);
+  assert.match(historicalPushSummary(["a".repeat(40)]), /historical only/i);
+});
 
 function fixture() {
   const candidate = "a".repeat(40);

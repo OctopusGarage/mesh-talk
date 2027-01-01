@@ -203,6 +203,12 @@ function observeMac(mainSha) {
     ...compareMacArchives(before, after) };
 }
 
+export function historicalPushSummary(commits) {
+  return commits.length
+    ? "Historical only. The Sanitizers workflow no longer runs on main pushes. Retained comparisons do not cover the current schedule."
+    : "No retained main push comparisons. The Sanitizers workflow runs independently on schedule.";
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const inputs = process.argv.slice(2);
   const macos = inputs[0] === "--macos";
@@ -211,6 +217,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     assert.ok(inputs.length, "--macos requires a full main squash SHA");
   }
   const commits = inputs.length ? inputs : api("actions/workflows/sanitizers.yml/runs?event=push&branch=main&per_page=5").workflow_runs.map(r => r.head_sha);
+  if (!macos) console.error(historicalPushSummary(commits));
   for (const main of new Set(commits)) {
     try {
       console.log(JSON.stringify({ main, ...(macos ? observeMac(main) : observe(main)) }));
