@@ -598,15 +598,16 @@ messages in this chat offline. Clear the field to browse again. This local windo
 Keep site data when freeing space. Clearing it removes the phone keys and
 local messages. A notification opens its conversation. Reloading an open chat keeps it visible.
 
-The phone keeps up to 256 pending messages. Open the original chat and keep
-it in the foreground after reconnecting. Mesh Talk retries saved messages
-automatically, including after a restart. If your gateway is still unreachable
-after several attempts, check its connection and tap **Retry** on the original
-message. While you wait to retry, the open chat still checks for replies
-when the connection and your access allow it. You can leave a new draft in the composer. Each retry reuses the
-saved message identifier. A denial or invalid response pauses automatic
-sending even after restart. For 403, check phone and contact permissions.
-After verifying access, tap **Retry** in that chat on the original route.
+This device keeps up to 256 pending messages. After reconnecting, open
+Mesh Talk and unlock it. It can retry pending messages across chats while
+the app is in the foreground, including after a restart. You can leave a new
+draft in the composer. If a message needs your attention, open its chat
+and tap **Retry** on the original message. Sending the text again creates
+a new message.
+
+A denial or invalid response pauses automatic sending even after restart.
+For 403, check device and contact permissions. After verifying access,
+tap **Retry** on the original message.
 
 To revoke a lost phone's messaging grant, enter
 `/pwa-revoke <full-phone-device-id>` on a gateway node with the current grant.
@@ -640,14 +641,19 @@ If there is no suggestion, open **Add an office manually** for setup details.
 Share mailbox grant details only with a trusted operator. Hide the details
 when done. Closing the sheet also clears the displayed grant.
 
-Selecting a saved office identifies the target for manual transfers. Expand **Manual transfer** and check
-the host before depositing messages or checking
-replies. Automatic retries stay with the original office. After a lost response, retry at the original office first. After confirmed custody, **Deposit pending messages** can copy the same signed envelope to another office.
+After a network change, Mesh Talk can retry the same encrypted message at
+another office if you had approved it for this chat when you sent the
+message and it is still enabled and authorized. The message keeps its
+original ID so the recipient can discard duplicates, even if the first
+office stored a copy and its reply was lost.
 
-Mesh Talk remembers approved offices for this chat. It checks available
-routes automatically and can use another office if your computer goes
-offline. Pending transfers may keep the original route until confirmed.
-No manual switch is required.
+A message saved with only one approved office may need that office to
+reconnect. Selecting another office for a manual transfer does not change
+which offices can retry all your pending messages.
+
+For a manual copy, select a saved office, expand **Manual transfer** and
+check the host. After the original office confirms it has the message,
+**Deposit pending messages** can send the same signed copy to another office.
 
 While the chat is open, a compatible office can share your online status
 and the public account name last synced from your computer with its directory.
