@@ -5074,6 +5074,7 @@
             "full_inventory_sends_the_captured_digest_then_delivers_the_late_append",
             "reusable_exchange_defers_an_append_between_inventory_pages",
             "retiring_mailbox_does_not_abort_other_federation_rounds",
+            "pressure_recovery_stays_quiet_when_the_retained_set_fits_again",
             "warmed_session_guards_and_network_reads_reuse_bounded_compilation",
             "selected_digest_is_append_stable_but_a_replaced_digest_retries",
             "mailbox_version_reads_reuse_the_validated_scope",
@@ -5105,7 +5106,7 @@
             "reference": "docs/network/post-office-federation.md#unchanged-federation-refreshes"
           },
           {
-            "name": "A mailbox already known to be retiring remains a mismatch. Continue healthy transfers, withhold equality and recheck the mailbox after cleanup.",
+            "name": "A mailbox already known to be retiring remains a mismatch. Continue healthy transfers, withhold equality and recheck the mailbox after cleanup. An evicted ID stays absent while its marker is live, and a different eligible ID still transfers.",
             "reference": "docs/network/post-office-federation.md#unchanged-federation-refreshes"
           },
           {

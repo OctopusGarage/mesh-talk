@@ -359,10 +359,13 @@ staged build. Verify its digest at replacement, then confirm a fresh
 listening record and the new process's budget before continuing to another
 office. Remove temporary captures after verification.
 
-An office can retire a mailbox under pressure while a peer still has it.
-The next inventory then correctly finds missing mail. Bringing that mail
-back can cross the same watermark again, even without a new user message.
-Compare committed pressure selections, appends and client epoch changes.
+The next inventory can still find a mismatch when another office holds
+an [evicted envelope](#ciphertext-eviction). A completed mailbox exchange
+counts a comparison. While the local eviction marker is live, that ID
+cannot regain custody here, even after capacity recovers. Other IDs
+can transfer after any pending mailbox cleanup. Expect zero mismatches
+only when the retained sets agree. Compare pressure selections, actual
+appends and client epoch changes.
 Check the count limit and plaintext reservations as well as ciphertext
 headroom. Preserve delivery and expiry checks during recovery.
 

@@ -2392,9 +2392,11 @@ Verify the [effective budget](network/post-office-federation.md#verify-the-index
 before a swap and once at managed startup. Reading a build constant requires
 no storage query or recurring task. In
 `pressure_recovery_stays_quiet_when_the_retained_set_fits_again`, exercise
-three pressure retirements and transfers with no new client input. After
-restoring headroom, require three exchanges with zero additional event
-commits, visibility changes or retirements. Check
+three successive pressure retirements with no new client input. While
+the other office offers the missing IDs, require zero new commits and
+visibility changes on the evicting office. After the retained sets agree
+and headroom recovers, require three exchanges with zero mismatched
+mailboxes, additional event commits, visibility changes or retirements. Check
 `short_attachment_wire_horizon_does_not_restart_an_equal_exchange`
 in both directions and keep the exact expiry boundary. Distinguish mailbox
 backpressure from inventory preparation in the service report.
@@ -2427,7 +2429,9 @@ additional SQL statements. A blocked ID uses one of the 16 comparison
 slots. It cannot prevent another selected mailbox from transferring or
 start a retry loop of its own. Exercise a mixed round, a blocked-only
 round and recovery after cleanup over TCP in
-`retiring_mailbox_does_not_abort_other_federation_rounds`.
+`retiring_mailbox_does_not_abort_other_federation_rounds`. Reach pending
+retirement by reclaiming the last local envelope. Require recovery of the
+other eligible ID in that mailbox while the evicted ID stays absent.
 
 Use one validated scope observation for the retained count, lifecycle,
 destructive epoch and revision within the same transaction. The fixture in
