@@ -5727,6 +5727,10 @@ that still pass the pixel threshold. Assert the expected navigation mode and
 full visibility of the Drive shortcut and composer before comparing pixels.
 Fix the fixture clock for timestamped sends and verify keyboard retry after
 the screenshot. Keep the comparison thresholds unchanged.
+For a new action on a shared reference, assert its accessible name and full
+visibility before capture, as in the no-peers welcome screen. Review the
+reference even after a local pass. Font differences can put the same layout
+change on opposite sides of the pixel budget across platforms.
 
 For compact localized controls, page overflow alone misses words split inside
 a button. Check the rendered text range against its button at desktop and
