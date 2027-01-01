@@ -232,14 +232,70 @@ Neither a preview nor a playable range advances the receipt or save cursor.
   After waking, check the current offer and read verified local records again.
   Never share a grant, plaintext or a transfer permit. A timeout, failed write,
   untracked request or different transport may still require a separate fetch.
+  Concurrent playback reads of the same offer, author, chunk and provider
+  share only an in-flight signed ciphertext response. Each read authenticates
+  the chunk, opens it and checks source eligibility independently. A dropped
+  initializer yields to a waiter. A missing chunk excludes that replica until
+  verified progress on another provider. A broken connection retires the
+  provider for this range. Sequential reads keep the successful connection.
+  With a live video reader, return a fully consumed signed exchange to
+  the existing sync pool after the final offer check. A later range checks
+  out a connection under the usual route, identity and privacy rules.
+  Drop the connection on partial replies, timeout or invalid data.
+  Allow two seconds per dial or signed reply. With a live reader and no
+  standby source, sample retained chunk count on the first remote fetch
+  and again at a slow step's deadline. Only a fresh increase and a current
+  offer can keep the same pending operation alive. Charge all overruns
+  against two seconds shared by the range, within the ten-second desktop
+  deadline. A transport error still retires the source immediately.
+  An authorized range read on an incomplete attachment also signals demand
+  to background signed pulls for that file. At each window boundary, check
+  the live reader's last read time. For six seconds after demand, start each
+  turn or transition into playback with up to two chunks and adapt toward
+  200 ms of verified receive work. Resume bulk sizing on expiry or reader
+  release. This hint grants no access, holds no transfer permit and cannot
+  cancel a request already sent.
+  For a signed file with a live video reader, the normal export pass hashes
+  each plaintext chunk. After verification and publication of the staged
+  object, that reader can continue through the same handle when transient
+  chunks are reclaimed. Check the current offer and transfer fingerprint,
+  authenticate every touched chunk even for a short read, and recheck
+  authorization before returning bytes. An edited chunk cannot supply
+  playback data. Closing the last reader releases this in-memory index
+  after outstanding work finishes. Saved history cannot reopen it by path.
   Exercise `playback_uses_committed_download_when_source_has_disconnected`
   and `cancellation_releases_only_its_own_readers` for these boundaries.
+- When MediaSource is available, Linux video and macOS WebM use binary
+  ranges. On macOS, probe MP4 files larger than 4 KiB once through the
+  same reader. Walk top-level box headers in the first 4 KiB. Use
+  MediaSource for both `moov`-first and `mdat`-first layouts, when
+  padding obscures the index or when the probe fails. Keep the direct
+  path for small files and malformed or open-ended boxes.
+  The probe selects a decoder path and grants no access. The
+  `read_video_range` command
+  forwards the token and the invoking WebView label to the same range
+  handler used by the URI scheme. Honor short responses, including the
+  first signed chunk boundary. During active recovery the adapter can
+  request the rest of the final signed chunk of a parser page through
+  the same bounded IPC. Keep one tail smaller than 48 KiB per input.
+  Only the next contiguous read for the same target can use it, and that
+  read still requires a fresh authorized response. Discard the tail on
+  any other read or reader release. The lazy MediaSource adapter
+  repackages the primary encoded video and optional audio tracks into
+  fragmented MP4 or WebM. It seeks to a keyframe, releases earlier packets
+  and retains the normal save path for unsupported streams. A new reader
+  starts with a fresh input and object URL.
 - The opaque reader token is scoped to the window, node and app-lock revision.
   Each read checks the live offer and the result is withheld after closure or
   authority loss. Reader data is never written to a preview cache. A missing
   route, incompatible peer, unsupported codec or exhausted budget leaves the
   normal attachment path available. Revocation prevents new access. A frame
   already delivered to a decoder cannot be recalled.
+  Resolve the offer in its transcript conversation, including account-level
+  aliases of a device manifest. Check the same authenticated recall marks
+  used by history before opening and before returning a range, including a
+  range served from a verified export. Enforce recall on ordinary attachment
+  reads and exports too. Leave previously saved recipient files untouched.
 See [measurement requirements](../performance-requirements.md#outgoing-file-preparation).
 
 ## Payload modes
@@ -444,6 +500,7 @@ and [receive store](../../crates/mesh-talk-core/src/node/raw_receive_store.rs).
 | Boundary | Evidence and deduplication |
 | --- | --- |
 | Sending to a device | Check its current manifest-bound completion before retrying. Encrypted direct sync can query durable possession of the final signed event. A plaintext receiver can report `AlreadyComplete` or request only its missing ranges. |
+| Receiving a file card | History can populate the message ledger before the first file receipt. The desktop uses the first local receipt timestamp (`receivedAt`) to distinguish that case from replay. Queue eligible files once, preserve read state and keep suppressed or dismissed files out of the tray. |
 | Receiving bytes | Plaintext leases each digest page once per active download and skips checkpointed ranges. Encrypted pulls claim each author and sequence within a round and skip locally retained events. |
 | Retrieving from post offices | Opaque mailbox fetches claim each mailbox and outer record ID in flight. For a bounded set of recent direct commits, the participant can match the exact mailbox wrapper to a still-retained inner record and skip its body. Simultaneous first requests and unknown wrapper IDs can still overlap. Durable admission retains one inner record. |
 | Reconnecting | An interruption can replay bytes received before the last durable checkpoint. Every retry rechecks the current manifest, authorization and retained progress. |
@@ -509,7 +566,14 @@ See
 and [relay metadata privacy](../network/post-office-metadata-privacy.md).
 
 Recall withdraws sender-owned availability and stops further eligible transfer
-as the withdrawal reaches the responsible source. For PlainTcp custody, a durable
+as the withdrawal reaches the responsible source. Once the receiver projects
+an authenticated recall, exclude that message and its device aliases from
+receive consent, even after explicit approval. Recheck before requests and
+at chunk admission, including late signed windows and legacy pushes. Retire
+the claimed download revision when no eligible offer remains. A fresh scan
+cannot revive a withdrawn offer. Other messages sharing the same sticker
+retain their own authority. Bytes already in transit may still reach the
+socket. For PlainTcp custody, a durable
 withdrawal is retried when known relays reconnect and prevents grant replay during
 its lifetime. Files already saved by recipients are under their ownership. See
 [the recall decision](../decisions.md#recall-ordinary-file-messages). Offline delivery

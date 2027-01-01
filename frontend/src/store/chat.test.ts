@@ -36,6 +36,9 @@ vi.mock("@/lib/events", () => ({
 import { useChat, convKey, reactionFromMe } from "./chat";
 import { requestConversationReload } from "./conversationHistory";
 import { emptyReception } from "./reception";
+import { startAutomaticDownloads } from "@/lib/automaticDownloads";
+import { savedDownloadPath } from "@/lib/savedDownloads";
+import { useFileAvailability } from "./fileAvailability";
 import { subscribeSyncInvalidation } from "@/lib/syncInvalidation";
 import type { AccountGroupOperationStatus, PeerInfo } from "@/lib/types";
 import { SEND_INTENT_CAP } from "./outgoingIntent";
@@ -4780,6 +4783,132 @@ describe("incoming events", () => {
     expect(useChat.getState().unread["channel:new-channel"]).toBe(1);
     expect(useChat.getState().unread["account:acctA"]).toBeUndefined();
     stop();
+  });
+
+  it("exports an accepted file once when history precedes the file receipt", async () => {
+    const stop = await boot();
+    const file = {
+      conv: "acctA",
+      is_channel: false,
+      from: "dev1",
+      name: "clip.WEBM",
+      mime: "video/webm",
+      size: 16604642,
+      media: false,
+      file_conv: "vp9-file",
+      event_id: "vp9-event",
+      received_at: 42,
+    };
+    const status = {
+      file_conv: file.file_conv,
+      consent: "accepted",
+      total: 338,
+      done: 337,
+      ready: false,
+    };
+    const exportPath = "/Downloads/clip.WEBM";
+    invoke.mockImplementation(async (cmd: string) => {
+      switch (cmd) {
+        case "owner_account_history":
+          return [
+            {
+              id: file.event_id,
+              from_me: false,
+              who: "Alice",
+              wall_clock: 41,
+              file,
+            },
+          ];
+        case "file_statuses":
+          return [{ ...status }];
+        case "get_app_settings":
+          return { download_dir: "/Downloads" };
+        case "save_file_to_dir":
+          return exportPath;
+        default:
+          return [];
+      }
+    });
+    const stopDownloads = startAutomaticDownloads();
+    try {
+      await useChat
+        .getState()
+        .open({ kind: "account", id: "acctA", name: "Alice" });
+      const entry = () =>
+        useChat.getState().ledger["account:acctA"]?.[file.event_id];
+      expect(entry()).toBeDefined();
+      expect(entry().receivedAt).toBeUndefined();
+      const unread = useChat.getState().unread["account:acctA"];
+      const saves = () =>
+        invoke.mock.calls.filter(([cmd]) => cmd === "save_file_to_dir");
+      captured.current!.onFile(file);
+      expect(useChat.getState().incomingFiles.map((f) => f.fileConv)).toEqual([
+        file.file_conv,
+      ]);
+      expect(entry().receivedAt).toBe(42);
+      await vi.waitFor(() =>
+        expect(
+          useFileAvailability.getState().statuses[file.file_conv],
+        ).toMatchObject(status),
+      );
+      expect(saves()).toHaveLength(0);
+      status.done = status.total;
+      status.ready = true;
+      captured.current!.onStateChanged({
+        owner: "host",
+        account_id: "myacct",
+        device_id: "me",
+        kind: "files",
+      });
+      await vi.waitFor(() =>
+        expect(savedDownloadPath(file.file_conv)).toBe(exportPath),
+      );
+      useChat.getState().dismissFile(file.file_conv);
+      captured.current!.onFile(file);
+      expect(useChat.getState().incomingFiles).toEqual([]);
+      expect(useChat.getState().unread["account:acctA"]).toBe(unread);
+      expect(saves()).toEqual([
+        [
+          "save_file_to_dir",
+          {
+            fileConv: file.file_conv,
+            dir: "/Downloads",
+            expectedOwner: "host",
+          },
+        ],
+      ]);
+    } finally {
+      stopDownloads();
+      stop();
+    }
+  });
+
+  it("keeps a suppressed file out of the tray when its receipt arrives late", async () => {
+    const stop = await boot();
+    try {
+      useChat.setState({
+        ledger: {
+          "channel:team": {
+            recalled: { seen: true, late: false, suppressed: true },
+          },
+        },
+      });
+      captured.current!.onFile({
+        conv: "team",
+        is_channel: true,
+        from: "dev1",
+        event_id: "recalled",
+        received_at: 42,
+        name: "clip.webm",
+        mime: "video/webm",
+        size: 1024,
+        media: false,
+        file_conv: "revoked",
+      });
+      expect(useChat.getState().incomingFiles).toEqual([]);
+    } finally {
+      stop();
+    }
   });
 
   it("de-dupes received files by file_conv", async () => {

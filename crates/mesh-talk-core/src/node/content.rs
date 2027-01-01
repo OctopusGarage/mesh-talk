@@ -98,12 +98,18 @@ impl<T> Sources<T> {
     pub fn advanced(&mut self) {
         if let Some(source) = self.live.pop_front() {
             self.live.push_back(source);
-            self.live.extend(self.damaged.drain(..));
-            if let Some((_, remaining)) = &mut self.deferred {
-                *remaining -= 1;
-                if *remaining == 0 {
-                    self.release_reserve();
-                }
+            self.advanced_in_place();
+        }
+    }
+
+    /// A sequential playback read keeps its authenticated connection. Sparse
+    /// replicas may serve later chunks after another source fills the gap.
+    pub fn advanced_in_place(&mut self) {
+        self.live.extend(self.damaged.drain(..));
+        if let Some((_, remaining)) = &mut self.deferred {
+            *remaining -= 1;
+            if *remaining == 0 {
+                self.release_reserve();
             }
         }
     }
@@ -303,6 +309,20 @@ mod tests {
         assert!(!sources.prioritize(&2));
         assert!(!sources.prioritize(&3));
         assert_eq!(sources.current(), Some(&1));
+        assert_eq!(sources.standby(), None);
+    }
+
+    #[test]
+    fn playback_keeps_the_live_connection_and_reconsiders_sparse_replicas() {
+        let mut sources = Sources::new(vec![1, 2, 3]);
+        sources.retire();
+        sources.reject_segment();
+        assert_eq!(sources.current(), Some(&3));
+        assert_eq!(sources.standby(), None);
+        sources.advanced_in_place();
+        assert_eq!(sources.current(), Some(&3));
+        sources.reject_segment();
+        assert_eq!(sources.current(), Some(&2));
         assert_eq!(sources.standby(), None);
     }
 

@@ -780,6 +780,12 @@ ended before staging or commit, or provides an idempotency guarantee. Preserve
 the same scope and bound consecutive attempts. The [desktop reception tests](../frontend/src/store/chat.test.ts)
 cover delayed admission, no premature ACK, replacement errors and logout.
 
+For a slow framed read, distinguish step expiry from a failed exchange.
+If progress permits more time, retain the same future and debit one shared
+allowance inside the operation deadline. Test a silent peer and successive
+late phases, including the number of connections, as in
+`node::serving::progressive::tests`.
+
 Scope a failed integrity check to the independently verifiable range.
 For [Drive repair](features/mesh-drive.md#resumable-repair), retry a holder only after
 the verified offset advances. Transport failure retires the holder for the
@@ -928,6 +934,12 @@ most likely to reach the recipient. In the delivery worker,
 `relay_custody_preserves_only_an_inflight_origin_for_a_bounded_turn`
 checks both early cancellation and the upper limit on retaining a stalled
 transfer. Preserve the outer deadline and prohibit new work after success.
+
+Budget the first batch on every turn against competing interactive deadlines.
+An adaptive window cannot undo a burst already queued on a shared link.
+The signed attachment puller checks recent demand at window boundaries.
+`encrypted_signed_pull_commits_a_window_in_one_transaction` checks progress
+under playback demand and recovery of bulk throughput when the reader closes.
 
 When prioritizing an item outside a page, advance the resume cursor only
 through the contiguous prefix. The mailbox regression
@@ -1190,6 +1202,12 @@ before marking the scan complete. Account maintenance covers this with
 `failed_profile_page_cannot_acknowledge_a_partial_pass`.
 
 ### Missed wakes and incomplete observations
+
+When history and live events share an identity, deduplicate each effect using
+evidence that its owner handled it. Exercise both arrival orders and replay
+after dismissal. The [chat store tests](../frontend/src/store/chat.test.ts)
+open history before a file receipt and check that automatic export waits for
+readiness, runs once and leaves unread state unchanged.
 
 When readiness shares a wake with ordinary changes, retain the dependency's
 publication epoch across the attempt. Recheck it on failure and on the wake.
@@ -2200,6 +2218,52 @@ the owning store even if no new events arrive. Recheck the latest observation
 at expiry and clear the previous identity's state on replacement. The
 [chat tests](../frontend/src/store/chat.test.ts) exercise staggered retries,
 return to idle and account replacement in the same runtime.
+
+A retained offer, earlier consent or a verified export cannot replace current
+message authority. Resolve the selected manifest in the transcript scope
+used by history and check authenticated withdrawal again after a blocking
+read. Exercise a signed recall during an outstanding read and after export
+in the [progressive playback tests](../crates/mesh-talk-core/src/node/serving/progressive.rs).
+Keep a positive read before withdrawal so a missing source cannot pass the test.
+For downloads, hold valid signed chunks across withdrawal. Check both batch
+and single admission, then exercise a fresh queue scan. A denied preview
+alone cannot demonstrate that the background transfer stopped.
+
+For partial video, verify the duration and a seek beyond the opening
+range using the native reader. A supported codec and a decoded poster can
+hide a truncated timeline. Exercise short reads and check that no whole
+file is requested in the [player tests](../frontend/e2e/video-player-layout.spec.ts).
+
+For interrupted video, a successful seek, a running clock and a complete
+download can coexist with a frozen picture. Exercise a source outage in the
+native player with a moving test clip. Check fresh frames and changing
+pixels near the target after reconnect. During a distant seek, ignore
+callbacks from the old position and transitions to black. Sample
+`currentTime` with the presented frame's `mediaTime` to detect a moving
+picture that still trails the clock. Frame counters can reset on reload.
+Cover the false end of playback
+and user cancellation in the
+[reader tests](../frontend/src/features/chat/ProgressiveMedia.test.ts).
+
+Check whether a streaming request still owns its target on rejection as
+well as success. A late range error can tear down the reader serving a newer
+seek. Hold the previous read open, seek more than once, reject the read and
+verify that the same reader serves the latest target in the
+[MediaSource playback tests](../frontend/src/features/chat/mediaSourceVideo.test.ts).
+Also resolve the first part of a superseded read successfully and check
+that the reader never requests its suffix. A cancelled retry must follow
+the parser's real failure path in tests. Pause during the wait, confirm
+that the reader stays open and resume from the current position.
+Exercise failures separated by successful pages and failures within one
+short read. Verify the delay resets when the unread offset advances while
+the total retry allowance remains bounded across workers. For mismatched
+page and transport sizes, check repeated chunk coverage and exact bytes
+at the boundary, including a rejected read after a cached prefix.
+Distinguish the deadline of a single read from the lifetime of playback.
+Exhaust the retry deadlines both during a seek and while draining buffered
+media. Check that unchanged progress leaves the reader idle and that fresh
+progress cannot wake a paused or replaced target. Exercise normal discovery
+after presence expires without an explicit peer probe.
 
 Scope an explicit preview request and its decoded content to the same session,
 resource and uninterrupted availability. Require a new click after replacement
@@ -3983,6 +4047,21 @@ startup from ordinary ambient startup. This does not prove the cause of a past
 send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
+
+A WebView's codec support does not prove its native media backend can
+open an application URL. Exercise the deployed origin and input method
+with actual decoded frames, seek and reader release. For partial video,
+pair the portable `video-player-layout.spec.ts` regression with the
+[native playback checks](performance-requirements.md#outgoing-file-preparation).
+A successful download fallback alone does not exercise decoding. For
+MediaSource, separate metadata from first-frame readiness. Check the
+absence of an initial seek with `ProgressiveMedia.test.ts` and repeat with
+a delayed encrypted transfer between two native clients. Require advancing
+frames and a successful distant seek while verified receipt is incomplete,
+then compare the exported bytes with the original. Exercise identical MP4
+tracks with the index at each end. A local front index can conceal repeated
+small remote metadata reads. Include failure of the first header read and
+reader closure while it is outstanding.
 
 Keep visible startup controls disabled until their handlers are installed.
 Hold a real startup dependency and check both sides of readiness. The

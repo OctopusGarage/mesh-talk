@@ -225,7 +225,51 @@ PhotoKit recents, PhotosUI providers and optional conversion. Follow the
 temporary thumbnail or playback reader. The host issues window-bound capabilities
 in `src-tauri/src/chat_commands/playback.rs`. Core checks the offer and selects
 authorized sources in `node/serving/progressive.rs`. These paths cannot advance
-attachment progress. See [partial reads](attachment-transfer.md#preview-an-incomplete-attachment).
+attachment progress. A mounted video row may retain its last playback position
+across manual retry and offscreen pause. Only the same offer and live chat session
+can restore it. Seek within the fresh reader's existing preview budget without
+autoplay. Discard the position at end of playback or unmount.
+A failed open or network error on a visible video can reopen the reader
+on a same-owner roster event, network restoration or the first received
+chunk. Coalesce simultaneous hints and allow at most two automatic attempts
+before manual retry. Decoder and activation errors keep manual fallback.
+
+For direct macOS playback, `macVideoRecovery.ts` watches the frame count
+through existing media events. WKWebView can report a completed seek while
+only its clock advances. Hold the clock before it reaches a false end and
+use fresh file progress or export to reload the same authorized resource
+at the last frame position. Only continue an active play request. Pause,
+another seek and reader release cancel pending recovery. Keep the
+[reload limit](../performance-requirements.md#outgoing-file-preparation)
+on the reader across seeks.
+
+`ProgressiveMedia` owns the reader lifetime and the bounded macOS MP4
+[index check](attachment-transfer.md#preview-an-incomplete-attachment).
+For Linux video and macOS WebM or MP4 with either index placement,
+`mediaSourceVideo.ts` owns MediaSource updates and
+`mediaSourceVideoSegments.ts` adapts encoded packets. A MediaSource reader
+uses its own range recovery. Never reload its object URL through the direct
+macOS recovery path. Before play, a macOS reader can retry a transient
+opening range within the [poster budget](../performance-requirements.md#outgoing-file-preparation)
+without waiting for a progress event. For a stalled macOS MediaSource seek or refill during
+playback, keep the unread range pending once for the file card's next
+progress or completion signal. Pause or release cancels that wait.
+After a pause interrupts packet assembly, keep the reader and wait for
+play or a new seek before rebuilding the packet stream. Check the target
+before requesting each remaining part of a large read.
+An unbuffered seek replaces pending packet work. Discard both the data and
+range failures of a superseded read before advancing to the latest target.
+A parser worker captures its playback target before reading. Only that target can spend
+its [bounded recovery allowance](../performance-requirements.md#outgoing-file-preparation)
+on the unread suffix. Download progress is a hint. The same reader must
+authorize every request.
+For an explicit video attachment, keep the status subscription after play
+while the same card stays mounted. Publishing a saved path must preserve
+playback and pause. Saved history alone must not open a reader.
+With MediaSource, use the decoded frame as the poster and wait for
+`loadeddata` before restoring the playhead. An early seek during metadata
+delivery can block GStreamer while tracks initialize. The IPC and URI entry
+points share `chat_commands/playback.rs` admission. See [partial reads](attachment-transfer.md#preview-an-incomplete-attachment).
 
 `ui/features/chat/MediaPreview.tsx` owns ordinary inline image/video presentation.
 `useImageViewport.ts` owns the image lightbox's zoom, pan, backdrop gestures and

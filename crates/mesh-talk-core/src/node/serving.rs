@@ -2388,7 +2388,12 @@ impl Node {
                 .await?
             }
         };
-        if status.complete {
+        // Consent can disappear during a network turn. Retire only the
+        // revision we claimed, leaving a newer offer or decision queued.
+        if status.complete
+            || self.attachment_consent_status(work.file)?
+                != Some(super::attachment_consent::ReceiveDecision::Accepted)
+        {
             book.finish_download(work)?;
         }
         if status.notify {
@@ -2556,12 +2561,20 @@ impl Node {
         admission: super::session_pool::AuthenticationAdmission,
     ) {
         let dial = || async {
+            // An in-flight rejection must not start a fallback connection.
+            if !matches!(
+                self.attachment_consent_status(fc),
+                Ok(Some(super::attachment_consent::ReceiveDecision::Accepted))
+            ) {
+                return None;
+            }
             self.privacy_sync_dial_with_admission(peer.addr, &peer.public, admission)
                 .await
+                .ok()
                 .map(|(channel, _)| channel)
         };
         let (source_count, _) = lane;
-        let Ok(mut channel) = dial().await else {
+        let Some(mut channel) = dial().await else {
             return;
         };
         if match self.attachment_consent_status(fc) {
@@ -2608,7 +2621,7 @@ impl Node {
                 .is_err()
         {
             drop(channel);
-            let Ok(reconnected) = dial().await else {
+            let Some(reconnected) = dial().await else {
                 return;
             };
             channel = reconnected;
@@ -2649,7 +2662,7 @@ impl Node {
                 Ok(None) => {}
                 Err(_) => {
                     drop(channel);
-                    let Ok(reconnected) = dial().await else {
+                    let Some(reconnected) = dial().await else {
                         return;
                     };
                     channel = reconnected;
@@ -2675,7 +2688,7 @@ impl Node {
                 Err(error) => {
                     log::debug!("signed chunk request deferred: {error}");
                     drop(channel);
-                    let Ok(reconnected) = dial().await else {
+                    let Some(reconnected) = dial().await else {
                         return;
                     };
                     channel = reconnected;
@@ -2727,11 +2740,13 @@ impl Node {
         };
         let (sources, round) = lane;
         let max_window = SIGNED_PULL_AVAILABILITY_LIMIT / sources;
-        let mut window = if sources == 1 {
+        let initial = if sources == 1 {
             max_window
         } else {
             SIGNED_PULL_MULTI_SOURCE_WINDOW
         };
+        let mut window = initial;
+        let mut interactive = false;
         let Some(manifest) = self
             .active_attachment_manifest(file)
             .map_err(|_| SessionError::UnexpectedMessage)?
@@ -2748,6 +2763,16 @@ impl Node {
                 break;
             };
             let started = tokio::time::Instant::now();
+            // A cold 32-chunk burst can queue over four seconds of data at
+            // 3 Mbit/s, starving a concurrent seek before it can authenticate.
+            let playing = self
+                .signed_downloads
+                .export(file)
+                .is_some_and(|reader| reader.recently_read(started));
+            if playing != interactive {
+                window = if playing { initial.min(2) } else { initial };
+                interactive = playing;
+            }
             if !self
                 .try_pull_signed_file_chunk(
                     channel,
@@ -2762,10 +2787,16 @@ impl Node {
                 break;
             }
             advanced = true;
-            window = crate::file::next_receive_window(
+            let target = if playing {
+                Duration::from_millis(200)
+            } else {
+                Duration::from_secs(1)
+            };
+            window = crate::file::receive_window_for(
                 window as usize,
                 max_window as usize,
                 started.elapsed(),
+                target,
             ) as u32;
         }
         Ok(advanced)
@@ -2797,7 +2828,7 @@ impl Node {
             .total
             .saturating_sub(base)
             .min((source_count * window).min(SIGNED_PULL_AVAILABILITY_LIMIT));
-        if count == 0 {
+        if count == 0 || !self.attachment_chunk_author_allowed(file, author.ed25519_pub())? {
             return Ok(false);
         }
         let Some(availability) =
@@ -2846,17 +2877,17 @@ impl Node {
             {
                 continue;
             }
+            requested.push(claim);
+        }
+        // Check at dispatch, including after a blocked send. Drop the channel
+        // on withdrawal because earlier requests can have unread responses.
+        for claim in &requested {
             if !matches!(
                 self.attachment_consent_status(file)?,
                 Some(super::attachment_consent::ReceiveDecision::Accepted)
             ) {
-                break;
+                return Err(SessionError::UnexpectedMessage);
             }
-            requested.push(claim);
-        }
-        // A bounded window uses the existing per-chunk frames but sends the
-        // requests together, so a large transfer does not pay an RTT per chunk.
-        for claim in &requested {
             super::session::send_signed_chunk_request(channel, file, author, claim.key.1).await?;
         }
         let peer = channel.peer_identity().clone();
@@ -2864,6 +2895,9 @@ impl Node {
         let mut buffered = Vec::with_capacity(batch);
         let mut flush_at = None;
         for claim in &requested {
+            if !self.attachment_chunk_author_allowed(file, author.ed25519_pub())? {
+                return Err(SessionError::UnexpectedMessage);
+            }
             let mut read = std::pin::pin!(super::session::read_signed_chunk_response(
                 channel,
                 file,
@@ -5499,7 +5533,7 @@ mod file_recovery_tests {
         let (a, _, _) = node_with_files(source.path(), alice, alice_account, &bp);
         let (b, _, _) = node_with_files(target.path(), bob, bob_account, &ap);
         b.set_attachment_global_auto(true).unwrap();
-        let path = source.path().join("source.bin");
+        let path = source.path().join("source.mp4");
         let payload = vec![0x53; 70 * CHUNK_SIZE];
         std::fs::write(&path, &payload).unwrap();
         let (id, file) = a
@@ -5574,6 +5608,27 @@ mod file_recovery_tests {
         );
         assert_eq!(b.file_progress(file).unwrap().unwrap().done, 9);
         assert_eq!(b.storage.database().successful_write_commits() - commits, 1);
+        // A live player must not sit behind another cold 32-chunk burst.
+        // Even a fast link can grow only through 2, 4, 8 and 16 this turn.
+        let reader = b.watch_video_export(file).unwrap();
+        assert_eq!(
+            b.video_range(file, offer.id, 0, 8).await.unwrap(),
+            [0x53; 8]
+        );
+        assert!(
+            b.pull_signed_file_turn(
+                &mut channel,
+                &store,
+                file,
+                Some(author),
+                (1, &ChunkRound::default()),
+            )
+            .await
+            .unwrap()
+        );
+        let done = b.file_progress(file).unwrap().unwrap().done;
+        assert!((13..=39).contains(&done), "active video reached {done}");
+        drop(reader);
         assert!(
             b.pull_signed_file_turn(
                 &mut channel,

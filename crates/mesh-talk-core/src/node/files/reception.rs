@@ -59,18 +59,12 @@ impl Node {
             return Ok(None);
         }
         let account = (!is_channel).then_some(author_account.as_deref()).flatten();
-        if self
-            .message_recalled_selected(
-                entry.conversation,
-                event_id,
-                account,
-                author_account.as_deref(),
-            )
-            .map_err(|error| match error {
-                NodeError::Log(error) => error,
-                error => LogError::CorruptFile(format!("file recall observation: {error}")),
-            })?
-        {
+        if self.message_recalled_selected(
+            entry.conversation,
+            event_id,
+            account,
+            author_account.as_deref(),
+        )? {
             return Ok(None);
         }
         let aliases = self

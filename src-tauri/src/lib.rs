@@ -634,6 +634,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::read_media_preview,
                 crate::chat_commands::early_thumbnail,
                 crate::chat_commands::open_video_reader,
+                crate::chat_commands::read_video_range,
                 crate::chat_commands::activate_video_reader,
                 crate::chat_commands::close_video_reader,
                 crate::chat_commands::local_image_dimensions,

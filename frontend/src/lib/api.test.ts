@@ -71,6 +71,15 @@ describe("media read IPC bytes", () => {
     expect(invoke).toHaveBeenCalledWith("open_video_reader", {
       fileConv: "clip",
     });
+    invoke.mockResolvedValueOnce([17, 19]);
+    expect(new Uint8Array(await chat.readVideoRange(token, 7, 2))).toEqual(
+      new Uint8Array([17, 19]),
+    );
+    expect(invoke).toHaveBeenCalledWith("read_video_range", {
+      token: "reader",
+      start: 7,
+      length: 2,
+    });
     await chat.activateVideoReader(token);
     expect(invoke).toHaveBeenCalledWith("activate_video_reader", {
       token: "reader",

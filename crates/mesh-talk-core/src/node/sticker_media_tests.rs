@@ -568,6 +568,7 @@ async fn v2_sticker_media_delivers_label_after_source_removal_without_receiver_i
         b.recall_account(&a.account_id(), id).await.is_err(),
         "a recipient cannot recall the sender's sticker"
     );
+    assert!(b.incoming_offer(file, Some(id), None).unwrap().is_some());
     a.recall_account(&target, id).await.unwrap();
     assert!(
         b.account_history(&a.account_id(), 10)
@@ -587,6 +588,16 @@ async fn v2_sticker_media_delivers_label_after_source_removal_without_receiver_i
                     .as_ref()
                     .is_some_and(|media| media.file_conv == file)),
         "recalling the first message preserves the recipient's second reference"
+    );
+    assert!(b.incoming_offer(file, Some(id), None).unwrap().is_none());
+    assert!(
+        b.incoming_offer(file, Some(second_id), None)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        b.attachment_consent_status(file).unwrap(),
+        Some(super::ReceiveDecision::Accepted)
     );
     serving.abort();
     let _ = serving.await;

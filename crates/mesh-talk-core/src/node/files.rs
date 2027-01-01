@@ -2268,6 +2268,7 @@ impl Node {
             None => self.read_file(file_conv)?,
         };
         let preview = bounded_static_preview(&bytes)?;
+        self.check_attachment_recall(file_conv, None)?;
         if !same_file_transfer(&manifest, &check()?) {
             return Err(NodeError::Authorization("preview source changed".into()));
         }
@@ -2297,6 +2298,7 @@ impl Node {
         if manifest.protection().is_some() || self.hidden_received_file(file_conv)? {
             return Ok(None);
         }
+        self.check_attachment_recall(file_conv, None)?;
         let Some(bytes) = self.media.read(file_conv) else {
             return Ok(None);
         };
@@ -2309,6 +2311,7 @@ impl Node {
                 return Ok(None);
             }
         }
+        self.check_attachment_recall(file_conv, None)?;
         Ok(Some(bytes))
     }
 
@@ -2777,7 +2780,10 @@ impl Node {
         if self.history_hidden_through().is_some() && self.hidden_received_file(file_conv)? {
             return Err(NodeError::File("file expired".into()));
         }
-        self.read_file_internal(file_conv)
+        self.check_attachment_recall(file_conv, None)?;
+        let bytes = self.read_file_internal(file_conv)?;
+        self.check_attachment_recall(file_conv, None)?;
+        Ok(bytes)
     }
 
     pub(in crate::node) fn read_file_internal(
@@ -2972,13 +2978,15 @@ impl Node {
             .manifest(file_conv)?
             .ok_or_else(|| NodeError::File("unknown file".into()))?;
 
+        let authorize = || self.check_attachment_recall(file_conv, None);
         let raw_store = (!manifest.transfer_mode().is_encrypted())
             .then(|| super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone()));
         if let Some(store) = raw_store
             && let Some(source) = store.completed_cache_path(&self.raw_receive_claims, file_conv)
         {
             let mut checksum_mismatch = false;
-            let published = publish_attachment_export(dest, manifest.original_size(), |part| {
+            let size = manifest.original_size();
+            let published = publish_attachment_export(dest, size, authorize, |part| {
                 if let Some(layout) = manifest.snapshot_layout() {
                     let mut reader =
                         std::fs::File::open(&source).map_err(|e| NodeError::File(e.to_string()))?;
@@ -3044,7 +3052,7 @@ impl Node {
                 .managed_media_for_export(file_conv, &manifest)?
                 .is_some()
             {
-                publish_attachment_export(dest, manifest.original_size(), |part| {
+                publish_attachment_export(dest, manifest.original_size(), authorize, |part| {
                     let mut output = std::fs::File::create(part)
                         .map_err(|e| export_io_error("create staged attachment", e))?;
                     let mut checksum = Sha256::new();
@@ -3071,11 +3079,34 @@ impl Node {
         }
 
         let legacy = matches!(manifest.unprotected(), AnyManifest::V1(_));
-        publish_attachment_export(dest, manifest.size(), |part| {
+        // Hash the same verified plaintext stream, without a second file pass.
+        // Only an open reader for a fixed-stride signed file needs this index.
+        let playback = self.signed_downloads.export(file_conv).filter(|slot| {
+            !slot.ready()
+                && manifest.kind() == Some(FileKind::File)
+                && manifest.protection().is_none()
+                && manifest.snapshot_layout().is_none()
+                && manifest.transfer_mode().is_encrypted()
+                && !manifest.uses_verified_ranges()
+                && manifest.chunk_size() == Some(CHUNK_SIZE as u32)
+                && total as usize <= super::session::MAX_HAVE_IDS_TOTAL
+        });
+        let mut hashes = if playback.is_some() {
+            Vec::with_capacity(total as usize)
+        } else {
+            Vec::new()
+        };
+        let mut exported = None;
+        publish_attachment_export(dest, manifest.size(), authorize, |part| {
             let mut verifier =
                 mesh_blob::BlobVerifier::new(total, manifest.size(), manifest.checksum())
                     .map_err(|error| NodeError::File(error.to_string()))?;
-            let f = std::fs::File::create(part)
+            let f = std::fs::File::options()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .read(playback.is_some())
+                .open(part)
                 .map_err(|e| export_io_error("create staged attachment", e))?;
             let mut writer = std::io::BufWriter::new(f);
             for (i, id) in chunk_ids.enumerate() {
@@ -3095,6 +3126,9 @@ impl Node {
                 verifier
                     .push(i as u32, &plain)
                     .map_err(|error| NodeError::File(error.to_string()))?;
+                if playback.is_some() {
+                    hashes.push(crate::file::file_checksum(&plain));
+                }
                 writer
                     .write_all(&plain)
                     .map_err(|e| export_io_error(&format!("write chunk {i}"), e))?;
@@ -3107,8 +3141,16 @@ impl Node {
                 .finish()
                 .map_err(|error| NodeError::File(error.to_string()))?;
             writer.flush().map_err(|e| export_io_error("flush", e))?;
+            if playback.is_some() {
+                exported = writer.into_inner().ok();
+            }
             Ok(())
         })?;
+        if let (Some(slot), Some(handle)) = (playback, exported)
+            && let Some(binding) = file_transfer_fingerprint(&manifest)
+        {
+            slot.publish(handle, binding, hashes);
+        }
         let personal_host =
             super::conversation::account_conversation_id(&self.account_id(), &self.account_id());
         let personal = self
@@ -3208,6 +3250,7 @@ pub(crate) fn export_io_error(action: &str, error: std::io::Error) -> NodeError 
 fn publish_attachment_export(
     dest: &Path,
     size: u64,
+    authorize: impl FnOnce() -> Result<(), NodeError>,
     write_verified: impl FnOnce(&Path) -> Result<(), NodeError>,
 ) -> Result<(), NodeError> {
     let directory = dest
@@ -3237,6 +3280,7 @@ fn publish_attachment_export(
         .sync_all()
         .map_err(|e| export_io_error("sync staged attachment", e))?;
     drop(staged);
+    authorize()?;
     #[cfg(windows)]
     let published = {
         use super::raw_receive_store::windows_publication::{Publication, publish_temp};
@@ -3318,12 +3362,40 @@ mod mime_tests {
 mod export_publication_tests {
     use super::{NodeError, publish_attachment_export};
 
+    fn allow_export() -> Result<(), NodeError> {
+        Ok(())
+    }
+
+    #[test]
+    fn withdrawal_before_publication_discards_only_the_staged_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("saved");
+        std::fs::write(&dest, b"old").unwrap();
+        let staged = std::cell::Cell::new(false);
+        let result = publish_attachment_export(
+            &dest,
+            3,
+            || {
+                assert!(staged.get());
+                Err(NodeError::Authorization("withdrawn".into()))
+            },
+            |part| {
+                std::fs::write(part, b"new").unwrap();
+                staged.set(true);
+                Ok(())
+            },
+        );
+        assert!(matches!(result, Err(NodeError::Authorization(_))));
+        assert_eq!(std::fs::read(dest).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
     #[test]
     fn disk_full_during_export_preserves_previous_copy_and_error_kind() {
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("saved");
         std::fs::write(&dest, b"old").unwrap();
-        let error = publish_attachment_export(&dest, 6, |part| {
+        let error = publish_attachment_export(&dest, 6, allow_export, |part| {
             std::fs::write(part, b"new").unwrap();
             Err(super::export_io_error(
                 "write",
@@ -3346,7 +3418,7 @@ mod export_publication_tests {
         std::fs::write(&dest, b"previous export").unwrap();
         let invalid_dest = dir.path().join("file.bin\0invalid");
         assert!(
-            publish_attachment_export(&invalid_dest, 6, |part| {
+            publish_attachment_export(&invalid_dest, 6, allow_export, |part| {
                 std::fs::write(part, b"export").unwrap();
                 Ok(())
             })
@@ -3364,7 +3436,7 @@ mod export_publication_tests {
         std::fs::create_dir_all(&parent).unwrap();
         let dest = parent.join("file.bin");
         std::fs::write(&dest, b"previous export").unwrap();
-        publish_attachment_export(&dest, 6, |part| {
+        publish_attachment_export(&dest, 6, allow_export, |part| {
             std::fs::write(part, b"export").unwrap();
             Ok(())
         })
@@ -3379,7 +3451,7 @@ mod export_publication_tests {
         let dest = dir.path().join("file.bin");
         std::fs::write(&dest, b"previous export").unwrap();
         assert!(
-            publish_attachment_export(&dest, 6, |part| {
+            publish_attachment_export(&dest, 6, allow_export, |part| {
                 std::fs::write(part, b"short").unwrap();
                 Ok(())
             })
@@ -3387,14 +3459,14 @@ mod export_publication_tests {
         );
         assert_eq!(std::fs::read(&dest).unwrap(), b"previous export");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-        let rejected = publish_attachment_export(&dest, 6, |part| {
+        let rejected = publish_attachment_export(&dest, 6, allow_export, |part| {
             std::fs::write(part, b"failed").unwrap();
             Err(NodeError::File("injected adapter failure".into()))
         });
         assert!(rejected.is_err());
         assert_eq!(std::fs::read(&dest).unwrap(), b"previous export");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-        publish_attachment_export(&dest, 6, |part| {
+        publish_attachment_export(&dest, 6, allow_export, |part| {
             std::fs::write(part, b"export").unwrap();
             Ok(())
         })

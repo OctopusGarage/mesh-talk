@@ -13,7 +13,6 @@
 mod indexed;
 pub(in crate::node) mod policy;
 use super::node::{Node, now_millis};
-#[cfg(test)]
 use crate::eventlog::LogError;
 use crate::eventlog::event::{Author, ConversationId, Event, EventId, EventKind};
 use crate::node::NodeError;
@@ -531,7 +530,7 @@ impl Node {
         id: EventId,
         account: Option<&str>,
         author_account: Option<&str>,
-    ) -> Result<bool, NodeError> {
+    ) -> Result<bool, LogError> {
         if account
             .is_some_and(|peer| account_conversation_id(&self.account_id(), peer) != conversation)
         {
@@ -550,6 +549,18 @@ impl Node {
         if !aliases.contains(&id) {
             aliases.push(id);
         }
+        self.any_message_alias_recalled(conversation, aliases, account, author_account)
+    }
+
+    /// Callers resolve the authenticated aliases once per decision. The
+    /// signed logical identity includes the logical ID as its first alias.
+    pub(super) fn any_message_alias_recalled(
+        &self,
+        conversation: ConversationId,
+        aliases: impl IntoIterator<Item = EventId>,
+        account: Option<&str>,
+        author_account: Option<&str>,
+    ) -> Result<bool, LogError> {
         for target in aliases {
             if self
                 .recalls

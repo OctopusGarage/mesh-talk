@@ -307,18 +307,28 @@ impl Node {
             if sender.is_some_and(|peer| proof.public() != *peer) {
                 continue;
             }
-            if event.conversation_id
-                == super::conversation::dm_conversation_id(&own, &proof.public())
+            let direct = event.conversation_id
+                == super::conversation::dm_conversation_id(&own, &proof.public());
+            if direct
                 && self.certified_sibling(&proof.public())
                 && !self.device_sync_policy().attachments
             {
                 continue;
             }
+            // A consent decision survives reconnects, but only a live message
+            // can authorize transfer. Check each exact offer before combining
+            // decisions, since independent sends can share sticker bytes.
+            let author = proof.account_id();
+            let peer = author.as_deref().filter(|_| direct);
+            let host = peer.map_or(event.conversation_id, |peer| {
+                super::conversation::account_conversation_id(&self.account_id(), peer)
+            });
+            if self.message_recalled_selected(host, id, peer, author.as_deref())? {
+                continue;
+            }
             // SDK/legacy device-only peers have no account certificate. Their
             // stable device fingerprint serves as the preference key.
-            let account = proof
-                .account_id()
-                .unwrap_or_else(|| proof.public().user_id());
+            let account = author.unwrap_or_else(|| proof.public().user_id());
             if selected
                 .as_ref()
                 .is_none_or(|(_, _, previous, _)| id < *previous)

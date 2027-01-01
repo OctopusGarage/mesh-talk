@@ -2942,7 +2942,11 @@ See [Unlimited recall](help/topics/delivery.md#unlimited-recall).
 
 An author can recall a validated attachment within the same two-minute window as
 a text message, including while transfer is pending. Recall identifies the
-message in its conversation. It does not erase copies already saved by recipients.
+message in its conversation. Apply the same verified recall to new attachment
+reads and to readers opened before recall, including readers following an
+export. The receiver also stops requesting and admitting chunks for that
+message, even after prior approval. Independent messages can still authorize
+shared content. Recall does not erase copies already saved by recipients.
 
 ## Keep direct-call summaries in each participant’s account history
 
@@ -2972,6 +2976,10 @@ Group uploads without an event ID show progress above the composer. Only
 history events and actionable failures belong in the attachment timeline.
 Keep each send distinct by client ID while awaiting its operation result.
 This also applies to photos and folders regardless of transfer mode.
+
+On receipt, keep [file admission](architecture/attachment-transfer.md#duplicate-work-and-completion)
+independent of whether the conversation already displays the message. The first
+file receipt can still admit an automatic export after history loads.
 
 On the sending device, prefer revealing the original over exporting another
 copy. Original locations belong to the [local attachment projection](ARCHITECTURE.md#device-local-attachment-exports).
@@ -3124,7 +3132,47 @@ failure leaves playback available.
 Keep [partial media reads](architecture/attachment-transfer.md#preview-an-incomplete-attachment)
 ephemeral. Only the original author supplies an independent image derivative.
 Video decoders can seek using original-author signed chunks from permitted
-replicas. No preview can establish custody, completion or a verified export.
+replicas. Coalesce overlapping requests only for the same signed ciphertext
+and provider. Each reader checks its own authority and decrypts independently.
+Linux WebKitGTK feeds MediaSource from the existing window-bound reader over
+binary IPC because the native decoder cannot open the custom URI. Share
+that adapter with macOS WebM because WKWebView can report only the opening
+range as the clip duration. Use the same adapter for macOS MP4 with
+either index placement. A trailing index can trigger repeated small
+reads of the same remote chunks. With a front index, direct playback
+can report a completed seek while still presenting stale frames.
+Repackage encoded packets in memory without
+an HTTP listener or a temporary media file.
+For direct macOS playback, recover a silent stall through the same authorized
+resource. WKWebView can keep advancing the clock after a failed range and
+seeking again can leave the picture frozen. Require renewed file progress
+before reloading an actively playing clip.
+On macOS MediaSource, allow bounded retries before the first frame because
+the opening fragment competes with the initial download. Reserve waiting
+on progress for active playback. Preserve playback through a prolonged outage
+by waiting for file progress after bounded retries. The underlying range
+request can expire while the play request remains current. Keep the same
+reader and cancel the wait when the user pauses or replaces the target.
+Share the retry ceiling across a playback target. Increase the delay only
+for consecutive failures of an unread suffix, so an earlier failed page
+cannot slow a later one. Limit backoff while the same file advances,
+preserving the target's retry count and the outage policy when progress stops.
+Reuse the end of an authenticated signed chunk
+across adjacent parser pages within the same reader and target. Return
+successful signed exchanges to the shared sync pool so small range requests
+can avoid repeated authentication without reserving a playback socket.
+If the last source is slow while the same attachment keeps arriving,
+preserve the pending handshake or signed reply within a shared
+[range allowance](architecture/attachment-transfer.md#preview-an-incomplete-attachment).
+Discarding a partially received frame on every step deadline can repeatedly
+charge a weak link for the same bytes.
+An active attachment reader can follow a verified export through chunk
+reclamation. Keep a handle to the same file and verify each requested chunk
+against the export stream. A path remembered by the UI conveys no read access.
+No preview can establish custody, completion or a verified export.
+Use recent authorized video reads to size same-file background pulls. Limit
+each cold start while preserving forward progress and the existing read
+deadlines. Reader release or inactivity restores bulk download behavior.
 
 Group relay dispatch settles the captured request on the first verified custody
 success and cancels alternative exchanges. Deadline ownership stays with the

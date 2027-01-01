@@ -3,6 +3,9 @@ import "@/lib/i18n";
 import { act, createElement as h, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import * as availability from "@/store/fileAvailability";
+import * as downloads from "@/lib/savedDownloads";
+import * as progressive from "./ProgressiveMedia";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import { startConcealment } from "@/store/messageConcealment";
@@ -1142,6 +1145,85 @@ it("limits relay disclosure to a valid host, hides comparisons and anchors the i
     await act(async () => root.unmount());
     host.remove();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a started video attachment mounted through automatic export without opening saved history", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const visible = vi
+    .spyOn(await import("@/store/messageConcealment"), "useConcealed")
+    .mockReturnValue({ key: "export-playback", hidden: false });
+  const saved = vi
+    .spyOn(downloads, "useSavedDownloadPath")
+    .mockReturnValue(undefined);
+  const status = vi
+    .spyOn(availability, "useFileStatus")
+    .mockImplementation((id) =>
+      id
+        ? {
+            file_conv: id,
+            consent: "accepted",
+            transfer_mode: "encrypted",
+            done: 1,
+            total: 10,
+            ready: false,
+          }
+        : undefined,
+    );
+  const player = vi
+    .spyOn(progressive, "ProgressiveMedia")
+    .mockImplementation(({ onPlaying }) =>
+      h("video", {
+        onPlay: () => onPlaying?.(true),
+        onPause: () => onPlaying?.(false),
+      }),
+    );
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const render = async (fileConv: string) => {
+    const props = menuProps();
+    const file = {
+      fileConv,
+      name: "clip.mp4",
+      mime: "video/mp4",
+      media: false,
+      size: 20 << 20,
+    };
+    await act(async () =>
+      root.render(
+        h(MessageBubble, {
+          ...props,
+          m: {
+            ...props.m,
+            id: "export-playback",
+            text: "",
+            fromMe: false,
+            file,
+          },
+        }),
+      ),
+    );
+  };
+  try {
+    await render("active");
+    const clip = host.querySelector("video")!;
+    expect(clip).not.toBeNull();
+    await act(async () => clip.dispatchEvent(new Event("play")));
+    saved.mockReturnValue("/downloads/clip.mp4");
+    await render("active");
+    expect(host.querySelector("video")).toBe(clip);
+    await act(async () => clip.dispatchEvent(new Event("pause")));
+    expect(host.querySelector("video")).toBe(clip);
+    await render("other");
+    expect(host.querySelector("video")).toBeNull();
+    expect(status).toHaveBeenLastCalledWith(undefined);
+  } finally {
+    await act(async () => root.unmount());
+    player.mockRestore();
+    status.mockRestore();
+    saved.mockRestore();
+    visible.mockRestore();
     vi.unstubAllGlobals();
   }
 });

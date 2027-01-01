@@ -3352,6 +3352,10 @@
         "frontend/src/features/chat/earlyThumbnail.ts",
         "frontend/src/features/chat/ProgressiveMedia.tsx",
         "frontend/src/features/chat/ProgressiveMedia.test.ts",
+        "frontend/src/features/chat/macVideoRecovery.ts",
+        "frontend/src/features/chat/mediaSourceVideo.ts",
+        "frontend/src/features/chat/mediaSourceVideoSegments.ts",
+        "frontend/src/features/chat/mediaSourceVideo.test.ts",
         "frontend/src/lib/imageDimensions.ts",
         "frontend/src/lib/savedDownloads.ts",
         "frontend/src/lib/savedDownloads.test.ts",
@@ -3396,6 +3400,7 @@
       "frontend": [
         "src/lib/savedDownloads.test.ts",
         "src/features/chat/ProgressiveMedia.test.ts",
+        "src/features/chat/mediaSourceVideo.test.ts",
         "src/features/chat/MediaPreview.test.ts",
         "src/features/chat/ReplyPreview.test.ts",
         "src/features/chat/ImageQrResult.test.ts",
@@ -3423,6 +3428,10 @@
           },
           {
             "name": "Image rows use available dimension metadata immediately. Legacy rows fit the frame to decoded dimensions and reuse owned geometry on remount. Active-scroll remounts preserve the last committed display frame until gesture settlement, including when decode has completed. Reveal and enable decoded photos only with their fitted frame. Already fitted photos stay visible through gestures. Input admits deferral before virtualizer movement. One cancelable quiet deadline settles it without idle polling. Decoded pixels retain their original ratio without upscaling or extra frame padding, and user scroll intent prevents stale anchor restoration. A predecessor mounting or publishing its measured size between wheel steps cannot reverse the retained row even without a list resize. Removing or remounting a decoded predecessor before its size is published and applying late size compensation must each preserve the settled offset before the next scroll event and yield to pending input. Fractional changes across loads and scroll stops cannot accumulate drift on the same stationary row.",
+            "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
+          },
+          {
+            "name": "A mounted partial video restores an in-range playhead on retry or viewport return only for the same file and live session. It opens a fresh reader without autoplay or a full file read and drops completed positions. Route recovery is visible-only, coalesced and capped at two attempts. Decoder failures preserve manual fallback. On the direct macOS path an advancing clock with frozen video frames can recover on renewed file progress through the same active reader at most twice. Pause, seek and reader retirement supersede recovery. Linux video, macOS WebM and macOS MP4 with a front, trailing or uncertain index use a disposable MediaSource over bounded IPC reads when available. Limit the macOS MP4 probe to 4 KiB per reader. Verify moving frames near the seek target and compare their media time with the playback clock. Preserve the WebM timeline across short reads. Wait for loadeddata before restoring MediaSource playback and avoid a synthetic poster seek. Automatic export preserves a started attachment reader across pause without opening saved history. An unbuffered seek supersedes pending packets and late range errors. Only the latest target may retire the reader. Before play, macOS MediaSource metadata and the opening fragment share at most two retries without parking on file progress. Active seeks and macOS MediaSource refills share at most twelve additional reads per target, including at most two without new download progress. During a long outage, a stalled macOS MediaSource range can wait once for increased file progress or completion within that allowance. Pause, replacement or release cancels the wait. Stale workers cannot use a replacement target’s allowance. Releasing the reader stops further reads.",
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
@@ -3898,12 +3907,18 @@
         "src/store/receptionDelivery.test.ts",
         "src/lib/receptionSnapshot.test.ts",
         "src/store/chat.test.ts",
-        "src/store/reception.test.ts"
+        "src/store/reception.test.ts",
+        "src/lib/automaticDownloads.test.ts",
+        "src/store/fileAvailability.test.ts"
       ],
       "capability": {
         "summary": "Consume durable reception work through one scoped demand page and atomically persist existing unread state before acknowledgement.",
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
+          {
+            "name": "A file receipt after history still queues the eligible attachment once. Export waits for accepted, ready content. Replay preserves dismissal, suppression and read state.",
+            "reference": "docs/architecture/attachment-transfer.md#duplicate-work-and-completion"
+          },
           {
             "name": "A stalled renderer retains one pull and one dirty wake; exact runtime/account/device scope rejects replaced replies.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"

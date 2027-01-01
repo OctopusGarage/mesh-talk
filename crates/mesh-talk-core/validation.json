@@ -3816,6 +3816,8 @@
             "incremental_selected_identity_control_rechecks_current_binding",
             "node::file_message_identity::",
             "node::recall::selected_lookup_tests::",
+            "node::serving::progressive::tests::recall_revokes_pending_and_retained_video_ranges",
+            "node::serving::progressive::tests::playback_uses_committed_download_when_source_has_disconnected",
             "account_file_history_deduplicates_recipient_device_manifest_copies",
             "optional_file_message_identity_exchange_keeps_metadata_out_of_history",
             "account_history_pages_reuse_one_authenticated_connection",
@@ -4435,6 +4437,8 @@
             "account_history_open_and_append_batch_candidate_writes",
             "node::filebook::indexed::tests::",
             "node::attachment_consent::",
+            "recall_stops_accepted_download_and_rejects_in_flight_chunks",
+            "v2_sticker_media_delivers_label_after_source_removal_without_receiver_installation",
             "direct_file_approval_shares_signed_revision_with_relay_delivery",
             "deleting_one_file_alias_keeps_other_host_live_then_bulk_clear_removes_last_key",
             "node::recovered_sent_ids::tests::",
@@ -4590,6 +4594,7 @@
             "node::content_flights::tests::",
             "encrypted_signed_pull_commits_a_window_in_one_transaction",
             "node::serving::progressive::tests::",
+            "node::node::tests::saved_channel_file_remains_downloadable_from_member_after_author_disconnects",
             "encrypted_media_",
             "protected_image_loopback_retains_policy_and_blocks_ordinary_receive_reads",
             "media_lands_in_durable_store_survives_prune_and_restart",
@@ -4618,6 +4623,10 @@
         "summary": "Stage a real 110 MiB directory and persist its exact enqueued compact V4 manifest without exceeding the event frame limit.",
         "guide": "docs/testing-feedback-loop.md#ci-ownership-and-browser-sharding",
         "invariants": [
+          {
+            "name": "Concurrent remote video reads share only an in-flight signed chunk from the same provider and offer. A live reader may follow a verified export through the same handle with a transfer-bound digest check for each touched chunk. Readers reject recalled offers on admission and after pending reads, including export-backed reads. Background downloads retire withdrawn offers and reject late single and batched chunks without revoking independent sends of shared content. They never advance receipts, recover after cancellation and reconsider sparse sources after verified progress. Recent reads bound same-file background pull bursts until inactivity or reader release.",
+            "reference": "docs/architecture/attachment-transfer.md#preview-an-incomplete-attachment"
+          },
           {
             "name": "Encrypted media resumes from an authorized original prefix, verifies automatic image headers before batching and preserves verified chat media independently of exports and attachment retention.",
             "reference": "docs/architecture/attachment-transfer.md#chat-images-and-video"

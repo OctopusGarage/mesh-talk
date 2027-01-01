@@ -660,7 +660,16 @@ subsequent chunks per data sync and index commit. Verify a failed batch
 leaves the prior committed prefix readable and retries without duplicating bytes.
 A signed-chunk availability window covers up to 32 indices. Within a bounded
 four-window turn, reuse the connection and adjust multi-source window sizes
-from observed receive and checkpoint time. A retained count may advance the
+from observed receive and checkpoint time. Budget the first window of every
+turn as well as subsequent windows. A 32-chunk burst can occupy a 3 Mbit/s
+link for over four seconds, exceeding a concurrent playback request's
+two-second step budget. For [active video reads](architecture/attachment-transfer.md#preview-an-incomplete-attachment)
+keep one monotonic timestamp per live reader slot (at most 16 per node).
+Check on demand without an idle timer. Verify bounded growth, durable
+progress and return to bulk sizing with
+`encrypted_signed_pull_commits_a_window_in_one_transaction` and
+`only_recent_video_demand_limits_background_downloads`.
+A retained count may advance the
 cursor only when the original author's contiguous prefix is still qualified.
 Otherwise use the existing bounded reconciliation.
 For ordinary encrypted attachments, admit contiguous original-author records
@@ -707,8 +716,21 @@ For [incomplete media](architecture/attachment-transfer.md#preview-an-incomplete
 start work on visible, accepted offers only. Allow one thumbnail generator,
 four concurrent desktop reads, at most two per reader, and sixteen window-bound
 readers. Bound each response to 256 KiB and speculative video reads to 2 MiB
-per reader before play. Cap a range request at ten seconds and an early
+per reader before play. A speculative request starting in the first chunk
+stops at its boundary so metadata admission need not wait for later chunks.
+Only the returned length spends the existing byte budget. At most sixteen
+distinct playback fetches per node can share in-flight responses. The weak
+index drops expired keys on the next admission and retains no usable bytes
+between reads. Failed visible players use at most two recovery hints without
+starting an idle timer. Cap a range request at ten seconds and an early
 thumbnail at five.
+For a single remaining source, allow a live reader at most two extra
+seconds across all slow steps in a range. Check same-file progress on
+demand and keep the original I/O future. No idle timer or speculative
+connection is needed. Exercise both a slow handshake and a slow signed
+reply in `progressing_download_keeps_slow_handshake_and_signed_reply_on_one_socket`.
+Check the shared cap and a silent source in
+`playback_overrun_is_shared_and_requires_fresh_progress`.
 An unused reader expires after four hours at most. Release the object URL
 or reader on unmount and on leaving the viewport unless playing. Test
 withdrawal, tail seeks and an offline author with
@@ -716,6 +738,110 @@ withdrawal, tail seeks and an offline author with
 `saved_channel_file_remains_downloadable_from_member_after_author_disconnects`
 and `video-player-layout.spec.ts`. The browser fixture checks decoding over
 multiple ranges with mocked IPC. Measure native WebView requests separately.
+
+Distinguish the 48 KiB signed network chunks from 64 KiB local media
+records. An unaligned 256 KiB read can span seven signed chunks. Measure
+sequential metadata probes separately from concurrent seeks. WKWebView can
+issue many small requests for one chunk before decoding the first frame.
+On Linux, verify actual playback through the registered scheme even when
+the decoder advertises codec support. WebKitGTK 2.52.6 with GStreamer
+rejected direct `meshvideo` playback. Exercise the Linux MediaSource adapter
+with MP4 metadata at both ends, audio and video tracks, WebM, repeated seeks,
+retry and playback to the end. A save fallback alone cannot establish playback.
+At 3 Mbit/s, interrupt the sender until the buffer runs out, restore playback
+and seek forward, back, then near the end. Observe playback at each target
+without another click, reader replacement or retry prompt. Check that the
+first jump plays before the transfer finishes and verify the exported file.
+Record seek-to-playing time and completed chunk count together. Repeat with
+a burst of superseded seeks and with a shallow sender queue. Compare the
+same clip and network settings, including queue depth and delay.
+
+With direct macOS playback, compare frame counts during media events for
+incomplete videos. Allow two seconds of advancing playback at the selected
+rate without new frames before holding the clock. Wait for the same file's
+download to advance or finish. Allow one corrective seek per reload if
+the clock advances two seconds before the first frame. If the decoder
+still has zero frames after that seek, reserve the last reload for file
+completion. Limit automatic reloads to two per reader, then offer manual
+retry. Reuse the reader and its range limits. Add no
+timer, status request, pixel capture or idle work. Test a distant seek
+during a source interruption, including a seek four seconds from the end.
+Verify moving frames near the target without a click, then seek again
+and compare the final export to the source.
+
+Before playback on macOS, allow the visible MediaSource reader two
+additional range attempts across metadata and the opening fragment.
+Check file status and back off for 0.5 and 1 second respectively.
+Never park a speculative read on future download progress.
+Retire this allowance at the poster buffer margin. If playback starts
+first, carry spent attempts into the active allowance for that target.
+
+For a playing MediaSource seek outside the buffer or a macOS MediaSource
+refill during continuous playback, allow at most twelve additional range
+requests across all parser workers, including up to two without observed
+download progress. On each rejection within that allowance, sample only the
+current file through the bounded status read. A card can coalesce multiple
+progress updates. Each other attempt requires a new high-water mark in the
+received chunk count. During playback, start at 100 ms with fresh progress
+or 500 ms otherwise. Double the delay for each consecutive failure at the
+same unread byte within a parser read. On the shared refresh scheduler,
+cap this delay at 500 ms while the retained count keeps growing and
+4 seconds otherwise. A successful short read resets the exponent. Keep the target's
+spent attempts and progress threshold across reads. After the two stalled retries
+on macOS, allow one pending wait for an incomplete file within the same
+allowance. Only an increased chunk count or completion can resume the
+range. Keep individual read deadlines and reader authorization unchanged.
+Cancel on pause, replacement, release or a full six-second lead. A seek
+also ends its allowance after six seconds of playback. Waiting for data
+adds no timer, polling, idle work or reader reopen.
+
+For contiguous playback pages, count signed chunks touched as well as IPC
+requests. Three consecutive 64 KiB pages from offset zero should touch
+four 48 KiB chunks once each when responses are complete. Keep the partial
+chunk and parser cache together within 1 MiB per input. On an idle loopback
+route, verify successive remote pages reuse a single sync connection while
+the video reader remains live. Count accepted sockets separately from
+the number of signed chunks fetched. Compare wall time
+to the first target frame and four seconds of presented media. Separate
+failed reads and retry delays from successful reads during buffering.
+
+Interrupt the sender for at least a minute during a distant seek and during
+continuous playback until the buffer drains. Allow normal discovery with
+matching ports. Without a manual probe or player input, verify moving
+frames on the same element after transfer resumes, then seek again and
+compare the exported bytes. Record simulated outages separately from
+physical network changes.
+
+An open reader for a signed video attachment can share one export handle
+per file across at most 16 tracked files per node. The existing export pass
+adds a 32-byte digest per 48 KiB chunk, at most 200,000 digests (6.4 MB)
+per tracked file. Reads reuse the range limit and one chunk of scratch space.
+There is no startup scan, extra export pass or timer. Check uninterrupted
+playback after export with the sender suspended, same-size in-place edits,
+and release with the last reader. A stale saved path must never authorize a
+new read.
+
+Load the adapter on demand for visible Linux video and for macOS WebM
+or MP4 with a front, trailing or uncertain index. Allow one MP4 layout probe of at
+most 4 KiB per macOS reader within the existing speculative budget. Never
+scan the payload to select a decoder. Compare the same tracks with the
+index at each end under sender throttling. Record the received chunk count
+at the first moving frames and after a distant seek. Measure time to a
+target frame separately from the seek event. Compare the frame's media
+time with the playback clock during motion after the seek. Verify playback
+before export and compare the saved digest. Keep frame sampling in the
+test harness. No idle work is needed.
+For macOS WebM, check the full timeline and actual moving frames before
+completion, a distant seek and playback through the end. Each input has
+a 1 MiB source cache and rejects individual parser reads above 4 MiB.
+Limit pending encoded packets to 8 MiB and 4096 packets between output
+callbacks. These bounds exclude decoder memory. While paused, buffer the
+requested position with a 100 ms margin or reach the end of the stream.
+Exercise a paused restore less than one frame before a fragment boundary. While playing, stop adding fragments above
+six seconds of lead. Once more than sixteen seconds trail the playhead,
+trim to the previous eight seconds. Media events resume work. Closing a
+reader aborts pending appends, releases input state and revokes its URL.
+Measure native memory separately with concurrent active rows.
 
 Keep synchronous plaintext storage operations inside the owning transfer turn
 and outside the range allocation lock. On the multi-thread runtime, isolate

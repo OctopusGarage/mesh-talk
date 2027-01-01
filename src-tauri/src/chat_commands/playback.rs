@@ -14,6 +14,7 @@ use tokio::sync::{Semaphore, watch};
 
 struct Reader {
     node: Weak<mesh_talk_core::node::Node>,
+    _export: Option<Arc<mesh_talk_core::node::VideoExport>>,
     revision: u64,
     window: String,
     file: ConversationId,
@@ -85,6 +86,7 @@ pub async fn open_video_reader<R: tauri::Runtime>(
                     tokio::task::spawn_blocking(move || node.video_offer(file))
                         .await
                         .map_err(|_| unavailable())??;
+                let export = runtime.handle().watch_video_export(file);
                 admission.checked_at_lock_revision(runtime, revision, || {
                     let mut readers = READERS.lock().expect("readers");
                     readers.retain(|_, r| {
@@ -98,6 +100,7 @@ pub async fn open_video_reader<R: tauri::Runtime>(
                         token.clone(),
                         Arc::new(Reader {
                             node: weak,
+                            _export: export,
                             revision,
                             window,
                             file,
@@ -152,6 +155,22 @@ fn interval(value: &str, size: u64) -> Option<(u64, u64)> {
         return None;
     }
     Some((start, (end - start).min(256 * 1024)))
+}
+
+// Do not hold an initial metadata probe behind up to four sequential remote
+// chunk exchanges. Preserve small probes, tail reads and active playback.
+fn admitted_length(start: u64, len: u64, budget: Option<&mut u64>) -> Option<u64> {
+    let Some(remaining) = budget else {
+        return Some(len);
+    };
+    let first = mesh_talk_core::file::CHUNK_SIZE as u64;
+    let take = if start < first {
+        len.min(first - start)
+    } else {
+        len
+    };
+    *remaining = remaining.checked_sub(take)?;
+    Some(take)
 }
 
 async fn serve(
@@ -220,10 +239,12 @@ async fn serve(
                     }
                     (response.header(header::CONTENT_LENGTH, r.size), vec![])
                 } else {
-                    if let Some(remaining) = r.speculative.lock().expect("preview budget").as_mut()
-                    {
-                        *remaining = remaining.checked_sub(len).ok_or_else(unavailable)?;
-                    }
+                    let len = admitted_length(
+                        start,
+                        len,
+                        r.speculative.lock().expect("preview budget").as_mut(),
+                    )
+                    .ok_or_else(unavailable)?;
                     let bytes = tokio::select! {
                         biased;
                         _ = closed.changed() => return Err(unavailable()),
@@ -252,6 +273,32 @@ async fn serve(
             })
         })
         .await
+}
+
+// WebKitGTK's media backend cannot load a custom URI. Feed MediaSource
+// through the very same window, authorization, range and budget checks.
+#[tauri::command]
+pub async fn read_video_range<R: tauri::Runtime>(
+    webview: tauri::Webview<R>,
+    token: String,
+    start: u64,
+    length: u64,
+) -> Result<tauri::ipc::Response, CommandError> {
+    let end = start
+        .checked_add(length.checked_sub(1).ok_or_else(unavailable)?)
+        .ok_or_else(unavailable)?;
+    let request = Request::builder()
+        .header(header::RANGE, format!("bytes={start}-{end}"))
+        .body(Vec::new())
+        .map_err(|_| unavailable())?;
+    let _permit = SLOTS.try_acquire().map_err(|_| unavailable())?;
+    let app = webview.state::<AppState>();
+    let admission = RuntimeAdmission::capture_current(&app, &webview.state::<NodeState>())?;
+    let response = serve(admission, &app, token, webview.label().to_owned(), request).await?;
+    if response.status() != 206 {
+        return Err(unavailable());
+    }
+    Ok(tauri::ipc::Response::new(response.into_body()))
 }
 
 pub(crate) fn video_protocol<R: tauri::Runtime>(
@@ -296,7 +343,27 @@ pub(crate) async fn test_video_response(
 
 #[cfg(test)]
 mod tests {
-    use super::interval;
+    use super::{admitted_length, interval};
+
+    #[test]
+    fn startup_reads_do_not_wait_for_unrelated_chunks_or_increase_the_budget() {
+        let first = mesh_talk_core::file::CHUNK_SIZE as u64;
+        let mut remaining = first * 2;
+        assert_eq!(admitted_length(0, 2, Some(&mut remaining)), Some(2));
+        assert_eq!(
+            admitted_length(2, first * 4, Some(&mut remaining)),
+            Some(first - 2)
+        );
+        assert_eq!(remaining, first);
+        assert_eq!(
+            admitted_length(first * 9, 17, Some(&mut remaining)),
+            Some(17)
+        );
+        assert_eq!(admitted_length(first, first, Some(&mut remaining)), None);
+        assert_eq!(remaining, first - 17);
+        assert_eq!(admitted_length(0, first * 4, None), Some(first * 4));
+    }
+
     #[test]
     fn video_intervals_bound_seek_tail_and_reject_invalid_ranges() {
         assert_eq!(interval("bytes=0-", 1 << 33), Some((0, 256 * 1024)));
