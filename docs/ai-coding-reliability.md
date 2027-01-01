@@ -3315,6 +3315,10 @@ so focus the actual button before dispatching a synthetic menu event.
 The [message row regression](../frontend/e2e/media-scroll.spec.ts) checks
 computed outlines after a gutter click and keypress, then verifies the
 visible button and bubble indicators when Escape closes their menus.
+For a right-click on a message, locate the original row and target its
+`[data-context-menu]` bubble. The row center can land in the gutter on wide
+windows. The [follow-up journey](../frontend/e2e/chat.spec.ts) checks that
+Undo restores the flag and the open menu offers completion before using it.
 
 When adding a new message body, check every projection that copies selected
 history. Reject an unsupported body before projecting it into empty fields.

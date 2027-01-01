@@ -587,7 +587,10 @@ test.describe("Mesh-Talk UI flow", () => {
   }) => {
     await enterChat(page);
     await openBobDm(page);
-    const message = page.getByTestId("message-bubble").first();
+    const message = page
+      .getByRole("log")
+      .getByTestId("message-bubble")
+      .filter({ hasText: "hey, welcome to the mesh" });
     const flag = message.getByTestId("message-flag");
     const toggle = page.getByTestId("follow-ups-toggle");
     const composer = page.getByTestId("composer-input");
@@ -625,8 +628,14 @@ test.describe("Mesh-Talk UI flow", () => {
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
     await toggle.click();
     await expect(item).toContainText("hey, welcome to the mesh");
-    await message.click({ button: "right" });
-    await page.getByTestId("msg-flag").click();
+    await expect(flag).toHaveAttribute("aria-pressed", "true");
+    // The row spans the log. Only the bubble owns the context menu.
+    await message.locator("[data-context-menu]").click({ button: "right" });
+    const menu = page.getByTestId("message-context-menu");
+    await expect(menu).toBeVisible();
+    const done = menu.getByTestId("msg-flag");
+    await expect(done).toHaveAccessibleName("Mark as done");
+    await done.click();
     await expect(item).toHaveCount(0);
     await expect(toggle).toHaveCount(0);
     await expect(message).toBeVisible();

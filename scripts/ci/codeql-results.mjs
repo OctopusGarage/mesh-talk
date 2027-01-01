@@ -7,6 +7,19 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 
+// The uploaded result can omit invocation diagnostics. Keep the local failure
+// actionable without printing tool messages, source snippets or absolute paths.
+function diagnosticLabel(run, notification) {
+  const id = notification.descriptor?.id ?? notification.associatedRule?.id;
+  const label = typeof id === "string" && /^[\w./-]{1,120}$/.test(id) ? id : "unknown diagnostic";
+  const location = notification.locations?.[0]?.physicalLocation;
+  const artifact = location?.artifactLocation;
+  const uri = artifact?.uri ?? run.artifacts?.[artifact?.index]?.location?.uri;
+  if (typeof uri !== "string" || !/^[\w.-][\w./-]{0,239}$/.test(uri) || uri.split("/").includes("..")) return label;
+  const line = location.region?.startLine;
+  return `${label} at ${uri}${Number.isSafeInteger(line) && line > 0 ? `:${line}` : ""}`;
+}
+
 /** Bind an existing review to its rule, sink and complete modeled data flow. */
 export function findingIdentity(run, result, sourceRoot = repositoryRoot) {
   const uri = location => location?.artifactLocation?.uri ?? run.artifacts?.[location?.artifactLocation?.index]?.location?.uri;
@@ -60,7 +73,11 @@ export function requireCleanCodeQL(directory, reviewed = JSON.parse(readFileSync
       assert.ok(Array.isArray(run.results), `${file.name}: missing CodeQL results`);
       for (const invocation of run.invocations ?? []) {
         assert.notEqual(invocation.executionSuccessful, false, `${file.name}: unsuccessful CodeQL analysis`);
-        assert.ok(!(invocation.toolExecutionNotifications ?? []).some(notification => notification.level === "error"), `${file.name}: CodeQL analysis error`);
+        const errors = (invocation.toolExecutionNotifications ?? []).filter(notification => notification.level === "error");
+        if (errors.length) {
+          const labels = errors.slice(0, 3).map(error => diagnosticLabel(run, error));
+          assert.fail(`${file.name}: CodeQL analysis error (${errors.length}) — ${labels.join(", ")}`);
+        }
       }
       for (const result of run.results) {
         const identity = findingIdentity(run, result, sourceRoot);
