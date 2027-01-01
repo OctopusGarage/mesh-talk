@@ -5583,6 +5583,13 @@ fixture](../scripts/validation/pwa-native-office-fixture.mjs) requires both
 the recipient's live announcement and the online chat subtitle. Exercise
 forced fallback separately when the transport itself is under test.
 
+When independent browser scenarios share a rate-limited identity, account for
+setup traffic on every transport and for reservations that survive a restart.
+The [native office fixture](../scripts/validation/pwa-native-office-fixture.mjs)
+uses the protocol window to separate setup from replica and transfer checks.
+Keep pacing outside measured interactions. Exercise exhaustion and the exact
+reset boundary with the [office tests](../services/public-post-office/custody.test.mjs).
+
 Keep visible startup controls disabled until their handlers are installed.
 Hold a real startup dependency and check both sides of readiness. The
 [phone enrollment fixture](../scripts/e2e/pwa-enrollment.mjs) pauses device key

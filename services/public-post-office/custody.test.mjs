@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
-import { forwardNativeOfficeRequest } from "../../scripts/validation/pwa-native-office-fixture.mjs";
+import { forwardNativeOfficeRequest, remainingSetupWindow } from "../../scripts/validation/pwa-native-office-fixture.mjs";
 import {
   officeModules,
   startOfficeRuntime,
@@ -386,6 +386,13 @@ test("socket challenge reservations bound durable writes and never refund attemp
   assert.equal(writer.issue(scope, now, true), undefined);
   assert.equal(writer.issue(scope, now), undefined);
   const next = now + checks.challengeWindowMs;
+  await t.test("enrollment separates setup and replica bursts only inside one window", () => {
+    const ready = next - 2500;
+    assert.equal(writer.issue(scope, ready), undefined);
+    assert.equal(ready + remainingSetupWindow(now, ready), next);
+    assert.equal(remainingSetupWindow(now, next), 0);
+    assert.equal(remainingSetupWindow(now, next + 1), 0);
+  });
   for (let i = 0; i < 60; i++) take(true, next);
   assert.equal(writer.issue(scope, next), undefined);
   for (let i = 0; i < 16; i++)
