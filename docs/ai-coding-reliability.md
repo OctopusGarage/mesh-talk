@@ -3148,6 +3148,11 @@ Initialize countdown text when its portal mounts. In the
 delay issuance across the deadline and check that no stale code appears
 and focus returns to the trigger. When cancellation targets a runtime,
 keep outstanding issuance and stops above all launchers for that runtime.
+The login owner must reconcile sync writes across launchers, whether
+issued by a category switch or by code generation. Resolve the old read
+last and also replace the launcher before the write returns. Verify all
+saved categories against the host and the next invitation's preparation
+without revealing the retired code.
 Replace the launcher before each reply and verify that a new code waits
 for late issuance and its cleanup. Reject cleanup after the display deadline
 and verify that both invitation panes replace the pending status with the
@@ -3155,6 +3160,9 @@ unconfirmed warning until the host deadline. Also delay a visible code,
 fail cancellation on user request and automatic expiry and check that
 crossing the earlier display deadline cannot release the host guard.
 Fail a collapsed gateway recheck and expose Retry without another read.
+Reject private invitation material before publishing a gateway edit to
+another launcher. Test with a synthetic fragment and check field values,
+accessible names and host calls after closing and reopening both entry points.
 Also resolve the read with a stopped service or incomplete inventory.
 Test recovery from the returned state as well as a thrown error. Cancel
 replacement after expiry and verify that the public certificate fingerprint

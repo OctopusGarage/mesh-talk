@@ -564,7 +564,20 @@ test("a new pairing code waits for the previous session to stop", async ({
     page.getByTestId("link-device-dialog").getByRole("status"),
   ).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByTestId("link-device-dialog")).toBeVisible();
+  await expect(page.getByTestId("link-device-dialog")).toHaveCount(0);
+  const linkAction = page.getByTestId("sidebar-action-link");
+  const launcher = page.getByTestId("sidebar-overflow");
+  await expect(
+    page.locator(
+      '[data-testid="sidebar-action-link"]:focus, [data-testid="sidebar-overflow"]:focus',
+    ),
+  ).toHaveCount(1);
+  if (!(await linkAction.isVisible())) await launcher.click();
+  await linkAction.click();
+  await expect(page.getByTestId("link-phone")).toBeDisabled();
+  await page.locator("#link-view-computer").click();
+  await expect(page.getByTestId("link-show-code")).toBeDisabled();
+  await expect(page.getByTestId("pairing-code")).toHaveCount(0);
   expect(
     await page.evaluate(() =>
       (
@@ -577,12 +590,7 @@ test("a new pairing code waits for the previous session to stop", async ({
       window as unknown as { __stopProbe: { release: () => void } }
     ).__stopProbe.release(),
   );
-  await expect(page.getByTestId("link-device-dialog")).toHaveCount(0);
-  const linkAction = page.getByTestId("sidebar-action-link");
-  if (!(await linkAction.isVisible()))
-    await page.getByTestId("sidebar-overflow").click();
-  await linkAction.click();
-  await page.locator("#link-view-computer").click();
+  await expect(page.getByTestId("link-show-code")).toBeEnabled();
   await page.getByTestId("link-show-code").click();
   await expect(page.getByTestId("pairing-code")).toBeVisible();
   expect(
@@ -647,159 +655,257 @@ test("pairing preference seeds preserve existing values and reject retired accou
   expect(result.rows).toEqual([result.first]);
 });
 
-test("sidebar phone pairing keeps the entire LAN QR scannable and cancels on close", async ({
-  page,
-}) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await enterChat(page, "tester", "/?data=phone-pairing");
-  await page.evaluate(() => {
-    const tauri = (
-      window as unknown as {
-        __TAURI_INTERNALS__: {
-          invoke: (
-            name: string,
-            args: Record<string, unknown>,
-          ) => Promise<unknown>;
-        };
-      }
-    ).__TAURI_INTERNALS__;
-    const invoke = tauri.invoke.bind(tauri);
-    tauri.invoke = (name, args) => {
-      const origins = [
-        "https://example.test",
-        "https://mesh-talk-preview-12345678.example.workers.test",
-      ];
-      if (name === "phone_gateway_settings") {
-        const change = args.change as string[] | undefined;
-        return Promise.resolve({
-          host: "desktop.local",
-          phones: [],
-          origin: change?.[1] ?? origins.join(","),
-          enabled: true,
-          running: true,
-          restartRequired: !!change,
-        });
-      }
-      if (name === "start_phone_linking") {
-        const url =
-          origins[0] +
-          "/mesh-talk/pwa/#link=" +
-          "ab".repeat(16) +
-          ("." + "ef".repeat(32)).repeat(3) +
-          ".https://desktop.local:8877&tls=1.u.1.2." +
-          "ab".repeat(32) +
-          "&ca=" +
-          "cd".repeat(32) +
-          "." +
-          "z".repeat(570);
-        return Promise.resolve(args.includeOrigins ? { url, origins } : url);
-      }
-      if (name === "stop_linking") document.body.dataset.linkStopped = "true";
-      return invoke(name, args);
+for (const language of ["en", "zh-Hans"]) {
+  test(`sidebar phone pairing keeps the entire LAN QR scannable and cancels on close (${language})`, async ({
+    page,
+  }) => {
+    const chinese = language === "zh-Hans";
+    const certificateHint = chinese
+      ? /根证书指纹与二维码/
+      : /root fingerprint.*QR code/;
+    await page.addInitScript(
+      (lang) => localStorage.setItem("mesh-talk-lang", lang),
+      language,
+    );
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const loginName = "test_account_laptop_12345678";
+    await enterChat(page, loginName, "/?data=phone-pairing");
+    await page.evaluate(() => {
+      const tauri = (
+        window as unknown as {
+          __TAURI_INTERNALS__: {
+            invoke: (
+              name: string,
+              args: Record<string, unknown>,
+            ) => Promise<unknown>;
+          };
+        }
+      ).__TAURI_INTERNALS__;
+      const invoke = tauri.invoke.bind(tauri);
+      tauri.invoke = (name, args) => {
+        const origins = [
+          "https://example.test",
+          "https://mesh-talk-preview-12345678.example.workers.test",
+        ];
+        if (name === "phone_gateway_settings") {
+          const change = args.change as string[] | undefined;
+          return Promise.resolve({
+            host: "desktop.local",
+            phones: [],
+            origin: change?.[1] ?? origins.join(","),
+            enabled: true,
+            running: true,
+            restartRequired: !!change,
+          });
+        }
+        if (name === "start_phone_linking") {
+          const url =
+            origins[0] +
+            "/mesh-talk/pwa/#link=" +
+            "ab".repeat(16) +
+            ("." + "ef".repeat(32)).repeat(3) +
+            ".https://desktop.local:8877&tls=1.u.1.2." +
+            "ab".repeat(32) +
+            "&ca=" +
+            "cd".repeat(32) +
+            "." +
+            "z".repeat(570);
+          return Promise.resolve(
+            args.includeOrigins
+              ? {
+                  url,
+                  origins: [
+                    ...origins,
+                    origins[0],
+                    "malformed",
+                    "",
+                    "http://other.test",
+                    "https://user@other.test",
+                    "https://other.test/#link=private",
+                    "https://other.test/mesh-talk/pwa/",
+                    null,
+                  ],
+                }
+              : url,
+          );
+        }
+        if (name === "stop_linking") document.body.dataset.linkStopped = "true";
+        return invoke(name, args);
+      };
+    });
+    const openPairing = async () => {
+      const menu = page.getByTestId("sidebar-overflow");
+      if ((await menu.getAttribute("aria-expanded")) !== "true")
+        await menu.click();
+      await page.getByTestId("sidebar-action-link").click();
     };
-  });
-  const openPairing = async () => {
-    const menu = page.getByTestId("sidebar-overflow");
-    if ((await menu.getAttribute("aria-expanded")) !== "true")
-      await menu.click();
-    await page.getByTestId("sidebar-action-link").click();
-  };
-  await openPairing();
-  await expect(page.getByTestId("link-show-code")).toBeHidden();
-  await expect(page.locator("#link-sync-all")).toBeHidden();
-  await expect(page.getByTestId("account-login-sync-status")).toBeHidden();
-  const help = page.locator("#link-pane-web summary", {
-    hasText: "Connection help",
-  });
-  await help.click();
-  await expect(page.getByText(/root fingerprint.*QR code/)).toBeVisible();
-  await expect(
-    page.getByText("https://desktop.local:8877", { exact: true }),
-  ).toBeVisible();
-  await help.click();
-  await page.getByTestId("link-phone").click();
-  const dialog = page.getByTestId("link-device-dialog");
-  const qr = dialog.getByTestId("phone-qr");
-  const site = dialog.getByRole("combobox", { name: "Trusted PWA sites" });
-  await expect(site).toHaveValue("https://example.test");
-  await expect(dialog.getByRole("heading")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(site).toBeFocused();
-  await site.selectOption(
-    "https://mesh-talk-preview-12345678.example.workers.test",
-  );
-  await expect(site).toHaveValue(
-    "https://mesh-talk-preview-12345678.example.workers.test",
-  );
-  await expect(dialog.getByRole("timer")).toHaveText(/^[12]:[0-5]\d$/);
-  await expect(dialog.locator("bdi")).toHaveText(
-    "mesh-talk-preview-12345678.example.workers.test",
-  );
-  await page.keyboard.press("Tab");
-  const target = dialog.getByRole("combobox").nth(1);
-  await expect(target).toBeFocused();
-  await target.selectOption("b".repeat(32));
-  await expect(dialog).toContainText("b".repeat(32));
-  for (const [width, height] of [
-    [760, 520],
-    [390, 720],
-    [1040, 720],
-    [1280, 800],
-  ]) {
-    await page.setViewportSize({ width, height });
-    await expect(qr).toBeInViewport({ ratio: 0.999 });
-    if (width >= 760) {
-      await expect(
-        dialog.getByRole("button", {
-          name: "Cancel pairing code",
-          exact: true,
-        }),
-      ).toBeInViewport({ ratio: 0.999 });
+    await openPairing();
+    await expect(page.getByTestId("link-show-code")).toBeHidden();
+    await expect(page.locator("#link-sync-all")).toBeHidden();
+    await expect(page.getByTestId("account-login-sync-status")).toBeHidden();
+    await expect(page.locator("[data-pairing-login]")).toHaveText(loginName);
+    await expect(page.locator("#link-pane-web section").first()).toContainText(
+      chinese ? "共享剪贴板" : "shared clipboards",
+    );
+    await page.locator("#link-view-sync").press("Enter");
+    const rotate = page.getByTestId("review-rekey");
+    await expect(rotate).toBeVisible();
+    await rotate.press("Enter");
+    await expect(page.locator("#cancel-rekey")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(rotate).toBeFocused();
+    await page.locator("#link-view-web").press("Enter");
+    const help = page.locator("#link-pane-web summary", {
+      hasText: chinese ? "在这台电脑上配对" : "Pair on this computer",
+    });
+    await help.press("Enter");
+    await expect(page.getByText(certificateHint)).toBeVisible();
+    await expect(
+      page.getByText("https://desktop.local:8877", { exact: true }),
+    ).toBeVisible();
+    await help.click();
+    await page.getByTestId("link-phone").click();
+    const dialog = page.getByTestId("link-device-dialog");
+    const qr = dialog.getByTestId("phone-qr");
+    await expect(dialog.locator("[data-pairing-login]")).toHaveText(loginName);
+    const site = dialog.getByRole("combobox", {
+      name: chinese ? "信任的 PWA 站点" : "Trusted PWA sites",
+    });
+    await expect(site.locator("option")).toHaveCount(2);
+    await expect(site).toHaveValue("https://example.test");
+    await expect(dialog.getByRole("heading")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(site).toBeFocused();
+    await site.selectOption(
+      "https://mesh-talk-preview-12345678.example.workers.test",
+    );
+    await expect(site).toHaveValue(
+      "https://mesh-talk-preview-12345678.example.workers.test",
+    );
+    await expect(dialog.getByRole("timer")).toHaveText(/^[12]:[0-5]\d$/);
+    await expect(dialog.locator("bdi")).toHaveText(
+      "mesh-talk-preview-12345678.example.workers.test",
+    );
+    await page.keyboard.press("Tab");
+    const target = dialog.getByRole("combobox").nth(1);
+    await expect(target).toBeFocused();
+    await target.selectOption("b".repeat(32));
+    await expect(dialog).toContainText("b".repeat(32));
+    for (const [width, height] of [
+      [760, 520],
+      [390, 720],
+      [1040, 720],
+      [1280, 800],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await dialog.evaluate((el) => {
+        el.scrollTop = 0;
+      });
+      await expect(qr).toBeInViewport({ ratio: 0.999 });
+      const scan = dialog.locator("[data-scan-instructions]");
+      await expect(scan).toContainText(
+        chinese ? "共享剪贴板" : "shared clipboards",
+      );
+      const cancel = dialog.getByRole("button", {
+        name: chinese ? "取消配对码" : "Cancel pairing code",
+        exact: true,
+      });
+      await expect(scan).toContainText(
+        chinese ? "扫描电脑二维码" : "Scan computer code",
+      );
+      await expect(scan).toContainText(
+        chinese ? "两分钟内仅可用一次" : "One use within two minutes",
+      );
+      await expect(scan).toContainText(
+        chinese ? "连接此设备" : "Link this device",
+      );
+      await expect(scan).toContainText(
+        chinese ? "设备信息与重新配对" : "Devices and pairing",
+      );
+      if (width >= 760) {
+        await expect(scan).toBeInViewport({ ratio: 0.999 });
+        await expect(cancel).toBeInViewport({ ratio: 0.999 });
+      } else {
+        for (const action of [
+          dialog.locator("[data-open-pwa]"),
+          scan,
+          cancel,
+        ]) {
+          await action.scrollIntoViewIfNeeded();
+          await expect(action).toBeInViewport({ ratio: 0.999 });
+        }
+        const original = await qr.innerHTML();
+        for (const selector of [
+          "[data-qr-help]",
+          "[data-review-certificate]",
+        ]) {
+          const details = dialog.locator(selector);
+          const toggle = details.locator("summary");
+          await toggle.focus();
+          await page.keyboard.press("Enter");
+          await expect(details).toHaveAttribute("open", "");
+          expect(
+            await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+          ).toBe(true);
+          await page.keyboard.press("Enter");
+          await expect(toggle).toBeFocused();
+        }
+        expect(await qr.innerHTML()).toBe(original);
+      }
+      const box = await qr.boundingBox();
+      expect(box!.height).toBeCloseTo(box!.width, 0);
+      expect(
+        await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+      ).toBe(true);
     }
-    const box = await qr.boundingBox();
-    expect(box!.height).toBeCloseTo(box!.width, 0);
-    expect(
-      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
-    ).toBe(true);
-  }
-  await expect(dialog.getByTestId("phone-root")).toContainText("CDCDCDCD");
-  await expect(dialog).not.toContainText("#link=");
-  const qrBefore = await qr.innerHTML();
-  const instructions = dialog.locator("[data-qr-help] summary");
-  await instructions.focus();
-  await page.keyboard.press("Enter");
-  await expect(
-    dialog.getByText("https://desktop.local:8877", { exact: true }),
-  ).toBeVisible();
-  await expect(dialog.getByText(/Win \+ Shift \+ S/)).toBeVisible();
-  await expect(dialog.getByText(/root fingerprint.*QR code/)).toBeVisible();
-  await page.keyboard.press("Enter");
-  expect(await qr.innerHTML()).toBe(qrBefore);
-  await expect(page.locator("body")).not.toHaveAttribute(
-    "data-link-stopped",
-    "true",
-  );
-  await page.setViewportSize({ width: 760, height: 520 });
-  const review = dialog.locator("[data-review-certificate] summary");
-  await review.focus();
-  await page.keyboard.press("Enter");
-  await expect(dialog.locator("[data-review-certificate] code")).toBeVisible();
-  await expect(dialog.locator("[data-cancel-phone]")).toBeInViewport();
-  await page.keyboard.press("Escape");
-  await expect(qr).toHaveCount(0);
-  await expect(page.locator("body")).toHaveAttribute(
-    "data-link-stopped",
-    "true",
-  );
+    await expect(dialog.getByTestId("phone-root")).toContainText("CDCDCDCD");
+    await expect(dialog).not.toContainText("#link=");
+    const qrBefore = await qr.innerHTML();
+    const instructions = dialog.locator("[data-qr-help] summary");
+    await instructions.focus();
+    await page.keyboard.press("Enter");
+    await expect(
+      dialog.getByText("https://desktop.local:8877", { exact: true }),
+    ).toBeVisible();
+    await expect(dialog.getByText(/Win \+ Shift \+ S/)).toBeVisible();
+    await expect(dialog.locator("[data-qr-help]")).toContainText(
+      chinese ? "不同步的本地文件夹" : "private, unsynced folder",
+    );
+    await expect(dialog.getByText(certificateHint)).toBeVisible();
+    await page.keyboard.press("Enter");
+    expect(await qr.innerHTML()).toBe(qrBefore);
+    await expect(page.locator("body")).not.toHaveAttribute(
+      "data-link-stopped",
+      "true",
+    );
+    await page.setViewportSize({ width: 760, height: 520 });
+    const review = dialog.locator("[data-review-certificate] summary");
+    await review.focus();
+    await page.keyboard.press("Enter");
+    await expect(
+      dialog.locator("[data-review-certificate] code"),
+    ).toBeVisible();
+    await expect(dialog.locator("[data-cancel-phone]")).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await expect(qr).toHaveCount(0);
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-link-stopped",
+      "true",
+    );
 
-  await page.setViewportSize({ width: 760, height: 520 });
-  await openPairing();
-  const gateway = dialog.getByTestId("phone-gateway");
-  await gateway.locator("summary").click();
-  await gateway.locator("[data-add-preview]").click();
-  await gateway.getByRole("button", { name: "Save", exact: true }).click();
-  const status = dialog.locator("[data-gateway-status]");
-  await expect(status).toContainText("Quit and reopen Mesh Talk");
-  await expect(status).toBeInViewport({ ratio: 0.999 });
-  await expect(dialog.getByTestId("link-phone")).toBeDisabled();
-});
+    await page.setViewportSize({ width: 760, height: 520 });
+    await openPairing();
+    const gateway = dialog.getByTestId("phone-gateway");
+    await gateway.locator("summary").click();
+    await gateway.locator("[data-add-preview]").click();
+    await gateway
+      .getByRole("button", { name: chinese ? "保存" : "Save", exact: true })
+      .click();
+    const status = dialog.locator("[data-gateway-status]");
+    await expect(status).toContainText(
+      chinese ? "完全退出并重新打开 Mesh Talk" : "Quit and reopen Mesh Talk",
+    );
+    await expect(status).toBeInViewport({ ratio: 0.999 });
+    await expect(dialog.getByTestId("link-phone")).toBeDisabled();
+  });
+}

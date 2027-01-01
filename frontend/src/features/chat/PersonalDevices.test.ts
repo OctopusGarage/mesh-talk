@@ -246,8 +246,15 @@ it("shows offline certified devices and uses device presence independently of sy
     expect(picker).not.toHaveBeenCalled();
     await act(async () => useSettings.setState({ callsEnabled: false }));
     expect(document.body.textContent).toContain("Session ended");
+    expect(document.body.textContent).toContain(
+      "Calls are off on this computer",
+    );
     await act(async () => useSettings.setState({ callsEnabled: true }));
     expect(document.body.textContent).toContain("Session ended");
+    expect(document.body.textContent).not.toContain(
+      "Calls are off on this computer",
+    );
+    expect(picker).not.toHaveBeenCalled();
   } finally {
     await act(async () => useSettings.setState(original));
     if (previous) Object.defineProperty(navigator, "mediaDevices", previous);
@@ -570,6 +577,32 @@ it("allows a routed sibling without fresh presence and revalidates membership on
     expect(
       vi.mocked(chat.getDeviceSyncStatus).mock.calls.length,
     ).toBeGreaterThan(before);
+    const { notifySyncInvalidation } = await import("@/lib/syncInvalidation");
+    const refresh = () =>
+      act(async () =>
+        notifySyncInvalidation({
+          owner: "owner",
+          kind: "state",
+          scope: "sync_status",
+        }),
+      );
+    await refresh();
+    expect(document.body.textContent).toContain(
+      "This device is no longer available",
+    );
+    vi.mocked(chat.getDeviceSyncStatus).mockRejectedValueOnce(
+      new Error("offline"),
+    );
+    await refresh();
+    expect(document.body.textContent).toContain(
+      "Could not confirm linked devices",
+    );
+    vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue(roster);
+    await refresh();
+    expect(document.body.textContent).toContain("Session ended");
+    expect(document.body.textContent).not.toContain(
+      "Could not confirm linked devices",
+    );
     expect(ice).toHaveBeenCalledTimes(1);
     expect(
       signal.mock.calls.some(([, payload]) => payload.includes('"offer"')),
@@ -695,6 +728,12 @@ it.each(["monitor", "retry"])(
           }),
         ),
       );
+      const localId = document.querySelector("[data-requester-id]")!;
+      await act(async () =>
+        localId.closest("details")!.querySelector("summary")!.click(),
+      );
+      expect(localId.textContent).toBe("this-device");
+      expect(localId.closest("details")!.open).toBe(true);
       await act(async () =>
         publish({ phase: "viewing", control: true, monitors: 2 }),
       );
@@ -883,6 +922,17 @@ it("offers only the local opt-in when remote viewing is off", async () => {
     await detail(panel, "home");
     expect(panel.textContent).toContain("Remote viewing is off");
     expect(panel.textContent).not.toContain("View screen");
+    const lost = [...panel.querySelectorAll("summary")].find((item) =>
+      item.textContent?.includes("Lost or compromised device?"),
+    )!;
+    await act(async () => lost.click());
+    expect(lost.closest("details")!.textContent).toContain(
+      "You cannot revoke just one linked computer.",
+    );
+    expect(lost.closest("details")!.textContent).toContain(
+      "Sync & security → Re-key",
+    );
+    expect(panel.querySelector("[data-testid=confirm-rekey]")).toBeNull();
     await act(async () =>
       Array.from(panel.querySelectorAll("button"))
         .find((b) => b.textContent === "Remote access settings")!
@@ -952,69 +1002,91 @@ it("distinguishes local call settings, WebRTC support and a missing route withou
   }
 });
 
-it("requires a host gesture to approve sharing and keeps the current display when a change is cancelled", async () => {
-  const platform = await import("@/lib/platform");
-  vi.spyOn(platform, "supportsLinkedInputHost").mockReturnValue(true);
-  let publish!: (state: ViewState) => void;
-  vi.spyOn(LinkedView.prototype, "start").mockImplementation(function (
-    this: LinkedView,
-  ) {
-    publish = (this as unknown as { update: typeof publish }).update;
-    return true;
-  });
-  const approve = vi.spyOn(LinkedView.prototype, "approve").mockResolvedValue();
-  const change = vi
-    .spyOn(LinkedView.prototype, "changeDisplay")
-    .mockResolvedValueOnce(false)
-    .mockResolvedValueOnce(true);
-  const pause = vi
-    .spyOn(LinkedView.prototype, "pauseInput")
-    .mockImplementation(() => {});
-  const close = vi
-    .spyOn(LinkedView.prototype, "close")
-    .mockImplementation(() => {});
-  const dismiss = vi.fn();
-  const click = async (name: string) =>
-    act(async () =>
-      Array.from(document.querySelectorAll("button"))
-        .find((b) => b.textContent === name)!
-        .click(),
+it.each(["host", "peer"])(
+  "requires a host gesture to approve sharing and keeps the current display when a change is cancelled until the %s ends the visit",
+  async (endedBy) => {
+    const platform = await import("@/lib/platform");
+    vi.spyOn(platform, "supportsLinkedInputHost").mockReturnValue(true);
+    let publish!: (state: ViewState) => void;
+    vi.spyOn(LinkedView.prototype, "start").mockImplementation(function (
+      this: LinkedView,
+    ) {
+      publish = (this as unknown as { update: typeof publish }).update;
+      return true;
+    });
+    const approve = vi
+      .spyOn(LinkedView.prototype, "approve")
+      .mockResolvedValue();
+    const change = vi
+      .spyOn(LinkedView.prototype, "changeDisplay")
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    const pause = vi
+      .spyOn(LinkedView.prototype, "pauseInput")
+      .mockImplementation(() => {});
+    const close = vi
+      .spyOn(LinkedView.prototype, "close")
+      .mockImplementation(() => {});
+    const dismiss = vi.fn();
+    const click = async (name: string) =>
+      act(async () =>
+        Array.from(document.querySelectorAll("button"))
+          .find((b) => b.textContent === name)!
+          .click(),
+      );
+    await act(async () =>
+      root.render(
+        createElement(LinkedViewDialog, {
+          owner: "owner",
+          peer: "viewer",
+          host: true,
+          allowed: true,
+          dismiss,
+        }),
+      ),
     );
-  await act(async () =>
-    root.render(
-      createElement(LinkedViewDialog, {
-        owner: "owner",
-        peer: "viewer",
-        host: true,
-        allowed: true,
-        dismiss,
-      }),
-    ),
-  );
-  act(() => publish({ phase: "approve", requested: true }));
-  expect(document.body.textContent).toContain("viewer wants to control");
-  expect(approve).not.toHaveBeenCalled();
-  await click("Allow keyboard and mouse");
-  expect(approve).toHaveBeenCalledWith(true);
-  act(() => publish({ phase: "sharing", controlPending: true }));
-  expect(document.body.textContent).not.toContain("Sharing · View only");
-  expect(document.body.textContent).toContain("Switch to view only");
-  expect(document.body.textContent).not.toContain("Send clipboard");
-  act(() => publish({ phase: "sharing", control: true }));
-  await click("Switch to view only");
-  expect(pause).toHaveBeenCalledOnce();
-  act(() => publish({ phase: "sharing", canChangeDisplay: true }));
-  await click("Choose screen or window");
-  const warning = "The original display is still being shared.";
-  expect(document.body.textContent).toContain(warning);
-  expect(close).not.toHaveBeenCalled();
-  await click("Choose screen or window");
-  expect(change).toHaveBeenCalledTimes(2);
-  expect(document.body.textContent).not.toContain(warning);
-  await click("Stop sharing");
-  expect(close).toHaveBeenCalledOnce();
-  expect(dismiss).toHaveBeenCalledOnce();
-});
+    act(() => publish({ phase: "approve", requested: true }));
+    expect(document.body.textContent).toContain("viewer wants to control");
+    expect(document.body.textContent).toContain("Check the full device ID");
+    expect(approve).not.toHaveBeenCalled();
+    [...document.querySelectorAll("button")]
+      .find((b) => b.textContent === "Allow keyboard and mouse")!
+      .focus();
+    await click("Allow keyboard and mouse");
+    expect(approve).toHaveBeenCalledWith(true);
+    act(() => publish({ phase: "connecting", choosingDisplay: true }));
+    expect(document.activeElement?.textContent).toBe("Cancel");
+    act(() => publish({ phase: "sharing", controlPending: true }));
+    expect(document.body.textContent).not.toContain("Check the full device ID");
+    expect(document.body.textContent).not.toContain("Sharing · View only");
+    expect(document.body.textContent).toContain("Switch to view only");
+    expect(document.body.textContent).not.toContain("Send clipboard");
+    act(() => publish({ phase: "sharing", control: true }));
+    await click("Switch to view only");
+    expect(pause).toHaveBeenCalledOnce();
+    act(() => publish({ phase: "sharing", canChangeDisplay: true }));
+    await click("Choose screen or window");
+    const warning = "The original display is still being shared.";
+    expect(document.body.textContent).toContain(warning);
+    expect(close).not.toHaveBeenCalled();
+    await click("Choose screen or window");
+    expect(change).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).not.toContain(warning);
+    if (endedBy === "peer") {
+      change.mockResolvedValueOnce(false);
+      await click("Choose screen or window");
+      expect(document.body.textContent).toContain(warning);
+      act(() => publish({ phase: "ended", endReason: "peerEnded" }));
+      expect(document.body.textContent).not.toContain(warning);
+      expect(document.body.textContent).toContain(
+        "The other computer ended the session.",
+      );
+      await click("Close");
+    } else await click("Stop sharing");
+    expect(close).toHaveBeenCalledOnce();
+    expect(dismiss).toHaveBeenCalledOnce();
+  },
+);
 
 it("keeps the Windows build in details and preserves names when reports are missing", async () => {
   vi.mocked(chat.getDeviceDirectory).mockResolvedValue({

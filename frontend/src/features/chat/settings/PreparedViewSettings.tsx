@@ -103,8 +103,7 @@ function focusAfterRevocation(button: HTMLButtonElement) {
 
 function AccessStatus() {
   const { t } = useTranslation();
-  const disconnect = useRef<HTMLButtonElement>(null);
-  const revoke = useRef<HTMLButtonElement>(null);
+  const summary = useRef<HTMLDivElement>(null);
   const status = usePreparedView((s) => s.status);
   if (!status) return null;
   const policy = useDesktopPolicy.getState();
@@ -122,7 +121,12 @@ function AccessStatus() {
           : undefined;
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-      <div role="status" className="min-w-0 flex-1 basis-52 text-sm">
+      <div
+        role="status"
+        ref={summary}
+        tabIndex={-1}
+        className="min-w-0 flex-1 basis-52 text-sm"
+      >
         <div className="flex flex-wrap items-baseline gap-x-2">
           {status.peerName && (
             <bdi className="truncate font-medium" title={status.peerName}>
@@ -174,7 +178,7 @@ function AccessStatus() {
             onClick={(event) => {
               const focused = document.activeElement === event.currentTarget;
               pausePreparedInput();
-              if (focused) (disconnect.current ?? revoke.current)?.focus();
+              if (focused) summary.current?.focus();
             }}
           >
             {t("linkedView.pauseInput")}
@@ -184,18 +188,16 @@ function AccessStatus() {
           <Button
             size="sm"
             variant="outline"
-            ref={disconnect}
             onClick={(event) => {
               const focused = document.activeElement === event.currentTarget;
               status.disconnect?.();
-              if (focused) revoke.current?.focus();
+              if (focused) summary.current?.focus();
             }}
           >
             {t("linkedView.disconnect")}
           </Button>
         )}
         <Button
-          ref={revoke}
           size="sm"
           variant="outline"
           onClick={(event) => {
@@ -394,8 +396,20 @@ function AccessSetup({
   const [failure, setFailure] = useState<PreparationFailure>();
   const [cancelled, setCancelled] = useState(false);
   const loadButton = useRef<HTMLButtonElement>(null);
+  const deviceSelect = useRef<HTMLSelectElement>(null);
+  const focusDevices = useRef(false);
   useLayoutEffect(() => {
-    if ((cancelled || failure) && !active) loadButton.current?.focus();
+    if (!devices || !focusDevices.current) return;
+    focusDevices.current = false;
+    if (document.activeElement === document.body) deviceSelect.current?.focus();
+  }, [devices]);
+  useLayoutEffect(() => {
+    if (
+      (cancelled || failure) &&
+      !active &&
+      document.activeElement === document.body
+    )
+      loadButton.current?.focus();
   }, [cancelled, failure, active]);
   const [busy, setBusy] = useState(false);
   const controls: Pick<SettingsController, "settings" | "saving" | "update"> =
@@ -455,6 +469,7 @@ function AccessSetup({
   }
   const load = async () => {
     if (subscription.current || !current()) return;
+    const fromButton = document.activeElement === loadButton.current;
     setCancelled(false);
     approval.current = null;
     setBusy(true);
@@ -503,6 +518,12 @@ function AccessSetup({
         subscription.current = null;
       }
       snapshot.current = choices;
+      // Disabling the button during lookup can move focus to the document.
+      // Respect any other destination selected while the lookup was pending.
+      focusDevices.current =
+        fromButton &&
+        (document.activeElement === loadButton.current ||
+          document.activeElement === document.body);
       setDevices(choices);
       setBusy(false);
     } catch {
@@ -599,6 +620,7 @@ function AccessSetup({
           ) : (
             <>
               <AppSelect
+                ref={deviceSelect}
                 className={SELECT_CLASS + " w-full"}
                 value={peer}
                 aria-label={t("personal.devices")}

@@ -17,6 +17,7 @@ import { useTranslation } from "react-i18next";
 import { SafetyNumber } from "@/components/identity";
 import type { SafetyNumber as SafetyNumberInfo } from "@/lib/types";
 import { Button } from "@/components/ui/button";
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import {
   Popover,
   PopoverContent,
@@ -264,7 +265,14 @@ function AccountDevices({
     }
   }, [selection]);
   if (selection && !remote) setSelection(null);
-  if (remote && selection)
+  if (remote && selection) {
+    const accessIssue = !enabled
+      ? "linkedView.callsOff"
+      : failed || !directory
+        ? "linkedView.devicesFailed"
+        : !linked.includes(selection.peer) || phones.has(selection.peer)
+          ? "linkDevice.deviceUnavailable"
+          : undefined;
     return (
       <LinkedViewDialog
         {...selection}
@@ -275,13 +283,8 @@ function AccountDevices({
           directory?.info[selection.peer],
         )}
         owner={owner}
-        allowed={
-          enabled &&
-          !failed &&
-          !!directory &&
-          linked.includes(selection.peer) &&
-          !phones.has(selection.peer)
-        }
+        allowed={!accessIssue}
+        unavailable={accessIssue}
         dismiss={() => {
           returnFromVisit.current = true;
           toggle(false);
@@ -289,6 +292,7 @@ function AccountDevices({
         }}
       />
     );
+  }
   return (
     <Popover open={open} onOpenChange={toggle}>
       <PopoverTrigger asChild>
@@ -467,6 +471,16 @@ function AccountDevices({
                       </div>
                     </div>
                   )}
+                  <details className="mt-3 border-t pt-2 text-sm">
+                    <DisclosureSummary className="cursor-pointer py-1">
+                      {t("linkDevice.lostDevice")}
+                    </DisclosureSummary>
+                    <p className="my-2">{t("linkDevice.rekeyScope")}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {t("personal.myDevices")} → {t("linkDevice.trigger")} →{" "}
+                      {t("linkDevice.syncPane")} → {t("linkDevice.rekey")}
+                    </p>
+                  </details>
                 </>
               )
             )}

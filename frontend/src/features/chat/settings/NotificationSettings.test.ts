@@ -969,8 +969,10 @@ it("keeps a selected screen available after leaving settings and explicitly revo
     );
     expect(host.querySelector('[data-stage="experimental"]')).not.toBeNull();
     expect(devices).not.toHaveBeenCalled();
+    host.querySelector("button")!.focus();
     await act(async () => host.querySelector("button")!.click());
     const select = host.querySelector("select")!;
+    expect(document.activeElement).toBe(select);
     expect(select.textContent).toContain("Laptop");
     expect(host.querySelector("button")!.disabled).toBe(true);
     await act(async () => {
@@ -1163,6 +1165,11 @@ it.each([
         expect(select.value).toBe("other");
         expect(host.querySelector("button")!.disabled).toBe(false);
       }
+      const otherField = document.createElement("input");
+      if (cause === "membership") {
+        document.body.append(otherField);
+        otherField.focus();
+      }
       await act(async () => {
         if (cause === "account") useChat.setState({ myAccountId: "second" });
         else if (cause === "runtime")
@@ -1188,6 +1195,11 @@ it.each([
         // A stale rendered button may fire before the store change commits.
         if (!waiting) host.querySelector("button")!.click();
       });
+      if (cause === "membership") {
+        const retained = document.activeElement === otherField;
+        otherField.remove();
+        expect(retained).toBe(true);
+      }
       if (cause === "calls")
         await act(async () => useSettings.setState({ callsEnabled: true }));
       expect(picker).not.toHaveBeenCalled();
@@ -1313,13 +1325,19 @@ it.each(["ready", "connecting", "sharing"] as const)(
       button.focus();
       await act(async () => button.click());
       expect(pause).toHaveBeenCalledOnce();
-      expect(document.activeElement?.textContent).toBe(
-        i18n.t(disconnect ? "linkedView.disconnect" : "linkedView.revoke"),
+      expect(document.activeElement?.getAttribute("role")).toBe("status");
+      expect(prepared.usePreparedView.getState().status?.until).toBe(
+        status.until,
       );
+      expect(prepared.usePreparedView.getState().status?.control).toBe(false);
       if (disconnect) {
         expect(disconnect).not.toHaveBeenCalled();
         await act(async () => {
-          (document.activeElement as HTMLButtonElement).click();
+          const end = [...host.querySelectorAll("button")].find(
+            (b) => b.textContent === i18n.t("linkedView.disconnect"),
+          )!;
+          end.focus();
+          end.click();
           prepared.usePreparedView.setState({
             status: {
               ...status,
@@ -1332,9 +1350,7 @@ it.each(["ready", "connecting", "sharing"] as const)(
           });
         });
         expect(disconnect).toHaveBeenCalledOnce();
-        expect(document.activeElement?.textContent).toBe(
-          i18n.t("linkedView.revoke"),
-        );
+        expect(document.activeElement?.getAttribute("role")).toBe("status");
       }
     } finally {
       await act(async () => root.render(null));

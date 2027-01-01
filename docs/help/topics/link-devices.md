@@ -37,12 +37,20 @@ code keeps its account. The device entering that code switches to that account.
 3. Select the computer showing the code. Review the source device and the current-to-target account IDs, then enter its code within two minutes.
 4. Confirm that **this joining device** will switch to the selected device’s account, then choose **Use …’s account on this device**. The source computer keeps its account, login name and password. Check login sync on the joining computer before relying on the shared login name and password. Once the shared login is active, its previous login no longer works. The kept computer shows its login name and nickname separately before issuing its code.
 
+Check the result on the joining computer. The source can still display a used
+code until you close the window or the timer ends. If **Finish account setup**
+appears, the joining computer has already saved its new account. Choose **Retry**
+to load it again without entering another code. If that fails, quit and reopen
+Mesh Talk and check the active account before trying to link again.
+
 If the source login name already belongs to another local user on the joining
 computer, linking fails without replacing that user. Resolve the name conflict
 before trying again; Mesh-Talk does not merge local users or invent a new login.
 Login credentials are shared regardless of the optional synchronization choices.
 
-Pairing keeps each computer’s current sync choices by default. Select
+Pairing keeps each computer’s current sync choices by default. On the joining
+computer, select the source first. Changing the source clears the code,
+account confirmation and optional sync selection. Select
 **Enable all sync categories** on a computer to turn on history, available
 attachments, profile, appearance and contacts there, including any categories
 you previously turned off. This change persists even after the code expires.
@@ -265,10 +273,15 @@ the public starting page in your default browser. The link leaves out the code.
 **Leave the QR window open until pairing finishes.**
 **Cancel pairing code** and closing the window both request cancellation,
 including any screenshots of the code. If cancellation fails, retry or wait
-until the code expires. If the computer never confirms the request, quit
-and reopen the desktop app before generating another code.
+until the code expires. If creating or cancelling a code stalls, close the
+dialog and check again later. If it still has not finished, save your work
+and make sure you have your password. Sign out of Mesh Talk on this computer
+and sign back in before requesting a new code.
 Capture just the QR code, including its white border.
-Use **Control + Shift + Command + 4** on macOS or **Windows + Shift + S** on
+If you share your clipboard, use a capture tool that saves directly to a
+private local folder with sync turned off and choose **Choose a QR screenshot**.
+Delete the image when you finish. With a private clipboard, use
+**Control + Shift + Command + 4** on macOS or **Windows + Shift + S** on
 Windows. Return to the web app and paste the image with **Command + V** or
 **Ctrl + V**. You can also drop the image onto the page or use **Choose a QR screenshot** for a PNG or JPEG. The browser reads the image locally. Confirm the computer address
 and choose **Link this device** within two minutes. Keep the screenshot
