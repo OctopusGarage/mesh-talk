@@ -173,6 +173,14 @@ test("group reception is independent of private chats and supports keyboard sele
     page.getByRole("menuitemradio", { checked: true }),
   ).toBeFocused();
   await page.keyboard.press("ArrowDown");
+  await expect(
+    page.getByRole("menuitemradio", {
+      name: "Ask before receiving",
+      exact: true,
+      checked: false,
+    }),
+  ).toBeFocused();
+  await expect(group).toHaveValue("inherit");
   await page.keyboard.press("Enter");
   await expect(group).toHaveValue("ask");
   await trigger.click();
