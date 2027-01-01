@@ -12,7 +12,7 @@ use super::channel_custody::RepairPeerPage;
 use super::node::now_millis;
 use super::*;
 use crate::channel::{ChannelMeta, ChannelState};
-use crate::discovery::roster::PeerRecord;
+use crate::discovery::roster::{PeerRecord, participant_addresses};
 use crate::eventlog::LogError;
 use crate::eventlog::event::{ConversationId, EventId, EventKind};
 use crate::identity::device::PublicIdentity;
@@ -42,10 +42,17 @@ const CHANNEL_RECOVERY_GROUP_CONCURRENCY: usize = 2;
 
 // Targeted notifications and periodic repair share these bounded hints.
 // Heartbeats do not change the route, but relocation and reconnect do.
-type MemberRetries = super::delivery_retry::RetrySchedule<
-    (ConversationId, [u8; 32], [u8; 32]),
-    (crate::discovery::roster::SchedulingEndpoints, u64, u64),
->;
+type MemberRoute = (Vec<std::net::SocketAddr>, u64, u64);
+type MemberRetries =
+    super::delivery_retry::RetrySchedule<(ConversationId, [u8; 32], [u8; 32]), MemberRoute>;
+
+fn member_retry_route(peer: &PeerRecord, network: u64, privacy: u64) -> MemberRoute {
+    (
+        participant_addresses(&peer.scheduling_endpoints()),
+        network,
+        privacy,
+    )
+}
 
 pub(super) struct RecoveryRetries {
     members: MemberRetries,
@@ -69,7 +76,7 @@ impl RecoveryRetries {
     fn pause_for_capacity(
         &mut self,
         key: (ConversationId, [u8; 32], [u8; 32]),
-        route: (crate::discovery::roster::SchedulingEndpoints, u64, u64),
+        route: MemberRoute,
         now: Instant,
     ) {
         self.members
@@ -2684,6 +2691,7 @@ impl Node {
             *previous = current;
         }
         peers.sort_unstable_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
+        let members_only = direct.is_none();
         let mut cache_change = ControlCacheChange::Scoped;
         let custody_cache = self
             .privacy
@@ -2705,8 +2713,20 @@ impl Node {
                 .load(std::sync::atomic::Ordering::Acquire),
             self.sibling_availability_revision(),
         );
-        let bytes = bincode::serialize(&(peers, custody_cache, authority.0, authority.1))
-            .expect("routing scheduling input serializes");
+        // Custody dials members and siblings directly. A new introducing office
+        // can affect control publication without changing a member listener.
+        let bytes = if members_only {
+            let members: Vec<_> = peers
+                .into_iter()
+                .map(|(public, account, _, routes, online)| {
+                    (public, account, participant_addresses(&routes), online)
+                })
+                .collect();
+            bincode::serialize(&(members, custody_cache, authority))
+        } else {
+            bincode::serialize(&(peers, authority))
+        }
+        .expect("routing scheduling input serializes");
         *deadlines = current_deadlines;
         ChannelRouteInput {
             direct_changes,
@@ -6387,8 +6407,8 @@ impl Node {
     ) -> Option<Duration> {
         let peer = self.routing_peer(member)?;
         let key = (channel, peer.public.ed25519_pub, peer.public.x25519_pub);
-        let route = (
-            peer.scheduling_endpoints(),
+        let route = member_retry_route(
+            &peer,
             *self.network_changes.borrow(),
             self.privacy
                 .generation
@@ -6754,7 +6774,7 @@ impl Node {
                 .take(peers.len())
                 .filter_map(|peer| {
                     let key = (channel, peer.public.ed25519_pub, peer.public.x25519_pub);
-                    let route = (peer.scheduling_endpoints(), network, privacy);
+                    let route = member_retry_route(peer, network, privacy);
                     if let Some(remaining) = retries.members.remaining(&key, &route, now) {
                         let due = now + remaining;
                         cooling_until = Some(cooling_until.map_or(due, |at| at.min(due)));
@@ -11748,6 +11768,76 @@ mod fanout_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn channel_custody_member_introductions_keep_settled_repair_asleep() {
+        use crate::identity::account::Account;
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let member = DeviceIdentity::generate();
+        let account = Account::generate();
+        let proof = |port| Announce::new_with_account(&member, &account, "Member", port);
+        let original = proof(22001);
+        let group = node.create_channel("Local", Vec::new()).await.unwrap();
+        node.send_channel_message(group, b"one retained message")
+            .await
+            .unwrap();
+        let update = |proof: &Announce| {
+            assert!(
+                node.roster
+                    .lock()
+                    .unwrap()
+                    .update(proof, Ipv4Addr::LOCALHOST.into(), &node.user_id())
+                    .accepted()
+            );
+        };
+        update(&original);
+        let observed = observe_custody_owner(&node);
+        let worker = tokio::spawn(node.clone().run_channel_custody_recovery_loop(true));
+        let result = async {
+            let initial = await_custody_observation(&observed, |s| s.scans > 0 && s.waiting).await;
+            let mut deadlines = ChannelRouteDeadlines::new();
+            let mut control = ControlRouteObservation::default();
+            node.channel_route_input(&mut deadlines, Some(&mut control));
+            let mut last = initial.clone();
+            for port in 23000..23006 {
+                assert!(
+                    node.roster
+                        .lock()
+                        .unwrap()
+                        .update_relayed(
+                            &original,
+                            std::net::SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port),
+                            &node.user_id()
+                        )
+                        .accepted()
+                );
+                let routes = node.channel_route_input(&mut deadlines, Some(&mut control));
+                assert!(
+                    routes
+                        .direct_changes
+                        .contains(&(original.public().ed25519_pub, original.public().x25519_pub)),
+                    "control publication still observes an introducing office"
+                );
+                last =
+                    await_custody_observation(&observed, |s| s.cycles > last.cycles && s.waiting)
+                        .await;
+            }
+            assert_eq!(
+                (last.entered - initial.entered, last.scans - initial.scans),
+                (0, 0),
+                "directory introductions ran custody projection reads or sweeps"
+            );
+            update(&proof(22002));
+            await_custody_observation(&observed, |s| s.scans > last.scans && s.waiting).await;
+        };
+        use futures_util::FutureExt;
+        let outcome = std::panic::AssertUnwindSafe(result).catch_unwind().await;
+        stop_custody_owner(&node, worker).await;
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn channel_custody_relay_endpoint_changes_leave_member_repair_settled() {
         use crate::{identity::account::Account, node::test_support::node_with_files};
         let dir = tempfile::tempdir().unwrap();
@@ -13509,7 +13599,7 @@ mod fanout_tests {
         let mut retries = recovery_retries();
         let now = Instant::now();
         let key = (ConversationId::new([1; 32]), [2; 32], [3; 32]);
-        let route = ((vec![], None), 1, 2);
+        let route = (vec![], 1, 2);
         let slow = Some(CHANNEL_RECOVERY_MAX_INTERVAL);
         retries.pause_for_capacity(key, route.clone(), now);
         let later = now + Duration::from_secs(1);
@@ -13526,7 +13616,7 @@ mod fanout_tests {
             Some(CHANNEL_RECOVERY_INTERVAL * 2)
         );
         assert!(!retries.members.previously_failed(&key, &route));
-        retries.pause_for_capacity(key, ((vec![], None), 2, 2), next);
+        retries.pause_for_capacity(key, (vec![], 2, 2), next);
         assert_eq!(retries.bound_failure_delay(None, next), None);
         assert_eq!(retries.bound_failure_delay(slow, next), slow);
     }
@@ -13541,15 +13631,11 @@ mod fanout_tests {
         let mut retries = recovery_retries();
         let now = Instant::now();
         let key = (ConversationId::new([1; 32]), [2; 32], [3; 32]);
-        let route = ((vec![], None), 1, 2);
+        let route = (vec![], 1, 2);
         assert!(!retries.members.previously_failed(&key, &route));
         retries.members.finished(key, route.clone(), false, now);
         assert!(retries.members.previously_failed(&key, &route));
-        assert!(
-            !retries
-                .members
-                .previously_failed(&key, &((vec![], None), 2, 2))
-        );
+        assert!(!retries.members.previously_failed(&key, &(vec![], 2, 2)));
         assert_eq!(
             retries
                 .finish
@@ -13597,15 +13683,16 @@ mod fanout_tests {
             .await
             .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        node.roster.lock().unwrap().update(
-            &Announce::new(
-                &remote.identity,
-                "peer",
-                listener.local_addr().unwrap().port(),
-            ),
-            Ipv4Addr::LOCALHOST.into(),
-            &node.user_id(),
+        let proof = Announce::new_with_account(
+            &remote.identity,
+            &remote.account,
+            "peer",
+            listener.local_addr().unwrap().port(),
         );
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&proof, Ipv4Addr::LOCALHOST.into(), &node.user_id());
         if stall_probe {
             // Start the real encrypted exchange before moving the runtime clock.
             // Keep the responder alive until the requester retires the socket.
@@ -13648,6 +13735,13 @@ mod fanout_tests {
             assert_eq!(delay, CHANNEL_RECOVERY_MAX_INTERVAL);
         } else {
             assert!(delay <= CHANNEL_RECOVERY_INTERVAL);
+            assert!(
+                node.roster
+                    .lock()
+                    .unwrap()
+                    .update_relayed(&proof, "127.0.0.2:23000".parse().unwrap(), &node.user_id())
+                    .accepted()
+            );
         }
         tokio::select! {
             biased;

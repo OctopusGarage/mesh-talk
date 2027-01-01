@@ -1463,6 +1463,7 @@
             "node::channels::fanout_tests::channel_custody_startup_continues_beyond_one_bounded_page_before_parking",
             "node::channels::fanout_tests::channel_custody_input_change_requires_complete_sweep_from_retained_cursor",
             "node::channels::fanout_tests::channel_custody_relay_endpoint_changes_leave_member_repair_settled",
+            "node::channels::fanout_tests::channel_custody_member_introductions_keep_settled_repair_asleep",
             "node::channels::fanout_tests::settled_channel_custody_waits_for_semantic_change_instead_of_three_second_scan"
           ]
         }

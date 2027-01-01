@@ -2118,6 +2118,12 @@ visible to group control fanout without admitting a local maintenance
 turn or cancelling an in-flight sibling Wake solely for a directory
 change. See [account scheduling](architecture/scheduled-work.md).
 
+For group copies, use the member's distinct listener addresses both
+when deciding whether to reopen a settled custody sweep and when
+matching a deferred direct repair. Control publication still observes
+the introducing offices. Keep network changes and service lease recovery
+independent. See [channel scheduling](architecture/scheduled-work.md).
+
 A saved media copy and its verified original-author completion can end local
 recovery without retaining another ciphertext copy. Recheck the current offer
 and managed copy on replay and preserve explicit dependency repair. Keep the

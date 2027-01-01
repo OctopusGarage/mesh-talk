@@ -329,6 +329,13 @@ success and replace the lease map on every observation. Never skip a due
 deadline, a failed observation retry or another subscription. An unchanged
 heartbeat cannot postpone repair. Scheduling hints grant no authorization.
 
+For an ordinary member or sibling, compare distinct participant listeners
+for custody and direct member deferral. Keep network and privacy
+generations on the deferral. A directory introduction can change control
+publication while the member's socket set stays the same. Preserve the
+separate route observation for controls, the custody owner's private
+route and proof revisions, and the independent group recovery queue.
+
 The channel custody journal serves two readers. Live replication follows
 every committed change. Account migration starts on open, follows unsigned
 changes and watches membership and event history while mappings are missing.

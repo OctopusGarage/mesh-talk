@@ -483,6 +483,12 @@ independently. Exercise the account owner through a settled turn,
 change only the introducing office, then move the listener. Check both
 `unchanged_roster_heartbeat_does_not_admit_local_maintenance` and
 `sibling_wake_retry_only_reopens_for_a_changed_participant_listener`.
+Check observers of the same device in different roles. An ordinary
+participant's directory entry can change while every office endpoint
+stays fixed. Exercise the settled custody loop and a deferred member
+connection with that input in
+`channel_custody_member_introductions_keep_settled_repair_asleep` and
+`group_recovery_local_pressure_defers_repeat_wakes_without_losing_route_change`.
 A bounded page can only claim coverage after checking its lookahead and
 source limits. Keep a prompt retry for incomplete scans and preserve an
 earlier deadline across interruptions. Advance only the next deadline when

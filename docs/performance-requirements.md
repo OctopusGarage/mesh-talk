@@ -4539,6 +4539,19 @@ observes each route change. A signed role change must reopen repair. Exercise
 `direct_control_routes_scope_persisted_proofs_and_endpoint_changes` and
 `route_changes_preserve_independent_cursors_and_report_gaps` with startup,
 coalesced writes, identical observations and recovery after a gap.
+
+Also exercise a stable ordinary participant with six added directory
+addresses in `channel_custody_member_introductions_keep_settled_repair_asleep`.
+Require zero extra projection reads and zero custody sweeps, down from
+six of each, while control publication observes all six. A listener
+move must still reopen repair. In
+`group_recovery_local_pressure_defers_repeat_wakes_without_losing_route_change`,
+require zero new connections after a directory introduction during local
+deferral and a successful connection after a network change. Reuse the
+bounded roster, current retry table and existing deadlines. Keep no
+additional snapshot after computing the scheduling digest. These counts
+measure work admission, not disk bytes.
+
 Use the same journal to count writes under the existing guard. Retain
 three counters per writer batch and six per summary window. Report at
 most once per changed batch after releasing the guards, with no extra
