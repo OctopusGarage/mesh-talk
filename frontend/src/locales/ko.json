@@ -1841,6 +1841,8 @@
     "videoPolicy": "동영상은 별도로 설정합니다. 개인 채팅이나 그룹에서 수신 전 확인을 선택하면 해당 대화의 동영상도 승인이 필요합니다."
   },
   "linkDevice": {
+    "connectPhone": "휴대폰 연결",
+    "setupPhone": "휴대폰 LAN 액세스 설정",
     "webPane": "모바일 및 웹",
     "computerPane": "컴퓨터",
     "syncPane": "동기화 및 보안",

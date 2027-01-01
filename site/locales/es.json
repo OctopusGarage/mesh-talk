@@ -431,5 +431,11 @@
   "Disappearing messages": "Mensajes temporales",
   "Allow the AppImage to run as a program in file permissions, then open it.": "Permite ejecutar la AppImage como programa en los permisos del archivo y ábrela.",
   "Open the package with your distribution’s package manager.": "Abre el paquete con el gestor de paquetes de tu distribución.",
-  "Quit Mesh-Talk, then run the downloaded EXE installer.": "Cierra Mesh-Talk y ejecuta el instalador EXE descargado."
+  "Quit Mesh-Talk, then run the downloaded EXE installer.": "Cierra Mesh-Talk y ejecuta el instalador EXE descargado.",
+  "Connecting a phone?": "¿Quieres conectar un teléfono?",
+  "This release doesn’t support phone pairing. Wait for a compatible Stable release before installing.": "Esta versión no permite vincular teléfonos. Espera a que se publique una versión estable compatible antes de instalarla.",
+  "Install the desktop app, then open More → Link a device → Mobile & web. Keep your phone nearby.": "Instala la aplicación de escritorio y abre Más → Vincular un dispositivo → Móvil y web. Ten el teléfono a mano.",
+  "We couldn’t confirm phone pairing support. Try again before downloading.": "No pudimos confirmar la compatibilidad con la vinculación de teléfonos. Vuelve a intentarlo antes de descargar.",
+  "Sign in or create an identity. Open More → Link a device → Mobile & web. If prompted, enable LAN phone access, restart and sign in again. Choose Show QR code and scan it in Mesh Talk on your phone.": "Inicia sesión o crea una identidad. Abre Más → Vincular un dispositivo → Móvil y web. Si se te indica, activa el acceso por LAN, reinicia la aplicación y vuelve a iniciar sesión. Elige Mostrar código QR y escanéalo desde Mesh Talk en el teléfono.",
+  "Stable {version}": "Estable {version}"
 }

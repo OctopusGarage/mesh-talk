@@ -431,5 +431,11 @@
   "Disappearing messages": "閱後即焚",
   "Allow the AppImage to run as a program in file permissions, then open it.": "在檔案權限中允許 AppImage 作為程式執行，然後開啟它。",
   "Open the package with your distribution’s package manager.": "使用發行版的套件管理員開啟安裝套件。",
-  "Quit Mesh-Talk, then run the downloaded EXE installer.": "結束 Mesh-Talk，然後執行下載的 EXE 安裝程式。"
+  "Quit Mesh-Talk, then run the downloaded EXE installer.": "結束 Mesh-Talk，然後執行下載的 EXE 安裝程式。",
+  "Connecting a phone?": "要連接手機嗎？",
+  "This release doesn’t support phone pairing. Wait for a compatible Stable release before installing.": "此版本不支援手機配對。請等候支援此功能的正式版推出後再安裝。",
+  "Install the desktop app, then open More → Link a device → Mobile & web. Keep your phone nearby.": "安裝電腦版後，開啟「更多 → 連結裝置 → 手機與網頁」。請將手機放在身邊。",
+  "We couldn’t confirm phone pairing support. Try again before downloading.": "暫時無法確認是否支援手機配對。請重試後再下載。",
+  "Sign in or create an identity. Open More → Link a device → Mobile & web. If prompted, enable LAN phone access, restart and sign in again. Choose Show QR code and scan it in Mesh Talk on your phone.": "登入或建立身分，開啟「更多 → 連結裝置 → 手機與網頁」。如有提示，啟用手機區域網路存取，重新啟動應用程式並再次登入。選擇「顯示 QR 碼」，用手機上的 Mesh Talk 掃描。",
+  "Stable {version}": "正式版 {version}"
 }

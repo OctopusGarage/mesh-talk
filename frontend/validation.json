@@ -2639,6 +2639,10 @@
             "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
           },
           {
+            "name": "The phone setup link withholds package recommendations until a compatible Stable is verified. Older maintenance releases remain available for ordinary downloads. A failed lookup can retry.",
+            "reference": "docs/updates.md#public-website-downloads"
+          },
+          {
             "name": "Direct downloads use current published Stable metadata and exact desktop asset URLs; browser OS detection never silently substitutes an uncertain architecture. Download help matches the exact installer format and repeat URL without claiming transfer or verification completed. The public release history uses CHANGELOG.md.",
             "reference": "docs/updates.md#public-website-downloads"
           },
@@ -2942,6 +2946,10 @@
           {
             "name": "The macOS startup verification toggle is installation-local, depends on saved login, and displays only acknowledged credential-policy changes without altering app-lock settings.",
             "reference": "docs/features/privacy-controls.md#startup-verification"
+          },
+          {
+            "name": "Opening phone setup from the welcome screen reads readiness on demand. Access changes and private invitations require separate actions. Cancelling a code allows another request.",
+            "reference": "docs/help/topics/link-devices.md#connect-a-phone"
           },
           {
             "name": "Device-linking authentication precedes sync expansion and source code display waits for snapshot preparation.",

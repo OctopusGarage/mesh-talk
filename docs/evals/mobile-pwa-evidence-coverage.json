@@ -877,7 +877,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/validation/pwa-shell.mjs",
-        "assertion": "The standalone share and copy actions expose only the public home address."
+        "assertion": "Check link cancellation and denied clipboard access on a self-hosted fixture. Decode the actual shared and downloadable PNG at original and reduced sizes for public and preview homes. Exercise file capability fallback, failed rendering, retry and preview retirement."
       },
       "backend_runtime": {
         "status": "not_applicable",
@@ -888,7 +888,9 @@
         "captures": [
           "install",
           "public-sharing",
-          "browser-home"
+          "browser-home",
+          "share-image-en",
+          "share-image-zh"
         ],
         "evidence_owner": "scripts/validation/pwa-capture.mjs"
       },

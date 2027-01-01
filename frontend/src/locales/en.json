@@ -1841,6 +1841,8 @@
     "videoPolicy": "Videos use a separate setting. Choosing Ask in a private chat or group also stops automatic video reception there."
   },
   "linkDevice": {
+    "connectPhone": "Connect a phone",
+    "setupPhone": "Set up LAN phone access",
     "webPane": "Mobile & web",
     "computerPane": "Computers",
     "syncPane": "Sync & security",

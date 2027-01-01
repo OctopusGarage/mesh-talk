@@ -1841,6 +1841,8 @@
     "videoPolicy": "影片有獨立的接收設定。若在某個私訊或群組中選擇「先詢問」，該對話的影片也需要確認。"
   },
   "linkDevice": {
+    "connectPhone": "連接手機",
+    "setupPhone": "設定手機區域網路存取",
     "webPane": "手機與網頁",
     "computerPane": "電腦互連",
     "syncPane": "同步與安全",

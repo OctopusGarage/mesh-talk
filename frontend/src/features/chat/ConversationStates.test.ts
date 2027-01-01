@@ -34,6 +34,10 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
   revealItemInDir: controls.reveal,
 }));
 vi.mock("./HiddenContactsDialog", () => ({ HiddenContactsDialog: () => null }));
+vi.mock("./LinkDeviceDialog", () => ({
+  LinkDeviceDialog: ({ welcome }: { welcome: boolean }) =>
+    welcome ? createElement("button", null, "Connect a phone") : null,
+}));
 function Modal({
   open,
   onOpenChange,
@@ -84,6 +88,7 @@ it.each(["redesign.connectionHelp", "redesign.connectToSomeone"])(
     const render = () =>
       act(async () => root.render(createElement(EmptyState)));
     await render();
+    expect(host.textContent).toContain("Connect a phone");
     await click(label);
     controls.loaded = false;
     controls.error = true;

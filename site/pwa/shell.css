@@ -349,18 +349,14 @@ main[data-view="choose"] #brand {
   overscroll-behavior: none;
   scrollbar-width: none;
 }
-#install-qr {
+#install-qr, #desktop-code figure {
   margin: 12px auto;
   text-align: center;
 }
-#install-qr img {
+#install-qr img, #desktop-code img {
   max-width: 100%;
   height: auto;
   border-radius: 12px;
-}
-#install-qr figcaption {
-  font-size: 0.9rem;
-  line-height: 1.45;
 }
 [role="status"],
 #scan-host,
@@ -1272,7 +1268,7 @@ main header #avatar {
   #scan-guide:has(#scan.primary) > ol {
     order: 1;
   }
-  #link #code-life {
+  #link #get-desktop {
     margin-bottom: 12px;
   }
 }
@@ -2629,3 +2625,125 @@ main.split {
 #managed-delete, #managed-error { color: var(--danger, #b83225); }
 #managed-delete { background: transparent; }
 #managed-delete[data-confirm] { background: #b83225; color: white; }
+
+/* Offer the native installer outside the invitation and certificate steps. */
+#desktop-start {
+  max-width: 21rem;
+  margin: 18px auto 0;
+}
+#desktop-start a, #get-desktop {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 48px;
+  gap: 8px;
+  padding: 10px 14px;
+  color: var(--accent);
+  font-weight: 650;
+  text-decoration: none;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+#desktop-start a {
+  color: var(--paper);
+  background: var(--accent);
+}
+#desktop-start small {
+  display: block;
+  margin-top: 10px;
+  line-height: 1.5;
+}
+#link:is(.confirming, .diagnosing, :has(#manual[open]), :has(#qr-feedback:not([hidden]))) #desktop-start,
+#link:has(#qr-feedback:not([hidden])) #get-desktop {
+  display: none;
+}
+#get-desktop {
+  width: 100%;
+  margin-top: 14px;
+}
+#get-desktop svg {
+  flex: none;
+  width: 19px;
+  height: 19px;
+}
+#desktop-download p, #desktop-download figcaption {
+  font-size: .92rem;
+  line-height: 1.55;
+  color: var(--muted);
+  margin-block: 6px 12px;
+}
+#desktop-download #desktop-site {
+  background: var(--soft);
+  color: var(--accent);
+  padding: 12px;
+  border-radius: 12px;
+}
+#desktop-download label {
+  font-size: .875rem;
+  font-weight: 600;
+}
+#desktop-address {
+  background: var(--bg);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#desktop-code {
+  border-block: 1px solid var(--line);
+  margin-top: 14px;
+}
+#desktop-code summary {
+  color: var(--accent);
+}
+
+/* Only the public PNG may expose the phone's native image save options. */
+#public-link p, #save-tip {
+  color: var(--muted);
+  font-size: .9rem;
+  line-height: 1.5;
+  margin: 8px 0 12px;
+}
+#public-link p:empty { display: none; }
+#public-link label {
+  font-size: .88rem;
+  font-weight: 600;
+}
+#install-qr img {
+  display: block;
+  margin: auto;
+  width: min(100%, 300px, 36dvh);
+  pointer-events: auto;
+  -webkit-touch-callout: default;
+  -webkit-user-select: auto;
+  user-select: auto;
+  box-shadow: 0 6px 18px #063d341c;
+}
+#share-card {
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+#save-tip:not([hidden]) { display: block; }
+.share-actions {
+  display: flex;
+  gap: 8px;
+  margin-block: 10px;
+}
+.share-actions > * {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  overflow-wrap: anywhere;
+}
+#save-card:not([hidden]) {
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  text-align: center;
+  background: var(--soft);
+  border-radius: 14px;
+  text-decoration: none;
+  font-weight: 600;
+  color: var(--accent);
+}

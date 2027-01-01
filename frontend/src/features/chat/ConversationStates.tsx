@@ -12,6 +12,7 @@ import { useContactPolicy } from "@/store/contactPolicy";
 import { useChat } from "@/store/chat";
 import { DiagnosticsDialog } from "./chatViews";
 import { HiddenContactsDialog } from "./HiddenContactsDialog";
+import { LinkDeviceDialog } from "./LinkDeviceDialog";
 import { OfflineConnectDialog } from "./OfflineConnectDialog";
 
 export function EmptyState() {
@@ -128,6 +129,8 @@ export function EmptyState() {
           </Button>
         </>
       )}
+      {/* Discovery must not unmount the launcher while a phone is pairing. */}
+      <LinkDeviceDialog welcome />
       {/* A discovery result can change the welcome state while the user
           still has a connection address or diagnostics open. */}
       {guideOpen && (

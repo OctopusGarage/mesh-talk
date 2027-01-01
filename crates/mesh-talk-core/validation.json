@@ -43,6 +43,7 @@
         "scripts/validation/pwa-office-fixture.mjs",
         "scripts/validation/pwa-native-office-fixture.mjs",
         "scripts/validation/pwa-shell.mjs",
+        "scripts/validation/pwa-sharing.mjs",
         "crates/mesh-talk-core/tests/browser_ratchet.rs",
         "scripts/validation/pwa-ratchet-peer.mjs",
         "crates/mesh-talk-core/src/lan_https.rs",
@@ -61,6 +62,14 @@
         "summary": "Enroll a mobile browser with its own signing and exchange keys through an authorized native node.",
         "guide": "docs/help/topics/link-devices.md",
         "invariants": [
+          {
+            "name": "Sharing the app exports only its public home. Generate the localized PNG on demand for known sites, preserve the matching QR through compression, retire stale renders and retain link access after failure.",
+            "reference": "docs/help/topics/link-devices.md#reading-sharing-and-offline-launch"
+          },
+          {
+            "name": "Sharing, copying and scanning the public desktop download link cannot transfer an invitation or start pairing. Returning to the scanner still requires an explicit camera action.",
+            "reference": "docs/help/topics/link-devices.md#connect-a-phone"
+          },
           {
             "name": "Office pause and removal apply across local chat routes and desktop suggestions. Deletion preserves pending messages and requires individual verification to rejoin. Retire only the exact hosted test identity.",
             "reference": "docs/decisions.md#keep-office-choices-local-to-each-browser-installation"

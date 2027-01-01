@@ -434,6 +434,14 @@ download path and filename. Relays,
 legacy Lite packages, signature bundles and prereleases are not desktop download
 choices. There is no separately maintained website version number or binary URL.
 
+The public phone setup link ends in `?phone=1#download`. Recommend a package
+only after the same Stable lookup confirms support for **Mobile & web**,
+introduced in the 0.4.10 release line. Maintenance releases of older lines
+remain ineligible. If metadata is unavailable, offer a retry. Keep ordinary
+downloads available independently. After a compatible download request,
+explain how to [connect a phone](help/topics/link-devices.md#connect-a-phone).
+Sharing the link carries no invitation and never confirms installation.
+
 The visitor's operating system selects the initial platform tab. Browser client
 hints can also identify a supported 64-bit CPU. When hints are unavailable,
 denied or ambiguous, the page offers explicit architecture choices; in

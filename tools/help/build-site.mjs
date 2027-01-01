@@ -163,7 +163,7 @@ export async function buildPublicSite({
     // Compact the UI and office modules with the existing ES parser.
     // Keep import URLs, exported names and serialized property names intact.
     if ([
-      "app.js", "notifications.js", "notification-preview.js", "routes.js",
+      "app.js", "install.js", "share-card.js", "notifications.js", "notification-preview.js", "routes.js",
       "office.js", "office-access.js", "connection.js", "directory.js", "outbox.js",
     ].includes(name)) {
       const { code } = await transform(output, {

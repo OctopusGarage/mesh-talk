@@ -1841,6 +1841,8 @@
     "videoPolicy": "動画には個別の設定があります。個別チャットやグループで受信前の確認を選ぶと、その会話の動画も確認が必要になります。"
   },
   "linkDevice": {
+    "connectPhone": "スマートフォンを接続",
+    "setupPhone": "スマートフォンの LAN アクセスを設定",
     "webPane": "モバイルとウェブ",
     "computerPane": "パソコン",
     "syncPane": "同期と安全",
