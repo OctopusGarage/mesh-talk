@@ -1474,6 +1474,14 @@ conversation. Use this proof only to postpone background work. Preserve
 the stale token fence, request cutoffs and explicit compaction path.
 See the [scan budget](performance-requirements.md).
 
+## Qualify participant point reads in the query
+
+Range nodes can grow after preparation and scratch views can retire
+independently of committed history. Read each current charge or membership
+through the live owner row. Keep checkout admission separate because a
+caller may use the view before any point read. See the
+[participant read budget](performance-requirements.md).
+
 ## Check parked range progress on checkout
 
 For a scalar fingerprint response, the existing projection cache can

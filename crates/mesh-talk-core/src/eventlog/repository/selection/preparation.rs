@@ -199,14 +199,28 @@ impl EventRepository {
         selection: &Selection,
         id: EventId,
     ) -> Result<bool, LogError> {
+        self.selection_membership(selection, SELECTED_EVENT_SQL, id.as_bytes())
+    }
+
+    fn selection_membership(
+        &self,
+        selection: &Selection,
+        sql: &'static str,
+        key: &[u8],
+    ) -> Result<bool, LogError> {
         self.database.read(|c| {
-            self.require_selection_on(c, selection)?;
-            c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_rows WHERE view=?1 AND id=?2)",
-                params![selection.id.as_slice(), id.as_bytes().as_slice()],
-                |r| r.get(0),
-            )
-            .map_err(Into::into)
+            c.prepare_cached(sql)?
+                .query_row(
+                    params![
+                        selection.admitted_id()?,
+                        self.selection_owner.as_slice(),
+                        self.domain.0.as_slice(),
+                        key
+                    ],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or(LogError::StaleCursor)
         })
     }
     /// Parent count is not an admission limit. A legal event with more parents
@@ -741,17 +755,7 @@ impl EventRepository {
         selection: &Selection,
         author: Author,
     ) -> Result<bool, LogError> {
-        self.database.read(|c| {
-            self.require_selection_on(c, selection)?;
-            c.prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_authors WHERE view=CAST(?1 AS BLOB) AND author=CAST(?2 AS BLOB))",
-            )?
-            .query_row(
-                params![selection.id.as_slice(), author.ed25519_pub().as_slice()],
-                |r| r.get(0),
-            )
-            .map_err(Into::into)
-        })
+        self.selection_membership(selection, SELECTED_AUTHOR_SQL, author.ed25519_pub())
     }
 
     pub(crate) fn clear_selected_rows_step(

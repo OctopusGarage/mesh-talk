@@ -36,6 +36,17 @@ macro_rules! live_selection_sql {
     };
 }
 const LIVE_SELECTION_SQL: &str = live_selection_sql!("1");
+const SELECTION_CHARGE_SQL: &str = live_selection_sql!(
+    "(SELECT bytes FROM participant_work.participant_sync_cache_charge WHERE view=CAST(?1 AS BLOB))"
+);
+const SELECTED_EVENT_SQL: &str = live_selection_sql!(
+    "EXISTS(SELECT 1 FROM participant_work.participant_sync_rows
+     WHERE view=CAST(?1 AS BLOB) AND id=CAST(?4 AS BLOB))"
+);
+const SELECTED_AUTHOR_SQL: &str = live_selection_sql!(
+    "EXISTS(SELECT 1 FROM participant_work.participant_sync_authors
+     WHERE view=CAST(?1 AS BLOB) AND author=CAST(?4 AS BLOB))"
+);
 const UPLOAD_MEMBERSHIP_SQL: &str = live_selection_sql!(
     "EXISTS(SELECT 1 FROM participant_work.participant_sync_rows
      WHERE view=CAST(?1 AS BLOB) AND id=CAST(?4 AS BLOB) AND rank<CAST(?5 AS INTEGER) AND outgoing=1)"
@@ -504,10 +515,22 @@ impl EventRepository {
     /// This indexed accounting runs only after preparation/export state changes.
     pub(crate) fn selection_cache_bytes(&self, selection: &Selection) -> Result<usize, LogError> {
         self.database.read(|c| {
-            self.require_selection_on(c, selection)?;
-            let bytes:i64=c.prepare_cached("SELECT bytes FROM participant_work.participant_sync_cache_charge WHERE view=?1")?
-                .query_row([selection.id.as_slice()],|r|r.get(0))?;
-            usize::try_from(bytes).map_err(|_|LogError::RepositoryCounterExhausted)
+            // The range index may still grow after preparation. Read the current
+            // charge from the same snapshot that admits the live owner.
+            let bytes = c
+                .prepare_cached(SELECTION_CHARGE_SQL)?
+                .query_row(
+                    params![
+                        selection.admitted_id()?,
+                        self.selection_owner.as_slice(),
+                        self.domain.0.as_slice()
+                    ],
+                    |row| row.get::<_, Option<i64>>(0),
+                )
+                .optional()?
+                .ok_or(LogError::StaleCursor)?
+                .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+            usize::try_from(bytes).map_err(|_| LogError::RepositoryCounterExhausted)
         })
     }
 
@@ -1090,6 +1113,12 @@ mod retirement_tests {
                 count,
             )
         };
+        // Membership includes selected rows excluded from outgoing transfer.
+        assert!(
+            repository
+                .selected_contains(&selection, chunks[1].id)
+                .unwrap()
+        );
         // A signed availability request validates its live view before lookup.
         NetworkSyncStore::validate_view(&repository, &view).unwrap();
         let checked = repository.scope_query_count();
@@ -1219,6 +1248,10 @@ mod retirement_tests {
             repository.add_selection_author(&first, author),
             Err(LogError::StaleCursor)
         ));
+        assert!(matches!(
+            repository.selection_cache_bytes(&first),
+            Err(LogError::StaleCursor)
+        ));
         let second = repository.begin_selection(&view, 1, 512).unwrap().unwrap();
         assert!(matches!(
             repository.activate_cached_selection(&mut first),
@@ -1231,6 +1264,14 @@ mod retirement_tests {
         view_count_reprepares(&db);
         let changes = db.read(|c| Ok(c.total_changes())).unwrap();
         let commits = db.successful_write_commits();
+        let owner_checks = || {
+            db.read(|c| {
+                Ok(c.prepare_cached(LIVE_SELECTION_SQL)?
+                    .get_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+        };
+        let initial = owner_checks();
         for _ in 0..8 {
             repository.activate_cached_selection(&mut first).unwrap();
             assert_eq!(repository.active_selection_count(), 1);
@@ -1242,12 +1283,56 @@ mod retirement_tests {
                 1,
                 "author lookup must use one read guard"
             );
+            assert_eq!(repository.selection_cache_bytes(&first).unwrap(), charge);
             first.park();
         }
+        assert_eq!(
+            owner_checks() - initial,
+            8,
+            "only checkout needs a standalone owner check"
+        );
         assert_eq!(db.read(|c| Ok(c.total_changes())).unwrap(), changes);
         assert_eq!(db.successful_write_commits(), commits);
         assert_eq!(view_count_reprepares(&db), 0);
-        let other = EventRepository::new(db, EventDomainId([1; 16])).unwrap();
+        repository.activate_cached_selection(&mut first).unwrap();
+        let other = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        let assert_stale = |repo: &EventRepository| {
+            assert!(matches!(
+                repo.selected_contains(&first, message.id),
+                Err(LogError::StaleCursor)
+            ));
+            assert!(matches!(
+                repo.selection_has_author(&first, author),
+                Err(LogError::StaleCursor)
+            ));
+            assert!(matches!(
+                repo.selection_cache_bytes(&first),
+                Err(LogError::StaleCursor)
+            ));
+        };
+        assert_stale(&other);
+        db.selection_work_transaction(|c| {
+            c.execute(
+                "DELETE FROM participant_work.participant_sync_cache_charge WHERE view=?1",
+                [first.id.as_slice()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(matches!(
+            repository.selection_cache_bytes(&first),
+            Err(LogError::Database(_))
+        ));
+        db.selection_work_transaction(|c| {
+            c.execute(
+                "UPDATE participant_work.participant_sync_views SET retired=1 WHERE id=?1",
+                [first.id.as_slice()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert_stale(&repository);
+        first.park();
         assert!(matches!(
             other.activate_cached_selection(&mut first),
             Err(LogError::StaleCursor)

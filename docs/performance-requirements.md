@@ -338,10 +338,13 @@ with a cold order still needs fresh metadata. Exercise withdrawal,
 rebuild and retirement in
 `published_generation_observes_committed_source_and_retirement`.
 
-Read a file author's selection membership under one read guard. Check
-the live owner and permit each time. Registering an author needs only an
-idempotent insert. Eight park and checkout cycles with membership reads
-must cause no writes or recompilations of a retained control statement.
+Use one indexed statement per selected event, file author or cache charge.
+Each read needs an active permit and a live row for the exact selection,
+owner and domain. A retired view must fail even for a missing event. A
+missing charge must never count as zero. Registering an author needs only
+an idempotent insert. Eight park and checkout cycles with all three reads
+allow eight standalone ownership checks at checkout and none in the
+point reads, with no writes or recompilations of a retained control statement.
 Exercise `parked_selection_preserves_active_capacity_owner_and_quiet_checkout`
 and `empty_selection_cleanup_preserves_cached_read_plans`.
 
