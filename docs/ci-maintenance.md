@@ -930,7 +930,10 @@ Each matrix-owning scope reads queued and in-progress runs once in parallel,
 with a shared five-second deadline and at most 100 results per state. Public
 fork PRs read the base repository's public inventory without credentials.
 Private forks, missing access, rate limits and partial results select the
-smallest limits. The selector logs the reason without branch names or payloads.
+smallest limits. The selector distinguishes an HTTP rejection, deadline,
+request failure, invalid response, page overflow, count mismatch and missing
+identity. Only fixed categories and numeric HTTP status codes reach the log.
+Keep response bodies, branch names, credentials and raw error messages out.
 A queued feature-branch CI push can outlive the
 [GitHub Actions execution limit](https://docs.github.com/en/actions/reference/limits).
 Ignore it only for this scheduling estimate after 35 days on the first attempt
@@ -1719,6 +1722,11 @@ and development patch candidates. Full local Health uses the same command,
 `python3 -B scripts/ci/fuzz-targets.py --check-lock`. This resolves locked
 Linux metadata without compiling or running a target. The scheduled runner
 repeats the lock check with its own nightly compiler before execution.
+Budget the single Ubuntu job for every serial target at the default 120 seconds
+each, plus 25 minutes for a cold build and five for setup, linking and cleanup.
+The [inventory regression](../scripts/diagnostics/ci-inventory.test.mjs)
+checks the 60-minute limit against the actual manifest. Recheck a cold run
+when the inventory or toolchain changes. A partial sweep cannot qualify.
 [Version preparation](updates.md#version-ownership-and-lifecycle) owns local
 package versions. For actual dependency changes, run
 `cargo metadata --manifest-path fuzz/Cargo.toml --format-version 1 --filter-platform x86_64-unknown-linux-gnu > /dev/null`

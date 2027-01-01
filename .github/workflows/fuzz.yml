@@ -24,7 +24,9 @@ concurrency:
 jobs:
   fuzz:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Allow 25 minutes for a cold build, 30 for the full default sweep and
+    # five for setup, per-target linking and cleanup. Checked by ci-inventory.
+    timeout-minutes: 60
     env:
       FUZZ_MAX_TOTAL_TIME: ${{ github.event.inputs.max_total_time || '120' }}
     steps:

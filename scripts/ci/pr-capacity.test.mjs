@@ -53,6 +53,29 @@ test("truncated, ambiguous and unavailable snapshots cannot grant a quiet pool",
   assert.equal(calls.length, 2);
 });
 
+test("capacity fallback distinguishes missing evidence without logging untrusted details", async () => {
+  const secret = "private-input";
+  const env = { GITHUB_REPOSITORY: "octo/repo", PR_HEAD_SHA: head, GH_TOKEN: secret, UI_LINUX_MAX_PARALLEL: "1" };
+  const ok = value => ({ ok: true, json: async () => value });
+  for (const [read, reason] of [
+    [() => ({ ok: false, status: 403, statusText: secret }), "queued HTTP 403"],
+    [() => ({ ok: false, status: secret }), "queued HTTP error"],
+    [() => { throw Error(secret); }, "request failed"],
+    [() => { throw new DOMException(secret, "TimeoutError"); }, "deadline exceeded"],
+    [() => ({ ok: true, json: async () => { throw SyntaxError(secret); } }), "invalid JSON"],
+    [() => ok({ workflow_runs: secret }), "invalid inventory"],
+    [() => ok({ ...page(pr), total_count: 101 }), "page limit exceeded"],
+    [() => ok({ ...page(pr), total_count: 2 }), "inventory count mismatch"],
+    [() => ok(page({ ...pr, head_sha: secret })), "missing PR identity"],
+  ]) {
+    const reasons = [];
+    const result = await snapshot(env, async url => url.includes("status=queued") ? read() : ok(page(pr)),
+      message => reasons.push(message));
+    assert.deepEqual(result, { windows: 2, asan: 2, macos: 1, chromium: 1 });
+    assert.deepEqual(reasons, ["incomplete snapshot (" + reason + ")"]);
+  }
+});
+
 test("an expired untouched feature push cannot permanently throttle the PR matrices", () => {
   const created = "2026-10-07T15:08:49Z";
   const stale = { event: "push", path: ".github/workflows/ci.yml", head_branch: "fix/old", status: "queued",
