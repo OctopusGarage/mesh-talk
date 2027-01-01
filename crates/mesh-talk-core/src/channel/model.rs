@@ -149,6 +149,9 @@ pub struct ChannelState {
     account_members: HashMap<String, String>,
     dissolved: bool,
     genesis_owner: String,
+    // Derived only from genesis_owner and the complete set of public keys.
+    // Never persisted or shared across channel states.
+    established_digest: std::sync::OnceLock<[u8; 32]>,
     pending_invite: bool,
     accepted_event_id: Option<EventId>,
     accepted_members: HashSet<String>,
@@ -172,6 +175,7 @@ impl ChannelState {
             account_owner: None,
             account_members: HashMap::new(),
             genesis_owner: meta.owner,
+            established_digest: Default::default(),
             pending_invite: false,
             accepted_event_id: None,
             accepted_members,
@@ -223,6 +227,7 @@ impl ChannelState {
             Ordering::Less => false,
         };
         if take {
+            self.established_digest.take();
             self.members = meta.members;
             self.epoch = meta.epoch;
         }
@@ -263,6 +268,35 @@ impl ChannelState {
     pub(crate) fn member_account_id(&self, user_id: &str) -> Option<&str> {
         self.account_members.get(user_id).map(String::as_str)
     }
+    /// Derive an ID only after matching the full device. Every item already
+    /// belongs to the current roster, including any visible pending invites.
+    pub(crate) fn roster_entries_matching(
+        &self,
+        candidate: impl Fn(&PublicIdentity) -> bool,
+    ) -> impl Iterator<Item = (&PublicIdentity, String, bool)> {
+        self.members
+            .iter()
+            .filter(move |member| candidate(member))
+            .map(|member| {
+                let id = member.user_id();
+                let accepted = self.accepted_members.contains(&id);
+                (member, id, accepted)
+            })
+    }
+
+    /// Recovery requires acceptance in both legacy and account groups.
+    pub(crate) fn accepted_roster(&self) -> impl Iterator<Item = (&PublicIdentity, String)> {
+        self.roster_entries_matching(|_| true)
+            .filter_map(|(member, id, accepted)| accepted.then_some((member, id)))
+    }
+
+    /// Only current, accepted devices can extend repair to another device
+    /// of their account. Older acceptance facts can outlive a roster change.
+    pub(crate) fn accepted_member_accounts(&self) -> impl Iterator<Item = &str> {
+        self.accepted_roster()
+            .filter_map(|(_, id)| self.member_account_id(&id))
+    }
+
     /// Scan accepted bindings once. Pending invites may already be visible
     /// in the roster and multiple devices may belong to the same account.
     pub(crate) fn accepted_pair_peer(&self, own: &str) -> Option<&str> {
@@ -305,6 +339,7 @@ impl ChannelState {
             .map(|(member, account)| (member.user_id(), account.clone()))
             .collect();
         self.accepted_members = self.account_members.keys().cloned().collect();
+        self.established_digest.take();
         self.members = participants.into_iter().map(|(member, _)| member).collect();
         self.members.sort_unstable_by_key(PublicIdentity::user_id);
         self.members.dedup();
@@ -317,6 +352,7 @@ impl ChannelState {
         for (member, account) in participants {
             let uid = member.user_id();
             if !self.is_member(&uid) {
+                self.established_digest.take();
                 self.members.push(member);
             }
             self.account_members.entry(uid).or_insert(account);
@@ -338,6 +374,7 @@ impl ChannelState {
     pub(crate) fn install_membership_projection(&mut self, projected: Self) {
         self.name = projected.name;
         self.name_version = projected.name_version;
+        self.established_digest.take();
         self.members = projected.members;
         self.epoch = projected.epoch;
         self.owner = projected.owner;
@@ -355,10 +392,29 @@ impl ChannelState {
     pub fn dissolve(&mut self) {
         self.dissolved = true;
     }
+    /// Canonical input to a network observation, never a cached authorization.
+    /// Pending members are included. Acceptance and policy have separate owners.
+    pub(crate) fn established_membership_digest(&self) -> [u8; 32] {
+        *self.established_digest.get_or_init(|| {
+            use sha2::{Digest, Sha256};
+            let mut hash = Sha256::new();
+            hash.update(self.genesis_owner.len().to_le_bytes());
+            hash.update(self.genesis_owner.as_bytes());
+            let mut members: Vec<_> = self.members.iter().collect();
+            members.sort_unstable_by_key(|m| (m.ed25519_pub, m.x25519_pub));
+            for member in members {
+                hash.update(member.ed25519_pub);
+                hash.update(member.x25519_pub);
+            }
+            hash.finalize().into()
+        })
+    }
+
     pub fn genesis_owner(&self) -> &str {
         &self.genesis_owner
     }
     pub fn set_genesis_owner(&mut self, owner: String) {
+        self.established_digest.take();
         self.genesis_owner = owner;
     }
     pub fn pending_invite(&self) -> bool {
@@ -411,6 +467,7 @@ impl ChannelState {
         if user_id == self.owner || !self.is_member(user_id) {
             return false;
         }
+        self.established_digest.take();
         self.members.retain(|member| member.user_id() != user_id);
         self.accepted_members.remove(user_id);
         self.epoch = self.epoch.saturating_add(1);
@@ -422,10 +479,22 @@ impl ChannelState {
     /// Content recipients, distinct from the roster's visible pending invitations.
     /// Legacy groups retain their original invitation/key-distribution contract.
     pub(crate) fn recipient_members(&self) -> Vec<PublicIdentity> {
+        self.recipient_members_matching(|_| true)
+    }
+
+    /// Narrow the roster by device before deriving IDs or cloning recipients.
+    pub(crate) fn recipient_members_matching(
+        &self,
+        candidate: impl Fn(&PublicIdentity) -> bool,
+    ) -> Vec<PublicIdentity> {
         self.members
             .iter()
             .filter(|member| {
-                self.account_owner.is_none() || self.is_accepted_member(&member.user_id())
+                // The iterator already establishes membership. Calling
+                // is_accepted_member here would scan the roster for each device.
+                candidate(member)
+                    && (self.account_owner.is_none()
+                        || self.accepted_members.contains(&member.user_id()))
             })
             .cloned()
             .collect()
@@ -676,6 +745,66 @@ mod tests {
         assert_eq!(ChannelMeta::decode(&junk), None);
         assert!(m.is_member(&a.public().user_id()));
         assert!(!m.is_member("nobody"));
+    }
+
+    #[test]
+    fn established_digest_tracks_full_keys_and_genesis_across_projection_changes() {
+        fn check_cold(state: &ChannelState) -> [u8; 32] {
+            use sha2::{Digest, Sha256};
+            assert!(state.established_digest.get().is_none());
+            let mut bytes = state.genesis_owner().len().to_le_bytes().to_vec();
+            bytes.extend_from_slice(state.genesis_owner().as_bytes());
+            let mut keys: Vec<_> = state
+                .members()
+                .iter()
+                .map(|m| (m.ed25519_pub, m.x25519_pub))
+                .collect();
+            keys.sort_unstable();
+            for (ed, x) in keys {
+                bytes.extend(ed);
+                bytes.extend(x);
+            }
+            let expected: [u8; 32] = Sha256::digest(bytes).into();
+            assert_eq!(state.established_membership_digest(), expected);
+            assert_eq!(state.established_digest.get(), Some(&expected));
+            expected
+        }
+
+        let a = DeviceIdentity::generate();
+        let b = DeviceIdentity::generate();
+        let id = new_channel_id();
+        let mut state = ChannelState::from_meta(id, meta("group", &[&a, &b], 1));
+        let before = state.encode_current().unwrap();
+        let initial = check_cold(&state);
+        assert_eq!(state.encode_current().unwrap(), before);
+        assert_eq!(
+            check_cold(&ChannelState::decode_current(&before).unwrap()),
+            initial
+        );
+        state.mark_invited(&b.public().user_id());
+        state.apply_meta(meta("stale", &[&a], 0));
+        assert_eq!(state.established_digest.get(), Some(&initial));
+        assert_eq!(state.established_membership_digest(), initial);
+
+        let mut rotated = meta("group", &[&a, &b], 2);
+        rotated.members[1].x25519_pub[0] ^= 1;
+        state.apply_meta(rotated);
+        assert_ne!(check_cold(&state), initial);
+        assert!(state.leave_member(&b.public().user_id()));
+        let solo = check_cold(&state);
+        state.install_account_invites(vec![(b.public(), "other".into())]);
+        assert_eq!(check_cold(&state), initial);
+        state.install_account_projection("own".into(), vec![(a.public(), "own".into())], 4);
+        assert_eq!(check_cold(&state), solo);
+        state.set_genesis_owner(b.public().user_id());
+        assert_ne!(check_cold(&state), solo);
+        let projected = ChannelState::from_meta(id, meta("group", &[&a, &b], 5));
+        assert_eq!(check_cold(&projected), initial);
+        state.install_indexed_membership_projection(projected);
+        // Projection replaces members but preserves the local genesis owner.
+        assert_ne!(check_cold(&state), initial);
+        state.set_genesis_owner(a.public().user_id());
+        assert_eq!(check_cold(&state), initial);
     }
 
     #[test]
@@ -1050,6 +1179,100 @@ mod tests {
         assert!(
             !state.is_member(&invited.public().user_id()),
             "a removed pending account must disappear from every device roster"
+        );
+    }
+
+    #[test]
+    fn recipient_filter_preserves_roster_order_and_account_acceptance() {
+        let owner = DeviceIdentity::generate();
+        let peer = DeviceIdentity::generate();
+        let invited = DeviceIdentity::generate();
+        let mut state = ChannelState::from_meta(
+            new_channel_id(),
+            meta("group", &[&owner, &peer, &invited], 0),
+        );
+        let own = owner.public();
+        let others = |member: &PublicIdentity| member != &own;
+        state.mark_invited(&invited.user_id());
+        let check_roster = |state: &ChannelState| {
+            let expected = state
+                .members()
+                .iter()
+                .filter(|member| others(member))
+                .map(|member| {
+                    let id = member.user_id();
+                    let accepted = state.is_accepted_member(&id);
+                    (member, id, accepted)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                state.roster_entries_matching(others).collect::<Vec<_>>(),
+                expected
+            );
+            let accepted = state
+                .accepted_roster()
+                .map(|(member, _)| member)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                accepted,
+                state
+                    .members()
+                    .iter()
+                    .filter(|member| state.is_accepted_member(&member.user_id()))
+                    .collect::<Vec<_>>()
+            );
+        };
+        check_roster(&state);
+        assert!(
+            !state
+                .accepted_roster()
+                .any(|(member, _)| member == &invited.public())
+        );
+        assert_eq!(
+            state.recipient_members_matching(others),
+            vec![peer.public(), invited.public()],
+            "legacy recipients retain roster order, including pending invitations"
+        );
+        state.install_account_projection(
+            "owner".into(),
+            vec![
+                (owner.public(), "owner".into()),
+                (peer.public(), "peer".into()),
+            ],
+            1,
+        );
+        state.install_account_invites(vec![(invited.public(), "invited".into())]);
+        assert_eq!(
+            state.recipient_members_matching(others),
+            vec![peer.public()]
+        );
+        assert!(state.accepted_member_accounts().any(|a| a == "peer"));
+        assert!(!state.accepted_member_accounts().any(|a| a == "invited"));
+        check_roster(&state);
+        state.accept_invite(&invited.user_id(), EventId::new([7; 32]));
+        assert_eq!(
+            state.recipient_members_matching(others),
+            state
+                .members()
+                .iter()
+                .filter(|m| others(m))
+                .cloned()
+                .collect::<Vec<_>>()
+        );
+        assert!(state.accepted_member_accounts().any(|a| a == "invited"));
+        check_roster(&state);
+        assert!(state.leave_member(&peer.user_id()));
+        assert!(!state.accepted_member_accounts().any(|a| a == "peer"));
+        check_roster(&state);
+        assert_eq!(
+            state.recipient_members_matching(others),
+            vec![invited.public()]
+        );
+        state.apply_meta(meta("group", &[&owner], 3));
+        check_roster(&state);
+        assert_eq!(
+            state.accepted_member_accounts().collect::<Vec<_>>(),
+            vec!["owner"]
         );
     }
 

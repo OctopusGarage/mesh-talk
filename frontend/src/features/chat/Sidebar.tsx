@@ -1,5 +1,8 @@
 import { useShallow } from "zustand/react/shallow";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { ConversationListVisible } from "./useConversationPane";
+import { useFollowUps } from "./useFollowUps";
+import { deferredView } from "./deferredView";
 import { NotesDialog } from "./notes/NotesDialog";
 import { PersonalStatus } from "./PersonalStatus";
 import { DriveDialog } from "./drive/DriveDialog";
@@ -11,6 +14,8 @@ import { MomentsDialog } from "./nearby/MomentsDialog";
 import { ForumShortcut } from "./nearby/NearbyDialog";
 import { FavoritesDialog } from "./favorites/FavoritesDialog";
 import {
+  Activity,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -20,6 +25,7 @@ import {
 } from "react";
 import {
   Bookmark,
+  Flag,
   ChevronsUp,
   ChevronsDown,
   ChevronDown,
@@ -57,10 +63,13 @@ import { hasReconnectingPresence, usePresence } from "@/store/presence";
 import {
   conversationList,
   selectContactGroups,
+  selectSidebarAccounts,
   type ConversationListRow,
   sidebarPeopleCounts,
 } from "./sidebar/conversationList";
 import { ConversationSection } from "./sidebar/ConversationSection";
+import { ConversationLayout } from "./sidebar/ConversationLayout";
+import { useMotionOK } from "@/lib/motion";
 import { PANE_OVERSCROLL } from "../../lib/desktopScroll";
 import { SidebarUtilities } from "./sidebar/SidebarUtilities";
 import {
@@ -74,9 +83,24 @@ import { CONNECTION_LABEL, connectionState } from "./connectionState";
 import { PresenceAvailability } from "./PresenceAvailability";
 import { CompatibilityNotice } from "./CompatibilityNotice";
 
-function SectionLabel({ children }: { children: React.ReactNode }) {
+const FollowUpList = deferredView(
+  async () => (await import("./FollowUpList")).FollowUpList,
+  undefined,
+  "page",
+);
+
+function SectionLabel({
+  children,
+  layoutKey,
+}: {
+  children: React.ReactNode;
+  layoutKey?: string;
+}) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-1 px-2.5 pb-1 pt-2.5 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
+    <div
+      data-layout-key={layoutKey}
+      className="flex flex-wrap items-center justify-between gap-x-1 px-2.5 pb-1 pt-2.5 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground"
+    >
       <span>{children}</span>
     </div>
   );
@@ -124,6 +148,7 @@ function OfflineContactsToggle({
       ref={button}
       type="button"
       data-testid="offline-contacts-toggle"
+      data-layout-key="offline"
       aria-expanded={expanded}
       aria-controls={controls}
       onClick={() => {
@@ -214,7 +239,6 @@ export function Sidebar({
     [rawAccounts, hiddenContacts, policyLoaded],
   );
   const channels = useChat((s) => s.channels);
-  const peers = useChat((s) => s.peers);
   const favorites = useChat((s) => s.favorites);
   const activeThemePack = usePacks((s) => s.selectedTheme);
   const themeCrest =
@@ -228,22 +252,31 @@ export function Sidebar({
   const dialogScope = JSON.stringify([owner, generation, runtime, myAccountId]);
   if (deletingChat && deletingChat.scope !== dialogScope) setDeletingChat(null);
   const ready = useChat((s) => s.ready);
-  // Known online people — distinct OTHER accounts that are presence-ONLINE (the same
-  // signal the conversation-row dots use, so the count always matches the visible green dots).
-  // Excludes post-office relays (infrastructure, not people) and our own other devices, and
-  // ignores roster entries that are merely lingering (seen, but past the online window) so the
-  // number doesn't drift from what's actually online.
-  const { networkPeople, onlinePeople } = usePresence(
-    useShallow((s) =>
-      sidebarPeopleCounts(
-        peers,
-        s.map,
-        myAccountId,
-        hiddenContacts,
-        policyLoaded,
-      ),
-    ),
+  const selectPeople = useMemo(
+    () => selectSidebarAccounts(myAccountId),
+    [myAccountId],
   );
+  const people = useChat(selectPeople);
+  const { networkPeople, onlinePeople, reconnecting, layoutReconnecting } =
+    usePresence(
+      useShallow((s) => {
+        const reconnecting = hasReconnectingPresence(s.map, myAccountId);
+        return {
+          ...sidebarPeopleCounts(
+            people,
+            s.map,
+            hiddenContacts,
+            policyLoaded,
+            s.contactLayout,
+          ),
+          reconnecting,
+          layoutReconnecting:
+            s.contactLayout && s.contactLayout !== s.map
+              ? hasReconnectingPresence(s.contactLayout, myAccountId)
+              : reconnecting,
+        };
+      }),
+    );
   const bootFailed = useChat((s) => s.bootFailed);
   const compatibilityNotice = useChat((s) => s.compatibilityNotice);
   const clearCompatibilityNotice = useChat((s) => s.setCompatibilityNotice);
@@ -268,9 +301,6 @@ export function Sidebar({
   // The own-profile dialog (avatar + display name editing), opened from the identity header.
   const [profileOpen, setProfileOpen] = useState(false);
   const { ssid, noNetwork } = useSidebarNetwork(ready);
-  const reconnecting = usePresence((s) =>
-    hasReconnectingPresence(s.map, myAccountId),
-  );
   const onlineHint = t("sidebar.peopleOnLan", { count: onlinePeople });
   const connection = connectionState({
     bootFailed,
@@ -305,7 +335,7 @@ export function Sidebar({
     ready &&
     graceElapsed &&
     networkPeople === 0 &&
-    !reconnecting &&
+    !layoutReconnecting &&
     !strandedDismissed;
 
   // A channel I own: renaming it changes the shared (synced) name for everyone. A contact —
@@ -394,6 +424,41 @@ export function Sidebar({
       conversationList(accounts, channels, favorites, t, myAccountId, ready),
     [accounts, channels, favorites, t, ready, myAccountId],
   );
+  const listVisible = useContext(ConversationListVisible);
+  const followUps = useFollowUps();
+  const [followUpScope, showFollowUps] = useState<string>();
+  const followUpButton = useRef<HTMLButtonElement>(null);
+  const reviewing = !!followUps && followUpScope === sessionScope;
+  // A failed read still needs a way to retry. Only a confirmed empty list
+  // ends the visit so Undo can restore the flag without reopening the list.
+  if (reviewing && followUps.items?.length === 0) showFollowUps(undefined);
+  const showFollowUpFlag =
+    reviewing || followUps?.failed || !!followUps?.items?.length;
+  const sources = useMemo(
+    () =>
+      new Map(
+        (reviewing
+          ? [
+              ...pinnedRows,
+              ...sourceAccountRows,
+              ...channelRows,
+              ...previousAccountRows,
+            ]
+          : []
+        ).map((row) => [convKey(row.conv), row.conv]),
+      ),
+    [
+      reviewing,
+      pinnedRows,
+      sourceAccountRows,
+      channelRows,
+      previousAccountRows,
+    ],
+  );
+  const backToChats = () => {
+    showFollowUps(undefined);
+    followUpButton.current?.focus({ preventScroll: true });
+  };
   const personal = sourceAccountRows[0]?.personal
     ? sourceAccountRows[0]
     : undefined;
@@ -449,6 +514,7 @@ export function Sidebar({
     [compact, personal, sourceAccountRows],
   );
   const { visible: accountRows, folded } = usePresence(selectGroups);
+  const motion = useMotionOK();
   const pinnedCount = pinnedRows.length;
   const offlineCount = directOpen && showOffline ? folded.length : 0;
   const directCount = directOpen ? accountRows.length : 0;
@@ -557,7 +623,30 @@ export function Sidebar({
             <CreateChannelDialog />
           </div>
         </div>
-        <SearchDialog />
+        <div className="flex items-center gap-1">
+          <SearchDialog />
+          {showFollowUpFlag && (
+            <button
+              type="button"
+              aria-pressed={reviewing}
+              ref={followUpButton}
+              data-testid="follow-ups-toggle"
+              title={t("followUps.title")}
+              aria-label={t("followUps.title")}
+              className={cn(
+                "flex size-8 shrink-0 items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                reviewing
+                  ? "bg-signal/10 font-medium text-signal"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
+              onClick={() =>
+                showFollowUps(reviewing ? undefined : sessionScope)
+              }
+            >
+              <Flag className={cn("size-4", reviewing && "fill-current")} />
+            </button>
+          )}
+        </div>
         {!rail && (
           <div
             data-testid="sidebar-shortcuts"
@@ -590,7 +679,19 @@ export function Sidebar({
         <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       </div>
 
+      {reviewing && owner && (
+        <Activity mode={listVisible ? "visible" : "hidden"}>
+          <FollowUpList
+            key={sessionScope}
+            owner={owner}
+            conversations={sources}
+            back={backToChats}
+            cancelLoad={backToChats}
+          />
+        </Activity>
+      )}
       <nav
+        hidden={reviewing}
         data-testid="conversation-nav"
         ref={attachNav}
         aria-label={t("conversation.list")}
@@ -599,6 +700,15 @@ export function Sidebar({
         onPointerDownCapture={cancelPendingFocus}
         className={`min-h-[min(7rem,18dvh)] flex-1 overflow-y-auto ${PANE_OVERSCROLL} px-2 pb-3`}
       >
+        <ConversationLayout
+          key={sessionScope}
+          nav={navScrollParent}
+          visible={accountRows}
+          folded={folded}
+          expanded={showOffline}
+          open={directOpen}
+          motion={motion}
+        />
         {pinnedRows.length > 0 && (
           <>
             <SectionLabel>{t("sidebar.pinned")}</SectionLabel>
@@ -728,7 +838,9 @@ export function Sidebar({
             </>
           )}
         </div>
-        <SectionLabel>{t("sidebar.channels")}</SectionLabel>
+        <SectionLabel layoutKey="channels">
+          {t("sidebar.channels")}
+        </SectionLabel>
         {channels.every((channel) => !!channel.previous_account) && (
           <p className="px-2.5 py-2 text-xs text-muted-foreground">
             {t("sidebar.noChannels")}

@@ -181,8 +181,10 @@ covers phone enrollment through a same-account node, two-way text DMs, offline
 queueing and optional post-office custody. See the [pairing steps](help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview)
 and [public office setup](network/post-office-federation.md). The development PWA uses
 the same production office as the public shell. Use `make pwa-dev-deploy`
-for the Cloudflare prerelease site. Both sites publish the same PWA build
-for a given revision. Keep the existing development origin
+for the Cloudflare prerelease site. Both sites share the same application
+code. The development installation uses the Mesh Talk Dev label and a
+[DEV tile](decisions.md#test-the-mobile-pwa-on-cloudflare-before-opening-its-integration-pr).
+Keep the existing development origin
 stable. Verify the installed Safari app in its default configuration before release.
 
 Publish the installable shell at `/mesh-talk/pwa/` on a stable HTTPS origin per
@@ -218,7 +220,11 @@ the user's public-network consent. A manual preference is optional.
 The phone can replicate encrypted snapshots through approved offices and
 renew foreground leases outside chat. See [limits and scope](network/post-office-federation.md#phone-directory-replicas).
 Enabled desktop gateways share the signed phone grant. Incremental contact subscriptions remain open. A public office can accept
-mail independently, but native directory lookups currently use a bridge.
+mail independently. Approved offices exchange public announcements without a
+per-viewer mail grant. Public custody still needs explicit account bridges for
+LAN transfer. See the [proposed authorization model](architecture/shared-client-office-architecture.md#proposed-authorization-for-federated-delivery).
+The [contact and presence proposal](architecture/shared-client-office-architecture.md#proposed-contact-and-presence-parity)
+describes independent public operation, privacy boundaries and acceptance.
 
 Offer the same phone operations through the paired computer, LAN offices
 and self-hosted public offices. Discover versioned capabilities after verifying

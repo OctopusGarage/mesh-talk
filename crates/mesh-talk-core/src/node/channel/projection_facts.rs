@@ -1,5 +1,5 @@
 //! Indexed per-event channel authority and bounded resumable reducer state.
-use super::super::channel_account_authority::AuthorityHistory;
+use super::super::channel_account_authority::{AuthorityHistory, AuthoritySnapshot};
 pub(crate) const LOAD_PROJECTION_SQL: &str = "SELECT next_rank,state,context FROM channel_projection_work WHERE job=CAST(?1 AS BLOB) AND channel=CAST(?2 AS BLOB)";
 use super::{graph::AuthorityGraph, projection::MembershipReducer, *};
 use crate::{
@@ -10,6 +10,15 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::Arc;
 
 const DOMAIN: &[u8; 16] = b"MeshPartEventsV1";
+
+// Index by the caller's slot so repeated IDs and unreachable gaps keep their
+// exact positions. Only this job's positive facts may populate the result.
+const AUTHORIZED_RUN_SQL: &str = "WITH input(slot,event) AS (VALUES
+    (0,?3),(1,?4),(2,?5),(3,?6),(4,?7),(5,?8),(6,?9),(7,?10),
+    (8,?11),(9,?12),(10,?13),(11,?14),(12,?15),(13,?16),(14,?17),(15,?18))
+    SELECT input.slot FROM input CROSS JOIN channel_event_authority a
+    WHERE input.event IS NOT NULL AND a.job=CAST(?1 AS BLOB)
+    AND a.channel=CAST(?2 AS BLOB) AND a.event=input.event AND a.allowed=1";
 const SCHEMA: &str = "
 CREATE TABLE channel_projection_work(
  job BLOB NOT NULL CHECK(length(job)=16),channel BLOB NOT NULL CHECK(length(channel)=32),
@@ -69,6 +78,57 @@ fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, LogError> {
         .deserialize(bytes)
         .map_err(|e| invalid(&e.to_string()))
 }
+type ProjectionRow = (i64, Option<Vec<u8>>, Vec<u8>);
+
+/// Copy bounded rows under the source guard. Decoding and member paging
+/// must run after releasing it because paging acquires its own guard.
+pub(super) struct ProjectionSnapshot {
+    facts: ProjectionFacts,
+    authority: AuthoritySnapshot,
+    row: Option<ProjectionRow>,
+}
+impl ProjectionSnapshot {
+    pub(super) fn restore(
+        self,
+        publication: Option<crate::node::channel_account_authority::PublicationCheck<'_>>,
+    ) -> Result<(MembershipReducer, i64), LogError> {
+        let authority = self.authority.restore()?;
+        let mut reducer = MembershipReducer::new(self.facts.channel);
+        let next = if let Some((rank, state, context)) = self.row {
+            let context: Context = decode(&context)?;
+            reducer.prior = state
+                .as_deref()
+                .map(ChannelState::decode_current)
+                .transpose()
+                .map_err(|e| invalid(&e.to_string()))?;
+            reducer.known_local = context.known_local;
+            reducer.ownership = context.ownership;
+            reducer.departure_accounts = context.departure_accounts;
+            reducer.bindings = context.bindings;
+            reducer.roots = context.roots;
+            rank
+        } else {
+            0
+        };
+        reducer.authority = authority;
+        let members: Vec<_> = reducer
+            .roots
+            .values()
+            .map(|(public, membership_event, acceptance_event, _)| {
+                super::super::channel_account_authority::LegacyAccountMember {
+                    public: public.clone(),
+                    membership_event: *membership_event,
+                    acceptance_event: *acceptance_event,
+                }
+            })
+            .collect();
+        reducer
+            .authority
+            .prepare_legacy_members_checked(members.iter(), true, publication)?;
+        reducer.history = Some(Arc::new(self.facts));
+        Ok((reducer, next))
+    }
+}
 impl ProjectionFacts {
     pub(super) fn initialize(c: &Connection, fresh: bool) -> Result<(), LogError> {
         if fresh {
@@ -100,63 +160,54 @@ impl ProjectionFacts {
         source_job: [u8; 16],
         channel: ConversationId,
     ) -> Result<(MembershipReducer, i64), LogError> {
-        let (authority, source_revision, row) =
-            AuthorityHistory::load_bound_with(profile.clone(), job, source_job, channel, |c| {
-                Ok(c.prepare_cached(LOAD_PROJECTION_SQL)?
-                    .query_row(
-                        params![job.as_slice(), channel.as_bytes().as_slice()],
-                        |r| {
-                            Ok((
-                                r.get::<_, i64>(0)?,
-                                r.get::<_, Option<Vec<u8>>>(1)?,
-                                r.get::<_, Vec<u8>>(2)?,
-                            ))
-                        },
-                    )
-                    .optional()?)
-            })?;
-        let mut reducer = MembershipReducer::new(channel);
-        let next = if let Some((rank, state, context)) = row {
-            let context: Context = decode(&context)?;
-            reducer.prior = state
-                .as_deref()
-                .map(ChannelState::decode_current)
-                .transpose()
-                .map_err(|e| invalid(&e.to_string()))?;
-            reducer.known_local = context.known_local;
-            reducer.ownership = context.ownership;
-            reducer.departure_accounts = context.departure_accounts;
-            reducer.bindings = context.bindings;
-            reducer.roots = context.roots;
-            rank
-        } else {
-            0
-        };
-        reducer.authority = authority;
-        let members: Vec<_> = reducer
-            .roots
-            .values()
-            .map(|(public, membership_event, acceptance_event, _)| {
-                super::super::channel_account_authority::LegacyAccountMember {
-                    public: public.clone(),
-                    membership_event: *membership_event,
-                    acceptance_event: *acceptance_event,
-                }
-            })
-            .collect();
-        reducer
-            .authority
-            .prepare_legacy_members(members.iter(), true)?;
-        reducer.history = Some(Arc::new(Self {
-            profile,
+        profile
+            .database()
+            .read(|c| Self::capture_on(c, profile.clone(), job, source_job, channel, None))?
+            .restore(None)
+    }
+
+    pub(super) fn capture_on(
+        c: &Connection,
+        profile: Arc<ProfileStorage>,
+        job: [u8; 16],
+        source_job: [u8; 16],
+        channel: ConversationId,
+        published_revision: Option<i64>,
+    ) -> Result<ProjectionSnapshot, LogError> {
+        let authority = AuthorityHistory::capture_on(
+            c,
+            profile.clone(),
             job,
-            channel,
-            source_revision,
             source_job,
-            append_only_network: false,
-            _query_lease: None,
-        }));
-        Ok((reducer, next))
+            channel,
+            published_revision,
+        )?;
+        let row = c
+            .prepare_cached(LOAD_PROJECTION_SQL)?
+            .query_row(
+                params![job.as_slice(), channel.as_bytes().as_slice()],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, Option<Vec<u8>>>(1)?,
+                        r.get::<_, Vec<u8>>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        Ok(ProjectionSnapshot {
+            facts: Self {
+                profile,
+                job,
+                channel,
+                source_revision: authority.source_revision(),
+                source_job,
+                append_only_network: false,
+                _query_lease: None,
+            },
+            authority,
+            row,
+        })
     }
     fn guard_on(&self, c: &Connection) -> Result<(), LogError> {
         if self.append_only_network {
@@ -186,8 +237,55 @@ impl ProjectionFacts {
             value.map(|value|value.try_into().map(EventId::new).map_err(|_|invalid("invalid authority event identity"))).transpose()
         })
     }
-    pub(super) fn is_authorized(&self, event: EventId) -> Result<bool, LogError> {
-        self.profile.database().read(|c| { self.guard_on(c)?; c.query_row("SELECT EXISTS(SELECT 1 FROM channel_event_authority WHERE job=?1 AND channel=?2 AND event=?3 AND allowed=1)",params![self.job.as_slice(),self.channel.as_bytes().as_slice(),event.as_bytes().as_slice()],|r|r.get(0)).map_err(Into::into) })
+    pub(super) fn authorized_page<const N: usize>(
+        &self,
+        mut events: [Option<EventId>; N],
+    ) -> Result<[Option<EventId>; N], LogError> {
+        self.profile.database().read(|c| {
+            self.guard_on(c)?;
+            const { assert!(N <= 16) };
+            if N >= 8 && events.iter().flatten().count() >= 8 {
+                let mut args = [None; 18];
+                args[0] = Some(self.job.as_slice());
+                args[1] = Some(self.channel.as_bytes().as_slice());
+                for (slot, event) in args[2..].iter_mut().zip(&events) {
+                    *slot = event.as_ref().map(|id| id.as_bytes().as_slice());
+                }
+                let mut allowed = [None; N];
+                let mut stmt = c.prepare_cached(AUTHORIZED_RUN_SQL)?;
+                let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
+                while let Some(row) = rows.next()? {
+                    let index: usize = row.get(0)?;
+                    let event = events
+                        .get(index)
+                        .copied()
+                        .flatten()
+                        .ok_or_else(|| invalid("invalid authority slot"))?;
+                    allowed[index] = Some(event);
+                }
+                return Ok(allowed);
+            }
+            let mut lookup = c.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM channel_event_authority
+                 WHERE job=CAST(?1 AS BLOB) AND channel=CAST(?2 AS BLOB)
+                 AND event=CAST(?3 AS BLOB) AND allowed=1)",
+            )?;
+            for slot in &mut events {
+                let Some(event) = *slot else { continue };
+                let allowed: bool = lookup.query_row(
+                    params![
+                        self.job.as_slice(),
+                        self.channel.as_bytes().as_slice(),
+                        event.as_bytes().as_slice()
+                    ],
+                    |r| r.get(0),
+                )?;
+                if !allowed {
+                    *slot = None;
+                }
+            }
+            Ok(events)
+        })
     }
     pub(super) fn parents_authorized(
         &self,

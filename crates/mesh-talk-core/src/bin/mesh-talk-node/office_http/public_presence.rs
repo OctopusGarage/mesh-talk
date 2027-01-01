@@ -17,7 +17,7 @@ impl Office {
         raw: &str,
         bridge: bool,
     ) -> Result<Json<Value>, Error> {
-        if raw.len() > 8192 {
+        if raw.len() > if bridge { 96 * 1024 } else { 8192 } {
             return Err(StatusCode::BAD_REQUEST);
         }
         let body: Value = serde_json::from_str(raw).map_err(|_| StatusCode::BAD_REQUEST)?;

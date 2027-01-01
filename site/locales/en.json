@@ -431,5 +431,11 @@
   "Disappearing messages": "Disappearing messages",
   "Allow the AppImage to run as a program in file permissions, then open it.": "Allow the AppImage to run as a program in file permissions, then open it.",
   "Open the package with your distribution’s package manager.": "Open the package with your distribution’s package manager.",
-  "Quit Mesh-Talk, then run the downloaded EXE installer.": "Quit Mesh-Talk, then run the downloaded EXE installer."
+  "Quit Mesh-Talk, then run the downloaded EXE installer.": "Quit Mesh-Talk, then run the downloaded EXE installer.",
+  "Connecting a phone?": "Connecting a phone?",
+  "This release doesn’t support phone pairing. Wait for a compatible Stable release before installing.": "This release doesn’t support phone pairing. Wait for a compatible Stable release before installing.",
+  "Install the desktop app, then open More → Link a device → Mobile & web. Keep your phone nearby.": "Install the desktop app, then open More → Link a device → Mobile & web. Keep your phone nearby.",
+  "We couldn’t confirm phone pairing support. Try again before downloading.": "We couldn’t confirm phone pairing support. Try again before downloading.",
+  "Sign in or create an identity. Open More → Link a device → Mobile & web. If prompted, enable LAN phone access, restart and sign in again. Choose Show QR code and scan it in Mesh Talk on your phone.": "Sign in or create an identity. Open More → Link a device → Mobile & web. If prompted, enable LAN phone access, restart and sign in again. Choose Show QR code and scan it in Mesh Talk on your phone.",
+  "Stable {version}": "Stable {version}"
 }

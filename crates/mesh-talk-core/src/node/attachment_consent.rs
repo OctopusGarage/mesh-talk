@@ -18,6 +18,7 @@ const MAGIC: &[u8; 6] = b"MTACPT";
 const COMPACT_AFTER: usize = 8192;
 mod indexed;
 pub(crate) use indexed::IndexedAttachmentConsent;
+pub(super) use indexed::PublicationPolicy;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum ReceiveDecision {
@@ -187,27 +188,27 @@ impl AttachmentConsent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReceiveClass {
     Automatic,
-    Video,
-    Attachment,
+    Video {
+        group: Option<ConversationId>,
+    },
+    Attachment {
+        group: Option<ConversationId>,
+        size: u64,
+    },
 }
 
-impl IndexedAttachmentConsent {
-    pub(super) fn resolve(
-        &self,
-        class: ReceiveClass,
+impl ReceiveClass {
+    // Explicit decisions and unconditional media never need preference reads.
+    fn resolve_with(
+        self,
         explicit: Option<bool>,
-        account: &str,
+        automatic: impl FnOnce() -> Result<bool, LogError>,
     ) -> Result<ReceiveDecision, LogError> {
         use ReceiveDecision::*;
-        Ok(match (class, explicit) {
-            (ReceiveClass::Automatic, _) | (_, Some(true)) => Accepted,
+        Ok(match (self, explicit) {
+            (Self::Automatic, _) | (_, Some(true)) => Accepted,
             (_, Some(false)) => Declined,
-            (ReceiveClass::Video, None)
-                if self.video_auto()? && self.contact_auto(account)? != Some(false) =>
-            {
-                Accepted
-            }
-            (ReceiveClass::Attachment, None) if self.preference(account)? => Accepted,
+            (_, None) if automatic()? => Accepted,
             _ => Pending,
         })
     }
@@ -215,24 +216,26 @@ impl IndexedAttachmentConsent {
 
 type IncomingOffer = (ReceiveClass, String, EventId, PublicIdentity);
 
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum AttachmentPeerRole {
+    Blocked,
+    Replica,
+    Sender(EventId),
+}
+
 impl Node {
     pub(in crate::node) fn queue_approved_incomplete_files(&self) {
-        let schedule = (|| -> Result<(), LogError> {
-            let generation = self
-                .attachment_consent
-                .lock()
-                .expect("consent lock")
-                .generation()?;
-            self.files
-                .lock()
-                .expect("files lock")
-                .request_download_scan(generation)
-        })();
+        let book = self.files.lock().expect("files lock").clone();
+        let schedule = self
+            .attachment_consent
+            .lock()
+            .expect("consent lock")
+            .request_download_scan(&book);
         if let Err(error) = schedule {
             log::warn!("file policy scan deferred: {error}");
         }
         self.file_pull_notify.notify_one();
-        self.note_file_change();
+        self.note_file_policy_change();
     }
 
     pub(in crate::node) fn incoming_offer(
@@ -255,12 +258,24 @@ impl Node {
         retained: Option<&crate::eventlog::Event>,
     ) -> Result<Option<(IncomingOffer, crate::file::AnyManifest)>, LogError> {
         let book = self.files.lock().expect("files lock").clone();
-        let Some(manifest) = book.manifest(file)? else {
+        let retained = retained.filter(|event| Some(event.id) == event_id);
+        let manifest = if let Some(event) = retained {
+            let snapshot = {
+                let log = self.log.lock().expect("log lock not poisoned");
+                book.retained_offer_snapshot(file, event, &log)?
+            };
+            let Some(snapshot) = snapshot else {
+                return Ok(None);
+            };
+            snapshot.validate()?
+        } else {
+            book.manifest_for_offer(file, event_id)?
+        };
+        let Some(manifest) = manifest else {
             return Ok(None);
         };
         let ids: Box<dyn Iterator<Item = Result<EventId, LogError>>> = match event_id {
-            Some(id) if book.has_manifest_event(file, id)? => Box::new(std::iter::once(Ok(id))),
-            Some(_) => return Ok(None),
+            Some(id) => Box::new(std::iter::once(Ok(id))),
             None => Box::new(
                 book.offers(Some(file), None)
                     .map(|offer| offer.map(|offer| offer.event)),
@@ -274,19 +289,7 @@ impl Node {
                 continue;
             }
             let loaded;
-            let event = if let Some(event) = retained.filter(|event| event.id == id) {
-                // Completion retention can acquire other owners between these
-                // reads. Preserve current visibility and read failures without
-                // fetching and authenticating the immutable body again.
-                if self
-                    .log
-                    .lock()
-                    .expect("log lock not poisoned")
-                    .event_conversation(&id)?
-                    != Some(event.conversation_id)
-                {
-                    continue;
-                }
+            let event = if let Some(event) = retained {
                 event
             } else {
                 loaded = self.log.lock().expect("log lock not poisoned").get(&id)?;
@@ -307,8 +310,9 @@ impl Node {
             if sender.is_some_and(|peer| proof.public() != *peer) {
                 continue;
             }
-            if event.conversation_id
-                == super::conversation::dm_conversation_id(&own, &proof.public())
+            let direct = event.conversation_id
+                == super::conversation::dm_conversation_id(&own, &proof.public());
+            if direct
                 && self.certified_sibling(&proof.public())
                 && !self.device_sync_policy().attachments
             {
@@ -323,30 +327,39 @@ impl Node {
                 .as_ref()
                 .is_none_or(|(_, _, previous, _)| id < *previous)
             {
-                selected = Some((
-                    if super::media_store::automatic_inline_image(&manifest)
-                        || super::forwarding::inline_record(
-                            &manifest,
-                            super::forwarding::IMAGE_RECORD,
-                        )
-                        || super::media_store::inline_voice(&manifest)
-                        || account == self.account_id()
-                    {
-                        ReceiveClass::Automatic
-                    } else if super::media_store::inline_video(&manifest)
+                let class = if super::media_store::automatic_inline_image(&manifest)
+                    || super::forwarding::inline_record(&manifest, super::forwarding::IMAGE_RECORD)
+                    || super::media_store::inline_voice(&manifest)
+                    || account == self.account_id()
+                {
+                    ReceiveClass::Automatic
+                } else {
+                    // A device-pair id can also carry channel membership. Only an
+                    // unambiguous direct host may inherit a private auto grant.
+                    let group = if direct && {
+                        let log = self.log.lock().expect("log lock");
+                        self.channel_checkpoints
+                            .direct_offer_only(log.repository()?, event.conversation_id)?
+                    } {
+                        None
+                    } else {
+                        Some(event.conversation_id)
+                    };
+                    if super::media_store::inline_video(&manifest)
                         || (super::forwarding::inline_record(
                             &manifest,
                             super::forwarding::VIDEO_RECORD,
                         ) && manifest.size() <= super::media_store::INLINE_VIDEO_LIMIT)
                     {
-                        ReceiveClass::Video
+                        ReceiveClass::Video { group }
                     } else {
-                        ReceiveClass::Attachment
-                    },
-                    account,
-                    id,
-                    proof.public(),
-                ));
+                        ReceiveClass::Attachment {
+                            group,
+                            size: manifest.original_size(),
+                        }
+                    }
+                };
+                selected = Some((class, account, id, proof.public()));
             }
         }
         Ok(selected.map(|offer| (offer, manifest)))
@@ -377,6 +390,16 @@ impl Node {
         &self,
         file: ConversationId,
     ) -> Result<Option<ReceiveDecision>, LogError> {
+        self.check_attachment_offers(file, |_, _| {})
+    }
+
+    /// Collect routing hints while resolving each exact offer. A match does
+    /// not end the scan: a later pending decision or read error must win.
+    fn check_attachment_offers(
+        &self,
+        file: ConversationId,
+        mut observe: impl FnMut(EventId, PublicIdentity),
+    ) -> Result<Option<ReceiveDecision>, LogError> {
         let explicit = self.equivalent_offer_decision(file)?;
         let offers = self
             .files
@@ -387,11 +410,12 @@ impl Node {
         let mut pending = false;
         let mut accepted = false;
         for offer in offers {
-            let Some((class, account, _, _)) =
+            let Some((class, account, manifest, sender)) =
                 self.incoming_offer(file, Some(offer?.event), None)?
             else {
                 continue;
             };
+            observe(manifest, sender);
             found = true;
             match if class == ReceiveClass::Automatic {
                 ReceiveDecision::Accepted
@@ -411,6 +435,42 @@ impl Node {
             ReceiveDecision::Declined
         }))
     }
+
+    /// Match incoming_offer's deterministic source across equivalent offers.
+    /// This is a routing hint only. Dial completion requires a fresh decision.
+    pub(super) fn accepted_download_source(
+        &self,
+        file: ConversationId,
+    ) -> Result<Option<(EventId, PublicIdentity)>, LogError> {
+        let mut source = None;
+        let decision = self.check_attachment_offers(file, |id, sender| {
+            if source.as_ref().is_none_or(|(previous, _)| id < *previous) {
+                source = Some((id, sender));
+            }
+        })?;
+        Ok(source.filter(|_| decision == Some(ReceiveDecision::Accepted)))
+    }
+
+    /// Only the first exact sender match in offer order can identify the
+    /// message to exchange with this authenticated peer. A replica has none.
+    pub(super) fn attachment_peer_role(
+        &self,
+        file: ConversationId,
+        peer: &PublicIdentity,
+    ) -> Result<AttachmentPeerRole, LogError> {
+        let mut role = AttachmentPeerRole::Replica;
+        let decision = self.check_attachment_offers(file, |id, sender| {
+            if role == AttachmentPeerRole::Replica && sender == *peer {
+                role = AttachmentPeerRole::Sender(id);
+            }
+        })?;
+        Ok(if decision == Some(ReceiveDecision::Accepted) {
+            role
+        } else {
+            AttachmentPeerRole::Blocked
+        })
+    }
+
     pub(in crate::node) fn attachment_chunk_author_allowed(
         &self,
         file: ConversationId,
@@ -480,8 +540,12 @@ impl Node {
             .offers(Some(file), None);
         let mut selected = None;
         for offer in offers {
-            if let Some((ReceiveClass::Attachment | ReceiveClass::Video, _, event, _)) =
-                self.incoming_offer(file, Some(offer?.event), None)?
+            if let Some((
+                ReceiveClass::Attachment { .. } | ReceiveClass::Video { .. },
+                _,
+                event,
+                _,
+            )) = self.incoming_offer(file, Some(offer?.event), None)?
             {
                 selected = Some(event);
                 break;
@@ -500,6 +564,7 @@ impl Node {
             self.check_attachment_space(&manifest)?;
         }
         // One durable decision covers all identical signed offer events for this file.
+        let book = self.files.lock().expect("files lock").clone();
         {
             use crate::transport::diagnostics;
             let mut consent = self
@@ -510,7 +575,7 @@ impl Node {
                 && consent
                     .file_decision(file)
                     .is_ok_and(|decision| decision != Some(accept));
-            consent.decide(event, accept).map_err(NodeError::Log)?;
+            consent.decide_download(&book, file, event, accept)?;
             if changed {
                 diagnostics::record_message(|metrics| {
                     let counter = if accept {
@@ -522,12 +587,8 @@ impl Node {
                 });
             }
         }
-        self.files
-            .lock()
-            .expect("files lock")
-            .request_download(file)?;
-        self.note_file_download_demand();
-        self.note_file_change();
+        self.note_file_download_demand(file);
+        self.note_file_progress_change();
         Ok(())
     }
 
@@ -543,6 +604,43 @@ impl Node {
             .lock()
             .expect("consent lock not poisoned")
             .contact_auto(account)
+    }
+
+    pub fn attachment_group_auto(&self, group: ConversationId) -> Result<Option<bool>, LogError> {
+        self.attachment_consent
+            .lock()
+            .expect("consent lock")
+            .group_auto(group)
+    }
+
+    pub fn set_attachment_group_auto(
+        &self,
+        group: ConversationId,
+        auto: Option<bool>,
+    ) -> Result<(), NodeError> {
+        self.attachment_consent
+            .lock()
+            .expect("consent lock")
+            .set_group_auto(group, auto)?;
+        self.queue_approved_incomplete_files();
+        Ok(())
+    }
+
+    /// Maximum original size in MiB for automatic ordinary file and folder receipt.
+    pub fn attachment_auto_limit(&self) -> Result<Option<u32>, LogError> {
+        self.attachment_consent
+            .lock()
+            .expect("consent lock")
+            .auto_limit()
+    }
+
+    pub fn set_attachment_auto_limit(&self, mib: Option<u32>) -> Result<(), NodeError> {
+        self.attachment_consent
+            .lock()
+            .expect("consent lock")
+            .set_auto_limit(mib)?;
+        self.queue_approved_incomplete_files();
+        Ok(())
     }
 
     pub fn set_attachment_global_auto(&self, auto: bool) -> Result<(), NodeError> {
@@ -573,6 +671,30 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_implicit_receive_preferences_propagate_lookup_failures() {
+        use ReceiveClass::{Attachment, Automatic, Video};
+        use ReceiveDecision::{Accepted, Declined};
+        let failed = || Err(LogError::StaleCursor);
+        for class in [
+            Attachment {
+                group: None,
+                size: 1,
+            },
+            Video { group: None },
+        ] {
+            assert!(matches!(
+                class.resolve_with(None, failed),
+                Err(LogError::StaleCursor)
+            ));
+            assert_eq!(class.resolve_with(Some(false), failed).unwrap(), Declined);
+            assert_eq!(class.resolve_with(Some(true), failed).unwrap(), Accepted);
+        }
+        for explicit in [None, Some(true), Some(false)] {
+            assert_eq!(Automatic.resolve_with(explicit, failed).unwrap(), Accepted);
+        }
+    }
 
     #[test]
     fn attachment_consent_warm_open_does_not_decode_retained_decisions() {

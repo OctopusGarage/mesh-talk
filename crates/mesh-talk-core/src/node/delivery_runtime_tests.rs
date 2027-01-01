@@ -2570,7 +2570,17 @@ async fn certified_account_rekey_bounds_unadvertised_receipt_sync_without_claimi
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn account_file_own_copy_first_stays_canonical_and_never_confirms_target() {
+    account_file_own_copy_first(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn account_file_own_copy_first_recovers_when_consent_precedes_manifest_open() {
+    account_file_own_copy_first(true).await;
+}
+
+async fn account_file_own_copy_first(delay_open: bool) {
     use super::test_support::IndependentPeerRuntime;
+    use crate::eventlog::sync::FileConsentStatus;
 
     let ad = tempfile::tempdir().unwrap();
     let bd = tempfile::tempdir().unwrap();
@@ -2627,6 +2637,16 @@ async fn account_file_own_copy_first_stays_canonical_and_never_confirms_target()
     let message = a.delivery.lock().unwrap().message(id).unwrap().clone();
     assert_eq!(message.destinations[0].device, cp.public());
     assert_eq!(message.destinations[0].event.id, id);
+    let own_offer = &message.destinations[0].event;
+    if delay_open {
+        // A parallel sync has committed this exact event, but its reception
+        // turn has not opened the manifest yet. Durable Have already succeeds.
+        c.log
+            .lock()
+            .unwrap()
+            .append_durable(own_offer.clone())
+            .unwrap();
+    }
     let actual = message
         .destinations
         .iter()
@@ -2683,8 +2703,19 @@ async fn account_file_own_copy_first_stays_canonical_and_never_confirms_target()
         at = Some(source);
         ct = Some(own_copy);
         let mut own_copy_pending = true;
+        let mut opened_after_pending = false;
         let own_received = tokio::time::timeout(std::time::Duration::from_secs(15), async {
             loop {
+                if delay_open && !opened_after_pending
+                    && a.outgoing_file_consent_status(id, id).unwrap() == Some(FileConsentStatus::Pending)
+                {
+                    c.process_file_events(own_offer.conversation_id);
+                    assert_eq!(
+                        c.attachment_consent_for_peer(file, id, &ap.public()).unwrap(),
+                        super::attachment_consent::ReceiveDecision::Accepted
+                    );
+                    opened_after_pending = true;
+                }
                 own_copy_pending = a.delivery.lock().unwrap().contains_file_destination(
                     id,
                     id,
@@ -2722,8 +2753,9 @@ async fn account_file_own_copy_first_stays_canonical_and_never_confirms_target()
         .await;
         assert!(
             own_received.is_ok(),
-            "own-copy confirmation failed: phase={phase} pending_destination={own_copy_pending}"
+            "own-copy confirmation failed: phase={phase} pending_destination={own_copy_pending} opened_after_pending={opened_after_pending}"
         );
+        assert_eq!(opened_after_pending, delay_open);
         // Once its copy is durable, the sibling may become unresponsive. Hold
         // both of its actual host workers: target delivery must still progress.
         // The real-time cutoff only retires a broken negative-control fixture;
@@ -10292,10 +10324,24 @@ async fn retained_relay_file_worker(slow: bool, count: u8, repair: u8) {
     }
     if repair == 1 {
         let prior = confirmations.load(Ordering::SeqCst);
+        let mut progress = a.subscribe_file_changes();
         super::delivery_runtime::assert_relay_held_repair(
             &a,
             || {
                 assert!(confirmations.load(Ordering::SeqCst) > prior);
+                assert!(
+                    a.files
+                        .lock()
+                        .unwrap()
+                        .attachment_custody_settled(
+                            files[0].1,
+                            files[0].0,
+                            &recipients[0].0.identity.public(),
+                            None,
+                        )
+                        .unwrap()
+                );
+                progress.borrow_and_update();
                 // Replace the actual storage owner with empty durable storage under
                 // the same relay identity, endpoint and role: there is no roster event.
                 let identity = DeviceIdentity::from_secret_bytes(keys.0, keys.1);
@@ -10325,6 +10371,10 @@ async fn retained_relay_file_worker(slow: bool, count: u8, repair: u8) {
         .await;
         let file = files[0].1;
         assert!(confirmations.load(Ordering::SeqCst) >= prior + 2);
+        assert!(
+            !progress.has_changed().unwrap(),
+            "repairing remote bytes for the same dispatch must not wake file observers"
+        );
         assert!(!recipients[0].0.file_ready_to_save(file).unwrap());
         server.abort();
         rejecting.abort();
@@ -11123,6 +11173,94 @@ fn expired_received_attachment_loses_readiness_after_cleanup() {
     );
     assert!(!output.exists());
     assert!(!dir.path().join("expired.mov.part").exists());
+}
+
+#[tokio::test]
+async fn account_dm_mailbox_retry_keeps_second_receipt_after_first_device_confirms() {
+    use crate::postoffice::opaque::RelayMailbox;
+    use std::time::Duration;
+    let root = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let desktop = DeviceIdentity::generate();
+    let phone = DeviceIdentity::generate();
+    let offline = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = offline.local_addr().unwrap().port();
+    drop(offline);
+    let (sender, _) = node(
+        root.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &Announce::new_with_account(&desktop, &account, "desktop", port),
+    );
+    let office = DeviceIdentity::generate();
+    let (ed, x) = office.secret_bytes();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay = Announce::new_post_office(&office, "office", listener.local_addr().unwrap().port());
+    let mailbox = RelayMailbox::new(&sender.identity, &phone.public(), &relay.public()).unwrap();
+    let storage = Arc::new(Mutex::new(
+        crate::postoffice::PostOffice::open(&root.path().join("office"), "pw", office).unwrap(),
+    ));
+    for proof in [
+        Announce::new_with_account(&phone, &account, "phone", port),
+        relay,
+    ] {
+        sender.roster.lock().unwrap().update(
+            &proof,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            &sender.user_id(),
+        );
+    }
+    let id = sender
+        .enqueue_to_account(&account.account_id(), b"one logical message", None)
+        .await
+        .unwrap();
+    let (original, wrapped) = {
+        let mut store = sender.delivery.lock().unwrap();
+        let copies = &store.message(id).unwrap().destinations;
+        let event = |device| &copies.iter().find(|d| d.device == device).unwrap().event;
+        let original = event(phone.public()).id;
+        let wrapped = mailbox.wrap(event(phone.public())).unwrap().id;
+        let first = event(desktop.public()).id;
+        store.mark_delivered_for(id, first).unwrap();
+        assert!(store.contains_destination(id, original));
+        (original, wrapped)
+    };
+    let mut tasks = tokio::task::JoinSet::new();
+    let serving = storage.clone();
+    tasks.spawn(async move {
+        super::postbox::run_relay_accept_loop(
+            DeviceIdentity::from_secret_bytes(ed, x),
+            listener,
+            serving,
+        )
+        .await;
+    });
+    tasks.spawn(sender.clone().run_delivery_loop());
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if storage.lock().unwrap().has(&wrapped)
+                && sender
+                    .delivery
+                    .lock()
+                    .unwrap()
+                    .mailbox_retry_deadline()
+                    .is_none()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the relay must hold the phone copy and stop redundant uploads");
+    tasks.shutdown().await;
+    let mut store = sender.delivery.lock().unwrap();
+    assert!(
+        store.contains_destination(id, original),
+        "relay custody discarded the phone receipt target"
+    );
+    store.mark_delivered_for(id, original).unwrap();
+    assert!(store.completed_work(id).is_none());
 }
 
 #[tokio::test]
@@ -12460,7 +12598,7 @@ async fn failed_media_completion_metadata_keeps_durable_bytes_pending() {
         &mut available,
         &mut channels,
         &mut peers,
-        Duration::from_secs(300),
+        tokio::time::Instant::now() + Duration::from_secs(300),
     );
     tokio::pin!(waiting);
     assert!(
@@ -12477,6 +12615,7 @@ async fn failed_media_completion_metadata_keeps_durable_bytes_pending() {
         tokio::time::timeout(Duration::from_secs(1), &mut waiting)
             .await
             .expect("a real consent decision must wake recovery before its repair deadline")
+            == super::participant_runtime::AttachmentWake::Signal
     );
     b.pull_pending_files().await;
     assert!(b.has_verified_file_completion(file));
@@ -14735,15 +14874,154 @@ async fn owned_read_failure_relay_consent_aborts_before_successful_empty_export(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn modern_relay_receive_stays_quiet_and_wakes_for_arrival_and_local_policy() {
-    modern_relay_receive_fixture(false).await;
+    modern_relay_receive_fixture(ReceiveScenario::Quiet).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn modern_relay_receive_preserves_original_observation_across_connection_replacement() {
-    modern_relay_receive_fixture(true).await;
+    modern_relay_receive_fixture(ReceiveScenario::RearmGap).await;
 }
 
-async fn modern_relay_receive_fixture(rearm_gap: bool) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn modern_relay_receive_rearms_after_disconnect_and_catches_gap_arrival() {
+    modern_relay_receive_fixture(ReceiveScenario::Disconnect).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn modern_relay_receive_folds_consumed_revision_and_wakes_for_next_arrival() {
+    modern_relay_receive_fixture(ReceiveScenario::CoveredRevision).await;
+}
+
+enum ReceiveScenario {
+    Quiet,
+    RearmGap,
+    Disconnect,
+    CoveredRevision,
+}
+
+async fn receive_across_covered_revision(
+    a: &Node,
+    b: &Arc<Node>,
+    earlier: &mut mpsc::UnboundedReceiver<ReceivedDm>,
+    inbox: &mut mpsc::UnboundedReceiver<ReceivedDm>,
+    proof: &Announce,
+    mut office: crate::postoffice::IndexedPostOffice,
+) {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use crate::postoffice::opaque::RelayMailbox;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    // Deliver these messages before the watch. Their relay copies advance
+    // only the remote cursor. A can then reply on the established session
+    // without racing two independent first messages.
+    let mailbox = RelayMailbox::new(&b.identity, &a.identity.public(), &proof.public()).unwrap();
+    let mut copies = Vec::new();
+    for text in ["baseline", "observed", "consumed before rearm"] {
+        let id = b
+            .enqueue_to_account(&a.account_id(), text.as_bytes(), None)
+            .await
+            .unwrap();
+        let event = b.delivery.lock().unwrap().message(id).unwrap().destinations[0]
+            .event
+            .clone();
+        NetworkSyncStore::ingest(
+            &mut *a.sync_store(&b.identity.public()).lock().unwrap(),
+            event.clone(),
+        )
+        .unwrap();
+        a.emit_new_messages(event.conversation_id);
+        assert_eq!(earlier.try_recv().unwrap().message_id, Some(id));
+        assert!(b.log.lock().unwrap().has(&event.id).unwrap());
+        let copy = mailbox.wrap(&event).unwrap();
+        b.opaque_receive_cache
+            .lock()
+            .unwrap()
+            .remember(mailbox.id(), &[(copy.id, event.id)]);
+        copies.push(copy);
+    }
+    // Establish first_seen before OBSERVE so both changes are revision-only.
+    office.ingest(copies.remove(0)).unwrap();
+    let (trace, mut phases) = mpsc::unbounded_channel();
+    let covered = Arc::new(AtomicUsize::new(0));
+    *b.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let covered = covered.clone();
+        let office = office.clone();
+        let rearms = AtomicUsize::new(0);
+        let deltas = AtomicUsize::new(0);
+        move |_, phase| match phase.as_str() {
+            "mailbox_watch_rearming" if rearms.fetch_add(1, Ordering::SeqCst) == 0 => {
+                // N arrives after the baseline drain and before its WAIT.
+                office.clone().ingest(copies[0].clone()).unwrap();
+            }
+            "watch_delta selected=1 total=1" => {
+                if deltas.fetch_add(1, Ordering::SeqCst) == 0 {
+                    // WAIT saw N. Append N+1 before the first MTOM1 request.
+                    office.clone().ingest(copies[1].clone()).unwrap();
+                }
+                trace.send("delta").unwrap();
+            }
+            "mailbox_watch_covered" => {
+                covered.fetch_add(1, Ordering::SeqCst);
+            }
+            "mailbox_watch_armed" => trace.send("armed").unwrap(),
+            _ => {}
+        }
+    }));
+    let worker = tokio::spawn(b.clone().run_post_office_drains());
+    tokio::time::timeout(Duration::from_secs(8), async {
+        for expected in ["armed", "delta", "armed"] {
+            assert_eq!(phases.recv().await, Some(expected));
+        }
+    })
+    .await
+    .expect("the completed delta must cover the arrival during receive");
+    let page = office.mailbox_delta_page(&mailbox.id(), None, 8).unwrap();
+    assert!(page.complete);
+    assert_eq!(page.ids.len(), 3);
+    let key = bincode::serialize(&(
+        proof.public(),
+        a.identity.public(),
+        mailbox.id(),
+        Option::<ConversationId>::None,
+    ))
+    .unwrap();
+    assert_eq!(
+        b.mailbox_receive_cursor_for_test(&key, mailbox.id()),
+        Some(page.cursor.after)
+    );
+    // Cross the one-second pacing window. Counting only delivered messages
+    // would miss a second, empty exchange of the same prefix.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(1500), phases.recv())
+            .await
+            .is_err(),
+        "the consumed revision must not trigger another drain"
+    );
+    assert_eq!(covered.load(Ordering::SeqCst), 1);
+    let id = a
+        .enqueue_to_account(&b.account_id(), b"next arrival", None)
+        .await
+        .unwrap();
+    let event = a.delivery.lock().unwrap().message(id).unwrap().destinations[0]
+        .event
+        .clone();
+    office.ingest(mailbox.wrap(&event).unwrap()).unwrap();
+    let message = tokio::time::timeout(Duration::from_secs(5), async {
+        assert_eq!(phases.recv().await, Some("delta"));
+        inbox.recv().await.unwrap()
+    })
+    .await
+    .expect("the next revision must wake receive without a repair poll");
+    assert_eq!(message.message_id, Some(id));
+    assert_eq!(message.text.as_slice(), b"next arrival");
+    worker.abort();
+    let _ = worker.await;
+}
+
+async fn modern_relay_receive_fixture(scenario: ReceiveScenario) {
+    let rearm_gap = !matches!(scenario, ReceiveScenario::Quiet);
+    let disconnect = matches!(scenario, ReceiveScenario::Disconnect);
     use crate::postoffice::{IndexedPostOffice, federation::IndexedRelayEndpoint};
     use crate::storage::profile::ProfileStorageLease;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14757,7 +15035,7 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
     let bob_account = Account::generate();
     let ap = Announce::new_with_account(&alice, &aa, "Alice", 9);
     let bp = Announce::new_with_account(&bob, &bob_account, "Bob", 9);
-    let (a, _) = node(ad.path(), alice, aa, &bp);
+    let (a, mut earlier) = node(ad.path(), alice, aa, &bp);
     let (b, mut inbox) = node(bd.path(), bob, bob_account, &ap);
     let mut verified = vec![ap.user_id.clone()];
     if !rearm_gap {
@@ -14786,10 +15064,13 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
     .unwrap();
     let endpoint = IndexedRelayEndpoint::new(office.clone(), None, None);
     let keys = relay.secret_bytes();
+    let cut = Arc::new(tokio::sync::Notify::new());
+    let disconnect_server = cut.clone();
     let server = tokio::spawn(async move {
         let mut connections = tokio::task::JoinSet::new();
         loop {
             tokio::select! {
+                _ = disconnect_server.notified() => connections.abort_all(),
                 accepted = listener.accept() => {
                     let (stream, _) = accepted.unwrap();
                     let endpoint = endpoint.clone();
@@ -14822,6 +15103,20 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
             .unwrap()
             .update(&proof, ip.parse().unwrap(), &b.user_id());
     }
+    if matches!(scenario, ReceiveScenario::CoveredRevision) {
+        Box::pin(receive_across_covered_revision(
+            &a,
+            &b,
+            &mut earlier,
+            &mut inbox,
+            &proof,
+            office,
+        ))
+        .await;
+        server.abort();
+        let _ = server.await;
+        return;
+    }
     let gap_event = if rearm_gap {
         let id = a
             .enqueue_to_account(&b.account_id(), b"arrived between drain and rearm", None)
@@ -14846,13 +15141,20 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
     *b.account_client_test_hook.lock().unwrap() = Some(Arc::new({
         let prepared = prepared.clone();
         let deltas = deltas.clone();
-        let injected = std::sync::atomic::AtomicBool::new(false);
+        let rearms = AtomicUsize::new(0);
         move |_, phase| {
-            if phase == "watch_delta selected=1 total=2" {
+            if phase == "watch_delta selected=1 total=2"
+                || (disconnect && phase == "watch_delta selected=1 total=1")
+            {
                 deltas.fetch_add(1, Ordering::SeqCst);
             }
+            // Close the established watch at the relay. Inject only after
+            // the subsequent full receive has finished, before its new WAIT.
+            if disconnect && phase == "mailbox_watch_armed" && rearms.load(Ordering::SeqCst) == 1 {
+                cut.notify_one();
+            }
             if phase == "mailbox_watch_rearming"
-                && !injected.swap(true, Ordering::SeqCst)
+                && rearms.fetch_add(1, Ordering::SeqCst) == usize::from(disconnect)
                 && let Some((_, event)) = &gap_event
             {
                 use crate::eventlog::sync::network::NetworkSyncStore;
@@ -14878,6 +15180,12 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
             .unwrap();
         assert_eq!(message.message_id, Some(id));
         assert_eq!(message.text.as_slice(), b"arrived between drain and rearm");
+        if disconnect {
+            assert!(
+                deltas.load(Ordering::SeqCst) > 0,
+                "the replacement WAIT must schedule the arrival before another ordinary poll"
+            );
+        }
         worker.abort();
         let _ = worker.await;
         server.abort();

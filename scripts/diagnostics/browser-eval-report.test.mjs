@@ -7,9 +7,14 @@ import { requiredBrowserPaths } from "../evals/browser-report.mjs";
 const complete = () => ({ stats: { expected: 1, unexpected: 0, skipped: 0, flaky: 0 }, errors: [], suites: [{ title: "portable-core.spec.ts", specs: [{ id: "fixture-id", title: "fixture case", ok: true, tests: [{ projectName: "chromium", status: "expected", results: [{ status: "passed", attachments: ["portable-browser-evidence", "portable-browser-screenshot", "trace"].map(name => ({ name, path: `/tmp/evidence/${name}` })) }] }] }] }] });
 test("portable matrix requires existing receipt and media cases in both tiers", async () => {
   const { requiredBrowserPaths } = await import("../evals/browser-report.mjs");
-  for (const [tier, count] of [["core", 111], ["extended", 112]]) {
+  for (const [tier, count] of [["core", 114], ["extended", 115]]) {
     const paths = requiredBrowserPaths(tier);
     assert.equal(paths.length, count);
+    for (const [file, title] of [
+      ["attachment-approval.spec.ts", "group reception is independent of private chats and supports keyboard selection"],
+      ["media-scroll.spec.ts", "message rows stay flat and Escape restores the actual menu opener"],
+      ["portable-core.spec.ts", "message Copy ignores automatic word selection and copies checked rows in log order"],
+    ]) assert.equal(paths.filter(path => path[0] === file && path[1] === title).length, 1);
     assert.ok(paths.some(path => path[0] === "browser-error-evidence.spec.ts" && path[1] === "browser evidence retains nested causes and preserves the strict error gate"));
     assert.ok(paths.some(path => path[0] === "portable-core.spec.ts" && path[1] === "presence waits for node readiness without showing a startup failure"));
     assert.ok(paths.some(path => path[1] === "city avatar thumbnails load after scrolling the gallery"));
@@ -36,7 +41,7 @@ test("portable matrix requires existing receipt and media cases in both tiers", 
     assert.ok(paths.some(path => path[0] === "automatic-delivery.spec.ts" && path[1] === "delivery recovery survives its receipt and returns focus safely, then retires on logout"));
     assert.equal(paths.filter(path => path[0] === "media-recovery.spec.ts").length, 1);
     assert.equal(paths.filter(path => path[0] === "media-lifecycle.spec.ts").length, 4);
-    assert.equal(paths.filter(path => path[0] === "media-scroll.spec.ts").length, 17);
+    assert.equal(paths.filter(path => path[0] === "media-scroll.spec.ts").length, 18);
     assert.ok(paths.some(path => path[0] === "media-scroll.spec.ts" && path[1] === "panoramic image failure keeps recovery controls inside the card"));
     assert.ok(paths.some(path => path[0] === "media-scroll.spec.ts" && path[1] === "legacy decode preserves the first visible message while reading history"));
     for (const metadata of ["dimensioned", "legacy"]) {
@@ -52,7 +57,7 @@ test("portable matrix requires existing receipt and media cases in both tiers", 
     assert.ok(paths.some(path => path[0] === "screenshot-portable.spec.ts" && path[1] === "clipboard denial retains the edited screenshot for retry without staging"));
     assert.equal(paths.filter(path => path[0] === "file-send-progress.spec.ts").length, 6);
     assert.equal(paths.filter(path => path[0] === "directory-transfer.spec.ts").length, 3);
-    assert.equal(paths.filter(path => path[0] === "attachment-approval.spec.ts").length, 4);
+    assert.equal(paths.filter(path => path[0] === "attachment-approval.spec.ts").length, 5);
     assert.ok(paths.some(path => path[0] === "attachment-approval.spec.ts" && path[1] === "an expired previously ready attachment becomes unavailable"));
     assert.equal(paths.filter(path => path[0] === "unread-badge.spec.ts").length, 15);
     assert.ok(paths.some(path => path[0] === "unread-badge.spec.ts" && path[1] === "channel mention indicator survives later traffic and clears when the mention is viewed"));

@@ -821,11 +821,16 @@ it("keeps reaction counts separate from toggles and anchors keyboard and pointer
       menu.dispatchEvent(key);
     });
     expect(key.defaultPrevented).toBe(true);
-    await act(async () =>
-      el
-        .querySelector<HTMLButtonElement>('[data-testid="message-more"]')!
-        .click(),
-    );
+    const more = el.querySelector<HTMLButtonElement>(
+      '[data-testid="message-more"]',
+    )!;
+    // WebKit does not focus a clicked button before Radix records its opener.
+    const opener = vi.fn();
+    menu.addEventListener("contextmenu", () => opener(document.activeElement), {
+      once: true,
+    });
+    await act(async () => more.click());
+    expect(opener).toHaveBeenCalledWith(more);
     expect(opened).toHaveBeenCalledTimes(2);
     const count = el.querySelector<HTMLButtonElement>(
       '[data-testid="reaction-count"]',
@@ -847,6 +852,17 @@ it("keeps reaction counts separate from toggles and anchors keyboard and pointer
     vi.unstubAllGlobals();
   }
 });
+
+async function openTranslation(host: HTMLElement) {
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[data-testid="message-translation"]')!
+      .click(),
+  );
+  return document.querySelector<HTMLElement>(
+    '[data-testid="message-translation-actions"]',
+  )!;
+}
 
 it("reads translated text only with a local voice and cancels stale speech before showing recovery", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -890,14 +906,19 @@ it("reads translated text only with a local voice and cancels stale speech befor
     result: { ...result, key: "draft", installation: undefined },
   }));
   const render = () => act(async () => root.render(h(MessageBubble, props)));
-  const click = async (label: string) =>
-    act(async () =>
-      Array.from(el.querySelectorAll<HTMLButtonElement>("menu button"))
-        .find((b) => b.textContent === label)!
-        .click(),
-    );
+  const click = async (label: string, beforeClick?: () => void) => {
+    const panel = await openTranslation(el);
+    const button = Array.from(panel.querySelectorAll("button")).find(
+      (b) => b.textContent === label,
+    )!;
+    beforeClick?.();
+    await act(async () => button.click());
+  };
   try {
     await render();
+    expect(el.querySelector("menu")!.textContent).not.toMatch(
+      /translation|read aloud/i,
+    );
     await click("Read aloud");
     expect(synth.speak.mock.calls[0][0]).toMatchObject({
       text: "hello",
@@ -906,13 +927,15 @@ it("reads translated text only with a local voice and cancels stale speech befor
     });
     const first = synth.speak.mock.calls[0][0];
     const voices = vi.spyOn(synth, "getVoices");
-    voices.mockReturnValueOnce([{ localService: true, lang: "en-AU" }]);
-    await click("Read aloud");
+    await click("Read aloud", () =>
+      voices.mockReturnValueOnce([{ localService: true, lang: "en-AU" }]),
+    );
     expect(synth.speak.mock.calls[1][0].lang).toBe("en-AU");
     first.onend();
     synth.speak.mock.calls[1][0].onerror();
-    voices.mockReturnValueOnce([{ localService: false, lang: "en-US" }]);
-    await click("Read aloud");
+    await click("Read aloud", () =>
+      voices.mockReturnValueOnce([{ localService: false, lang: "en-US" }]),
+    );
     expect(synth.speak).toHaveBeenCalledTimes(2);
     await click("Copy translation");
     expect(copy).toHaveBeenCalledWith("hello", expect.any(String));
@@ -990,21 +1013,53 @@ it("notifies history only for a successful whole-message copy and rejects stale 
     const owner = host.querySelector<HTMLElement>("[data-selection-source]")!;
     await click("copy");
     expect(notify).toHaveBeenCalledOnce();
+    const menu = host.querySelector("menu")!;
+    expect(
+      menu.querySelector('[data-testid="msg-reply"] .lucide-corner-up-left'),
+    ).not.toBeNull();
+    expect(
+      menu.querySelector('[data-testid="msg-forward"] .lucide-corner-up-right'),
+    ).not.toBeNull();
     const range = document.createRange();
     range.setStart(owner.firstChild!, 0);
     range.setEnd(owner.firstChild!, 7);
     window.getSelection()!.removeAllRanges();
+    // WebKit selects a word after secondary pointer down, before contextmenu.
+    const rightDown = () =>
+      owner.dispatchEvent(
+        new MouseEvent("pointerdown", { button: 2, bubbles: true }),
+      );
+    const open = async () =>
+      act(async () => {
+        owner.dispatchEvent(
+          new MouseEvent("contextmenu", { button: 2, bubbles: true }),
+        );
+      });
+    rightDown();
     window.getSelection()!.addRange(range);
+    await open();
+    expect(menu.querySelectorAll('[data-testid^="msg-copy"]')).toHaveLength(1);
+    await click("copy");
+    expect(copy).toHaveBeenLastCalledWith(props.m.text, expect.any(String));
+    expect(window.getSelection()!.isCollapsed).toBe(true);
+    window.getSelection()!.addRange(range);
+    rightDown();
+    await open();
+    expect(menu.querySelectorAll('[data-testid^="msg-copy"]')).toHaveLength(1);
+    await click("copy");
+    expect(copy).toHaveBeenLastCalledWith("Private", expect.any(String));
     await act(async () => {
       owner.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
     });
-    await click("copy-selection");
+    await click("copy");
     expect(copy).toHaveBeenLastCalledWith("Private", expect.any(String));
-    expect(notify).toHaveBeenCalledOnce();
+    expect(notify).toHaveBeenCalledTimes(2);
     owner.textContent = "updated";
-    await click("copy-selection");
-    expect(copy).toHaveBeenCalledTimes(2);
+    await click("copy");
+    expect(copy).toHaveBeenCalledTimes(4);
     expect(setError).toHaveBeenCalledOnce();
+    window.getSelection()!.removeAllRanges();
+    await open();
     copy.mockRejectedValueOnce(new Error("denied"));
     await click("copy");
     expect(setError).toHaveBeenCalledTimes(2);
@@ -1012,6 +1067,13 @@ it("notifies history only for a successful whole-message copy and rejects stale 
     await click("recall");
     expect(props.onRecall).not.toHaveBeenCalled();
     expect(setError).toHaveBeenCalledTimes(3);
+    await act(async () =>
+      root.render(h(MessageBubble, { ...props, selecting: true })),
+    );
+    expect(menu.querySelector('[data-testid="msg-copy"]')).toBeNull();
+    expect(
+      menu.querySelector('[data-testid="msg-select-messages"]'),
+    ).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -1093,6 +1155,7 @@ it("limits relay disclosure to a valid host, hides comparisons and anchors the i
   }));
   vi.spyOn(tr, "useComparison").mockImplementation((...args) => ({
     ...compare(...args),
+    available: true,
     active: true,
     close,
   }));
@@ -1123,20 +1186,34 @@ it("limits relay disclosure to a valid host, hides comparisons and anchors the i
         .click(),
     );
     expect(opened).toHaveBeenCalledOnce();
-    const action = (label: string) =>
-      Array.from(host.querySelectorAll<HTMLButtonElement>("menu button")).find(
-        (b) => b.textContent?.includes(label),
+    expect(host.querySelector("menu")!.textContent).not.toMatch(
+      /translat|relay.example.test/i,
+    );
+    const action = async (label: string) => {
+      const panel = await openTranslation(host);
+      expect(panel.textContent).not.toContain("/api/private");
+      const button = Array.from(panel.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes(label),
       )!;
-    expect(host.textContent).not.toContain("/api/private");
-    await act(async () => action("relay.example.test").click());
+      await act(async () => button.click());
+    };
+    await action("relay.example.test");
     expect(withHistory).toHaveBeenCalledOnce();
-    await act(async () => action("Hide translation").click());
+    await action("Hide translation");
     expect(close).toHaveBeenCalledOnce();
     expect(request).toHaveBeenCalledWith(false);
     for (endpoint of ["malformed", ""]) {
       await render();
-      expect(host.textContent).not.toContain("malformed");
-      expect(host.textContent).not.toContain("relay.example.test");
+      const panel = await openTranslation(host);
+      expect(panel.textContent).not.toContain("malformed");
+      expect(panel.textContent).not.toContain("relay.example.test");
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>(
+            '[data-testid="message-translation"]',
+          )!
+          .click(),
+      );
     }
   } finally {
     await act(async () => root.unmount());

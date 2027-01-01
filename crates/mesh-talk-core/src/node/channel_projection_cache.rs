@@ -1,5 +1,5 @@
 //! Bounded, principal-scoped metadata only. Event payloads never enter this cache.
-use super::privacy_sync::HistorySyncStamp;
+use super::privacy_sync::{HistorySyncStamp, SelectionStamp};
 use crate::{
     eventlog::{ConversationId, sync::network::SyncMetadata},
     identity::device::PublicIdentity,
@@ -51,7 +51,7 @@ enum Entry {
     Legacy(Box<ProjectionKey>, ProjectionMetadata),
     Paged(
         Option<Box<PagedProjectionScope>>,
-        HistorySyncStamp,
+        SelectionStamp,
         SyncMetadata,
     ),
     // This variant is exclusively ordinary outbound, non-denied pull-only work.
@@ -96,19 +96,53 @@ impl ChannelProjectionCache {
 
     pub fn get_paged(&self, stamp: &HistorySyncStamp) -> Option<SyncMetadata> {
         self.entries.iter().find_map(|entry| match entry {
-            Entry::Paged(_, stored, value) if stored == stamp => Some(*value),
+            Entry::Paged(_, stored, value) if &stored.exact == stamp => Some(*value),
             _ => None,
         })
+    }
+
+    /// Admission keeps at most one revision per scope. The caller must release
+    /// the cache lock and match the complete live stamp before using the answer.
+    pub fn paged_candidate(
+        &self,
+        scope: &PagedProjectionScope,
+    ) -> Option<(SelectionStamp, SyncMetadata)> {
+        self.entries.iter().find_map(|entry| match entry {
+            Entry::Paged(Some(key), stamp, value) if key.as_ref() == scope => {
+                Some((stamp.clone(), *value))
+            }
+            _ => None,
+        })
+    }
+
+    /// Advance only the exact candidate observed before checking live authority.
+    /// A late probe cannot resurrect an eviction or overwrite newer metadata.
+    pub fn refresh_paged(
+        &mut self,
+        scope: &PagedProjectionScope,
+        previous: &SelectionStamp,
+        current: SelectionStamp,
+    ) {
+        for entry in &mut self.entries {
+            if let Entry::Paged(Some(key), stored, _) = entry
+                && key.as_ref() == scope
+                && stored == previous
+            {
+                *stored = current;
+                return;
+            }
+        }
     }
 
     /// Return whether admission evicted another bounded metadata entry.
     pub fn insert_paged(
         &mut self,
         scope: Option<PagedProjectionScope>,
-        stamp: HistorySyncStamp,
+        stamp: impl Into<SelectionStamp>,
         value: SyncMetadata,
     ) -> bool {
-        if value.fingerprint.is_none() || self.get_paged(&stamp).is_some() {
+        let stamp = stamp.into();
+        if value.fingerprint.is_none() || self.get_paged(&stamp.exact).is_some() {
             return false;
         }
         if let Some(scope) = &scope {

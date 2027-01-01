@@ -30,23 +30,42 @@ const MAX_RECEIPT_PLAINTEXT: usize = 512;
 const MAX_RECEIPT_WIRE: usize = 1024;
 const MAX_DM_PLAINTEXT: usize = 256 * 1024;
 const MAX_PARENTS: usize = 1024;
-/// Legacy sealed-box decoders see a fixed 32-byte ephemeral key followed
-/// by an empty ciphertext vector. Strict parsers reject the trailing body;
-/// permissive parsers fail AEAD on empty ciphertext without allocating it.
-const RECEIPT_FRAME: [u8; 40] = {
-    let mut marker = [0; 40];
-    let mut index = 0;
-    while index < DOMAIN.len() {
-        marker[index] = DOMAIN[index];
-        index += 1;
-    }
-    marker[24] = VERSION;
-    marker
+pub(super) use mesh_talk_protocol::mailbox::{
+    DELIVERY_FRAME as RECEIPT_FRAME, QUIET_DELIVERY_FRAME, QUIET_RECEIPT_REQUEST,
 };
 
+pub(super) const RECEIPT_FRAMES: &[&[u8]] = &[&RECEIPT_FRAME, &QUIET_DELIVERY_FRAME];
+
+// MTDE1 logical IDs are shared by all copies and retries. A recall grant
+// owns the first 16 bytes. Keep its value and 96 random bits per grant.
+// Neither request marker authorizes recall or proves delivery.
+const GRANTED_REQUEST: &[u8; 4] = b"MTG1";
+
+pub(super) fn new_text_id(grant: Option<[u8; 16]>) -> [u8; 32] {
+    let mut id = super::node::random_msg_id();
+    if let Some(grant) = grant {
+        id[..16].copy_from_slice(&grant);
+        id[16..20].copy_from_slice(GRANTED_REQUEST);
+    } else {
+        id[..8].copy_from_slice(QUIET_RECEIPT_REQUEST);
+    }
+    id
+}
+
+fn unframe(wire: &[u8]) -> Option<&[u8]> {
+    RECEIPT_FRAMES
+        .iter()
+        .find_map(|marker| wire.strip_prefix(*marker))
+}
+
+#[cfg(test)]
 fn frame_receipt(sealed: Vec<u8>) -> Vec<u8> {
-    let mut framed = Vec::with_capacity(RECEIPT_FRAME.len() + sealed.len());
-    framed.extend_from_slice(&RECEIPT_FRAME);
+    framed(sealed, &RECEIPT_FRAME)
+}
+
+fn framed(sealed: Vec<u8>, marker: &[u8; 40]) -> Vec<u8> {
+    let mut framed = Vec::with_capacity(marker.len() + sealed.len());
+    framed.extend_from_slice(marker);
     framed.extend_from_slice(&sealed);
     framed
 }
@@ -179,8 +198,20 @@ impl ReceiptPayload {
         if recipient.public() != self.recipient_device {
             return Err(DmError::Encrypt);
         }
+        let frame = if self.requests_quiet() {
+            &QUIET_DELIVERY_FRAME
+        } else {
+            &RECEIPT_FRAME
+        };
         crate::dm::seal(recipient, &self.sender_device.x25519_pub, &self.encode()?)
-            .map(frame_receipt)
+            .map(|sealed| framed(sealed, frame))
+    }
+
+    fn requests_quiet(&self) -> bool {
+        let id = self.logical_id.as_bytes();
+        self.original_kind == EventKind::Message
+            && self.logical_id != self.original_event_id
+            && (id.starts_with(QUIET_RECEIPT_REQUEST) || &id[16..20] == GRANTED_REQUEST)
     }
 
     fn encode(&self) -> Result<Vec<u8>, DmError> {
@@ -387,10 +418,11 @@ pub(in crate::node) fn open_receipt_source(
     if !valid_account(&target_account) || target_account == sender_account {
         return None;
     }
-    let wire = event.ciphertext.strip_prefix(&RECEIPT_FRAME)?;
+    let wire = unframe(&event.ciphertext)?;
     let plaintext = crate::dm::open(sender, &target.x25519_pub, wire).ok()?;
     let payload = ReceiptPayload::decode(&plaintext)?;
-    if payload.sender_device != own_device
+    if (event.ciphertext.starts_with(&QUIET_DELIVERY_FRAME) && !payload.requests_quiet())
+        || payload.sender_device != own_device
         || payload.recipient_device != target
         || payload.sender_account != sender_account
         || payload.recipient_account != target_account
@@ -415,7 +447,7 @@ pub(in crate::node) fn valid_sealed_wire(wire: &[u8]) -> bool {
     if wire.len() > MAX_RECEIPT_WIRE {
         return false;
     }
-    let Some(wire) = wire.strip_prefix(&RECEIPT_FRAME) else {
+    let Some(wire) = unframe(wire) else {
         return false;
     };
     let Ok(envelope) = bincode::DefaultOptions::new()
@@ -434,10 +466,13 @@ pub(in crate::node) fn valid_sealed_wire(wire: &[u8]) -> bool {
 /// Metadata prefilter for indexed history selection. A possible match still
 /// requires the normal complete, authenticated Event and sealed-wire parser.
 pub(in crate::node) fn possible_sealed_wire_length(length: usize) -> bool {
-    (RECEIPT_FRAME.len()..=MAX_RECEIPT_WIRE).contains(&length)
+    // The strict fixed-int decoder above permits no padding. Even an empty
+    // payload carries the marker, ephemeral key, Vec length and tag.
+    const MIN_WIRE: usize = RECEIPT_FRAME.len() + 32 + 8 + 16;
+    (MIN_WIRE..=MIN_WIRE + MAX_RECEIPT_PLAINTEXT).contains(&length)
 }
 pub(in crate::node) fn possible_sealed_wire(length: usize, prefix: &[u8]) -> bool {
-    possible_sealed_wire_length(length) && prefix == RECEIPT_FRAME
+    possible_sealed_wire_length(length) && RECEIPT_FRAMES.contains(&prefix)
 }
 
 fn valid_signed_message(event: &Event) -> bool {

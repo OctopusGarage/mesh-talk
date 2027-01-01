@@ -187,21 +187,177 @@ it("rejects contact seeding when durable publication fails", async () => {
   );
 });
 
-it("applies a linked favorite only when this device enables contact sync", async () => {
-  mocks.policy.mockResolvedValueOnce({ contacts: false });
+it("keeps one local baseline while paused and imports only after opt-in", async () => {
+  mocks.policy.mockResolvedValue({ contacts: false });
   const stop = startLinkedContacts("owner");
-  await vi.waitFor(() => expect(mocks.preferences).toHaveBeenCalledTimes(1));
-  expect(mocks.setFavorite).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS);
-  expect(mocks.applyFavorites).toHaveBeenCalledWith(
-    "owner",
-    "source-crypto-account",
-    [{ id: contactId, pinned: true, custom_alias: "Alice", hidden: false }],
-    { [contactId]: null },
+  try {
+    await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS * 2);
+    expect(mocks.policy).toHaveBeenCalledTimes(3);
+    expect(mocks.preferences).not.toHaveBeenCalled();
+    expect(mocks.favorites).toHaveBeenCalledOnce();
+    expect(mocks.hidden).toHaveBeenCalledOnce();
+    expect(mocks.applyFavorites).not.toHaveBeenCalled();
+    mocks.policy.mockResolvedValue({ contacts: true });
+    await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS);
+    expect(mocks.preferences).toHaveBeenCalledOnce();
+    expect(mocks.applyFavorites).toHaveBeenCalledWith(
+      "owner",
+      "source-crypto-account",
+      [{ id: contactId, pinned: true, custom_alias: "Alice", hidden: false }],
+      { [contactId]: null },
+    );
+    expect(mocks.loadFavorites).toHaveBeenCalledOnce();
+    expect(mocks.publish).not.toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+});
+
+it("publishes only the final committed edit when contacts resume", async () => {
+  const { notifySyncInvalidation } = await import("../syncInvalidation");
+  mocks.policy.mockResolvedValue({ contacts: false });
+  const alias = (custom_alias: string) => ({
+    id: contactId,
+    pinned: true,
+    custom_alias,
+    hidden: false,
+  });
+  mocks.favorites.mockResolvedValue([alias("Original")]);
+  const stop = startLinkedContacts("owner");
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    mocks.favorites.mockResolvedValue([alias("Intermediate")]);
+    notifySyncInvalidation({ owner: "owner", kind: "contacts" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.publish).not.toHaveBeenCalled();
+    mocks.favorites.mockResolvedValue([alias("Final")]);
+    mocks.policy.mockResolvedValue({ contacts: true });
+    notifySyncInvalidation({ owner: "owner", kind: "state" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.publish).toHaveBeenCalledExactlyOnceWith(
+      "contacts",
+      `favorite:${contactId}`,
+      JSON.stringify({ pinned: true, custom_alias: "Final", hidden: false }),
+      "owner",
+      scope.account,
+    );
+    expect(mocks.applyFavorites).not.toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+});
+
+it("does not start preference reads after the policy owner retires", async () => {
+  let resolve!: (value: { contacts: boolean }) => void;
+  mocks.policy.mockImplementationOnce(
+    () => new Promise((done) => (resolve = done)),
   );
-  expect(mocks.loadFavorites).toHaveBeenCalledTimes(1);
-  expect(mocks.publish).not.toHaveBeenCalled();
-  stop();
+  const stop = startLinkedContacts("owner");
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    scope.account = "replacement";
+    resolve({ contacts: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.preferences).not.toHaveBeenCalled();
+    expect(mocks.applyFavorites).not.toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+});
+
+it("does not rewrite equal projections or already absent tombstones", async () => {
+  const missing = "ef".repeat(16);
+  mocks.favorites.mockResolvedValue([
+    { id: contactId, pinned: true, custom_alias: "Alice", hidden: false },
+  ]);
+  mocks.hidden.mockResolvedValue({
+    contacts: [{ account_id: contactId, name: "Alice" }],
+  });
+  const record = { revision: 5, device_id: "cd".repeat(16) };
+  mocks.preferences.mockResolvedValue([
+    {
+      ...record,
+      key: `favorite:${contactId}`,
+      value: JSON.stringify({ pinned: true, custom_alias: "  Alice  " }),
+    },
+    { ...record, key: `hidden:${contactId}`, value: JSON.stringify("Alice") },
+    { ...record, key: `favorite:${missing}`, value: null },
+    { ...record, key: `hidden:${missing}`, value: null },
+  ]);
+  const stop = startLinkedContacts("owner");
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.preferences).toHaveBeenCalledOnce();
+    expect(mocks.applyFavorites).not.toHaveBeenCalled();
+    expect(mocks.applyHidden).not.toHaveBeenCalled();
+    expect(mocks.loadFavorites).not.toHaveBeenCalled();
+    expect(mocks.loadHidden).not.toHaveBeenCalled();
+    mocks.preferences.mockResolvedValue([
+      { ...record, key: `favorite:${contactId}`, value: null, revision: 4 },
+    ]);
+    await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS);
+    expect(mocks.applyFavorites).not.toHaveBeenCalled();
+    expect(mocks.publish).not.toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+});
+
+it("keeps a committed favorite when the hidden batch fails and retries only the missing import", async () => {
+  const favorite = {
+    id: contactId,
+    pinned: true,
+    custom_alias: "Alice",
+    hidden: false,
+  };
+  const record = { revision: 5, device_id: "cd".repeat(16) };
+  mocks.preferences.mockResolvedValue([
+    {
+      ...record,
+      key: `favorite:${contactId}`,
+      value: JSON.stringify(favorite),
+    },
+    { ...record, key: `hidden:${contactId}`, value: JSON.stringify("Alice") },
+  ]);
+  mocks.applyHidden.mockRejectedValueOnce(new Error("disk unavailable"));
+  const stop = startLinkedContacts("owner");
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.applyFavorites).toHaveBeenCalledOnce();
+    expect(mocks.applyHidden).toHaveBeenCalledOnce();
+    mocks.favorites.mockResolvedValue([favorite]);
+    await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS);
+    expect(mocks.publish).not.toHaveBeenCalled();
+    expect(mocks.loadFavorites).toHaveBeenCalledOnce();
+    expect(mocks.applyFavorites).toHaveBeenCalledOnce();
+    expect(mocks.applyHidden).toHaveBeenCalledTimes(2);
+    expect(mocks.loadHidden).toHaveBeenCalledOnce();
+  } finally {
+    stop();
+  }
+});
+
+it("retains the original contact baseline across a failed first policy read", async () => {
+  mocks.policy.mockRejectedValueOnce(new Error("not ready"));
+  mocks.favorites.mockResolvedValueOnce([
+    { id: contactId, pinned: true, custom_alias: "Alice", hidden: false },
+  ]);
+  const stop = startLinkedContacts("owner");
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.preferences).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS);
+    expect(mocks.publish).toHaveBeenCalledExactlyOnceWith(
+      "contacts",
+      `favorite:${contactId}`,
+      null,
+      "owner",
+      scope.account,
+    );
+    expect(mocks.applyFavorites).not.toHaveBeenCalled();
+  } finally {
+    stop();
+  }
 });
 
 it("imports a signed-account hidden contact without accepting malformed keys", async () => {

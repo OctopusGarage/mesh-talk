@@ -13,6 +13,27 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 use tokio::net::TcpListener;
 
+#[test]
+fn desktop_office_settings_are_optional_bounded_and_never_follow_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("desktop-offices.json");
+    let load = || crate::node::public_mailbox::local_settings(dir.path());
+    assert!(load().is_none());
+    std::fs::write(&config, vec![b' '; 65537]).unwrap();
+    assert!(load().is_none());
+    std::fs::write(&config, [0xff]).unwrap();
+    assert!(load().is_none());
+    std::fs::write(&config, "[]").unwrap();
+    assert_eq!(load().as_deref(), Some("[]"));
+    #[cfg(unix)]
+    {
+        let target = dir.path().join("other");
+        std::fs::rename(&config, &target).unwrap();
+        std::os::unix::fs::symlink(target, config).unwrap();
+        assert!(load().is_none());
+    }
+}
+
 // Live positive observers may wait for a bounded projection, but storage and
 // authorization failures must remain fatal. Empty ready history stays distinct.
 fn ready_history(result: Result<Vec<HistoryEntry>, NodeError>) -> Option<Vec<HistoryEntry>> {
@@ -170,10 +191,23 @@ async fn completed_channel_receive_callbacks_are_quiet_and_new_messages_resume()
     let database = node.storage.database();
     let changes = database.read(|c| Ok(c.total_changes())).unwrap();
     let commits = database.successful_write_commits();
+    // Row counts alone miss attempts to write unchanged scheduling cursors.
+    database
+        .read(|c| {
+            c.pragma_update(None, "query_only", true)?;
+            Ok(())
+        })
+        .unwrap();
     for _ in 0..8 {
         node.process_channel_reception_inner(channel, "catch_up")
             .unwrap();
     }
+    database
+        .read(|c| {
+            c.pragma_update(None, "query_only", false)?;
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(
         database.read(|c| Ok(c.total_changes())).unwrap(),
         changes,
@@ -14056,13 +14090,21 @@ async fn setting_an_avatar_propagates_to_a_peer_account_over_loopback() {
     // confirms both the current card and its linked compatibility projection.
     alice_node.set_profile_display_name("Alice").unwrap();
     let contact = alice_node.routing_peer(&bob_node.user_id()).unwrap();
-    alice_node
-        .prepare_current_profile_delivery(&contact)
+    let prepared = alice_node
+        .prepare_current_profile(&contact)
         .unwrap()
         .unwrap();
-    let records = alice_node.contact_profile_records(&contact, conv).unwrap();
+    let records = alice_node
+        .contact_profile_records(&contact, prepared)
+        .unwrap();
     assert_eq!(records[1].parents, vec![records[0].id]);
-    assert!(alice_node.deliver_profile_to(&contact, conv).await);
+    assert_eq!(
+        Box::pin(alice_node.deliver_profile_observing(&contact, prepared, &Default::default()))
+            .await,
+        crate::node::profile_io::ProfilePublicationOutcome::Complete(
+            crate::node::profile_io::ProfileCompletion::Direct,
+        )
+    );
     for record in records {
         assert!(
             bob_node

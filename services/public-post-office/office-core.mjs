@@ -1,4 +1,8 @@
-import { setup, clear, mobile, arm, enqueue, drain } from "./mobile.mjs";
+import { AccountChallenges } from "./challenges.mjs";
+import { admittedPartition, directAccounts, directTarget, expireTransit, policy, publishTransit, routeTransit, setupTransit,
+  transitState, transitCapacity, transitNetwork, transitRoutes, transitPage, transitEcho, withdrawTransit } from "./transit.mjs";
+import { Availability, DirectoryInterests, PublicAnnouncements, directoryPins } from "./availability.mjs";
+import { setup, clear, mobile, arm, enqueue, enqueueInbox, drain } from "./mobile.mjs";
 import {
   officeSigningKey as signingKey,
   signOfficeMessage as nodeSignature,
@@ -23,6 +27,29 @@ const response = (body, status = 200, headers = {}) =>
     status,
     headers: { ...headers, "Cache-Control": "no-store" },
   });
+// Provider storage exhaustion affects every mailbox on this deployment.
+// Do not confuse a rejected account, a full mailbox, or a programming error
+// with that condition. Only expose a bounded retry hint to admitted callers.
+function storageExhausted(error) {
+  // A cold object may fail before handle() runs. An RPC or initialization
+  // error can wrap the provider's separate read or write limit message.
+  for (let depth = 0; error && depth < 3; depth++, error = error.cause) {
+    if (typeof error.message === "string" &&
+        /Exceeded allowed rows (?:read(?: or written)?|written) in Durable Objects free tier\b/.test(error.message))
+      return true;
+  }
+  return false;
+}
+function unavailable(cors = {}) {
+  const day = 86_400_000;
+  const seconds = Math.min(300, Math.ceil((day - Date.now() % day) / 1000));
+  return response({}, 503, {
+    ...cors,
+    "Access-Control-Expose-Headers": "Retry-After, Mesh-Talk-Unavailable",
+    "Mesh-Talk-Unavailable": "storage-quota",
+    "Retry-After": String(seconds),
+  });
+}
 async function readBody(request) {
   if (Number(request.headers.get("Content-Length")) > limit)
     throw Error("Body too large");
@@ -44,10 +71,12 @@ async function readBody(request) {
 }
 const validId = (value) =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
-// The Durable Object or SQLite file already scopes the account. Include
-// the exact mailbox in the local key and match the device in the same
-// DELETE. Unscoped pre-upgrade nonces expire without being accepted.
-const challengeKey = (mailbox, nonce) => mailbox + "/" + nonce;
+async function officeSignature(env, client) {
+  return nodeSignature(
+    await signingKey(env),
+    ["mesh-talk-public-office-identity-v1", client].join("\n"),
+  );
+}
 const mailboxId = (value) => validId(value) && value.startsWith("4d544633");
 const actions = [
   "mobile",
@@ -64,6 +93,8 @@ const actions = [
 ];
 // Transport a single-use proof in the upgrade header, never in the URL.
 // Each operation on the upgraded socket still requires a fresh proof.
+const pushInbox = '{"subscribe":true,"inbox":1,"push":1}';
+const inboxPacket = packet => packet === accountInbox || packet === pushInbox;
 const accountInbox = '{"subscribe":true,"inbox":1}';
 function subscription(request) {
   const header = request.headers.get("Sec-WebSocket-Protocol") ?? "";
@@ -78,7 +109,7 @@ function subscription(request) {
         header.split(",")[1].trim().replaceAll("-", "+").replaceAll("_", "/"),
       ),
     );
-    if (validId(proof?.account) && (proof.packet === '{"subscribe":true}' || proof.packet === accountInbox))
+    if (validId(proof?.account) && (proof.packet === '{"subscribe":true}' || inboxPacket(proof.packet)))
       return proof;
   } catch {
     return;
@@ -102,10 +133,15 @@ export const office = {
           ? !origin
           : request.headers.has("Origin")) ||
         !proof ||
-        !(env.ACCOUNT_KEYS ?? "").split(",").includes(proof.account)
+        !admittedPartition(env,proof.account)
       )
         return response({}, 403);
-      return env.MAIL.getByName(proof.account).fetch(request);
+      try {
+        return await env.MAIL.getByName(proof.account).fetch(request);
+      } catch (error) {
+        if (storageExhausted(error)) return unavailable();
+        throw error;
+      }
     }
     const action = pathname.slice(4);
     if (
@@ -120,7 +156,12 @@ export const office = {
       Vary: "Origin",
     };
     if (request.method === "OPTIONS")
-      return new Response(null, { status: 204, headers: cors });
+      return new Response(null, {
+        status: 204,
+        // Cache only the browser preflight. The current origin allowlist and
+        // device grants are still enforced on every operation.
+        headers: { ...cors, "Access-Control-Max-Age": "600" },
+      });
     if (request.method !== "POST") return response({}, 405, cors);
     const admin = ["grant", "revoke", "disable"].includes(action);
     if (
@@ -142,10 +183,7 @@ export const office = {
     }
     if (action === "identity") {
       if (!validId(body?.client)) return response({}, 400, cors);
-      const signature = await nodeSignature(
-        await signingKey(env),
-        ["mesh-talk-public-office-identity-v1", body.client].join("\n"),
-      );
+      const signature = await officeSignature(env, body.client);
       return Response.json(
         { signature, accountAccess: true },
         { headers: { ...cors, "Cache-Control": "no-store" } },
@@ -154,15 +192,26 @@ export const office = {
     // Cap object creation at provisioned accounts. The account is its root public key.
     if (
       !validId(body?.account) ||
-      !(env.ACCOUNT_KEYS ?? "").split(",").includes(body.account)
+      !admittedPartition(env,body.account)
     )
       return response({}, 403, cors);
-    const box = env.MAIL.getByName(body.account);
-    const [status, value] = await box.handle(action, body, false, origin);
+    let result;
+    try {
+      result = await env.MAIL.getByName(body.account).handle(action, body, false, origin);
+    } catch (error) {
+      if (storageExhausted(error)) return unavailable(cors);
+      throw error;
+    }
+    const [status, value] = result;
     await signReply(checks, env, action, body, status, value);
     return Response.json(value, {
       status,
-      headers: { ...cors, "Cache-Control": "no-store" },
+      headers: {
+        ...cors, "Cache-Control": "no-store",
+        ...(action === "challenge" && status === 429
+          ? { "Retry-After": "5", "Access-Control-Expose-Headers": "Retry-After" }
+          : {}),
+      },
     });
   },
 };
@@ -216,26 +265,47 @@ async function signReply(checks, env, action, body, status, value) {
       })),
     );
   }
-  if (action === "deposit" && (status === 200 || status === 201)) {
-    value.signature = await nodeSignature(
-      await signingKey(env),
-      checks.custodyText(
-        body.account,
-        body.mailbox,
-        value.id,
-        value.cursor,
-        value.expires,
-      ),
-    );
-  }
+  const rows = action === "deposit" && (status === 200 || status === 201)
+    ? [value] : action === "read" && body.lifetime === 1 && status === 200 ? value.items : [];
+  if (!rows.length) return;
+  const key = await signingKey(env);
+  await Promise.all(rows.map(async row => {
+    row.signature = await nodeSignature(key, checks.custodyText(
+      body.account, body.mailbox, row.id, row.cursor, row.expires,
+    ));
+  }));
 }
 
 function pruneAlerts(sql) {
   if (!sql.exec("SELECT 1 FROM account_access").toArray().length) {
+    sql.exec("DELETE FROM alerts WHERE json_extract(subscription,'$.inbox') IS NOT NULL");
     sql.exec(
       "DELETE FROM alerts WHERE NOT EXISTS (SELECT 1 FROM grants g WHERE g.device=alerts.device AND g.mailbox=alerts.mailbox) AND NOT EXISTS (SELECT 1 FROM paired_access p WHERE p.mailbox=alerts.mailbox)",
     );
   }
+}
+
+// Calculate a prefix without mutating custody. The protocol's normal admission
+// decision owns both limits. Neither sender clocks nor expiry order set age.
+function oldestPrefix(sql, usage, decide) {
+  const fits = value => value === "Append" || value === "AppendAndNotify";
+  if (!fits(decide({ n: 0, bytes: 0 }))) return;
+  let { n, bytes } = usage;
+  for (const row of sql.exec("SELECT cursor,length(wire) AS size FROM mail ORDER BY cursor")) {
+    n--;
+    bytes -= row.size;
+    const decision = decide({ n, bytes });
+    if (fits(decision)) return { cursor: row.cursor, count: usage.n - n, decision };
+  }
+}
+
+// A federated peer may still hold the evicted copy. Fence late reimports by
+// outer id only, until the original deadline or 1,024 more evictions.
+function retirePrefix(sql, cursor) {
+  sql.exec("INSERT OR REPLACE INTO mail_retired(id,expires) SELECT id,expires FROM mail WHERE cursor<=? ORDER BY cursor", cursor);
+  sql.exec("DELETE FROM mail_retired WHERE rowid <= (SELECT MAX(rowid) FROM mail_retired) - 1024");
+  sql.exec("DELETE FROM transit_mail WHERE cursor<=?", cursor);
+  sql.exec("DELETE FROM mail WHERE cursor<=?", cursor);
 }
 
 export function accountClass(Base, checks) {
@@ -260,12 +330,18 @@ export function accountClass(Base, checks) {
       );
       this.sql = ctx.storage.sql;
       setup(this.sql);
+      setupTransit(this.sql);
       this.config = env;
       // Presence is ephemeral. Reopening an object requires a fresh signed lease.
       this.leases = new Map();
+      this.availability = new Availability(checks.availability);
+      this.interests = new DirectoryInterests(checks.availability);
+      this.broadcasts = new PublicAnnouncements(checks.availability);
+      this.synced = new WeakSet();
       this.busy = new WeakSet();
       // A receive permit belongs to this socket generation, never to storage.
       this.live = new WeakMap();
+      this.viewers = new WeakMap();
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS account_bridges(device TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS routes(mailbox TEXT PRIMARY KEY,expires INTEGER);CREATE TABLE IF NOT EXISTS account_access(id INTEGER PRIMARY KEY CHECK(id=1)); CREATE TABLE IF NOT EXISTS directory(device TEXT, mailbox TEXT, revision INTEGER, data TEXT, PRIMARY KEY(device,mailbox));CREATE TABLE IF NOT EXISTS paired_access(bridge TEXT,mailbox TEXT,PRIMARY KEY(bridge,mailbox));CREATE TABLE IF NOT EXISTS revoked(device TEXT PRIMARY KEY)",
       );
@@ -275,8 +351,16 @@ export function accountClass(Base, checks) {
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS grants(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox)); CREATE TABLE IF NOT EXISTS challenge(nonce TEXT PRIMARY KEY, device TEXT NOT NULL, expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS mail(cursor INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT NOT NULL, id TEXT UNIQUE NOT NULL, wire BLOB NOT NULL, expires INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS mail_page ON mail(mailbox,cursor); CREATE TABLE IF NOT EXISTS rate(device TEXT PRIMARY KEY, window INTEGER, attempts INTEGER); CREATE TABLE IF NOT EXISTS settings(disabled INTEGER NOT NULL);",
       );
+      this.challenges = new AccountChallenges(this.sql, checks);
+      // Both the due sweep and the next alarm must cost only the expired
+      // prefix, even when an unrelated push wakes a large mailbox.
+      this.sql.exec("CREATE INDEX IF NOT EXISTS mail_expiry ON mail(expires)");
+      this.sql.exec("CREATE TABLE IF NOT EXISTS mail_retired(id TEXT PRIMARY KEY,expires INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS retired_expiry ON mail_retired(expires)");
     }
     #snapshotBusy = false;
+    // One negative capacity hint per live owner. Never admit a new row from
+    // memory. SQLite is authoritative on every append, restart and expiry.
+    #pressure;
     #requireMigrationAccount(account, maintenance) {
       const configured = this.config.OFFICE_MIGRATION_ACCOUNT;
       if (
@@ -294,6 +378,7 @@ export function accountClass(Base, checks) {
     }
     async importSnapshot(account, identity, snapshot) {
       this.#requireMigrationAccount(account, true);
+      this.#pressure = undefined;
       await this.#runSnapshot(() =>
         importOfficeSnapshot(
           this.ctx.storage,
@@ -325,14 +410,11 @@ export function accountClass(Base, checks) {
       const desktop = pathname === "/v1/device-events";
       const phone = desktop || pathname === "/v1/events";
       const b = subscription(request);
-      if (
-        !b ||
-        (desktop && (request.headers.has("Origin") || !validId(b.device) || !(await certified(b)))) ||
-        (await this.handle(phone ? "events" : "presence-bridge", b))[0] !==
-          (phone ? 202 : 200)
-      )
+      if (!b || (desktop && (request.headers.has("Origin") || !validId(b.device) || !(await certified(b)))))
         return response({}, 403);
-      if (b.packet === accountInbox &&
+      const [status] = await this.handle(phone ? "events" : "presence-bridge", b);
+      if (status !== (phone ? 202 : 200)) return response({}, status === 503 ? 503 : 403);
+      if (inboxPacket(b.packet) &&
           (pathname !== "/v1/events" || !(await certified(b)) || this.writer(b) !== "AccountPhone"))
         return response({}, 403);
       const tag = b.device + "/" + b.mailbox;
@@ -347,10 +429,11 @@ export function accountClass(Base, checks) {
               extra.account !== b.account ||
               extra.packet !== b.packet ||
               (desktop && !(await certified(extra))) ||
-              tags.includes("mail/" + extra.mailbox) ||
-              (await this.handle("events", extra))[0] !== 202
+              tags.includes("mail/" + extra.mailbox)
             )
               return response({}, 403);
+            const [next] = await this.handle("events", extra);
+            if (next !== 202) return response({}, next === 503 ? 503 : 403);
             tags.push(
               "mail/" + extra.mailbox,
               "slot/" + (b.also.indexOf(extra) + 1) + "/" + extra.mailbox,
@@ -365,9 +448,9 @@ export function accountClass(Base, checks) {
         // Earlier scopes may have changed role while verifying later ones.
         if (![b, ...(b.also ?? [])].every((scope) => checks.publicPhoneWriter(this.writer(scope))))
           return response({}, 403);
-        if (b.packet === accountInbox) {
+        if (inboxPacket(b.packet)) {
           if (this.writer(b) !== "AccountPhone") return response({}, 403);
-          tags.push("inbox");
+          tags.push(b.packet === pushInbox ? "push-inbox" : "inbox");
         }
         tags.push("phone");
       } else {
@@ -388,6 +471,10 @@ export function accountClass(Base, checks) {
           tags.push("presence-hints");
         if (this.bridge(b) && b.mailbox === control) {
           tags.push("inventory");
+          if (b.directoryHints === 2) tags.push("directory-v2");
+          const pins = directoryPins(this.config);
+          if (b.directoryHints === 3 && pins?.source === b.account && pins.devices.includes(b.device))
+            tags.push("directory-v3");
           if (b.directional === true) tags.push("directional");
         }
         for (const socket of this.ctx.getWebSockets(tag))
@@ -396,7 +483,7 @@ export function accountClass(Base, checks) {
       tags.push("account/" + b.account);
       // Snapshot and registration are synchronous under the same account owner.
       // The primary mailbox already catches up on heartbeat.
-      const catchup = tags.includes("inbox")
+      const catchup = inboxPacket(b.packet)
         ? this.sql.exec(
             "SELECT mailbox, MAX(cursor) AS tail FROM mail WHERE expires>? GROUP BY mailbox ORDER BY tail DESC LIMIT 256",
             Date.now(),
@@ -404,6 +491,7 @@ export function accountClass(Base, checks) {
               this.writer({device: b.device, mailbox}) === "AccountPhone")
           .map(({mailbox,tail}) => "inbox/" + mailbox + "/" + tail)
         : [];
+      if (tags.includes("directory-v3")) catchup.push("directory/ready");
       if (this.ctx.upgrade) return this.ctx.upgrade(tags, catchup);
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server, tags);
@@ -437,11 +525,19 @@ export function accountClass(Base, checks) {
       try {
         const { id, action, body } = JSON.parse(message);
         const inventory = tags.includes("inventory");
+        const challenge =
+          action === "challenge" && validId(body?.client) &&
+          (inventory || tags.includes("mail/" + body.mailbox));
         const lookup =
           inventory &&
           action === "presence-bridge" &&
-          body?.packet === '{"discover":true}' &&
-          body?.mailbox === control;
+          body?.mailbox === control &&
+          (body.packet === '{"discover":true}' ||
+            (tags.includes("directory-v3") && typeof body.packet === "string" &&
+              JSON.parse(body.packet)?.broadcast === 1));
+        const bridgePresence = inventory && action === "presence-bridge" &&
+          mailboxId(body?.mailbox) && body.mailbox !== control &&
+          body.account !== transitNetwork(this.config)?.id;
         const mail =
           ["read", "deposit"].includes(action) &&
           (inventory
@@ -451,7 +547,9 @@ export function accountClass(Base, checks) {
           !Number.isSafeInteger(id) ||
           id < 1 ||
           !(
+            challenge ||
             lookup ||
+            bridgePresence ||
             mail ||
             (checks.phoneSocketAction(action) &&
               tags.includes("phone") &&
@@ -462,17 +560,21 @@ export function accountClass(Base, checks) {
           !validId(body.mailbox) ||
           !tags.includes("account/" + body.account) ||
           !tags.includes("device/" + body.device) ||
-          !(this.config.ACCOUNT_KEYS ?? "").split(",").includes(body.account) ||
+          !admittedPartition(this.config,body.account) ||
           text(message).length > limit
         )
           return socket.close(1008, "Invalid scope");
-        let [status, value] = await this.handle(action, body, inventory);
+        let [status, value] = await this.handle(action, body, inventory ? "inventory" : "mail", null, null, null,
+          !inventory && action === "presence" ? socket : null);
+        if (challenge && status === 200)
+          value.signature = await officeSignature(this.config, body.client);
         if (action === "live" && status === 202)
           [status, value] = await this.forwardLive(socket, body);
         await signReply(checks, this.config, action, body, status, value);
         if (socket.readyState === 1)
           this.sendSocket(socket, JSON.stringify({ id, status, value }));
-      } catch {
+      } catch (error) {
+        if (storageExhausted(error)) return socket.close(1013, "Try again later");
         socket.close(1008, "Invalid request");
       } finally {
         this.busy.delete(socket);
@@ -575,9 +677,12 @@ export function accountClass(Base, checks) {
     }
     webSocketClose(socket) {
       this.live.delete(socket);
+      this.viewers.delete(socket);
       socket.close(1000);
     }
     bridge(b) {
+      const network = transitNetwork(this.config);
+      if (network && b.account === network.id) return network.members.includes(b.device);
       return (
         this.sql
           .exec("SELECT 1 FROM account_bridges WHERE device=?", b.device)
@@ -608,27 +713,209 @@ export function accountClass(Base, checks) {
         socket.close(1008, "Reauthorize");
       }
     }
-    invalidateRoutes(mailbox, kind = "changed", origin) {
+    invalidateRoutes(mailbox, kind = "changed", origin, priorityMailbox) {
       for (const socket of this.ctx.getWebSockets("inventory")) {
         try {
           const tags = this.ctx.getTags(socket);
+          const network = transitNetwork(this.config);
+          if (network && tags.includes("account/" + network.id) &&
+              !network.members.some(device => tags.includes("device/" + device))) {
+            socket.close(1008,"Reauthorize");
+            continue;
+          }
           if (origin && tags.includes("device/" + origin)) continue;
-          const hint = tags.includes("directional")
-            ? kind
-            : "changed";
-          this.sendSocket(socket, mailbox ? hint + "/" + mailbox : "changed");
+          const directional = tags.includes("directional");
+          const target = mailbox ?? (directional ? priorityMailbox : undefined);
+          const hint = directional && mailbox ? kind : "changed";
+          this.sendSocket(socket, target ? hint + "/" + target : "changed");
         } catch {
           /* reconnect replays the inventory */
         }
       }
     }
-    async handle(action, b, inventorySocket = false, requestOrigin = null) {
+    directorySources(pins) {
+      return new Set(pins.devices.filter(device => this.bridge({ device })));
+    }
+    directorySockets(source, sources) {
+      const active = new Map();
+      for (const socket of this.ctx.getWebSockets("directory-v3")) {
+        const tags = this.ctx.getTags(socket);
+        if (socket.readyState !== 1 || !tags.includes("inventory") ||
+            !tags.includes("account/" + source)) continue;
+        for (const id of sources)
+          if (tags.includes("device/" + id)) active.set(id, socket);
+      }
+      return active;
+    }
+    notifyPublishers(sockets) {
+      for (const socket of sockets.values()) {
+        try { this.sendSocket(socket, "directory/refresh"); } catch { /* reconnect catches up */ }
+      }
+    }
+    // Internal RPC only. No public endpoint can choose a source or send an
+    // unverified device record into another account's directory.
+    deliverParticipants({owner,device,end,page}) {
+      if (this.config.OFFICE_MIGRATION_ACCOUNT || !directoryPins(this.config) ||
+          end <= Date.now()/1000 || !this.accountAccess({device}) ||
+          !(this.config.ACCOUNT_KEYS ?? "").split(",").includes(owner)) return;
+      for (const socket of this.ctx.getWebSockets("device/" + device)) {
+        const sub = this.viewers.get(socket);
+        if (!sub || sub.id !== page.id || sub.end <= Date.now()/1000 ||
+            socket.readyState !== 1 || !this.ctx.getTags(socket).includes("account/" + owner) ||
+            this.writer({device,mailbox:sub.mailbox}) !== "AccountPhone") continue;
+        try { this.sendSocket(socket, JSON.stringify({participants:page})); }
+        catch { this.viewers.delete(socket); }
+      }
+    }
+    notifyViewers(pins) {
+      const pending = this.broadcasts.changes(this.directorySources(pins));
+      if (!pending.length) return;
+      const run = async () => {
+        while (pending.length) {
+          const update = pending.pop();
+          try {
+            const target = update.owner === pins.source ? this : this.config.MAIL.getByName(update.owner);
+            await target.deliverParticipants(update);
+          } catch { /* The next signed renewal reconciles any skipped version. */ }
+        }
+      };
+      const work = Promise.all(Array.from({length:Math.min(4,pending.length)},run));
+      this.ctx.waitUntil?.(work);
+    }
+    localAnnouncement(account, device, peer, watch) {
+      const pins = directoryPins(this.config);
+      if (this.config.OFFICE_MIGRATION_ACCOUNT || !pins ||
+          !(this.config.ACCOUNT_KEYS ?? "").split(",").includes(account) ||
+          (this.config.MAIL.idFromName && !this.ctx.id.equals(this.config.MAIL.idFromName(pins.source))))
+        return;
+      if (!peer) return this.broadcasts.withdraw(account, device);
+      if (this.sql.exec("SELECT 1 FROM settings LIMIT 1").toArray().length) return;
+      if (this.broadcasts.register(account, device, peer)) {
+        this.notifyPublishers(this.directorySockets(pins.source, this.directorySources(pins)));
+        this.notifyViewers(pins);
+      }
+      if (watch) return this.queryParticipants(pins.source,watch.data,watch.stream);
+    }
+    async updateAnnouncement(account, device, peer, watch) {
+      const pins = directoryPins(this.config);
+      if (!pins) return;
+      try {
+        const target = account === pins.source ? this : this.config.MAIL.getByName(pins.source);
+        return await target.localAnnouncement(account, device, peer, watch);
+      } catch {
+        // Optional presence recovers at the next renewal. A missing reply
+        // must not invalidate an independently committed mailbox operation.
+      }
+    }
+    queryParticipants(source, data, stream) {
+      const pins = directoryPins(this.config);
+      if (this.config.OFFICE_MIGRATION_ACCOUNT || !pins || pins.source !== source ||
+          (this.config.MAIL.idFromName && !this.ctx.id.equals(this.config.MAIL.idFromName(source))))
+        return;
+      const sources = this.directorySources(pins);
+      const peers = this.broadcasts.read(data, sources);
+      const active = this.directorySockets(source, sources);
+      const available = peers.length || [...active.values()].some(socket => this.synced.has(socket));
+      if (available || active.size || (stream && !this.ctx.getWebSockets("directory-v2").length)) {
+        const coverage = available ? "federated" : active.size ? "syncing" : "disconnected";
+        if (stream) return {coverage,peers,changes:this.broadcasts.subscribe(data,stream,peers)};
+        return available ? {coverage,peers} : {coverage};
+      }
+      // Compatibility with a fleet that has not enabled publication yet.
+      const bridges = new Map();
+      for (const socket of this.ctx.getWebSockets("directory-v2")) {
+        const tags = this.ctx.getTags(socket);
+        const device = pins.devices.find(id => tags.includes("device/" + id));
+        if (device && tags.includes("account/" + source) && tags.includes("inventory") &&
+            socket.readyState === 1 && this.bridge({device})) bridges.set(device, socket);
+      }
+      return this.interests.request(data, bridges, (socket, frame) => this.sendSocket(socket, frame));
+    }
+    async federatedParticipants(owner, data) {
+      const pins = directoryPins(this.config);
+      if (!pins) return {coverage: "disabled"};
+      const target = owner === pins.source ? this : this.config.MAIL.getByName(pins.source);
+      return target.queryParticipants(pins.source, data);
+    }
+    readAvailability(owner, viewer) {
+      if (this.config.OFFICE_MIGRATION_ACCOUNT ||
+          !validId(owner) || !validId(viewer) || owner === viewer ||
+          (this.config.MAIL.idFromName && !this.ctx.id.equals(this.config.MAIL.idFromName(owner))))
+        return;
+      return this.availability.read(owner, viewer, device =>
+        this.writer({device,mailbox:control}) === "AccountPhone");
+    }
+    transitInventory(id, mailbox) {
+      if (this.config.OFFICE_MIGRATION_ACCOUNT || transitNetwork(this.config)?.id !== id)
+        throw Error("Transit unavailable");
+      return transitRoutes(this.sql,id,mailbox);
+    }
+    transitPage(id, mailbox, after) {
+      if (this.config.OFFICE_MIGRATION_ACCOUNT || transitNetwork(this.config)?.id !== id)
+        throw Error("Transit unavailable");
+      return transitPage(this.sql,id,mailbox,after,checks);
+    }
+    transitEcho(id, mailbox, event) {
+      if (this.config.OFFICE_MIGRATION_ACCOUNT || transitNetwork(this.config)?.id !== id)
+        throw Error("Transit unavailable");
+      return transitEcho(this.sql,id,mailbox,event);
+    }
+    transitChanged(id, mailbox, priorityMailbox) {
+      if (transitNetwork(this.config)?.id !== id) throw Error("Transit unavailable");
+      this.invalidateRoutes(mailbox, "mail", undefined, priorityMailbox);
+    }
+    transitConnected(id) {
+      const network = transitNetwork(this.config);
+      if (!network || network.id !== id) return false;
+      return this.ctx.getWebSockets("inventory").some(socket => {
+        const tags = this.ctx.getTags(socket);
+        return socket.readyState === 1 && tags.includes("account/"+id) &&
+          network.members.some(key => tags.includes("device/"+key));
+      });
+    }
+    async #flushTransit(mailbox, priorityMailbox) {
+      const wake = this.sql.exec("SELECT ticket FROM transit_wake").toArray()[0];
+      if (!wake) return;
+      const network = transitNetwork(this.config);
+      if (network) {
+        try {
+          // Keep the broad wake in argument two for older partitions.
+          // A directional reader can also prioritize the latest commit.
+          await this.config.MAIL.getByName(network.id).transitChanged(network.id, mailbox, priorityMailbox);
+        } catch {
+          await arm(this.ctx,Date.now()+30000);
+          return;
+        }
+      }
+      this.sql.exec("DELETE FROM transit_wake WHERE ticket=?",wake.ticket);
+    }
+    async handle(action, b, socket = null, requestOrigin = null, forwarded = null, delivery = null, viewer = null) {
       if (this.config.OFFICE_MIGRATION_ACCOUNT) return [503, {}];
       const sql = this.sql;
+      const network = transitNetwork(this.config);
+      const member = network && b.account === network.id;
+      const listedForTransit = network?.accounts.includes(b.account);
+      // Only an internal call can supply delivery. Never derive it from an
+      // HTTP body or socket frame. The first partition owns the nonce.
+      if (delivery && (action !== "deposit" || forwarded || member ||
+          !Number.isSafeInteger(delivery.expires) || delivery.expires <= Date.now() ||
+          await directTarget(this.config, b.account, b.to) !== delivery.account))
+        return [403, {}];
+      // Only an internal call from the nonce owner can select the second leg.
+      // HTTP and WebSocket dispatch cannot supply this argument.
+      if (forwarded && (!member || forwarded.id !== network.id || action !== "deposit"))
+        return [403,{}];
+      if (member && (!network.members.includes(b.device) ||
+          !(action === "challenge" ||
+            (action === "presence-bridge" && b.mailbox === control &&
+             ['{"subscribe":true}','{"discover":true}'].includes(b.packet)) ||
+            (["read","deposit"].includes(action) && b.mailbox !== control))))
+        return [403,{}];
       if (action === "disable") {
         this.ctx.storage.transactionSync(() => {
-          this.leases.clear();
+          this.leases.clear(); this.availability.clear(); this.interests.clear(); this.broadcasts.clear(); this.synced = new WeakSet();
           clear(sql);
+          withdrawTransit(sql, this.challenges);
           sql.exec("DELETE FROM directory");
           sql.exec("DELETE FROM paired_access");
           sql.exec("DELETE FROM revoked");
@@ -637,13 +924,14 @@ export function accountClass(Base, checks) {
           sql.exec("DELETE FROM account_bridges");
           sql.exec("DELETE FROM bridges");
           sql.exec("DELETE FROM grants");
-          sql.exec("DELETE FROM challenge");
+          this.challenges.invalidate();
           sql.exec("DELETE FROM rate");
           sql.exec("DELETE FROM settings");
           sql.exec("INSERT INTO settings VALUES(1)");
         });
         for (const socket of this.ctx.getWebSockets())
           socket.close(1008, "Disabled");
+        await this.updateAnnouncement(b.account);
         return [200, {}];
       }
       if (sql.exec("SELECT 1 FROM settings LIMIT 1").toArray().length)
@@ -661,12 +949,14 @@ export function accountClass(Base, checks) {
         } else {
           this.ctx.storage.transactionSync(() => {
             sql.exec("DELETE FROM account_access");
-            sql.exec("DELETE FROM challenge");
-            this.leases.clear();
+            withdrawTransit(sql, this.challenges);
+            this.challenges.invalidate();
+            this.leases.clear(); this.availability.clear(); this.interests.clear(); this.broadcasts.clear(); this.synced = new WeakSet();
             pruneAlerts(sql);
           });
           for (const socket of this.ctx.getWebSockets("phone"))
             socket.close(1008, "Reauthorize");
+          await this.updateAnnouncement(b.account);
         }
         return [200, {}];
       }
@@ -684,6 +974,8 @@ export function accountClass(Base, checks) {
         )
           return [429, {}];
         this.ctx.storage.transactionSync(() => {
+          withdrawTransit(sql, this.challenges, b.device);
+          this.challenges.invalidate(entry => entry.device === b.device);
           sql.exec("INSERT OR IGNORE INTO account_bridges VALUES(?)", b.device);
           sql.exec("DELETE FROM alerts WHERE device=?", b.device);
           sql.exec("DELETE FROM ceremony WHERE device=?", b.device);
@@ -701,15 +993,20 @@ export function accountClass(Base, checks) {
           ) {
             sql.exec("DELETE FROM paired_access");
             sql.exec("DELETE FROM account_access");
+            withdrawTransit(sql, this.challenges);
+            this.challenges.invalidate();
           } else sql.exec("INSERT OR IGNORE INTO revoked VALUES(?)", b.device);
           clear(sql, b.device);
+          withdrawTransit(sql, this.challenges, b.device);
           sql.exec("DELETE FROM paired_access WHERE bridge=?", b.device);
           pruneAlerts(sql);
           this.leases.clear();
+          this.availability.revoke(b.device);
+          this.broadcasts.revoke(b.device);
           sql.exec("DELETE FROM account_bridges WHERE device=?", b.device);
           sql.exec("DELETE FROM bridges WHERE device=?", b.device);
           sql.exec("DELETE FROM grants WHERE device=?", b.device);
-          sql.exec("DELETE FROM challenge WHERE device=?", b.device);
+          this.challenges.invalidate(entry => entry.device === b.device);
           sql.exec("DELETE FROM rate WHERE device=?", b.device);
         });
         for (const socket of this.ctx.getWebSockets("phone"))
@@ -717,6 +1014,7 @@ export function accountClass(Base, checks) {
         for (const socket of this.ctx.getWebSockets("device/" + b.device))
           socket.close(1008, "Revoked");
         this.invalidateRoutes();
+        await this.updateAnnouncement(b.account, b.device);
         return [200, {}];
       }
       if (!mailboxId(b.mailbox)) return [400, {}];
@@ -754,6 +1052,8 @@ export function accountClass(Base, checks) {
             sql.exec("DELETE FROM alerts WHERE device=? AND mailbox=?", ...args);
             sql.exec("DELETE FROM ceremony WHERE device=? AND mailbox=?", ...args);
             pruneAlerts(sql);
+            this.challenges.invalidate(entry => entry.mailbox === b.mailbox &&
+              (dropped || entry.device === b.device));
             return dropped;
           });
           this.retirePhones(removed ? { mailbox: b.mailbox } : b);
@@ -785,62 +1085,44 @@ export function accountClass(Base, checks) {
             b.device,
           )
           .toArray().length === 1;
-      const permitted = !explicit() && delegated() && (await certified(b));
+      const recipient = delivery && { account: delivery.account, device: b.to.slice(32), mailbox: b.mailbox };
+      const permitted = (recipient || (!explicit() && delegated())) && (await certified(b));
       // Check authority after crypto and again in the storage transaction.
       const allowed = () =>
-        inventorySocket ? this.bridge(b) : explicit() || (permitted && delegated());
+        recipient ? permitted && this.accountAccess(recipient) && this.writer(recipient) === "AccountPhone"
+          : socket === "inventory" ? this.bridge(b) : explicit() || (permitted && delegated());
       if (!allowed()) return [403, {}];
       const now = Date.now();
+      let registration, observation;
       if (action === "challenge") {
         const writer = this.writer(b);
-        const window = Math.floor(now / checks.challengeWindowMs);
-        sql.exec("DELETE FROM rate WHERE window<>?", window);
-        const previous = sql
-          .exec("SELECT attempts FROM rate WHERE device=?", b.device)
-          .toArray()[0]?.attempts;
-        const attempts = checks.challengeAttempt(
-          previous == null ? sql.exec("SELECT COUNT(*) AS n FROM rate").one().n : 0,
-          previous ?? 0,
-        );
-        if (attempts == null) return [429, {}];
-        sql.exec(
-          "INSERT INTO rate(device,window,attempts) VALUES(?,?,?) ON CONFLICT(device) DO UPDATE SET attempts=excluded.attempts,window=excluded.window",
-          b.device,
-          window,
-          attempts,
-        );
-        sql.exec("DELETE FROM challenge WHERE expires<=?", now);
-        const { total, scoped } = sql
-          .exec(
-            "SELECT COUNT(*) AS total, COUNT(CASE WHEN device=? AND instr(nonce,?)=1 THEN 1 END) AS scoped FROM challenge",
-            b.device,
-            challengeKey(b.mailbox, ""),
-          )
-          .one();
-        const lifetime = checks.challengeLifetimeMs(total, scoped);
-        if (lifetime == null) return [429, {}];
-        const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
-        sql.exec(
-          "INSERT INTO challenge VALUES(?,?,?)",
-          challengeKey(b.mailbox, nonce),
-          b.device,
-          now + lifetime,
-        );
+        const nonce = this.challenges.issue(b, now,
+          socket === "inventory" || socket === "mail" ? socket : false);
+        if (!nonce) return [429, {}];
         return [
           200,
           {
             nonce,
+            socketProof: 1,
+            ...(writer === "AccountPhone" && permitted && directoryPins(this.config)
+              ? {participantStream:1} : {}),
+            ...(socket === "inventory" && !member ? { bridgePresence: 1 } : {}),
             directory: 1,
+            ...(permitted && accountAccess() && writer === "AccountPhone" &&
+              directAccounts(this.config).includes(b.account) ? { direct: 1 } : {}),
+            ...(listedForTransit && permitted && writer === "AccountPhone" ? {transit:1} : {}),
+            ...(writer === "AccountPhone" ? { availability: 1, participant: 1, contactNotes: 1 } : {}),
             phoneSocket: Number(checks.publicPhoneWriter(writer)),
             events: 1,
             multi: 1,
             inbox: Number(writer === "AccountPhone"),
+            ...(writer === "AccountPhone" && permitted ? { inboxPush: 1 } : {}),
             live: Number(checks.publicPhoneWriter(writer)),
             accountAccess: writer === "AccountPhone",
           },
         ];
       }
-      let payload, wire, packet;
+      let payload, wire, packet, noteGrant, directoryItem;
       if (
         action === "directory" ||
         action === "mobile" ||
@@ -858,12 +1140,24 @@ export function accountClass(Base, checks) {
         )
           return [400, {}];
         payload = hex(await digest(text(b.packet)));
+        if (action === "directory") {
+          try {
+            directoryItem = JSON.parse(b.packet);
+          } catch {
+            return [400, {}];
+          }
+          noteGrant = permitted || (await certified(b));
+        }
       } else if (action === "presence" || action === "presence-bridge") {
-        if (typeof b.packet !== "string" || b.packet.length > 8192)
+        if (typeof b.packet !== "string" || b.packet.length > (action === "presence-bridge" ? 96 * 1024 : 32 * 1024))
           return [400, {}];
         try {
           packet = JSON.parse(b.packet);
           if (!packet || typeof packet !== "object") return [400, {}];
+          if (socket === "inventory" && action === "presence-bridge" && b.mailbox !== control &&
+              b.packet !== "{}" && !(Object.keys(packet).length === 2 &&
+                typeof packet.lease === "string" && packet.result && typeof packet.result === "object"))
+            return [400, {}];
           if (action === "presence") {
             const lease = JSON.parse(packet.lease);
             if (
@@ -878,8 +1172,36 @@ export function accountClass(Base, checks) {
               ))
             )
               return [403, {}];
+            // Only the public watch signed by this account device opts
+            // into federation. Never promote a private mailbox lease alone.
+            if (directoryPins(this.config) && lease.announce && typeof packet.watch === "string" &&
+                /^[a-f0-9]{128}$/.test(packet.watchSignature) && await verify(
+                  bytes(b.device, 32), bytes(packet.watchSignature, 64),
+                  text("mesh-talk-office-watch-v2\n" + packet.lease + "\n" + packet.watch),
+                )) {
+              const [through, tags] = JSON.parse(packet.watch);
+              if (Number.isSafeInteger(through) && through > now / 1000 &&
+                  through <= now / 1000 + 86400 && Array.isArray(tags) && tags.length > 0 &&
+                  tags.length <= 64 && tags.every(validId))
+                registration = {announce: lease.announce, expires_at_secs: lease.expires};
+            }
+            // Participant proofs are local to the public account. Never
+            // forward them inside the mailbox lease to a LAN bridge.
+            let original = b.packet;
+            if (packet.observe !== undefined) {
+              const {observe,...publicLease} = packet;
+              original = JSON.stringify(publicLease);
+              if (viewer && registration && validId(observe?.id) &&
+                  Number.isSafeInteger(observe.version) && observe.version >= 0 &&
+                  JSON.stringify(observe).length <= 24 * 1024) {
+                const [through,tags] = JSON.parse(packet.watch);
+                const {id,version,...data} = observe;
+                observation = {data,stream:{id,version,through,tags,expires:lease.expires}};
+              }
+            }
+            if (original.length > 8192) return [400,{}];
             packet = {
-              packet: b.packet,
+              packet: original,
               expires: lease.expires,
               device: b.device,
             };
@@ -897,10 +1219,20 @@ export function accountClass(Base, checks) {
           return [400, {}];
         }
         payload = hex(await digest(wire));
+        if (b.to !== undefined) {
+          if (typeof b.to !== "string" || !/^[a-f0-9]{96}$/.test(b.to) || b.expires !== undefined ||
+              !permitted || member || forwarded || b.mailbox === control) return [403, {}];
+          payload = "direct-v1:" + b.to + ":" + payload;
+        }
+        if (b.expires !== undefined) {
+          if (!Number.isSafeInteger(b.expires) || b.expires <= 0) return [400,{}];
+          payload = "until-v1:" + b.expires + ":" + payload;
+        }
       } else {
         if (!Number.isSafeInteger(b.after) || b.after < 0) return [400, {}];
         if (b.batch !== undefined) return [400, {}];
-        payload = "page-v1:" + b.after;
+        if (b.lifetime !== undefined && b.lifetime !== 1) return [400,{}];
+        payload = (b.lifetime === 1 ? "page-v2:" : "page-v1:") + b.after;
       }
       if (
         !validId(b.nonce) ||
@@ -924,40 +1256,79 @@ export function accountClass(Base, checks) {
         ))
       )
         return [403, {}];
-      if (wire && !(await checks.verifyEnvelope(wire, b.mailbox)))
+      // Use only the verified signed envelope, including on re-import and
+      // direct copies. No request flag or sender timing can mute another row.
+      const mailClass = wire && checks.envelopeClass(wire, b.mailbox);
+      if (wire && mailClass !== "Normal" && mailClass !== "Quiet")
         return [400, {}];
       // Arm reclamation before admitting new mail, including process replacement
       // immediately after the SQLite commit.
-      if (wire)
-        await arm(
-          this.ctx,
-          sql
-            .exec("SELECT 1 FROM alerts WHERE mailbox=? LIMIT 1", b.mailbox)
-            .toArray().length
-            ? now + 1600
-            : now + checks.retentionMs,
-        );
+      // Arm before custody. A lost wake retries from a single durable flag.
+      const eligible = listedForTransit && !delivery && permitted && this.writer(b) === "AccountPhone" &&
+        (action === "deposit" || action === "presence" || action === "directory");
+      const policyRequest = eligible && [1,2].includes(directoryItem?.transit);
+      const subscribed = eligible && action !== "directory" && transitState(sql,b.device,network.id).enabled;
+      const id = wire && hex(wire.subarray(0, 32));
+      const deadline = delivery?.expires ?? b.expires;
+      // A retained copy already owns its expiry timer. A replay may still
+      // repair the other partition, but cannot queue a new local alert.
+      // This hint never grants custody. Verify it again in the transaction.
+      const localDeposit = wire && (!member || forwarded);
+      const held = localDeposit && sql.exec(
+        "SELECT expires FROM mail WHERE id=? AND expires>?", id, Date.now(),
+      ).toArray()[0];
+      const reuseOnly = held && held.expires <= (deadline ?? Number.MAX_SAFE_INTEGER);
+      const retireOldest = (this.config.MAIL_OVERFLOW ?? "oldest") === "oldest";
+      const retired = now => sql.exec(
+        "SELECT 1 FROM mail_retired WHERE id=? AND expires>?", id, now,
+      ).toArray().length;
+      const goneOnly = localDeposit && !held && retired(Date.now());
+      const fullOnly = localDeposit && !held && !retireOldest && this.#pressure?.expires > Date.now() &&
+        checks.publicDeposit(now,undefined,this.#pressure,wire.length,"AccountPhone") === "Full";
+      const needsAlarm = !reuseOnly && !fullOnly && !goneOnly;
+      if ((policyRequest && directoryItem.enabled === false) || (subscribed && needsAlarm && (wire || !sql.exec(
+          "SELECT 1 FROM transit_routes WHERE device=? AND mailbox=? AND expires>?",b.device,b.mailbox,now).toArray().length)))
+        await arm(this.ctx,now+30000);
+      if (localDeposit && needsAlarm) {
+        const alert = mailClass === "Normal" && sql.exec("SELECT 1 FROM alerts WHERE mailbox=? LIMIT 1", b.mailbox)
+          .toArray().length;
+        const due = Math.min(now + (alert ? 1600 : checks.retentionMs),delivery?.expires ?? b.expires ?? Infinity);
+        if (due > now) await arm(this.ctx,due);
+      }
       // All checks below and the mutation run in one synchronous storage turn.
-      let discovered = false;
+      let discovered = false, wakeTransit = false;
+      let singleWake;
+      const wake = direct => {
+        if (direct && !sql.exec("SELECT 1 FROM transit_wake").toArray().length) singleWake = b.mailbox;
+        wakeTransit = true;
+        sql.exec("INSERT OR REPLACE INTO transit_wake VALUES(1,?)",crypto.randomUUID());
+      };
+      let notifyDirectory;
+      let publishAnnouncement = false;
+      let pressure, evicted = 0;
       const answer = this.ctx.storage.transactionSync(() => {
-        if (
-          !allowed() ||
-          !sql
-            .exec(
-              "DELETE FROM challenge WHERE nonce=? AND device=? AND expires>? RETURNING nonce",
-              challengeKey(b.mailbox, b.nonce),
-              b.device,
-              Date.now(),
-            )
-            .toArray().length
-        )
-          return [403, {}];
+        if (!allowed()) return [403, {}];
+        if (!delivery && !forwarded) {
+          const status = this.challenges.consume(b, Date.now());
+          if (status !== 200) return [status, {}];
+        }
+        if (((action === "deposit" && b.expires !== undefined) ||
+             (action === "read" && b.lifetime === 1)) && checks.publicPhoneWriter(this.writer(b)))
+          return [403,{}];
+        if (member && !forwarded) return [202,{}];
+        if (forwarded && !transitRoutes(sql,forwarded.id,b.mailbox).length) return [403,{}];
         // Classify current grants inside the same transaction as custody.
         const custodyNow = Date.now();
-        const writer = this.writer(b);
+        if (wire && b.expires !== undefined && b.expires <= custodyNow) return [410,{}];
+        if (delivery && delivery.expires <= custodyNow) return [410, {}];
+        const writer = delivery ? "AccountBridge" : this.writer(b);
+        if (wire && b.to !== undefined && !delivery &&
+            (!accountAccess() || writer !== "AccountPhone" || explicit())) return [403, {}];
+        const publish = subscribed && writer === "AccountPhone" && !explicit();
         if (
-          (action === "read" || action === "deposit") &&
-          writer === "AccountBridge" &&
+          (action === "read" || action === "deposit" ||
+            (socket === "inventory" && action === "presence-bridge" && b.mailbox !== control)) &&
+          writer === "AccountBridge" && !forwarded && !delivery &&
           !sql.exec(
             "SELECT 1 FROM routes WHERE mailbox=? AND expires>?",
             b.mailbox,
@@ -1000,13 +1371,30 @@ export function accountClass(Base, checks) {
         ) {
           if (!checks.publicPhoneWriter(writer)) return [403, {}];
           if (action === "directory") {
-            let item;
-            try {
-              item = JSON.parse(b.packet);
-            } catch {
-              return [400, {}];
+            const item = directoryItem;
+            if (item?.transit === 1 || item?.transit === 2) {
+              if (!eligible || explicit() || writer !== "AccountPhone" || !noteGrant) return [403,{}];
+              const result = policy(sql, b, item, network.id, this.challenges);
+              if (result[0] === 200 && item.enabled === false) wake();
+              return result;
+            }
+            if (item?.availability === 1 || item?.availability === 2) {
+              if (writer !== "AccountPhone" || b.packet.length > 24 * 1024)
+                return [403, {}];
+              return [202, item];
             }
             if (!checks.directoryEntryAllowed(item?.revision, item?.data)) return [400, {}];
+            let source = b.device;
+            if (item?.notes !== undefined) {
+              if (!noteGrant || writer !== "AccountPhone" || !Array.isArray(item.notes) ||
+                  item.notes.length !== 2 || !item.notes.every(v => typeof v === "string"))
+                return [403, {}];
+              source = checks.notesWriter(BigInt(Math.floor(custodyNow/1000)), b.account, b.device,
+                b.mailbox, item.data !== undefined, ...item.notes);
+              if (!source || !this.accountAccess({device:source}) ||
+                  !this.accountAccess({device:item.notes[0].split("\n")[5]}))
+                return [403, {}];
+            }
             if (item.data !== undefined) {
               if (
                 sql.exec("SELECT COUNT(*) AS n FROM directory").one().n >= checks.directoryMaxRows &&
@@ -1031,7 +1419,7 @@ export function accountClass(Base, checks) {
               .exec(
                 "SELECT revision,CASE WHEN revision>? THEN data END AS data FROM directory WHERE device=? AND mailbox=?",
                 item.revision,
-                b.device,
+                source,
                 b.mailbox,
               )
               .toArray()[0];
@@ -1040,6 +1428,27 @@ export function accountClass(Base, checks) {
           return [202, {}];
         }
         if (packet) {
+          if (action === "presence-bridge" && packet.broadcast === 1) {
+            const pins = directoryPins(this.config);
+            if (!pins || pins.source !== b.account || b.mailbox !== control) return [403, {}];
+            const sources = this.directorySources(pins);
+            const connections = this.directorySockets(b.account, sources);
+            const publisher = connections.get(b.device);
+            if (!publisher) return [403, {}];
+            connections.delete(b.device);
+            const page = this.broadcasts.exchange(b.device, sources, packet);
+            if (!page) return [400, {}];
+            this.synced.add(publisher);
+            if (page.changed) notifyDirectory = connections;
+            return [200, page.value];
+          }
+          if (action === "presence-bridge" && packet.directoryTicket !== undefined) {
+            const pins = directoryPins(this.config);
+            if (!pins || pins.source !== b.account || !pins.devices.includes(b.device) ||
+                b.mailbox !== control || !this.bridge(b) || !validId(packet.directoryTicket))
+              return [403, {}];
+            return [this.interests.accept(b.device, packet.directoryTicket, packet.peers) ? 200 : 409, {}];
+          }
           if (action === "presence-bridge" && packet.discover === true) {
             if (!this.bridge(b) || b.mailbox !== control) return [403, {}];
             return [
@@ -1084,8 +1493,12 @@ export function accountClass(Base, checks) {
           )
             packet.result = current.result;
           publishRoute?.();
-          if (update === "Replace")
+          if (publish &&
+              publishTransit(sql,b,network,custodyNow+checks.retentionMs)) wake(true);
+          if (update === "Replace") {
             this.leases.set(b.mailbox, packet);
+            publishAnnouncement = registration && writer === "AccountPhone";
+          }
           return [200, packet.result ?? {}];
         }
         if (!wire) {
@@ -1103,7 +1516,7 @@ export function accountClass(Base, checks) {
 
           // Read one extra row at most to avoid another empty authenticated poll.
           const rows = sql.exec(
-            "SELECT cursor,id,wire FROM mail WHERE mailbox=? AND cursor>? ORDER BY cursor LIMIT ?",
+            "SELECT cursor,id,wire,expires FROM mail WHERE mailbox=? AND cursor>? ORDER BY cursor LIMIT ?",
             b.mailbox,
             b.after,
             checks.mailPageScanLimit,
@@ -1118,42 +1531,156 @@ export function accountClass(Base, checks) {
               cursor: row.cursor,
               id: row.id,
               event: hex(new Uint8Array(row.wire)),
+              ...(b.lifetime === 1 ? {expires:row.expires} : {}),
             });
           }
           return [200, { items, more: false }];
         }
-        const id = hex(wire.subarray(0, 32));
+        // An echo identified before this call can only reuse that exact
+        // eligible row. A withdrawal or expiry must not turn it into a write.
+        if (forwarded?.echo !== undefined &&
+            transitEcho(sql,forwarded.id,b.mailbox,id)?.cursor !== forwarded.echo)
+          return [403,{}];
         const existing = sql
           .exec("SELECT cursor,expires FROM mail WHERE id=?", id)
           .toArray()[0];
         const decide = (usage) =>
           checks.publicDeposit(custodyNow, existing?.expires, usage, wire.length, writer);
         if (existing && decide() === "Reuse") {
+          if (deadline < existing.expires) {
+            this.#pressure = undefined;
+            sql.exec("UPDATE mail SET expires=? WHERE id=?",deadline,id);
+            existing.expires = deadline;
+          }
           publishRoute?.();
           return [200, { id, ...existing }];
+        }
+        // Expiry at the transaction boundary needs a fresh armed attempt.
+        if (retired(custodyNow)) return [410, {}];
+        if (reuseOnly || goneOnly) return [503, {}];
+        if (fullOnly) {
+          if (!(this.#pressure?.expires > custodyNow) || decide(this.#pressure) !== "Full")
+            return [503, {}];
+          pressure = this.#pressure;
+          return [507, {}];
         }
         sql.exec("DELETE FROM mail WHERE expires<=?", custodyNow);
         const usage = sql
           .exec(
-            "SELECT COUNT(*) AS n, COALESCE(SUM(length(wire)),0) AS bytes FROM mail",
+            "SELECT COUNT(*) AS n, COALESCE(SUM(length(wire)),0) AS bytes, MIN(expires) AS expires FROM mail",
           )
           .one();
-        const decision = decide(usage);
-        if (decision !== "Append" && decision !== "AppendAndNotify")
+        let decision = decide(usage);
+        const prefix = retireOldest && decision === "Full" && oldestPrefix(sql, usage, decide);
+        if (prefix) decision = prefix.decision;
+        if (decision !== "Append" && decision !== "AppendAndNotify") {
+          pressure = usage;
           return [507, {}];
+        }
+        if (publish && !transitCapacity(sql,b,network))
+          return [507,{}];
+        // Returning an error status commits transactionSync. All refusal paths
+        // must precede deletion. A thrown insert rolls back the entire change.
+        if (prefix) {
+          retirePrefix(sql, prefix.cursor);
+          evicted = prefix.count;
+        }
+        this.#pressure = undefined;
         const receipt = sql
           .exec(
             "INSERT INTO mail(mailbox,id,wire,expires) VALUES(?,?,?,?) RETURNING cursor,expires",
             b.mailbox,
             id,
             wire,
-            custodyNow + checks.retentionMs,
+            Math.min(custodyNow + checks.retentionMs,deadline ?? Infinity),
           )
           .one();
         publishRoute?.();
-        if (decision === "AppendAndNotify") enqueue(sql, b);
+        if (publish &&
+            publishTransit(sql,b,network,receipt.expires,receipt.cursor)) wake(true);
+        if (mailClass === "Normal") {
+          if (decision === "AppendAndNotify") enqueue(sql, b);
+          else if (writer === "AccountBridge")
+            enqueueInbox(sql, b, recipient?.device);
+        }
         return [201, { id, ...receipt }];
       });
+      if (evicted) this.mailEvicted?.(evicted);
+      if (pressure) {
+        this.#pressure = pressure;
+        this.mailFull?.(checks.publicDeposit(now,undefined,{n:pressure.n,bytes:0},wire.length,"AccountPhone") === "Full");
+      }
+      if (member && !forwarded && answer[0] === 202)
+        return routeTransit(this.ctx,this.config,network,action,b,checks);
+      if (wire && answer[0] === 201) {
+        // A signed account subscription opts into live ciphertext. One query
+        // for the actual predecessor, since other mailboxes share the counter.
+        // Send from this partition right after its transaction, before waiting
+        // for another partition or the transit notification worker. The route
+        // class is server-derived, contains no principal and grants no access.
+        const ingress = delivery ? "direct" : forwarded ? "transit" :
+          this.writer(b) === "AccountBridge" ? "bridge" : "local";
+        let frame;
+        for (const socket of this.ctx.getWebSockets("push-inbox")) {
+          const tags = this.ctx.getTags(socket);
+          const device = tags.find(tag => tag.startsWith("device/"))?.slice(7);
+          if (!device || device === b.device || socket.readyState !== 1 ||
+              this.writer({device, mailbox: b.mailbox}) !== "AccountPhone") continue;
+          try {
+            const { id, cursor, expires } = answer[1];
+            if (wire.byteLength > 16 * 1024 || expires <= Date.now()) {
+              this.sendSocket(socket, "inbox/" + b.mailbox);
+              continue;
+            }
+            if (!frame) {
+              const after = sql.exec(
+                "SELECT cursor FROM mail WHERE mailbox=? AND cursor<? ORDER BY cursor DESC LIMIT 1",
+                b.mailbox, cursor,
+              ).toArray()[0]?.cursor ?? 0;
+              frame = JSON.stringify({ push: {
+                mailbox: b.mailbox, after, cursor, expires, id, ingress, event: hex(wire),
+              } });
+            }
+            this.sendSocket(socket, frame);
+          } catch {
+            // Reconnect reconciles the durable mailbox after a failed write.
+            socket.close(1011, "Resume inbox");
+          }
+        }
+      }
+      if (wakeTransit && !wire) await this.#flushTransit(singleWake);
+      if (policyRequest && answer[0] === 200 && answer[1].network === network.id) {
+        try {
+          answer[1].connected = await this.config.MAIL.getByName(network.id).transitConnected(network.id);
+        } catch { /* Policy remains authoritative while notification transport recovers. */ }
+        if (!allowed() || this.writer(b) !== "AccountPhone") return [403,{}];
+      }
+      if (notifyDirectory) {
+        this.notifyPublishers(notifyDirectory);
+        this.notifyViewers(directoryPins(this.config));
+      }
+      if (publishAnnouncement) {
+        let published = false;
+        if (observation && allowed() && viewer.readyState === 1) {
+          const {stream,data} = observation;
+          const active = () => allowed() && viewer.readyState === 1 &&
+            this.writer(b) === "AccountPhone" && this.leases.get(b.mailbox) === packet;
+          const [status,result] = await this.availability.exchange(this.config,b,data,active,
+            verified => {
+              published = true;
+              return this.updateAnnouncement(b.account,b.device,registration,{data:verified,stream});
+            },stream);
+          if (status === 200 && active() && result.changes) {
+            this.viewers.set(viewer,{id:stream.id,end:stream.expires,mailbox:b.mailbox});
+            answer[1] = {...answer[1],observation:result};
+          }
+        }
+        if (!published) await this.updateAnnouncement(b.account, b.device, registration);
+        if (!allowed() || this.writer(b) !== "AccountPhone") {
+          await this.updateAnnouncement(b.account, b.device);
+          return [403, {}];
+        }
+      }
       if (
         answer[0] < 300 &&
         (discovered ||
@@ -1172,6 +1699,12 @@ export function accountClass(Base, checks) {
           discovered ? "changed" : action === "presence" ? "presence" : "mail",
           b.device,
         );
+      if (action === "directory" && answer[0] === 202) {
+        if (!(await certified(b))) return [403, {}];
+        return this.availability.exchange(this.config,b,answer[1],
+          () => allowed() && this.writer(b) === "AccountPhone",
+          data => this.federatedParticipants(b.account, data));
+      }
       if (action === "mobile" && answer[0] === 202) {
         let data;
         try {
@@ -1181,12 +1714,14 @@ export function accountClass(Base, checks) {
         }
         if (!data || typeof data !== "object") return [400, {}];
         return mobile(this.ctx, this.config, b, data,
-          () => allowed() && checks.publicPhoneWriter(this.writer(b)), checks, requestOrigin);
+          () => allowed() && checks.publicPhoneWriter(this.writer(b)), checks, requestOrigin,
+          () => permitted && !explicit() && accountAccess() && this.writer(b) === "AccountPhone");
       }
       if (answer[0] === 201 || (action === "presence" && answer[0] === 200)) {
         for (const socket of this.ctx.getWebSockets("mail/" + b.mailbox)) {
           if (
             socket.readyState !== 1 ||
+            this.ctx.getTags(socket).includes("push-inbox") ||
             (action === "presence" &&
               this.ctx.getTags(socket).includes("phone")) ||
             this.ctx.getTags(socket).includes("device/" + b.device)
@@ -1230,8 +1765,30 @@ export function accountClass(Base, checks) {
             // Do not fail a committed deposit on a disconnected reader.
           }
         }
-        const due = sql.exec("SELECT MIN(due) AS due FROM alerts").one().due;
-        await arm(this.ctx, Math.min(answer[1].expires, due ?? Infinity));
+      }
+      // A local commit must wake its readers even when a direct copy stalls
+      // or returns 503. A duplicate reuses custody and won't notify them again.
+      // Claim the matching transit ticket before yielding to another request.
+      if (wire && answer[0] < 300) {
+        const copy = async () => {
+          if (delivery || !b.to) return;
+          const target = await directTarget(this.config, b.account, b.to);
+          if (target && allowed() && accountAccess() && !explicit()) {
+            const [status] = await this.config.MAIL.getByName(target).handle(
+              action, b, false, null, null, { account: target, expires: answer[1].expires });
+            return status;
+          }
+        };
+        const due = answer[0] === 201
+          ? sql.exec("SELECT MIN(due) AS due FROM alerts").one().due
+          : null;
+        const [status] = await Promise.all([
+          copy(),
+          wakeTransit && this.#flushTransit(singleWake, singleWake ? undefined : b.mailbox),
+          answer[0] === 201 && arm(this.ctx, Math.min(answer[1].expires, due ?? Infinity)),
+        ]);
+        if (status === 410) return [410, {}];
+        if (status >= 500) return [503, {}];
       }
       return answer;
     }
@@ -1245,14 +1802,18 @@ export function accountClass(Base, checks) {
           this.ctx.id.equals(this.config.MAIL.idFromName(migrating)))
       )
         return;
-      this.sql.exec("DELETE FROM mail WHERE expires<=?", Date.now());
+      const now = Date.now();
+      this.sql.exec("DELETE FROM mail WHERE expires<=?", now);
+      this.sql.exec("DELETE FROM mail_retired WHERE expires<=?", now);
+      expireTransit(this.sql,now);
+      await this.#flushTransit();
       await drain(this.ctx, this.config, checks);
       await this.#armStoredWork();
     }
     async #armStoredWork() {
       const next = this.sql
         .exec(
-          "SELECT MIN(expires) AS due FROM (SELECT MIN(expires) AS expires FROM mail UNION ALL SELECT MIN(due) FROM alerts)",
+          "SELECT MIN(expires) AS due FROM (SELECT MIN(expires) AS expires FROM mail UNION ALL SELECT MIN(expires) FROM mail_retired UNION ALL SELECT MIN(due) FROM alerts UNION ALL SELECT MIN(expires) FROM transit_order)",
         )
         .one().due;
       if (next !== null) await arm(this.ctx, Math.max(Date.now() + 200, next));

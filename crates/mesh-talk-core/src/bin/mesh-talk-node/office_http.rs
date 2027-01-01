@@ -1,4 +1,6 @@
 //! Opt-in HTTP adapter over the existing indexed post-office storage owner.
+#[path = "office_http/availability.rs"]
+mod availability;
 #[path = "office_http/live.rs"]
 mod live;
 #[path = "office_http/mobile.rs"]
@@ -152,6 +154,7 @@ pub(super) struct Office {
     pub(super) turn: std::sync::OnceLock<Arc<mesh_talk_core::postoffice::TurnIssuer>>,
     live: live::Rendezvous,
     sessions: public_wake::Sessions,
+    availability: Mutex<HashMap<(String, String), availability::Entry>>,
     leases: Mutex<HashMap<(String, String), public_presence::Packet>>,
     snapshots: Mutex<HashMap<Scope, (u64, String)>>,
     challenges: Mutex<Challenges>,
@@ -549,12 +552,13 @@ pub(super) fn router(
         turn: Default::default(),
         live: Default::default(),
         sessions: Default::default(),
+        availability: Mutex::default(),
         leases: Mutex::default(),
         snapshots: Mutex::default(),
         challenges: Mutex::default(),
     });
     let router = Router::new()
-        .route("/v1/{action}", post(handler))
+        .route("/v1/{action}", post(http_response))
         .route("/v1/wake", axum::routing::get(public_wake::wake))
         .route("/v1/events", axum::routing::get(events::<false>))
         .route("/v1/device-events", axum::routing::get(events::<true>))
@@ -771,12 +775,24 @@ async fn mail_frame(
     let Request { action, id, body } = serde_json::from_str(&message).ok()?;
     let scope = request_scope(&body).ok()?;
     let inventory = permitted.is_empty() && public_wake::control(primary);
+    let phone = live.is_some() && !office.bridge_allowed(&scope) && office.phone_allowed(&scope);
+    let client = if action == "challenge" && phone {
+        let client = field(&body, "client").ok()?;
+        decode::<32>(client).ok()?;
+        if body.get("apply").is_some() {
+            return None;
+        }
+        Some(client.to_owned())
+    } else {
+        None
+    };
     let allowed = if inventory && public_wake::control(&scope) {
         action == "presence-bridge" && body["packet"] == r#"{"discover":true}"#
     } else {
         (matches!(action.as_str(), "read" | "deposit")
-            || (live.is_some()
-                && office.public_custody.is_some()
+            || client.is_some()
+            || (phone
+                && (action != "live" || office.public_custody.is_some())
                 && mesh_talk_protocol::mailbox::browser::phone_socket_action(&action)))
             && (inventory || permitted.contains(&ConversationId::new(decode(&scope.mailbox).ok()?)))
     };
@@ -788,10 +804,23 @@ async fn mail_frame(
         return None;
     }
     let (status, value) = match handle(office.clone(), action, body, live, None).await {
-        Ok(Json(value)) => (200, value),
+        Ok(Json(mut value)) => {
+            if let Some(client) = client {
+                value["signature"] = json!(identity_signature(office, &client));
+            }
+            (200, value)
+        }
         Err(status) => (status.as_u16(), json!({})),
     };
     Some(json!({"id":id,"status":status,"value":value}).to_string())
+}
+
+fn identity_signature(office: &Office, client: &str) -> String {
+    hex::encode(
+        office
+            .identity
+            .sign(format!("mesh-talk-public-office-identity-v1\n{client}").as_bytes()),
+    )
 }
 
 async fn handler(
@@ -801,6 +830,24 @@ async fn handler(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, Error> {
     handle(office, action, body, None, origin.map(|v| v.0)).await
+}
+
+async fn http_response(
+    office: State<Arc<Office>>,
+    action: Path<String>,
+    origin: Option<axum::Extension<HeaderValue>>,
+    body: Json<Value>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let challenge = action.0 == "challenge";
+    let mut response = handler(office, action, origin, body).await.into_response();
+    if challenge && response.status() == StatusCode::TOO_MANY_REQUESTS {
+        response.headers_mut().insert(
+            axum::http::header::RETRY_AFTER,
+            HeaderValue::from_static("5"),
+        );
+    }
+    response
 }
 
 async fn handle(
@@ -813,11 +860,8 @@ async fn handle(
     if action == "identity" {
         let client = field(&body, "client")?;
         decode::<32>(client)?;
-        let sig = office
-            .identity
-            .sign(format!("mesh-talk-public-office-identity-v1\n{client}").as_bytes());
         return Ok(Json(
-            json!({"signature":hex::encode(sig), "publicKey":hex::encode(office.identity.public().ed25519_pub),"accountAccess":!office.accounts.allowed.is_empty()}),
+            json!({"signature":identity_signature(&office,client), "publicKey":hex::encode(office.identity.public().ed25519_pub),"accountAccess":!office.accounts.allowed.is_empty()}),
         ));
     }
     if action == "deny" {
@@ -900,7 +944,7 @@ async fn handle(
             .pending
             .insert(nonce.clone(), (scope, now + lifetime));
         return Ok(Json(
-            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"inbox":if account_access {2} else {0},"inboxFrame":account_access,"directory":1,"phoneSocket":live,"live":live,"accountAccess":account_access}),
+            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"inbox":if account_access {2} else {0},"inboxFrame":account_access,"directory":1,"availability":u8::from(account_access),"participant":u8::from(account_access),"contactNotes":u8::from(account_access),"phoneSocket":u8::from(phone),"socketProof":u8::from(phone),"live":live,"accountAccess":account_access}),
         ));
     }
     let wire = match action.as_str() {
@@ -922,6 +966,24 @@ async fn handle(
     } else {
         0
     };
+    let with_expiry = body.get("lifetime").is_some();
+    if with_expiry && (action != "read" || body["lifetime"] != 1 || !office.bridge_allowed(&scope))
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let deadline = if action == "deposit" && body.get("expires").is_some() {
+        if !office.bridge_allowed(&scope) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        Some(
+            body["expires"]
+                .as_i64()
+                .filter(|v| (1..=9_007_199_254_740_991).contains(v))
+                .ok_or(StatusCode::BAD_REQUEST)?,
+        )
+    } else {
+        None
+    };
     let payload = if matches!(
         action.as_str(),
         "presence" | "presence-bridge" | "directory" | "events" | "live" | "mobile"
@@ -931,10 +993,18 @@ async fn handle(
         if body.get("batch").is_some() || after > 9_007_199_254_740_991 {
             return Err(StatusCode::BAD_REQUEST);
         }
-        format!("page-v1:{after}")
+        if with_expiry {
+            format!("page-v2:{after}")
+        } else {
+            format!("page-v1:{after}")
+        }
     } else {
         wire.as_ref()
             .map_or_else(|| after.to_string(), |w| hex::encode(Sha256::digest(w)))
+    };
+    let payload = match deadline {
+        Some(end) => format!("until-v1:{end}:{payload}"),
+        None => payload,
     };
     let nonce = field(&body, "nonce")?;
     let sig = decode::<64>(field(&body, "signature")?)?;
@@ -1031,6 +1101,19 @@ async fn handle(
         }
         let packet: Value =
             serde_json::from_str(field(&body, "packet")?).map_err(|_| StatusCode::BAD_REQUEST)?;
+        if packet["availability"] == 1 || packet["availability"] == 2 {
+            if !account_access
+                || !valid_certificate(&scope, certificate)
+                || field(&body, "packet")?.len() > 24 * 1024
+            {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            return tokio::task::spawn_blocking(move || {
+                office.exchange_availability(scope, packet)
+            })
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
         if let Some(challenge) = packet.get("gateways") {
             let challenge = challenge.as_str().ok_or(StatusCode::BAD_REQUEST)?;
             decode::<32>(challenge)?;
@@ -1063,8 +1146,19 @@ async fn handle(
         if !directory_entry_allowed(revision, data.as_ref().map(|v| v.len() as u32)) {
             return Err(StatusCode::BAD_REQUEST);
         }
+        let notes = if let Some(raw) = packet.get("notes") {
+            if !account_access || !valid_certificate(&scope, certificate) {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            Some(
+                serde_json::from_value::<[String; 2]>(raw.clone())
+                    .map_err(|_| StatusCode::BAD_REQUEST)?,
+            )
+        } else {
+            None
+        };
         return tokio::task::spawn_blocking(move || {
-            office.exchange_directory(scope, revision, data)
+            office.exchange_directory(scope, revision, data, notes)
         })
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -1100,9 +1194,11 @@ async fn handle(
         loop {
             let source = office.clone();
             let query = scope.clone();
-            let page = tokio::task::spawn_blocking(move || source.exchange(query, None, after))
-                .await
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
+            let page = tokio::task::spawn_blocking(move || {
+                source.exchange(query, None, after, false, None)
+            })
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
             if office.accounts.revoked(&scope) {
                 return Err(StatusCode::FORBIDDEN);
             }
@@ -1120,7 +1216,7 @@ async fn handle(
             changes.borrow_and_update();
         }
     }
-    tokio::task::spawn_blocking(move || office.exchange(scope, wire, after))
+    tokio::task::spawn_blocking(move || office.exchange(scope, wire, after, with_expiry, deadline))
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
 }
@@ -1149,14 +1245,43 @@ fn valid_certificate(scope: &Scope, certificate: Option<&str>) -> bool {
 impl Office {
     fn exchange_directory(
         &self,
-        scope: Scope,
+        mut scope: Scope,
         revision: u64,
         data: Option<String>,
+        notes: Option<[String; 2]>,
     ) -> Result<Json<Value>, Error> {
         // A challenge issued before denial cannot commit or disclose a list after it.
         let _writer = self.denial_writer.lock().expect("denial writer");
         if !self.phone_allowed(&scope) {
             return Err(StatusCode::FORBIDDEN);
+        }
+        if let Some([permit, proof]) = notes {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let writer = mesh_talk_protocol::mailbox::browser::notes::notes_writer(
+                now,
+                &scope.account,
+                &scope.device,
+                &scope.mailbox,
+                data.is_some(),
+                &permit,
+                &proof,
+            )
+            .ok_or(StatusCode::FORBIDDEN)?;
+            for actor in [
+                permit.split('\n').nth(5).ok_or(StatusCode::FORBIDDEN)?,
+                writer.as_str(),
+            ] {
+                scope.device = actor.into();
+                if !self.accounts.admits(&scope)
+                    || self.accounts.bridge(&scope)
+                    || !self.phone_allowed(&scope)
+                {
+                    return Err(StatusCode::FORBIDDEN);
+                }
+            }
         }
         let (version, contents) = if let Some(public) = &self.public_custody {
             public
@@ -1200,6 +1325,10 @@ impl Office {
                 .is_some_and(|bridges| bridges.iter().any(|bridge| self.bridge_allowed(bridge))))
             && !self.revoked.contains(scope)
     }
+    pub(super) fn federation_directory(&self) -> Option<FederationDirectory> {
+        self.directory.clone()
+    }
+
     pub(super) fn upstream_account_allowed(&self, account: &[u8; 32], issuer: &[u8; 32]) -> bool {
         let device = self.identity.public().ed25519_pub;
         self.public_custody.is_none()
@@ -1432,15 +1561,46 @@ impl Office {
             return Err(StatusCode::FORBIDDEN);
         }
         let directory = self.directory.as_ref().ok_or(StatusCode::NOT_FOUND)?;
-        let peer = directory.register_phone(
+        // The optional interest list is separately signed so deployed bridges
+        // that deny unknown fields in the original lease can still serve it.
+        let page = if self.accounts.admits(&id) && value.get("watch").is_some() {
+            let watch = field(&value, "watch")?;
+            let signature = decode::<64>(field(&value, "watchSignature")?)?;
+            if !DeviceIdentity::verify(
+                &a.ed25519_pub,
+                format!("mesh-talk-office-watch-v2\n{raw}\n{watch}").as_bytes(),
+                &signature,
+            ) {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            let (through, rows): (u64, Vec<String>) =
+                serde_json::from_str(watch).map_err(|_| StatusCode::BAD_REQUEST)?;
+            if rows.len() > mesh_talk_protocol::mailbox::browser::availability::MAX_INTERESTS
+                || rows.iter().any(|tag| decode::<32>(tag).is_err())
+            {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            Some((
+                through,
+                rows.into_iter().collect::<std::collections::HashSet<_>>(),
+            ))
+        } else {
+            None
+        };
+        let (peer, peers) = directory.register_phone_page(
             a,
             lease.expires,
             &lease.target,
             value["targetAccount"]
                 .as_str()
                 .filter(|id| decode::<16>(id).is_ok()),
+            page.as_ref().map(|(through, rows)| (*through, rows)),
         );
-        Ok(Json(json!({"peer":peer,"expires":lease.expires})))
+        let mut result = json!({"peer":peer,"expires":lease.expires});
+        if page.is_some() {
+            result["peers"] = json!(peers);
+        }
+        Ok(Json(result))
     }
 
     fn subscribe_mail_changes(&self) -> tokio::sync::watch::Receiver<u64> {
@@ -1521,6 +1681,8 @@ impl Office {
         scope: &Scope,
         wire: Option<Vec<u8>>,
         after: i64,
+        with_expiry: bool,
+        deadline: Option<i64>,
     ) -> Result<Json<Value>, StatusCode> {
         let account = decode::<32>(&scope.account)?;
         let mailbox = decode::<32>(&scope.mailbox)?;
@@ -1539,7 +1701,7 @@ impl Office {
         };
         if let Some(wire) = wire {
             let (cursor, expires, change) = custody
-                .deposit(&account, &mailbox, &wire, access)
+                .deposit_until(&account, &mailbox, &wire, access, deadline)
                 .map_err(public_rejection)?;
             if let Some(change) = change {
                 let (kind, account_route) = match change {
@@ -1553,7 +1715,7 @@ impl Office {
         let page = custody
             .read_page(&account, &mailbox, after, access, &decode(&scope.device)?)
             .map_err(public_rejection)?;
-        Ok(mail_page_response(page))
+        Ok(self.mail_page_response(scope, page, with_expiry))
     }
 
     fn receipt(&self, scope: &Scope, id: &str, cursor: i64, expires: u64) -> Json<Value> {
@@ -1575,6 +1737,8 @@ impl Office {
         scope: Scope,
         wire: Option<Vec<u8>>,
         after: i64,
+        with_expiry: bool,
+        deadline: Option<i64>,
     ) -> Result<Json<Value>, StatusCode> {
         // The lock order is denial writer, current grants, then storage. A
         // bridge may have lost authority after a certified phone signed.
@@ -1583,7 +1747,7 @@ impl Office {
             return Err(StatusCode::FORBIDDEN);
         }
         if let Some(custody) = &self.public_custody {
-            return self.public_exchange(custody, &scope, wire, after);
+            return self.public_exchange(custody, &scope, wire, after, with_expiry, deadline);
         }
         let conversation = ConversationId::new(decode::<32>(&scope.mailbox)?);
         let mut store = self.store.clone();
@@ -1598,7 +1762,13 @@ impl Office {
                 return Err(StatusCode::FORBIDDEN);
             }
             let event_id = event.id;
-            store.ingest(event).map_err(custody_rejection)?;
+            if let Some(end) = deadline {
+                store
+                    .ingest_bridge(&event, end as u64)
+                    .map_err(custody_rejection)?;
+            } else {
+                store.ingest(event).map_err(custody_rejection)?;
+            }
             let (cursor, expires) = store
                 .browser_mail_receipt(&conversation, &event_id)
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
@@ -1608,28 +1778,37 @@ impl Office {
             let page = store
                 .browser_mail_page(&conversation, after)
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-            Ok(mail_page_response(page))
+            Ok(self.mail_page_response(&scope, page, with_expiry))
         }
     }
-}
 
-fn mail_page_response(page: BrowserMailPage) -> Json<Value> {
-    let items = page
-        .items
-        .into_iter()
-        .map(|item| {
-            json!({
-                "id": hex::encode(item.id),
-                "cursor": item.cursor,
-                "event": hex::encode(item.wire),
+    fn mail_page_response(
+        &self,
+        scope: &Scope,
+        page: BrowserMailPage,
+        with_expiry: bool,
+    ) -> Json<Value> {
+        let items = page
+            .items
+            .into_iter()
+            .map(|item| {
+                let id = hex::encode(item.id);
+                let mut row = if with_expiry {
+                    self.receipt(scope, &id, item.cursor, item.expires_ms).0
+                } else {
+                    json!({"id": id,"cursor": item.cursor})
+                };
+                row["event"] = json!(hex::encode(item.wire));
+                row
             })
-        })
-        .collect::<Vec<_>>();
-    Json(json!({ "items": items, "more": page.more }))
+            .collect::<Vec<_>>();
+        Json(json!({ "items": items, "more": page.more }))
+    }
 }
 
 fn public_rejection(error: LogError) -> StatusCode {
     match error {
+        LogError::RelayCopyRetired => StatusCode::GONE,
         LogError::RelayMailboxUnavailable => StatusCode::FORBIDDEN,
         LogError::AdmissionRejected(_) => StatusCode::BAD_REQUEST,
         LogError::RelayCapacityUnavailable => StatusCode::INSUFFICIENT_STORAGE,
@@ -1639,6 +1818,7 @@ fn public_rejection(error: LogError) -> StatusCode {
 
 fn custody_rejection(error: LogError) -> StatusCode {
     match error {
+        LogError::RelayCopyRetired => StatusCode::GONE,
         LogError::RelayCapacityUnavailable => StatusCode::INSUFFICIENT_STORAGE,
         _ => StatusCode::UNPROCESSABLE_ENTITY,
     }
@@ -1680,6 +1860,68 @@ mod tests {
         assert!(!state.consume("proof", &other));
         assert!(state.consume("proof", &scope));
         assert!(!state.consume("proof", &scope));
+    }
+
+    #[tokio::test]
+    async fn public_storage_pause_skips_identity_io_only_for_the_affected_client() {
+        use mesh_talk_core::{lan_https, postoffice::mailbox_http::MailboxHttp};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let root = tempfile::tempdir().unwrap();
+        let (tls, ca) = lan_https::identity(&root.path().join("cert"), "localhost").unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!(
+            "https://localhost:{}",
+            listener.local_addr().unwrap().port()
+        );
+        let hits = Arc::new(AtomicUsize::new(0));
+        let count = hits.clone();
+        let endpoint = Router::new()
+            .route(
+                "/v1/identity",
+                post(move || async move {
+                    count.fetch_add(1, Ordering::Relaxed);
+                    Json(json!({}))
+                }),
+            )
+            .route(
+                "/v1/challenge",
+                post(|| async {
+                    (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        [
+                            ("Mesh-Talk-Unavailable", "storage-quota"),
+                            ("Retry-After", "999"),
+                        ],
+                    )
+                }),
+            )
+            .route(
+                "/v1/read",
+                post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+            );
+        let (halt, stopped) = tokio::sync::oneshot::channel::<()>();
+        let service = tokio::spawn(lan_https::serve(listener, tls, endpoint, stopped));
+        let client = MailboxHttp::new(&origin, [1; 32], Some(&ca)).unwrap();
+        let other = MailboxHttp::new(&origin, [2; 32], Some(&ca)).unwrap();
+        let body = json!({});
+        assert!(client.post("read", &body).await.is_err());
+        client.post("identity", &body).await.unwrap();
+        assert!(client.post("challenge", &body).await.is_err());
+        for _ in 0..10 {
+            assert_eq!(
+                client.post("identity", &body).await.unwrap_err().kind(),
+                std::io::ErrorKind::ConnectionRefused
+            );
+        }
+        other.post("identity", &body).await.unwrap();
+        assert_eq!(hits.load(Ordering::Relaxed), 2);
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(300)).await;
+        tokio::time::resume();
+        client.post("identity", &body).await.unwrap();
+        assert_eq!(hits.load(Ordering::Relaxed), 3);
+        halt.send(()).unwrap();
+        service.await.unwrap();
     }
 
     #[tokio::test]
@@ -2147,6 +2389,9 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.status().is_success(), allowed);
+            if allowed {
+                assert_eq!(response.headers()["access-control-max-age"], "600");
+            }
             assert_eq!(
                 response
                     .headers()
@@ -2230,10 +2475,9 @@ mod tests {
                     StatusCode::OK
                 );
             }
-            assert_eq!(
-                post("challenge", grant(&first)).await?.status(),
-                StatusCode::TOO_MANY_REQUESTS
-            );
+            let limited = post("challenge", grant(&first)).await?;
+            assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(limited.headers()["retry-after"], "5");
             assert_eq!(
                 post("challenge", grant(&second)).await?.status(),
                 StatusCode::OK
@@ -2352,10 +2596,11 @@ mod tests {
             Err(StatusCode::FORBIDDEN)
         ));
         body["certificate"] = json!(hex::encode(cert.signature));
-        let nonce = request("challenge", body.clone()).await.unwrap().0["nonce"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let capabilities = request("challenge", body.clone()).await.unwrap().0;
+        assert_eq!(capabilities["phoneSocket"], 1);
+        assert_eq!(capabilities["socketProof"], 1);
+        assert_eq!(capabilities["live"], 0);
+        let nonce = capabilities["nonce"].as_str().unwrap().to_owned();
         let challenge = "42".repeat(32);
         let packet = json!({"gateways":challenge}).to_string();
         let digest = hex::encode(Sha256::digest(packet.as_bytes()));
@@ -2372,9 +2617,66 @@ mod tests {
             &decode::<64>(response["signature"].as_str().unwrap()).unwrap()
         ));
         assert!(matches!(
-            request("directory", body).await,
+            request("directory", body.clone()).await,
             Err(StatusCode::FORBIDDEN)
         ));
+
+        // A watched ID is not a signed RPC scope. A bridge and a phone
+        // with a mismatched device or mailbox cannot borrow this socket.
+        let scope = request_scope(&body).unwrap();
+        let allowed = [ConversationId::new(decode(&mailbox).unwrap())];
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let exchange = |action: &str, data: &Value, phone: bool| {
+            let request = json!({"id":1,"action":action,"body":data});
+            mail_frame(
+                &office,
+                &scope,
+                &allowed,
+                phone.then(|| tx.clone()),
+                request.to_string(),
+            )
+        };
+        let mut probe = json!({"account":account,"device":device,"mailbox":mailbox,
+            "certificate":body["certificate"],"client":challenge});
+        for (key, invalid) in [
+            ("device", "33".repeat(32)),
+            ("account", "22".repeat(32)),
+            ("mailbox", format!("4d544633{}", "02".repeat(28))),
+            ("client", "00".into()),
+        ] {
+            let mut other = probe.clone();
+            other[key] = json!(invalid);
+            assert!(exchange("challenge", &other, true).await.is_none());
+        }
+        assert!(exchange("challenge", &probe, false).await.is_none());
+        assert!(exchange("live", &body, true).await.is_none());
+        probe["apply"] = json!(true);
+        assert!(exchange("challenge", &probe, true).await.is_none());
+        probe.as_object_mut().unwrap().remove("apply");
+        let result: Value =
+            serde_json::from_str(&exchange("challenge", &probe, true).await.unwrap()).unwrap();
+        assert_eq!(result["status"], 200);
+        let value = &result["value"];
+        assert!(DeviceIdentity::verify(
+            &pin,
+            format!("mesh-talk-public-office-identity-v1\n{challenge}").as_bytes(),
+            &decode::<64>(value["signature"].as_str().unwrap()).unwrap()
+        ));
+        let proof = office_request_text(
+            "directory",
+            &account,
+            &device,
+            &mailbox,
+            value["nonce"].as_str().unwrap(),
+            &digest,
+        );
+        body["signature"] = json!(hex::encode(phone.sign(proof.as_bytes())));
+        body["nonce"] = value["nonce"].clone();
+        for expected in [200, 403] {
+            let reply: Value =
+                serde_json::from_str(&exchange("directory", &body, true).await.unwrap()).unwrap();
+            assert_eq!(reply["status"], expected);
+        }
     }
 
     #[test]

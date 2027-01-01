@@ -219,6 +219,7 @@ async fn read_receipt_publication_only_invalidates_receipt_observers() {
     let message = "b".repeat(64);
 
     let custody = node.observe_channel_custody_revision().await.unwrap();
+    let publication = node.group_publication_revision().unwrap();
     let file_authority = node.group_file_authority_revision().unwrap();
     let meta = node
         .mark_account_message_seen_if(conversation.clone(), message.clone(), |commit| commit())
@@ -245,7 +246,9 @@ async fn read_receipt_publication_only_invalidates_receipt_observers() {
         node.group_file_authority_revision().unwrap(),
         file_authority
     );
+    assert_eq!(node.group_publication_revision().unwrap(), publication);
     node.documents_imported_domain(Some(AccountDocumentDomain::ReadReceipt));
+    assert_eq!(node.group_publication_revision().unwrap(), publication);
     assert_eq!(
         node.group_file_authority_revision().unwrap(),
         file_authority
@@ -271,9 +274,15 @@ async fn read_receipt_publication_only_invalidates_receipt_observers() {
         node.observe_channel_custody_revision().await.unwrap(),
         witnessed
     );
+    let changed_publication = node.group_publication_revision().unwrap();
+    assert_ne!(changed_publication, publication);
     let changed = node.group_file_authority_revision().unwrap();
     assert_ne!(changed, file_authority);
     node.documents_imported_domain(None);
+    assert_ne!(
+        node.group_publication_revision().unwrap(),
+        changed_publication
+    );
     assert_ne!(node.group_file_authority_revision().unwrap(), changed);
 }
 
@@ -1326,6 +1335,10 @@ async fn unreadable_channel_custody_blob_is_repaired_without_version_churn() {
             None,
             "unreadable positive evidence is unknown, never zero confirmed copies"
         );
+        assert_eq!(
+            source.channel_custody_counts(channel, &[event]).unwrap(),
+            vec![(None, None)]
+        );
         let peer = source.routing_peer(&holder.user_id()).unwrap();
         source
             .recheck_channel_custody_peer(channel, event, &peer)
@@ -1343,6 +1356,47 @@ async fn unreadable_channel_custody_blob_is_repaired_without_version_churn() {
             source.channel_custody_count(channel, event).unwrap(),
             Some(1)
         );
+        // A relay fault cannot erase a verified member. Repeated IDs and
+        // separate queries must each see current bytes and signed negatives.
+        let relay = DeviceIdentity::generate().public();
+        let relay_key = AccountDocumentKey::ChannelCustody {
+            channel: hex::encode(channel.as_bytes()),
+            event: event.to_hex(),
+            holder: format!("relay:{}", relay.user_id()),
+        };
+        let publish = |held| {
+            source
+                .publish_channel_custody(channel, event, &relay, held, false, true)
+                .unwrap();
+        };
+        publish(true);
+        let relay_head = source.account_document_meta(&relay_key).unwrap();
+        let counts = || {
+            source
+                .channel_custody_counts(channel, &[event, event])
+                .unwrap()
+        };
+        assert_eq!(counts(), vec![(Some(1), Some(1)); 2]);
+        source
+            .account_documents
+            .lock()
+            .unwrap()
+            .remove_blob_for_test(relay_head.content_hash);
+        assert_eq!(counts(), vec![(Some(1), None); 2]);
+        assert_eq!(
+            source
+                .channel_post_office_custody_count(channel, event)
+                .unwrap(),
+            None
+        );
+        publish(true);
+        assert_eq!(
+            source.account_document_meta(&relay_key).unwrap(),
+            relay_head
+        );
+        assert_eq!(counts(), vec![(Some(1), Some(1)); 2]);
+        publish(false);
+        assert_eq!(counts(), vec![(Some(1), Some(0)); 2]);
         source.runtime_work.close();
         source.runtime_work.drain().await;
         *source.account_documents.lock().unwrap() = AccountDocumentStore::open(
@@ -4012,6 +4066,7 @@ async fn policy_off_on_while_payload_is_inflight_denies_document_commit() {
             },
             AccountHistoryFrame::DocumentsComplete {
                 body: serde_json::to_vec(&wire::DocumentComplete {
+                    device_info: false,
                     private_notes: true,
                     call_history: true,
                     recall_agreement: false,
@@ -4711,6 +4766,9 @@ fn private_control_request_versions_keep_legacy_domains_unchanged() {
         (AccountDocumentDomain::GroupControl, 3, false),
         (AccountDocumentDomain::GroupControl, 4, false),
         (AccountDocumentDomain::GroupControl, 5, true),
+        (AccountDocumentDomain::DeviceInfo, 9, false),
+        (AccountDocumentDomain::DeviceInfo, 10, true),
+        (AccountDocumentDomain::DeviceInfo, 11, false),
         (AccountDocumentDomain::Draft, 4, false),
     ] {
         let request = DocumentRequest {
@@ -6266,13 +6324,14 @@ pub(in crate::node) fn group_inventory_source_document(
     source: &Node,
     id: crate::eventlog::ConversationId,
 ) -> AccountDocument {
-    try_group_inventory_source_document(source, id)
+    try_group_inventory_source_document(source, id, |_| {})
         .unwrap_or_else(|error| panic!("directory fixture publication failed: {error}"))
 }
 
 pub(super) fn try_group_inventory_source_document(
     source: &Node,
     id: crate::eventlog::ConversationId,
+    mut on_pending: impl FnMut(usize),
 ) -> Result<AccountDocument, NodeError> {
     let count = source
         .log
@@ -6303,11 +6362,16 @@ pub(super) fn try_group_inventory_source_document(
                     .unwrap();
             }
         }
+        let reads = || source.account_documents.lock().unwrap().body_read_count();
+        let before = reads();
         match source.try_publish_group_inventory_groups(&[id]) {
             Ok(()) => break,
             Err(NodeError::Log(crate::eventlog::LogError::StaleCursor)) => {}
             Err(NodeError::Log(crate::eventlog::LogError::Io(error)))
-                if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                if error.kind() == std::io::ErrorKind::WouldBlock =>
+            {
+                on_pending(reads() - before);
+            }
             Err(error) => return Err(error),
         }
         assert!(
@@ -10112,7 +10176,70 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
     source
         .set_device_hostname(Some("Private-Office-PC"))
         .unwrap();
+    let report = r#"{"platform":"iphone","systemVersion":null,"client":"pwa","version":"1.2.3","channel":"dev"}"#;
+    let report_request = async |sent: &str| {
+        let (nonce, _) = access.challenge(&[4; 32]).unwrap();
+        let signature = signing.sign(
+            &[
+                b"mesh-talk-browser-gateways-v1".as_slice(),
+                &source.identity.public().ed25519_pub,
+                &nonce,
+                b"\n",
+                report.as_bytes(),
+            ]
+            .concat(),
+        );
+        access
+            .gateway_directory(&phone, nonce, signature, "", Some(sent))
+            .await
+    };
+    assert!(
+        report_request(&report.replace("dev", "stable"))
+            .await
+            .is_err()
+    );
+    let phone_key = AccountDocumentKey::DeviceInfo {
+        device_id: phone.user_id(),
+    };
+    assert!(source.account_document_meta(&phone_key).is_none());
+    report_request(report).await.unwrap();
+    let original = source.account_document_meta(&phone_key).unwrap();
+    report_request(report).await.unwrap();
+    assert_eq!(source.account_document_meta(&phone_key).unwrap(), original);
+    let info = DeviceInfo {
+        platform: "macos".into(),
+        system_version: Some("15.5".into()),
+        client: "desktop".into(),
+        version: Some("1.2.3-dev".into()),
+        channel: "dev".into(),
+    };
+    source.publish_desktop_info(info.clone()).unwrap();
+    let key = AccountDocumentKey::DeviceInfo {
+        device_id: source.user_id(),
+    };
+    let head = source.account_document_meta(&key).unwrap();
+    let payload = source
+        .account_documents
+        .lock()
+        .unwrap()
+        .get(&key)
+        .unwrap()
+        .unwrap();
+    let mut forged = head.clone();
+    forged.writer_device = phone.user_id();
+    assert!(!device_info::valid_payload(&forged, payload.payload()));
+    let mut malformed = info.clone();
+    malformed.version = Some("1.2.3\nOther installation".into());
+    assert!(source.publish_desktop_info(malformed).is_err());
+    source.publish_desktop_info(info.clone()).unwrap();
+    assert_eq!(source.account_document_meta(&key).unwrap(), head);
+    assert!(
+        source
+            .put_account_document_if(key, vec![], None, |commit| commit())
+            .is_err()
+    );
     let announce = Announce::new_with_account(&source.identity, &account, "Public nickname", 4242);
+    assert!(!format!("{announce:?}").contains("1.2.3-dev"));
     assert!(!format!("{announce:?}").contains("Private-Office-PC"));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let peer = PeerRecord {
@@ -10149,7 +10276,8 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
         drop(channel);
         serving.run_accept_loop(listener).await;
     });
-    let mut cursor = sync::DocumentSyncCursor::for_domain(AccountDocumentDomain::DeviceHostname);
+    let mut cursor = sync::DocumentSyncCursor::directory();
+    cursor.domain = AccountDocumentDomain::DeviceHostname as usize;
     target
         .pull_account_documents_page(&peer, &mut cursor)
         .await
@@ -10158,6 +10286,24 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
         target.device_hostnames().unwrap()[&source.user_id()],
         "Private-Office-PC"
     );
+    target
+        .pull_account_documents_page(&peer, &mut cursor)
+        .await
+        .unwrap();
+    let directory = target.device_directory().unwrap();
+    assert_eq!(directory.info.get(&source.user_id()), Some(&info));
+    assert!(directory.phones.contains(&phone.user_id()));
+    assert_eq!(directory.info[&phone.user_id()].platform, "iphone");
+    assert_eq!(directory.info[&phone.user_id()].channel, "dev");
+    assert!(directory.info[&phone.user_id()].system_version.is_none());
+    let reopened = AccountDocumentStore::open(
+        &dir.path().join("target"),
+        "pw",
+        &account.public().ed25519_pub,
+    )
+    .unwrap();
+    assert_eq!(reopened.get(&phone_key).unwrap().unwrap().meta, original);
+    drop(reopened);
     gateway.phone_authorized(&phone).await.unwrap();
     assert_eq!(gateway.paired_phones(), vec![phone.user_id()]);
     let mut swapped = phone.clone();
@@ -10234,7 +10380,22 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
     );
     assert!(gateway.phone_authorized(&phone).await.is_err());
     assert!(gateway.paired_phones().is_empty());
+    assert!(
+        !target
+            .device_directory()
+            .unwrap()
+            .info
+            .contains_key(&phone.user_id())
+    );
+    assert!(report_request(report).await.is_err());
     source.grant_phone(&phone).unwrap();
+    assert!(
+        !source
+            .device_directory()
+            .unwrap()
+            .info
+            .contains_key(&phone.user_id())
+    );
     source.set_device_hostname(None).unwrap();
     cursor = sync::DocumentSyncCursor::for_domain(AccountDocumentDomain::DeviceHostname);
     target
@@ -10733,6 +10894,170 @@ fn idle_resource_nonlocal_inventory_listing_reads_and_checks_live_sources() {
         !target.list_channels().unwrap().iter().any(|c| c.id == id),
         "warm validation must not hide missing durable inventory"
     );
+}
+
+#[tokio::test]
+async fn maintenance_uses_archived_checkpoint_ids_without_rereading_display_inventory() {
+    use crate::node::channel_account_maintenance::ChannelAccountMaintenance;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let source = node(&dir.path().join("source"), &account);
+    let target = node(&dir.path().join("target"), &account);
+    let owner = node(&dir.path().join("owner"), &Account::generate());
+    let id = group_inventory_legacy_fixture(&owner, &source, "Retained history");
+    let document = group_inventory_source_document(&source, id);
+    target
+        .account_documents
+        .lock()
+        .unwrap()
+        .merge(document.meta.clone(), document.payload())
+        .unwrap();
+    let event = source.log.lock().unwrap().events(&id).unwrap()[0].clone();
+    {
+        let mut log = target.log.lock().unwrap();
+        log.append(event).unwrap();
+        assert!((0..32).any(|_| {
+            target
+                .channel_checkpoints
+                .project_step(log.repository().unwrap(), &target.identity, id)
+                .unwrap()
+        }));
+    }
+    assert!(target.channels.lock().unwrap().state(&id).is_none());
+    assert!(
+        target
+            .channel_checkpoints
+            .metadata_page(None, false)
+            .unwrap()
+            .iter()
+            .any(|state| state.id() == id)
+    );
+    let visits = Arc::new(AtomicUsize::new(0));
+    let count = visits.clone();
+    *target.account_channel_maintenance_test_hook.lock().unwrap() =
+        Some(Arc::new(move |channel| {
+            assert_eq!(channel, id);
+            count.fetch_add(1, Ordering::Relaxed);
+            false
+        }));
+    let mut work = ChannelAccountMaintenance::default();
+    let reads = || target.test_group_inventory_body_read_count();
+    let before = reads();
+    for _ in 0..8 {
+        target.maintain_account_channels(&mut work).await;
+    }
+    assert_eq!(visits.load(Ordering::Relaxed), 8);
+    assert_eq!(
+        reads() - before,
+        0,
+        "archived IDs do not need display inventory"
+    );
+    assert_eq!(target.list_channels().unwrap()[0].name, "Retained history");
+    assert_eq!(
+        reads() - before,
+        1,
+        "the display still needs live inventory"
+    );
+    assert!(!target.channel_can_send(id).unwrap());
+}
+
+#[tokio::test]
+async fn deferred_inventory_ignores_unrelated_routes_but_rechecks_live_sources() {
+    use crate::discovery::Announce;
+    use crate::node::channel_account_maintenance::ChannelAccountMaintenance;
+    use std::net::Ipv4Addr;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let source = node(&dir.path().join("source"), &account);
+    let target = node(&dir.path().join("target"), &account);
+    let owner = node(&dir.path().join("owner"), &Account::generate());
+    let id = group_inventory_legacy_fixture(&owner, &source, "Archived group");
+    let document = group_inventory_source_document(&source, id);
+    target
+        .account_documents
+        .lock()
+        .unwrap()
+        .merge(document.meta.clone(), document.payload())
+        .unwrap();
+    let other = Announce::new_with_account(
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+        "other",
+        47476,
+    );
+    let route = |ip| {
+        target.roster.lock().unwrap().update(
+            &other,
+            Ipv4Addr::new(127, 0, 0, ip).into(),
+            &target.user_id(),
+        );
+    };
+    route(1);
+    let visits = Arc::new(AtomicUsize::new(0));
+    let count = visits.clone();
+    *target.account_channel_maintenance_test_hook.lock().unwrap() =
+        Some(Arc::new(move |channel| {
+            assert_eq!(channel, id);
+            count.fetch_add(1, Ordering::Relaxed);
+            false
+        }));
+    let mut work = ChannelAccountMaintenance::default();
+    target.maintain_account_channels(&mut work).await;
+    assert_eq!(visits.load(Ordering::Relaxed), 1);
+    let deadline = work.deadline();
+    let reads = || target.test_group_inventory_body_read_count();
+    let before = reads();
+    for ip in 2..=7 {
+        route(ip);
+        target
+            .maintain_account_channels_after_wake(&mut work, true)
+            .await;
+    }
+    assert_eq!(
+        reads() - before,
+        0,
+        "route-only wakes reopened archived inventory"
+    );
+    assert_eq!(visits.load(Ordering::Relaxed), 1);
+    assert_eq!(work.deadline(), deadline);
+
+    // A new scheduling input and an explicit turn must still rediscover the group.
+    target
+        .privacy
+        .projection_revision
+        .fetch_add(1, Ordering::SeqCst);
+    target
+        .maintain_account_channels_after_wake(&mut work, true)
+        .await;
+    assert_eq!(visits.load(Ordering::Relaxed), 2);
+    assert_eq!(reads() - before, 1);
+    route(8);
+    target
+        .maintain_account_channels_after_wake(&mut work, false)
+        .await;
+    assert_eq!(visits.load(Ordering::Relaxed), 3);
+    target
+        .account_documents
+        .lock()
+        .unwrap()
+        .remove_blob_for_test(document.meta.content_hash);
+    target
+        .maintain_account_channels_after_wake(&mut work, false)
+        .await;
+    assert_eq!(
+        visits.load(Ordering::Relaxed),
+        3,
+        "a missing body cannot grant visibility"
+    );
+    *target.account_channel_maintenance_test_hook.lock().unwrap() = None;
 }
 
 #[tokio::test]

@@ -1,7 +1,7 @@
 //! Original intent and saved physical membership for legacy self-signed leaves.
 use super::{OperationReference, invalid};
 use crate::{
-    eventlog::{Event, EventId, EventKind, LogError, persist::PersistentEventLog},
+    eventlog::{Event, EventKind, LogError, persist::PersistentEventLog},
     identity::device::PublicIdentity,
     node::{
         AccountGroupExecution, AccountGroupOperation, AccountGroupOperationKind, AccountGroupRole,
@@ -65,25 +65,10 @@ pub(super) fn validate_parent_view(
     event: &Event,
     log: &PersistentEventLog,
 ) -> Result<Vec<PublicIdentity>, LogError> {
-    use std::collections::{HashMap, HashSet};
     validate_common(operation, witness, event)?;
     let group = event.conversation_id;
-    let mut ancestors: HashMap<EventId, Event> = HashMap::new();
-    let mut pending = witness.parents.clone();
-    while let Some(id) = pending.pop() {
-        if ancestors.contains_key(&id) {
-            continue;
-        }
-        let parent = log
-            .get(&id)?
-            .ok_or_else(|| invalid("self-control causal parent missing"))?;
-        if parent.conversation_id != group || parent.id == event.id {
-            return Err(invalid("invalid self-control causal parent"));
-        }
-        pending.extend(parent.parents.iter().copied());
-        ancestors.insert(id, parent);
-    }
-    let events: Vec<_> = ancestors.values().collect();
+    let cut = log.collect_causal_parents(group, &witness.parents, std::slice::from_ref(event))?;
+    let events: Vec<_> = cut.events.values().collect();
     let projection = ChannelBook::project_membership(group, &events);
     if let Some(operation) = operation {
         let mut source = Node::public_account_group_source(
@@ -121,17 +106,7 @@ pub(super) fn validate_parent_view(
         .map(|parent| parent.seq)
         .max()
         .unwrap_or(0);
-    let parents: HashSet<_> = events
-        .iter()
-        .flat_map(|parent| parent.parents.iter().copied())
-        .collect();
-    let mut heads: Vec<_> = ancestors
-        .keys()
-        .copied()
-        .filter(|id| !parents.contains(id))
-        .collect();
-    heads.sort();
-    if heads != witness.parents
+    if cut.heads != witness.parents
         || max_clock.checked_add(1) != Some(event.lamport)
         || max_seq.checked_add(1) != Some(event.seq)
     {
@@ -143,6 +118,7 @@ pub(super) fn validate_parent_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::eventlog::EventId;
     use crate::{
         channel::{ChannelMeta, new_channel_id},
         discovery::Announce,

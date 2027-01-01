@@ -36,6 +36,8 @@ struct ReceivePageRequest {
     bytes: usize,
 }
 
+const MAX_RECEIVE_RETRY_PAGES: usize = 8;
+
 struct ReceiveRetryPage {
     epoch: u64,
     request: ReceivePageRequest,
@@ -43,7 +45,7 @@ struct ReceiveRetryPage {
 }
 
 pub(super) struct ReceiveOwner {
-    retry_pages: std::sync::Mutex<std::collections::VecDeque<ReceiveRetryPage>>,
+    retry_pages: std::sync::Mutex<Vec<ReceiveRetryPage>>,
     account: ParticipantEventOwner,
     device: Author,
     accepts: fn(Author, Author, ConversationId, bool) -> bool,
@@ -311,8 +313,18 @@ impl EventRepository {
                 // Retire only this derived DM ticket, never the retained event.
                 let done = row.get::<_, bool>(2)? || !receiver.accepts(Author::from_ed25519(blob(row, 3)?), ConversationId::new(blob(row, 4)?), controls);
                 let cost=if done {0}else{usize::try_from(nonnegative(row.get(1)?)?).ok().and_then(|n|n.checked_mul(3)).and_then(|n|n.checked_add(std::mem::size_of::<Event>())).ok_or(LogError::RepositoryCounterExhausted)?};
-                let admitted=!done && charged.checked_add(cost).is_some_and(|total|total<=bytes);
-                if admitted {charged+=cost;} else if !done {required=Some(required.map_or(cost,|old|old.min(cost)));}
+                // Leave the first item that fits a fresh turn at the head.
+                // Counting it as selected could replay the same prefix forever.
+                if cost <= bytes && cost > bytes - charged {
+                    complete = false;
+                    break;
+                }
+                let admitted = !done && cost <= bytes;
+                if admitted {
+                    charged += cost;
+                } else if !done {
+                    required = Some(required.map_or(cost, |old| old.min(cost)));
+                }
                 // Even an oversized partial-page attempt advances its fair turn. It remains
                 // eligible and never becomes processing evidence merely because
                 // this caller supplied a smaller byte budget.
@@ -354,18 +366,21 @@ impl EventRepository {
         if complete
             && !discovery_pending
             && !ids.is_empty()
-            && self.database.source_epoch() == epoch
             && let Ok(mut pages) = receiver.retry_pages.try_lock()
+            && self.database.source_epoch() == epoch
         {
-            pages.retain(|page| page.epoch == epoch && page.request != request);
-            if pages.len() == 8 {
-                pages.pop_front();
+            // A cyclic walk of nine scopes must not evict all eight pages on
+            // every pass. Excess requests still return their full selection.
+            pages.retain(|page| page.epoch == epoch);
+            if pages.len() < MAX_RECEIVE_RETRY_PAGES
+                && !pages.iter().any(|page| page.request == request)
+            {
+                pages.push(ReceiveRetryPage {
+                    epoch,
+                    request,
+                    ids: ids.clone(),
+                });
             }
-            pages.push_back(ReceiveRetryPage {
-                epoch,
-                request,
-                ids: ids.clone(),
-            });
         }
         Ok(ids)
     }

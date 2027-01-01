@@ -12,6 +12,8 @@ impl EventRepository {
             .database
             .transaction(|c| self.apply_profile_maintenance_on(c, token))?;
         if applied.dropped > 0 {
+            use crate::storage::work_summary::{Activity, activity_count};
+            activity_count(Activity::ProfileScanDropped, applied.dropped as u64);
             self.reap_payload_files()?;
         }
         Ok(applied)
@@ -40,7 +42,7 @@ impl EventRepository {
             });
         }
         let (source, total) = self.domain_maintenance_on(c)?;
-        if job.count < 8 || job.bytes < total / 8 + i64::from(total % 8 != 0) {
+        if job.below_apply_threshold(total) {
             return Ok(MaintenanceApply {
                 state: MaintenanceState::Ready,
                 dropped: 0,

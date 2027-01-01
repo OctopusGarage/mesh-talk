@@ -1,5 +1,5 @@
 // Run from the repository root with a built mesh-talk-node and frontend Playwright.
-import { createRequire } from "node:module";
+import { phoneCode, verifyWebKitNotices, webKitNoticeProbe } from "../validation/pwa-shell.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, X509Certificate } from "node:crypto";
@@ -17,28 +17,8 @@ import {
 } from "../../frontend/node_modules/playwright/index.mjs";
 import { startReport, checkRuntime, finishReport, recordFailure } from "../evals/pwa-runtime.mjs";
 import { waitForCommit } from "../validation/pwa-phone-pair.mjs";
-import { capturePhone, verifyPhoneAudit } from "../validation/pwa-capture.mjs";
+import { capturePhone, openChatConnections, verifyPhoneAudit } from "../validation/pwa-capture.mjs";
 import { buildPublicSite } from "../../tools/help/build-site.mjs";
-
-// Render the desktop QR at its actual CSS size and decode its pixels in
-// an isolated blank page. No camera permission or third-party QR service.
-function phoneCode(link) {
-  const require = createRequire(
-    new URL("../../frontend/package.json", import.meta.url),
-  );
-  const managed = link.includes("&ca=");
-  const size = managed ? 387 : 340;
-  const svg = require("react-dom/server").renderToStaticMarkup(
-    require("react").createElement(require("qrcode.react").QRCodeSVG, {
-      value: link,
-      xmlns: "http://www.w3.org/2000/svg",
-      size,
-      minVersion: managed ? 26 : 15,
-      marginSize: 4,
-    }),
-  );
-  return { markup: svg, size, decoder: require.resolve("jsqr") };
-}
 
 async function readPhoneCode(page, link) {
   const { markup: svg, size, decoder } = phoneCode(link);
@@ -143,6 +123,7 @@ try {
   startReport();
   await buildPublicSite({
     out: join(dir, "site"),
+    developmentPwa: process.env.PWA_TEST_DEV === "1",
   });
   const key = join(dir, "key.pem");
   const cert = join(dir, "cert.pem");
@@ -188,46 +169,66 @@ try {
 
   let staleStyle = true,
     nextBuild = false;
-  const origin = await listen(
-    createServer(tls, async (req, res) => {
-      const match = /^\/mesh-talk\/pwa\/([a-z0-9_.-]*)$/i.exec(req.url);
-      if (!match || match[1].startsWith(".")) return res.writeHead(404).end();
-      if (match[1] === "index.html") {
-        return res.writeHead(307, { Location: "/mesh-talk/pwa/" }).end();
-      }
-      const name = match[1] || "index.html";
-      const types = {
-        js: "application/javascript",
-        wasm: "application/wasm",
-        txt: "text/plain",
-        css: "text/css",
-        html: "text/html",
-        png: "image/png",
-        webmanifest: "application/manifest+json",
-        svg: "image/svg+xml",
-      };
-      try {
-        const body =
-          staleStyle && name === "chat.css"
-            ? "/* previous deployment */"
-            : await readFile(join(dir, "site", "pwa", name));
-        res
-          .writeHead(200, { "Content-Type": types[name.split(".").pop()] })
-          .end(
-            nextBuild && name === "sw.js"
-              ? body
-                  .toString()
-                  .replace(
-                    'const cacheName = prefix + "',
-                    'const cacheName = prefix + "next-',
-                  )
-              : body,
-          );
-      } catch {
-        res.writeHead(404).end();
-      }
-    }),
-  );
+  // Exercise the installer's hash check with a usable but different sheet.
+  // Empty sheets stop at the launch cover before the installer can run.
+  const currentStyle = await readFile(join(dir, "site/pwa/chat.css"), "utf8");
+  const previousStyle = currentStyle + "\n:root { --previous-revision: 1; }";
+  const changedStyle = currentStyle + "\n/* new revision */";
+  const changedHome = await readFile(join(dir, "site/pwa/index.html"), "utf8") +
+    "\n<!-- new revision -->";
+  const updateReads = [];
+  let workerRequests = 0;
+  async function serveInstallation(req, res) {
+    const match = /^\/mesh-talk\/pwa\/([a-z0-9_.-]*)$/i.exec(req.url.split("?")[0]);
+    if (!match || match[1].startsWith(".")) return res.writeHead(404).end();
+    if (match[1] === "index.html") {
+      return res.writeHead(307, { Location: "/mesh-talk/pwa/" }).end();
+    }
+    const name = match[1] || "index.html";
+    if (useWebKit && name === "notice-probe.html")
+      return res.writeHead(200, { "Content-Type": "text/html" }).end("<!doctype html>");
+    if (useWebKit && name === "notice-probe.js")
+      return res.writeHead(200, { "Content-Type": "application/javascript" }).end(webKitNoticeProbe);
+    if (name === "sw.js") workerRequests++;
+    if (nextBuild && name !== "sw.js") updateReads.push(name);
+    const types = {
+      js: "application/javascript",
+      wasm: "application/wasm",
+      txt: "text/plain",
+      css: "text/css",
+      html: "text/html",
+      png: "image/png",
+      webmanifest: "application/manifest+json",
+      svg: "image/svg+xml",
+    };
+    try {
+      const body =
+        nextBuild && name === "index.html" ? changedHome :
+        name === "chat.css" && (nextBuild || staleStyle)
+          ? (nextBuild ? changedStyle : previousStyle)
+          : await readFile(join(dir, "site", "pwa", name));
+      res
+        .writeHead(200, { "Content-Type": types[name.split(".").pop()] })
+        .end(
+          nextBuild && name === "sw.js"
+            ? body
+                .toString()
+                .replace(/"chat.css":"[a-f0-9]{64}"/, '"chat.css":"' +
+                  createHash("sha256").update(changedStyle).digest("hex") + '"')
+                .replace(/"\.\/":"[a-f0-9]{64}"/, '"./":"' +
+                  createHash("sha256").update(changedHome).digest("hex") + '"')
+                .replace(
+                  'const cacheName = prefix + "',
+                  'const cacheName = prefix + "next-',
+                )
+            : body,
+        );
+    } catch {
+      res.writeHead(404).end();
+    }
+  }
+  const origin = await listen(createServer(tls, serveInstallation));
+  const previewOrigin = await listen(createServer(tls, serveInstallation));
   const rollout = await browser.newContext(contextOptions);
   try {
     const page = await rollout.newPage();
@@ -236,11 +237,22 @@ try {
       document.querySelector("#offline-status").textContent.includes("failed"),
     );
     assert.deepEqual(await page.evaluate(() => caches.keys()), []);
+    const firstDocument = await page.locator("main").elementHandle();
+    const failedRequests = workerRequests;
     staleStyle = false;
-    await page.reload();
+    // The first registration was discarded. A reconnect should recover
+    // without replacing the document or starting a second install.
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("online"));
+    });
     await page.waitForFunction(() =>
       document.querySelector("#offline-status").textContent.includes("Ready"),
     );
+    assert.ok(await firstDocument.evaluate((main) => main.isConnected));
+    assert.equal(workerRequests, failedRequests + 1);
+    assert.ok(await page.locator("#repair").evaluate((button) => button.hidden));
+    assert.match(await page.locator("#app-build").textContent(), /[0-9a-f]{10}/);
     assert.equal((await page.evaluate(() => caches.keys())).length, 1);
     await page.locator("#scan").waitFor();
     const launch = () =>
@@ -276,9 +288,19 @@ try {
       }),
       "The published protocol binding must be available offline",
     );
+    // Re-registering a working installation can stall during a Wi-Fi
+    // handoff. Its version and offline checks must still be available.
+    await page.addInitScript(() => {
+      if (navigator.serviceWorker.controller)
+        navigator.serviceWorker.register = () => new Promise(() => {});
+    });
     await page.reload();
     await page.locator("#scan").waitFor();
     const warm = await launch();
+    await page.waitForFunction(() =>
+      document.querySelector("#app-build").textContent &&
+      document.querySelector("#offline-status").textContent.includes("Ready"),
+    undefined, { timeout: 5000 });
     assert.ok(cold.shellBytes <= 1024 * 1024, "Offline shell exceeded 1 MiB");
     assert.ok(
       cold.usableMs < 2000 && warm.usableMs < 500,
@@ -353,10 +375,19 @@ try {
     const sibling = await rollout.newPage();
     await sibling.goto(origin + "/mesh-talk/pwa/");
     await sibling.locator("#scan").waitFor();
+    await page.evaluate(async () => {
+      const old = await caches.open((await caches.keys())[0]);
+      await old.delete("./icon-512.png");
+      const icon = await old.match("./icon-192.png");
+      await old.put("./icon-192.png", new Response("invalid", { headers: icon.headers }));
+    });
     nextBuild = true;
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page.locator("#update-banner").waitFor();
     await page.locator("#apply-update").waitFor();
+    assert.deepEqual(updateReads.sort(), ["chat.css", "icon-192.png", "icon-512.png", "index.html"]);
+    assert.notEqual(await page.evaluate(async () => (await fetch("./chat.css")).text()), changedStyle);
+    console.log("Incremental upgrade requests", updateReads);
     await page.locator("#apply-update").click();
     await page.getByText(/Close other Mesh Talk/).waitFor();
     await sibling.close();
@@ -373,8 +404,8 @@ try {
     await page.locator("#scan").waitFor();
     assert.equal(await page.locator("#device-id").textContent(), before);
     assert.equal((await page.evaluate(() => caches.keys())).length, 1);
+    assert.equal(await page.evaluate(async () => (await fetch("./chat.css")).text()), changedStyle);
     console.log("Passed guarded multi-window upgrade and retained device.");
-    nextBuild = false;
     await rollout.setOffline(true);
     await page.reload();
     await page.locator("#scan").waitFor();
@@ -382,10 +413,50 @@ try {
     console.log(
       "Passed offline asset repair, offline restart and device identity recovery.",
     );
+
+    // Evict the active homepage just as the server changes revisions.
+    // The recovery page itself keeps the old worker alive. A successful
+    // update check alone cannot release it or prove a complete install.
+    await rollout.setOffline(false);
+    const editor = await rollout.newPage();
+    await editor.goto(origin + "/mesh-talk/pwa/");
+    await editor.locator("#scan").waitFor();
+    await editor.locator("#invitation").evaluate((el) => (el.value = "editing"));
+    const previous = await page.evaluate(async () => {
+      const [name] = await caches.keys();
+      if (!(await (await caches.open(name)).delete("./")))
+        throw Error("Missing cached homepage");
+      return name;
+    });
+    nextBuild = false;
+    staleStyle = true;
+    await page.reload();
+    await page.getByText(/Couldn.t download a complete version/).waitFor();
+    assert.deepEqual(await page.evaluate(() => caches.keys()), [previous]);
+    staleStyle = false;
+    await page.locator("#restore").click();
+    await page.getByText(/Close other Mesh Talk tabs/).waitFor();
+    assert.equal(await editor.locator("#invitation").inputValue(), "editing");
+    assert.equal(await page.evaluate(async () =>
+      (await navigator.serviceWorker.ready).waiting?.state), "installed");
+    await editor.close();
+    await page.locator("#restore").click();
+    await page.locator("#scan").waitFor();
+    assert.equal(page.url(), origin + "/mesh-talk/pwa/");
+    assert.equal(await page.locator("#device-id").textContent(), before);
+    await page.waitForFunction(() =>
+      document.querySelector("#offline-status").textContent.includes("Ready"));
+    assert.equal(await page.evaluate(async (old) => (await caches.keys()).includes(old), previous), false);
+    await rollout.setOffline(true);
+    await page.reload();
+    await page.locator("#scan").waitFor();
+    assert.equal(await page.locator("#device-id").textContent(), before);
+    console.log("Passed failed rollout, guarded recovery activation and same-device offline restart.");
   } finally {
     await rollout.close();
   }
   const { verifyShell, verifyForegroundPaint } = await import("../validation/pwa-shell.mjs");
+  if (useWebKit) await verifyWebKitNotices(browser, contextOptions, origin);
   await verifyShell(browser, contextOptions, origin, useWebKit);
   if (process.env.PWA_RUNTIME_REPORT && !useWebKit) {
     const { checkMobileControls } = await import("../validation/pwa-mobile.mjs");
@@ -462,8 +533,16 @@ try {
     });
     await page.goto(origin + "/mesh-talk/pwa/");
     await page.waitForFunction(() => !!window.resumeKeyCreation);
+    assert.ok(await page.locator("#launch > svg").isVisible());
+    // Icon rules arriving with the chat stylesheet must not outline the
+    // gradient ellipses or resize nested SVGs on the launch frame.
+    assert.equal(await page.locator("#launch ellipse").first().evaluate(
+      (el) => getComputedStyle(el).stroke,
+    ), "none");
+    assert.ok(await page.locator("main").isHidden());
     assert.equal(await page.locator("#settings").isDisabled(), true);
     await page.evaluate(() => window.resumeKeyCreation());
+    await page.locator("#launch").waitFor({ state: "hidden" });
     await page.locator("#settings").click();
     await page.getByText("Ready to open offline.", { exact: true }).waitFor();
     await page.evaluate(async () => {
@@ -502,7 +581,20 @@ try {
   let missingRecipient = false;
   const alteredReplies = new Map();
   let loseNextConfirmation = true;
-  const gatewayServer = createServer(tls, (req, res) => {
+  let directoryGate, directoryStatus;
+  const gatewayServer = createServer(tls, async (req, res) => {
+    if (directoryStatus && req.method === "POST" && req.url === "/v1/contacts") {
+      res.writeHead(directoryStatus, { "Access-Control-Allow-Origin": origin }).end();
+      return;
+    }
+    if (directoryGate && req.method === "POST" && req.url === "/v1/contacts") {
+      const gate = directoryGate;
+      // A background refresh can start after the test sees an enabled button
+      // but before Playwright completes its hit test. Only hold the manual read.
+      if (!gate.manual || !(await page.locator("#reload-contacts").evaluate(
+        button => button.hasAttribute("data-automatic"),
+      ))) await gate.promise;
+    }
     if (["/v1/submit", "/v1/pull"].includes(req.url)) browserExchanges++;
     if (req.method === "POST" && req.url === "/v1/enroll") enrollRequests++;
     if (
@@ -677,7 +769,7 @@ try {
         "--pwa-url",
         gateway,
         "--pwa-origin",
-        origin + ",https://second.example.org",
+        origin + "," + previewOrigin,
       ],
       {
         stdio: ["pipe", "pipe", "inherit"],
@@ -734,7 +826,18 @@ try {
   });
   const capture = (name) => capturePhone(page, name);
   await page.locator("#pair button:enabled").waitFor({ state: "attached" });
+  if (process.env.PWA_TEST_OFFICE === "1") {
+    const { verifyIndependentAvailability } = await import("../validation/pwa-availability.mjs");
+    await verifyIndependentAvailability(page, dir);
+  }
   await capture("link");
+  if (useWebKit) {
+    const install = await page.locator("#install-tip summary").boundingBox();
+    const scan = await page.locator("#scan").boundingBox();
+    assert.ok(install && scan && install.y + install.height <= scan.y);
+    assert.ok(scan.y + scan.height <= page.viewportSize().height);
+    assert.ok(await page.locator("#qr-drop").isHidden());
+  }
   await page.locator("#install-tip summary").click();
   await capture("install");
   await page.locator("#install-tip summary").click();
@@ -814,6 +917,11 @@ try {
     false,
     "the native node accepted before its response was lost",
   );
+  // A previously issued desktop-browser identity must survive the upgrade,
+  // a failed TLS path and a rejected invitation. Only explicit confirmation
+  // with a fresh invitation may link this separate browser installation.
+  await verifyDesktopRecovery(browser, contextOptions, origin, gateway,
+    JSON.parse(invitation), invite, () => enrollRequests);
   const port = await discoveryPort();
   peer = spawn(
     gatewayBinary,
@@ -846,6 +954,8 @@ try {
       "Return via paired computer",
       "Paused preflight denied",
       "Direct native office delivery",
+      "Automatic office retry",
+      "Confirmed legacy change",
     ])
       if (line.includes(text))
         observed.set(text, (observed.get(text) || 0) + 1);
@@ -1021,7 +1131,8 @@ try {
   });
   await checkRuntime("MT-PWA-013", "browser_runtime", async () => {
     await setup.locator("button").click();
-    await setup.getByText(/Scan a fresh code/).waitFor();
+    // The certificate guidance also mentions scanning another code.
+    await setup.getByRole("status").filter({ hasText: /Scan a fresh code/ }).waitFor();
     assert.ok(await page.locator("#pair button").isHidden());
     assert.ok(await setup.locator("a").isVisible());
   });
@@ -1049,7 +1160,7 @@ try {
   await page.locator("#scan-host:visible").waitFor();
   assert.ok(await hint.isHidden());
   await scanWith("&tls=none");
-  await hint.getByText(/could not read/).waitFor();
+  await hint.getByText(/no server certificate details/).waitFor();
   await scanWith("&tls=1.u.1.2." + hash);
   await hint.getByText(/expired/).waitFor();
   await capture("invalid-cert");
@@ -1175,26 +1286,38 @@ try {
   await contact.waitFor();
   await capture("contacts-tab");
   await search.fill("rECipi");
-  // Directory refresh can overlap navigation. Keep verified rows visible
-  // until the new result can replace them in one rendering turn.
+  // A delayed manual refresh must leave local search, unread and the
+  // verified row usable. One response must not replace an unchanged row.
   await page.locator("#reload-contacts:enabled").waitFor();
-  const refreshRows = await page.evaluate(() => {
-    const list = document.querySelector("#contacts");
-    const before = list.getElementsByTagName("*").length;
-    document.querySelector("#reload-contacts").click();
-    return {
-      before,
-      during: list.getElementsByTagName("*").length,
-      actionable: list.querySelectorAll("button:enabled").length,
-      busy: list.getAttribute("aria-busy"),
-    };
-  });
-  assert.ok(refreshRows.before > 0);
-  assert.equal(refreshRows.busy, "true");
-  assert.equal(refreshRows.during, refreshRows.before);
-  assert.equal(refreshRows.actionable, 0);
+  const verifiedRow = await contact.elementHandle();
+  directoryGate = Promise.withResolvers();
+  directoryGate.manual = true;
+  try {
+    const blocked = page.waitForRequest(
+      (r) => r.url() === gateway + "/v1/contacts" && r.method() === "POST",
+    );
+    await page.locator("#reload-contacts").click();
+    await blocked;
+    assert.ok(await page.locator("#reload-contacts").isDisabled());
+    assert.equal(await page.locator("#reload-contacts").getAttribute("data-automatic"), null);
+    assert.ok(await contact.isEnabled());
+    await search.fill("not-a-known-contact");
+    assert.ok(await page.locator("#no-results").isVisible());
+    await search.fill("rECipi");
+    await page.locator("#chats-tab").click();
+    await page.locator('[data-scope="unread"]').click();
+    assert.ok(await page.locator("#scope-empty").isVisible());
+    await page.locator('[data-scope="all"]').click();
+    await page.locator("#people-tab").click();
+    await contact.click({ trial: true });
+  } finally {
+    directoryGate.resolve();
+    directoryGate = undefined;
+  }
   await page.locator("#reload-contacts:enabled").waitFor();
   await contact.waitFor();
+  assert.ok(await contact.evaluate((row, before) => row === before, verifiedRow));
+  await verifiedRow.dispose();
   await page.locator("#prefs-tab").click();
   await page.locator("#preferences").waitFor();
   await page
@@ -1206,6 +1329,13 @@ try {
     await page.locator("#app-build").textContent(),
   );
   await capture("settings-tab");
+  await page.locator('[data-detail="notifications"]').click();
+  await page.locator("#notifications").waitFor();
+  assert.equal(await page.locator("#details-title").textContent(), "Notifications");
+  assert.equal(await page.locator("#notify-switch").getAttribute("aria-checked"), "false");
+  assert.ok(await page.locator("#notify-test").isHidden());
+  await page.locator("#close").click();
+  await page.waitForFunction(() => history.state?.view !== "details");
   const cycles = Number(process.env.PWA_TEST_TAB_CYCLES ?? 6);
   assert.ok(Number.isInteger(cycles) && cycles >= 6 && cycles <= 1000);
   const navigation = await page.evaluate(async (cycles) => {
@@ -1268,6 +1398,7 @@ try {
   await checkRuntime("MT-PWA-002", "browser_runtime", async () => {
     await page.locator("#people-tab").click();
     assert.equal(await search.inputValue(), "rECipi");
+    await page.locator("#chats-tab").click();
     await page.locator("#new-chat").click();
     assert.equal(await search.inputValue(), "");
     assert.ok(await search.evaluate((el) => document.activeElement === el));
@@ -1308,14 +1439,35 @@ try {
   await waiting.locator("#contacts button").first().waitFor();
   await waiting.close();
   await page.bringToFront();
-  await page.reload();
-  await contact.waitFor();
+  directoryGate = Promise.withResolvers();
+  try {
+    const blocked = page.waitForRequest(
+      (r) => r.url() === gateway + "/v1/contacts" && r.method() === "POST",
+    );
+    await page.reload();
+    await blocked;
+    await contact.waitFor();
+    await page.locator("#launch").waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#contact-hint").getAttribute("data-cached"), "true");
+    await contact.evaluate((row) => {
+      window.initialRow = row;
+      window.initialTop = row.getBoundingClientRect().top;
+    });
+  } finally {
+    directoryGate.resolve();
+    directoryGate = undefined;
+  }
+  await page.locator("#reload-contacts:enabled").waitFor({ state: "attached" });
+  assert.equal(await contact.evaluate((row) =>
+    row === window.initialRow && row.getBoundingClientRect().top === window.initialTop
+  ), true);
   assert.equal(await page.locator("#device-id").textContent(), identity);
   assert.ok(await page.locator("#link").isHidden());
   if (endpoint) {
     assert.ok(await welcome.isHidden());
     // The signed directory arrives before selecting a conversation.
-    await page.locator("#settings").click();
+    await page.locator("#prefs-tab").click();
+    await page.locator('[data-detail="nodes"]').click();
     const trust = page.locator("#network-roots details");
     await trust.locator("summary").click();
     assert.equal(await trust.count(), 1);
@@ -1352,7 +1504,8 @@ try {
         navigator.locks.request = request;
       }
     });
-    await page.locator("#settings").click();
+    await page.locator("#prefs-tab").click();
+    await page.locator('[data-detail="nodes"]').click();
     await trust.locator("summary").click();
     assert.equal((await trust.locator("code").textContent()).replaceAll(" ", "").toLowerCase(), digest);
     await page.locator("#close").click();
@@ -1381,6 +1534,7 @@ try {
       try { await readGateways(); } catch (error) { return error.message; }
     }), "Invalid desktop directory");
   } finally { alteredReplies.delete("/v1/gateways"); }
+  await page.locator("#people-tab").click();
   console.log("Passed nonce-bound gateway discovery and conditional refresh without a chat.");
   await checkRuntime("MT-PWA-015", "browser_runtime", async () => {
     // A background refresh may clear the status between two Playwright reads.
@@ -1405,24 +1559,33 @@ try {
         };
       });
       try {
-        assert.deepEqual(await snapshot.jsonValue(), { message, visible: true, contacts: 0 });
+        assert.deepEqual(await snapshot.jsonValue(), { message, visible: true, contacts: originalRows.length });
+        assert.deepEqual(await page.locator("#contacts button").allTextContents(), originalRows);
+        assert.ok(await contact.isEnabled());
       } finally {
         await snapshot.dispose();
       }
+    }
+    const originalRows = await page.locator("#contacts button").allTextContents();
+    assert.ok(originalRows.some((name) => name.includes("Recipient")));
+    for (const [status, denied] of [[503, false], [429, false], [403, true], [503, true], [401, true], [0, false]]) {
+      directoryStatus = status;
+      await page.locator("#reload-contacts").click();
+      await page.locator("#reload-contacts:enabled").waitFor();
+      assert.deepEqual(await page.locator("#contacts button").allTextContents(), denied ? [] : originalRows);
+      if (!denied) assert.ok(await contact.isEnabled());
     }
     const invalidSignature = "Recipient signature verification failed";
     await rejectedDirectory((reply) => ({
       ...reply, offices: [{url: "https://forged.invalid", key: "aa".repeat(32)}],
     }));
     await rejectedDirectory((reply) => ({...reply, records: []}));
-    alteredReplies.set("/v1/contacts", (reply) => ({...reply, pageProof: undefined, records: []}));
-    await page.locator("#reload-contacts").click();
-    await page.getByText(/No contacts available/).waitFor();
-    await capture("no-contacts");
+    await rejectedDirectory((reply) => ({...reply, pageProof: undefined, records: []}));
     await rejectedDirectory((reply) => {
       reply.records[0].name += " forged";
       return reply;
     }, invalidSignature);
+    assert.ok(await page.locator("#directory-warning").isVisible());
     await capture("forged-contact");
     await rejectedDirectory((reply) => {
       reply.records[0].avatarRevision = "999";
@@ -1463,6 +1626,7 @@ try {
   await page.locator("#reload-contacts").click();
   await page.locator("#reload-contacts:enabled").waitFor();
   await contact.waitFor();
+  assert.ok(await page.locator("#directory-warning").isHidden());
   let recipientRequests = 0;
   page.on("request", (request) => {
     if (request.url() === recipientUrl) recipientRequests++;
@@ -1485,11 +1649,59 @@ try {
     .getByText("Recipient signature verification failed", { exact: true })
     .waitFor();
   alteredReplies.delete("/v1/recipient");
-  const proof = page.waitForRequest(
-    (r) => r.url() === recipientUrl && r.method() === "POST",
+  // Losing the gateway after a signed list was rendered still reaches
+  // local history. Stop at that boundary so the next click can exercise
+  // the ordinary live lookup on the same row.
+  await contact.evaluate(async (button, url) => {
+    const fetch = window.fetch;
+    const request = navigator.locks.request;
+    let lost = 0;
+    try {
+      window.fetch = (input, ...args) => {
+        if (String(input) !== url) return fetch.call(window, input, ...args);
+        lost++;
+        return Promise.reject(new TypeError("Gateway unreachable"));
+      };
+      navigator.locks.request = function (name, ...args) {
+        if (name === "mesh-talk-pwa/submission" && args[0]?.ifAvailable)
+          return Promise.reject(Error("Reached verified history"));
+        return request.call(this, name, ...args);
+      };
+      await button.onclick();
+      if (lost !== 1 || document.querySelector("#recipient-status").textContent !== "Reached verified history")
+        throw Error("Transport loss blocked verified contact history");
+    } finally {
+      window.fetch = fetch;
+      navigator.locks.request = request;
+    }
+  }, recipientUrl);
+  await page.locator("#reload-contacts:enabled").waitFor();
+  let proof;
+  // An automatic directory refresh can take the gate during Playwright's
+  // actionability checks. Wait for the actual POST, not for its disabled
+  // refresh button to become clickable before we let the response through.
+  const directoryRequest = page.waitForRequest(
+    (r) => r.url() === gateway + "/v1/contacts" && r.method() === "POST",
   );
-  await contact.click();
-  await page.locator("#compose:visible").waitFor();
+  directoryGate = Promise.withResolvers();
+  try {
+    await Promise.all([
+      directoryRequest,
+      page.locator("#reload-contacts").evaluate((button) => button.click()),
+    ]);
+    assert.ok(await page.locator("#reload-contacts").isDisabled());
+    // Start the proof deadline at selection and observe failures while the
+    // gate is still owned here, before exercising unrelated chat controls.
+    [proof] = await Promise.all([
+      page.waitForRequest((r) => r.url() === recipientUrl && r.method() === "POST"),
+      contact.click(),
+    ]);
+    await page.locator("#compose:visible").waitFor();
+    assert.equal(await page.locator("#reload-contacts").getAttribute("aria-busy"), null);
+  } finally {
+    directoryGate.resolve();
+    directoryGate = undefined;
+  }
   assert.deepEqual(
     await page.evaluate(async () => {
       const { addressScope } = await import("./routes.js");
@@ -1521,7 +1733,14 @@ try {
       "unknown",
     ],
   );
-  await page.locator("#forwarding").tap();
+  assert.equal(await page.locator("main #forwarding, main #refresh, main #nodes").count(), 0);
+  assert.ok(await welcome.isHidden());
+  await page.locator("#settings").tap();
+  await page.locator("#chat-info").waitFor();
+  assert.ok(await page.locator("#connections").isHidden());
+  assert.ok(await page.locator("#app-updates").isHidden());
+  await capture("chat-details");
+  await page.locator("#chat-connection").tap();
   const desktop = page.locator("#nodes li.current");
   await checkRuntime("MT-PWA-007", "browser_runtime", async () => {
     await desktop.getByText("Same-account PC · Loopback").waitFor();
@@ -1539,11 +1758,13 @@ try {
     await page.locator("#details").waitFor({ state: "hidden" });
     assert.equal(
       await page.evaluate(() => document.activeElement.id),
-      "forwarding",
+      "settings",
     );
     await page.locator("#compose:visible").waitFor();
   });
   await capture("empty");
+  const { verifyPhoneRemarks } = await import("../validation/pwa-phone-pair.mjs");
+  await verifyPhoneRemarks(page, capture);
   await checkRuntime("MT-PWA-016", "browser_runtime", async () => {
     await page.locator("#greet").click();
     assert.equal(await page.locator("#message-text").inputValue(), "Hi 👋");
@@ -1559,7 +1780,7 @@ try {
           body,
         })
       ).status,
-    { url: recipientUrl, body: (await proof).postData() },
+    { url: recipientUrl, body: proof.postData() },
   );
   await checkRuntime("MT-PWA-015", "backend_runtime", async () => {
     assert.equal(replay, 403);
@@ -1583,18 +1804,16 @@ try {
   await page.locator("#pair").getByText("Open chat").waitFor();
   assert.equal(enrollRequests, enrolled);
   await page.locator("#pair button").click();
-  await page.getByText(/Pairing failed.*declined/).waitFor();
+  await page.locator("#qr-feedback").getByText(/Pairing wasn’t accepted/).waitFor();
+  assert.match(await page.locator("#qr-feedback").innerText(), /keep it open/);
+  assert.ok(await page.locator("#scan").isVisible());
   const fresh = JSON.parse(await invite());
   await page.goto("about:blank");
   await page.goto(qr.replace(code, fresh.code) + "&to=" + recipientId);
   await page.locator("#pair button").click();
   await page.locator("#compose:visible").waitFor();
   assert.equal(enrollRequests, enrolled + 2);
-  if (endpoint) {
-    await welcome.waitFor();
-    await page.locator("#skip-network").click();
-    await welcome.waitFor({ state: "hidden" });
-  }
+  assert.ok(await welcome.isHidden());
   await page.locator("#return").click();
   assert.equal(
     await page.locator("#choose input:not([type=search])").count(),
@@ -1603,18 +1822,50 @@ try {
   console.log(
     "Passed paired phone contact QR, replay rejection and verified chat without device ID entry.",
   );
+  await page.locator("#people-tab").click();
   await page.locator("#reload-contacts:enabled").waitFor();
   assert.ok(await hint.isHidden());
-  alteredReplies.set("/v1/contacts", (reply) => ({...reply, pageProof: undefined, records: []}));
-  await page.locator("#reload-contacts").click();
-  await page.getByText(/No contacts available/).waitFor();
+  await page.locator("#chats-tab").click();
   await page.locator("#recent").waitFor();
-  await search.fill("other name");
-  assert.ok(await page.locator("#no-results").isHidden());
-  await page.locator("#clear-search").click();
-  alteredReplies.delete("/v1/contacts");
+  await page.locator("#people-tab").click();
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll("#nodes li")].some(row =>
+      row.querySelector("strong")?.textContent.includes("Same-account PC") &&
+      row.querySelector("small")?.textContent.startsWith("Connected")));
   await page.locator("#reload-contacts").click();
   await page.locator("#reload-contacts:enabled").waitFor();
+  // A return to an unchanged live directory must not flash the loading
+  // state. Inspect the first paint before a fast loopback reply can hide it.
+  await page.locator("#chats-tab").click();
+  const beforeSwitch = desktopEvents;
+  for (let visit = 0; visit < 3; visit++) {
+    await page.locator("#recent").click();
+    await page.locator("#compose:visible").waitFor();
+    await page.evaluate(async () => {
+      const hint = document.querySelector("#contact-hint");
+      const list = document.querySelector("#choose");
+      const returned = new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          observer.disconnect();
+          reject(Error("Conversation did not return to the directory"));
+        }, 10000);
+        const observer = new MutationObserver(() => {
+          if (list.hidden) return;
+          clearTimeout(timeout);
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(list, { attributes: true, attributeFilter: ["hidden"] });
+      });
+      document.querySelector("#return").click();
+      await returned;
+      if (hint.dataset.cached !== "false" || hint.dataset.state !== "ready" ||
+          document.querySelector("#reload-contacts").disabled)
+        throw Error("Returning to the same verified desktop started another directory read");
+    });
+  }
+  assert.equal(desktopEvents, beforeSwitch, "navigation must keep the desktop subscription");
+  console.log("Passed warm returns without a directory read, loading flash or reconnect.");
   assert.ok(
     requests.length > 0 &&
       requests.every(
@@ -1622,9 +1873,8 @@ try {
           !request.url().includes(hash) && !request.postData()?.includes(hash),
       ),
   );
-  await page.locator("#settings").click();
-  if (!(await linked.isVisible()))
-    await page.locator("#device-settings summary").click();
+  await page.locator("#prefs-tab").click();
+  await page.locator('[data-detail="device-settings"]').click();
   await linked.waitFor();
   await page.locator("#relink").click();
   await capture("relink");
@@ -1659,7 +1909,7 @@ try {
     await tab.getByRole("button", { name: "Send", exact: true }).click();
     await tab.locator("#reply-list li.own").filter({ hasText: text }).waitFor();
     await tab.waitForFunction(
-      () => !document.querySelector("#settings").disabled,
+      () => !document.querySelector("#send").hasAttribute("aria-busy"),
     );
   }
   async function pending() {
@@ -1828,7 +2078,8 @@ try {
   );
   submitStatus = 502;
   await context.setOffline(false);
-  await page.getByText(/could not forward the message.*502/).waitFor();
+  await page.locator("#send-status").filter({hasText: /Message saved/}).waitFor();
+  assert.match(await page.locator("#connection-issue").textContent(), /could not forward the message.*502/);
   assert.deepEqual(await pending(), second);
   for (const [code, message] of [
     [503, /computer is busy.*503/],
@@ -1838,7 +2089,9 @@ try {
     submitStatus = code;
     // A temporarily unavailable gateway should recover without another tap.
     if (code !== 503) await page.locator("#deliver").click();
-    await page.getByText(message).waitFor();
+    await page.waitForFunction((code) => document.querySelector("#connection-issue").textContent.includes(String(code)), code);
+    assert.match(await page.locator("#connection-issue").textContent(), message);
+    assert.doesNotMatch(await page.locator("#send-status").textContent(), /50\d|403|post office/i);
     assert.equal(
       await page.locator("#forwarding").getAttribute("data-state"),
       code === 403 ? "denied" : "error",
@@ -1853,7 +2106,7 @@ try {
     await page.getByText(/Sending paused/).waitFor();
     assert.deepEqual(await pending(), second);
     await page.waitForFunction(
-      () => !document.querySelector("#settings").disabled,
+      () => !document.querySelector("#send").hasAttribute("aria-busy"),
     );
     assert.ok(
       await page.evaluate(() => {
@@ -1861,7 +2114,7 @@ try {
         document.dispatchEvent(new Event("visibilitychange"));
         return (
           !document.querySelector("#deliver").hidden &&
-          !document.querySelector("#settings").disabled
+          !document.querySelector("#send").hasAttribute("aria-busy")
         );
       }),
       "a rejected proof or authorization must not be retried on resume",
@@ -1871,7 +2124,8 @@ try {
   submitStatus = 0;
   alteredReplies.set("/v1/account-chat", () => "00".repeat(64));
   await page.locator("#deliver").click();
-  await page.getByText(/Invalid desktop response/).waitFor();
+  await page.locator("#send-status").filter({hasText: "Couldn’t verify the response"}).waitFor();
+  assert.equal(await page.locator("#connection-issue").textContent(), "Invalid desktop response");
   assert.deepEqual(await pending(), second);
   await assertManualRetry();
   alteredReplies.delete("/v1/account-chat");
@@ -1902,8 +2156,8 @@ try {
   });
   // Hold automatic checks during one peer append so the base cannot
   // be displaced by an intervening read from the same device.
-  await page.locator("#refresh").waitFor({ state: "visible" });
   await page.locator("#settings").click();
+  await page.locator("#refresh").waitFor({ state: "visible" });
   await page.waitForFunction(
     () => !document.getElementById("refresh").disabled,
   );
@@ -1963,7 +2217,8 @@ try {
     return wire.slice(0, -2) + (wire.endsWith("00") ? "ff" : "00");
   });
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await page.getByText("Invalid desktop response", { exact: true }).waitFor();
+  await page.locator("#send-status").filter({hasText: "Couldn’t verify the response"}).waitFor();
+  assert.equal(await page.locator("#connection-issue").textContent(), "Invalid desktop response");
   alteredReplies.delete("/v1/account-chat");
   await page.waitForFunction(
     () => !document.getElementById("refresh").disabled,
@@ -2046,6 +2301,41 @@ try {
       document.querySelector("main").clientHeight <= 380
     );
   });
+  // A failed foreground check adds a line above the editor. At the
+  // bottom, keep the last receipt in view. Identical checks stay silent.
+  const checkReplies = async () => {
+    await page.locator("#settings").click();
+    await page.locator("#refresh").click();
+    await page.waitForFunction(() => !document.querySelector("#refresh").disabled && history.state?.view === "chat");
+  };
+  const gap = () => page.locator("#history").evaluate((el) =>
+    el.scrollHeight - el.clientHeight - el.scrollTop);
+  await page.locator("#history").evaluate((el) => (el.scrollTop = el.scrollHeight));
+  challengeStatus = 503;
+  try {
+    await checkReplies();
+    await page.locator("#send-status").filter({ hasText: /Couldn’t check new messages/ }).waitFor();
+    assert.match(await page.locator("#connection-issue").textContent(), /503/);
+    assert.ok(Math.abs(await gap()) <= 1, "Connection notice obscured the latest receipt");
+    await page.evaluate(() => {
+      window.chatMutations = 0;
+      window.chatObserver = new MutationObserver((records) => window.chatMutations += records.length);
+      for (const el of document.querySelectorAll("#reply-list, #send-status, #forwarding, #subtitle"))
+        window.chatObserver.observe(el, { childList:true, characterData:true, subtree:true });
+    });
+    await checkReplies();
+    assert.equal(await page.evaluate(() => {
+      window.chatObserver.disconnect();
+      return window.chatMutations;
+    }), 0, "Unchanged checks rewrote visible chat content");
+    await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
+  } finally {
+    challengeStatus = 0;
+  }
+  await checkReplies();
+  assert.equal(await page.locator("#send-status").textContent(), "");
+  assert.ok(await page.locator("#history").evaluate((el) => el.scrollTop < 5));
+  console.log("Passed stable chat checks, pinned receipts and scrolled recovery.");
   await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
   await page.locator("#latest").waitFor();
   await page.locator("#reply-list button").first().focus();
@@ -2092,7 +2382,21 @@ try {
   );
   await capture("chat");
   await page.setViewportSize({ width: 320, height: 510 });
+  // The visual viewport owner applies the smaller height on the next frame.
+  // Capture the user's position at the same size as the search interaction.
+  const waitForChatViewport = () => page.waitForFunction(() => {
+    const chat = document.querySelector("main[data-view=chat]");
+    return chat && Math.abs(chat.clientHeight - visualViewport.height) < 2;
+  });
+  await waitForChatViewport();
   await checkRuntime("MT-PWA-003", "browser_runtime", async () => {
+    await page.locator("#history").evaluate((el) => { el.scrollTop = 0; });
+    const readingOffset = () => page.evaluate(() => {
+      const pane = document.querySelector("#history").getBoundingClientRect();
+      const first = document.querySelector("#reply-list [data-message]");
+      return Math.round(first.getBoundingClientRect().top - pane.top);
+    });
+    const original = await readingOffset();
     await page.locator("#find").click();
     await page.locator("#query").fill("signed message");
     await page.getByText("2 / 2", { exact: true }).waitFor();
@@ -2102,6 +2406,7 @@ try {
       "First signed message",
     );
     assert.ok(await page.locator("#latest").isHidden());
+    assert.equal(await page.locator(".match mark").textContent(), "signed message");
     await capture("find");
     await page.locator("#newer").click();
     assert.equal(
@@ -2110,10 +2415,39 @@ try {
     );
     await page.locator("#query").fill("no such message");
     await page.locator("#matches").getByText("None").waitFor();
+    // Model a late insertion above the original reading row. A saved pixel
+    // offset alone would move that row down by the height of the insertion.
+    await page.locator("#reply-list").evaluate((list) => {
+      const earlier = document.createElement("li");
+      earlier.id = "late-fixture";
+      earlier.style.height = "60px";
+      earlier.style.flexShrink = "0";
+      list.prepend(earlier);
+    });
+    await page.locator("#end-find").click();
+    assert.ok(Math.abs(await readingOffset() - original) <= 1);
+    await page.locator("#late-fixture").evaluate((node) => node.remove());
+    await page.locator("#find").click();
   });
+  await page.locator("#query").fill("[.*]");
+  assert.equal(await page.locator("#reply-list mark").count(), 0);
   await page.locator("#end-find").click();
   await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
   await page.locator("#latest").waitFor();
+  for (const [width, height] of [[667, 375], [320, 510]]) {
+    await page.setViewportSize({ width, height });
+    await waitForChatViewport();
+    assert.ok(await page.evaluate(() => {
+      const bar = document.querySelector("main header");
+      const log = document.querySelector("#history");
+      const message = log.querySelector("[data-message] button");
+      log.scrollTop += message.getBoundingClientRect().top - log.getBoundingClientRect().top - 5;
+      const rect = message.getBoundingClientRect();
+      return bar.getBoundingClientRect().bottom <= log.getBoundingClientRect().top &&
+        message.contains(document.elementFromPoint(rect.left + 12, rect.top + 12));
+    }), "The first scrolled message must be below the header and receive taps");
+  }
+  await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
   await capture("latest");
   await page.evaluate(async () => {
     const { localPreference } = await import("./outbox.js");
@@ -2164,9 +2498,9 @@ try {
     .locator("#reply-list button")
     .filter({ hasText: "Got it, see you soon!" });
   // Exercise the gesture state machine in both engines without OS touch synthesis.
-  const swipe = (dy, cancel = false, reverse = false) =>
+  const swipe = (dy, cancel = false, reverse = false, hold = false) =>
     incomingBubble.evaluate(
-      (node, { dy, cancel, reverse }) => {
+      (node, { dy, cancel, reverse, hold }) => {
         function emit(type, x, y) {
           const event = new Event(type, { bubbles: true, cancelable: true });
           const points = [{ clientX: x, clientY: y }];
@@ -2179,9 +2513,17 @@ try {
         emit("touchstart", 140, 100);
         emit("touchmove", reverse ? 24 : 60, 100 + dy);
         if (cancel) emit("touchcancel", 60, 100);
+        if (hold) {
+          window.finishQuoteSwipe = () => {
+            delete window.finishQuoteSwipe;
+            emit("touchend", 60, 100 + dy);
+            return node.isConnected;
+          };
+          return;
+        }
         emit("touchend", 60, 100 + dy);
       },
-      { dy, cancel, reverse },
+      { dy, cancel, reverse, hold },
     );
   await checkRuntime("MT-PWA-032", "browser_runtime", async () => {
     await swipe(42);
@@ -2190,7 +2532,28 @@ try {
     assert.ok(await page.locator("#quote").isHidden());
     await swipe(0, true);
     assert.ok(await page.locator("#quote").isHidden());
-    await swipe(0);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await swipe(0, false, false, true);
+    assert.ok(await incomingBubble.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return node.classList.contains("quote-ready") &&
+        style.outlineStyle !== "none" && parseFloat(style.outlineWidth) >= 2 &&
+        style.translate === "none";
+    }), "A stationary quote gesture still needs a visible cue");
+    await incomingBubble.evaluate((node) => {
+      node.dispatchEvent(new Event("touchcancel", { bubbles: true }));
+      delete window.finishQuoteSwipe;
+    });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    // An unchanged inbox read can finish between touchmove and touchend.
+    // End the gesture on the original button, as a real touch would.
+    await page.locator("#refresh:enabled").waitFor({ state: "attached" });
+    await swipe(0, false, false, true);
+    await checkReplies();
+    assert.ok(
+      await page.evaluate(() => window.finishQuoteSwipe()),
+      "An unchanged refresh detached the active swipe target",
+    );
     await page
       .locator("#excerpt")
       .getByText("Got it, see you soon!", { exact: true })
@@ -2203,8 +2566,38 @@ try {
     );
   });
   await page.locator("#discard").click();
+  // A tap leaves reading unobstructed. The single shortcut and long press
+  // both lead to the same keyboard-accessible actions.
   await incomingBubble.tap();
+  assert.ok(await page.locator("#message-actions").isHidden());
+  assert.notEqual(
+    await page.locator("#bubble-more svg").evaluate((icon) => getComputedStyle(icon).stroke),
+    "none",
+  );
+  await page.locator("#bubble-more").tap();
   await capture("actions");
+  assert.ok(await page.locator("#copy-message").evaluate((button) =>
+    getComputedStyle(button).outlineStyle === "none"
+  ), "Touch must not leave a keyboard ring on the default action");
+  // A drag outside the sheet is not a dismiss tap, even after returning.
+  await page.mouse.move(3, 64);
+  await page.mouse.down();
+  await page.mouse.move(3, 160, { steps: 4 });
+  await page.mouse.move(3, 64, { steps: 4 });
+  await page.mouse.up();
+  assert.ok(await page.locator("#message-actions").isVisible());
+  await page.mouse.click(3, 64);
+  await page.waitForFunction(() => !history.state?.sheet);
+  await incomingBubble.press("Enter");
+  for (const id of ["copy-message", "quote-message", "select-text"]) {
+    const action = page.locator("#" + id);
+    await action.focus();
+    assert.ok(await action.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return node === document.activeElement && style.outlineStyle === "solid" &&
+        parseFloat(style.outlineWidth) === 2;
+    }), "Keyboard focus must remain visible on " + id);
+  }
   const sheetHandle = page.locator("#actions-title");
   for (const distance of [30, 88]) {
     await page.locator("#message-actions").evaluate(async (sheet) => {
@@ -2220,7 +2613,7 @@ try {
   }
   await page.waitForFunction(() => !history.state?.sheet);
   assert.ok(await incomingBubble.evaluate((el) => el === document.activeElement));
-  await incomingBubble.tap();
+  await incomingBubble.press("Enter");
   await page.goBack();
   await page.locator("#message-actions").waitFor({ state: "hidden" });
   await page.waitForFunction(
@@ -2268,19 +2661,127 @@ try {
         .evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd)),
       "Got it, see you soon!",
     );
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async (text) => {
+        window.copiedMessage = text;
+      };
+    });
+    await page.locator("#copy-message").click();
+    await page.getByText("Copied", { exact: true }).waitFor();
+    assert.equal(
+      await page.evaluate(() => window.copiedMessage),
+      "Got it, see you soon!",
+    );
+    await page.waitForFunction(() => !history.state?.sheet);
+    assert.ok(await page.locator("#message-actions").isHidden());
+    // Stay still on the bubble until the shortcut is no longer needed.
+    const holdMessage = (type) => incomingBubble.evaluate((node, kind) => {
+      const event = new Event(kind, { bubbles: true, cancelable: true });
+      const point = { clientX: 140, clientY: 100 };
+      Object.assign(event, {
+        changedTouches: [point],
+        touches: kind === "touchstart" ? [point] : [],
+      });
+      node.dispatchEvent(event);
+    }, type);
+    await holdMessage("touchstart");
+    await page.locator("#message-actions").waitFor();
+    await holdMessage("touchend");
+    assert.ok(await page.locator("#selection").isHidden());
+    assert.ok(await page.locator("#bubble-more").isHidden());
+    // Keep the same sheet and source while the history changes width,
+    // then reduce its height as a software keyboard would.
+    for (const [width, height] of [[820, 1148], [1180, 788], [1180, 370], [390, 844]]) {
+      await page.setViewportSize({width, height});
+      await page.waitForFunction(([w,h]) =>
+        innerWidth === w && parseInt(document.querySelector("main").style.height) === h,
+        [width, height]);
+      assert.ok(await incomingBubble.evaluate(async node => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const bubble = node.getBoundingClientRect();
+        const menu = document.querySelector("#message-actions").getBoundingClientRect();
+        const fits = Math.max(bubble.top, innerHeight - bubble.bottom) >= menu.height + 18;
+        return menu.width > 0 && menu.left >= 0 && menu.right <= innerWidth &&
+          menu.top >= 0 && menu.bottom <= innerHeight &&
+          (!fits || menu.bottom <= bubble.top || menu.top >= bubble.bottom);
+      }), "Message actions lost the bubble after resize to " + width + "x" + height);
+    }
+    if (!useWebKit) {
+      // Pinch changes visualViewport while 100vw stays at layout width.
+      const originalWidth = await page.locator("#message-actions").evaluate((el) => el.offsetWidth);
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+        await page.waitForFunction(() => {
+          const view = visualViewport;
+          const menu = document.querySelector("#message-actions");
+          const rect = menu.getBoundingClientRect();
+          return view.scale >= 1.9 && rect.left >= view.offsetLeft &&
+            rect.right <= view.offsetLeft + view.width &&
+            rect.bottom <= view.offsetTop + view.height &&
+            menu.scrollWidth <= menu.clientWidth;
+        });
+      } finally {
+        await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+        await cdp.detach();
+      }
+      await page.waitForFunction((width) => visualViewport.scale === 1 &&
+        document.querySelector("#message-actions").offsetWidth === width, originalWidth);
+    }
+    await page.locator("#select-text").click();
+    const selectPart = () => page.locator("#selection").evaluate((field) => {
+      field.focus();
+      field.setSelectionRange(4, 6);
+    });
+    await selectPart();
+    await page.getByText("Copy selection", { exact: true }).waitFor();
+    // Losing the range must never turn a partial copy into a full copy.
+    await page.evaluate(() => {
+      const field = document.querySelector("#selection");
+      field.setSelectionRange(5, 5);
+      window.copiedMessage = null;
+      document.querySelector("#copy-message").click();
+    });
+    await page.waitForFunction(() => document.querySelector("#copy-message").disabled);
+    assert.equal(await page.evaluate(() => window.copiedMessage), null);
+    await page.locator("#select-all").click();
+    assert.deepEqual(await page.locator("#selection").evaluate((field) => [
+      field.selectionStart, field.selectionEnd === field.value.length,
+    ]), [0, true]);
+    await selectPart();
+    await page.evaluate(async () => {
+      const copy = navigator.clipboard.writeText;
+      let finish;
+      navigator.clipboard.writeText = () => new Promise((resolve) => { finish = resolve; });
+      document.querySelector("#copy-message").click();
+      document.querySelector("#selection").setSelectionRange(0, 3);
+      finish();
+      await Promise.resolve();
+      navigator.clipboard.writeText = copy;
+    });
+    assert.deepEqual(await page.locator("#selection").evaluate((field) => [
+      document.querySelector("#message-actions").open, field.selectionStart, field.selectionEnd,
+    ]), [true, 0, 3]);
+    await selectPart();
+    await page.locator("#copy-message").click();
+    await page.waitForFunction(() => !history.state?.sheet);
+    assert.equal(await page.evaluate(() => window.copiedMessage), "it");
+    await incomingBubble.click();
+    await page.locator("#select-text").click();
+    await selectPart();
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async (value) => {
+        window.copiedMessage = value;
+        throw Error("denied");
+      };
+    });
+    await page.locator("#copy-message").click();
+    await page.getByText("Select Copy from the system menu.").waitFor();
+    assert.deepEqual(await page.locator("#selection").evaluate((field) => [
+      window.copiedMessage, field.selectionStart, field.selectionEnd,
+    ]), ["it", 4, 6]);
+    await page.evaluate(() => Reflect.deleteProperty(navigator, "clipboard"));
   });
-  await page.evaluate(() => {
-    navigator.clipboard.writeText = async (text) => {
-      window.copiedMessage = text;
-    };
-  });
-  await page.locator("#copy-message").click();
-  await page.getByText("Copied", { exact: true }).waitFor();
-  assert.equal(
-    await page.evaluate(() => window.copiedMessage),
-    "Got it, see you soon!",
-  );
-  await page.evaluate(() => Reflect.deleteProperty(navigator, "clipboard"));
   await page.locator("#quote-message").click();
   await page.locator("#excerpt").waitFor();
   await capture("quote");
@@ -2331,7 +2832,8 @@ try {
     await translated
       .getByRole("button", { name: "发送", exact: true })
       .waitFor();
-    await translated
+    // The inert inbox behind the conversation may show the same preview.
+    await translated.locator("#reply-list")
       .getByText("Got it, see you soon!", { exact: true })
       .waitFor();
     await checkRuntime("MT-PWA-008", "browser_runtime", async () => {
@@ -2341,18 +2843,83 @@ try {
           .locator("#title")
           .evaluate((el) => el.scrollWidth <= el.clientWidth),
       );
+      // A shifted composer can report the correct rectangle while its
+      // ancestor clips the actual touch target below the visible history.
+      await translated.evaluate(async () => {
+        const root = document.documentElement;
+        const view = visualViewport;
+        const installed = root.hasAttribute("data-standalone");
+        const resize = async () => {
+          view.dispatchEvent(new Event("resize"));
+          await new Promise(requestAnimationFrame);
+        };
+        root.dataset.standalone = "";
+        try {
+          Object.defineProperties(view, {
+            offsetTop: { configurable: true, value: 64 },
+            height: { configurable: true, value: 340 },
+          });
+          await resize();
+          const main = document.querySelector("main").getBoundingClientRect();
+          if (main.top !== 64 || main.bottom !== 404)
+            throw Error("The chat must follow the panned visual viewport");
+          for (const id of ["return", "message-text", "send"]) {
+            const control = document.getElementById(id);
+            const box = control.getBoundingClientRect();
+            const hit = document.elementFromPoint(
+              box.left + box.width / 2, box.top + box.height / 2,
+            );
+            if (!control.contains(hit))
+              throw Error("Keyboard panning clipped " + id);
+          }
+        } finally {
+          delete view.offsetTop;
+          delete view.height;
+          if (!installed) delete root.dataset.standalone;
+          await resize();
+        }
+      });
     });
     await capturePhone(translated, "chat-zh");
-    await translated.emulateMedia({
-      colorScheme: "dark",
-      reducedMotion: "reduce",
-    });
-    await translated.locator("#find").click();
-    await translated.locator("#query").fill("Got it");
-    await translated.goBack();
-    await translated.locator("#lookup").waitFor({ state: "hidden" });
     await checkRuntime("MT-PWA-029", "browser_runtime", async () => {
-      await translated.locator("#forwarding").click();
+      await translated.locator("#chat").evaluate((node) =>
+        Promise.all(node.getAnimations().map((animation) => animation.finished)));
+      await translated.evaluate(() => {
+        document.documentElement.dataset.standalone = "";
+        const node = document.querySelector("#history");
+        const drag = (type, x, time) => {
+          const event = new Event(type, { bubbles: true });
+          const point = { clientX: x, clientY: 269 };
+          Object.defineProperty(event, "timeStamp", { value: time });
+          Object.assign(event, {
+            touches: type === "touchend" ? [] : [point],
+            changedTouches: [point],
+          });
+          node.dispatchEvent(event);
+        };
+        drag("touchstart", 22, 0);
+        drag("touchmove", 182, 500);
+        const choose = document.querySelector("#choose");
+        const chat = document.querySelector("#chat");
+        const header = document.querySelector("main header");
+        if (choose.hidden || !choose.inert || choose.getBoundingClientRect().width === 0 ||
+            chat.getBoundingClientRect().x !== 160 || header.getBoundingClientRect().x !== 160)
+          throw Error("An edge drag must reveal the inert list and move the whole chat");
+        drag("touchend", 182, 1140);
+      });
+      await translated.locator("#chats-tab").waitFor();
+      await translated.waitForFunction(() => !document.querySelector("#choose").inert);
+      await translated.locator("#recent").click();
+      await translated.locator("#message-text:enabled").waitFor();
+      await translated.emulateMedia({
+        colorScheme: "dark",
+        reducedMotion: "reduce",
+      });
+      await translated.locator("#find").click();
+      await translated.locator("#query").fill("Got it");
+      await translated.goBack();
+      await translated.locator("#lookup").waitFor({ state: "hidden" });
+      await openChatConnections(translated);
       await translated.locator("#office-settings summary").first().click();
       await translated.locator("#route-status").waitFor();
       await capturePhone(translated, "settings-zh");
@@ -2367,11 +2934,12 @@ try {
     await translated.waitForFunction(() => history.state?.view === "chat");
     await translated.evaluate(() => {
       document.documentElement.dataset.standalone = "";
-      const swipe = (node, dy, reverse = false) => {
+      const swipe = (node, dy, reverse = false, retreat = []) => {
         for (const [type, x, y] of [
           ["touchstart", 22, 280],
           ["touchmove", reverse ? 182 : 98, 280 + dy],
-          ["touchend", 128, 280 + dy],
+          ...retreat.map((x) => ["touchmove", x, 280]),
+          ["touchend", retreat.at(-1) ?? 128, 280 + dy],
         ]) {
           const event = new Event(type, { bubbles: true });
           const touch = { clientX: x, clientY: y };
@@ -2385,6 +2953,17 @@ try {
       swipe(document.querySelector("#message-text"), 0);
       swipe(document.querySelector("#history"), 108);
       swipe(document.querySelector("#history"), 0, true);
+      // The user backs off gradually while still past the distance threshold.
+      // Observe history.back synchronously, before a real popstate can arrive.
+      const back = history.back;
+      let commits = 0;
+      history.back = () => { commits++; };
+      try {
+        swipe(document.querySelector("#history"), 0, true, [174, 166, 158, 150]);
+      } finally {
+        history.back = back;
+      }
+      if (commits) throw Error("Gradual reversal navigated away from chat");
       if (history.state.view !== "chat")
         throw Error("Swipe consumed editing or scroll");
       swipe(document.querySelector("#history"), 0);
@@ -2711,7 +3290,12 @@ try {
   await page.locator("#recent").getByText("Draft: Unsent draft").waitFor();
   await page.locator("#recent time[datetime]").waitFor();
   await checkRuntime("MT-PWA-028", "browser_runtime", async () => {
-    await page.locator('[data-scope="draft"]').click();
+    assert.deepEqual(
+      await page.locator("#scopes button").evaluateAll((buttons) =>
+        buttons.map((button) => button.dataset.scope),
+      ),
+      ["all", "unread"],
+    );
     await page.locator("#recent").waitFor();
     await capture("draft");
     await page.locator('[data-scope="unread"]').click();
@@ -2734,7 +3318,12 @@ try {
   assert.equal(await search.inputValue(), "Recip");
   await search.fill("unsent draft");
   await page.locator("#no-results").waitFor();
+  const contactHelp = page.locator("#contact-help");
+  await contactHelp.locator("summary").click();
+  assert.match(await contactHelp.innerText(), /profile name/i);
+  assert.match(await contactHelp.innerText(), /verified device/i);
   await page.locator("#chats-tab").click();
+  assert.ok(await contactHelp.isHidden());
   assert.equal(await search.inputValue(), "");
   await search.fill("unsent draft");
   await page.locator("#recent").click();
@@ -2744,7 +3333,7 @@ try {
     "Unsent draft",
   );
   await page.locator("#message-text").fill("");
-  await page.getByText("Got it, see you soon!", { exact: true }).waitFor();
+  await page.locator("#reply-list").getByText("Got it, see you soon!", { exact: true }).waitFor();
   assert.equal(await page.locator("#pair").isVisible(), false);
   for (const width of [320, 390, 768]) {
     await page.setViewportSize({ width, height: width === 320 ? 568 : 844 });
@@ -2765,7 +3354,10 @@ try {
           Math.abs(incoming.left - bounds.left) < 1 &&
           document.documentElement.scrollWidth <= innerWidth &&
           input.bottom <= innerHeight &&
+          input.left >= 0 &&
+          input.right <= send.left &&
           send.right <= innerWidth &&
+          send.width >= 44 &&
           send.height >= 44 &&
           input.width > 150
         );
@@ -2845,6 +3437,23 @@ try {
     "Cold start left unsent messages without a selected recipient",
   );
   assert.equal(await page.locator("#chat").isVisible(), false);
+  // A refreshed, signed row with local history is just as usable as the
+  // cached row. Hold the desktop lookup unavailable and observe the real UI.
+  await contact.waitFor();
+  await page.locator('#contact-hint[data-cached="false"][data-state="ready"]')
+    .waitFor({ state: "attached" });
+  const lookupCount = recipientRequests;
+  missingRecipient = true;
+  try {
+    await contact.click();
+    await page.locator("#reply-list button").filter({hasText: "Relaunch online"}).waitFor({timeout: 5000});
+    assert.ok(await page.locator("#message-text").isEditable());
+    assert.equal(recipientRequests, lookupCount);
+    await page.locator("#return").click();
+    await page.locator("#recent").waitFor();
+  } finally {
+    missingRecipient = false;
+  }
   await page.evaluate(async (peer) => {
     const { localPreference } = await import("./outbox.js");
     await localPreference("last-recipient", peer);
@@ -3179,6 +3788,8 @@ try {
         "offline reloads.",
       );
       assert.equal(observed.get("Offline custody via public office"), 1);
+      assert.equal(observed.get("Automatic office retry"), 1);
+      assert.equal(observed.get("Confirmed legacy change"), 1);
       assert.equal(
         observed.get("Direct native office delivery"),
         1,
@@ -3218,7 +3829,33 @@ try {
       assert.notEqual(a.device, b.device);
       assert.ok(a.contacts.includes(recipientId) && b.contacts.includes(recipientId));
     });
+    // Two installation origins in the same browser use the same gateway
+    // and contact source, with independent device storage and one-use codes.
+    const preview = await siblingContext.newPage();
+    const next = JSON.parse(await invite());
+    await preview.goto(previewOrigin + qr.slice(origin.length).replace(code, next.code));
+    await preview.locator("#scan-host:visible").waitFor();
+    assert.equal(preview.url(), previewOrigin + "/mesh-talk/pwa/");
+    await preview.locator("#pair button").click();
+    await preview.locator("#contacts button").filter({hasText:"Recipient"}).waitFor();
+    const primary = await projection(sibling);
+    const secondary = await projection(preview);
+    assert.equal(primary.account, secondary.account);
+    assert.notEqual(primary.device, secondary.device);
+    assert.ok(secondary.contacts.includes(recipientId));
+    assert.equal(await preview.evaluate(async () => {
+      const {savedBinding} = await import("./device.js");
+      return (await savedBinding()).gateway;
+    }), gateway);
+    await preview.close();
+    await sibling.bringToFront();
+    await sibling.locator("#people-tab").click();
+    await sibling.locator("#reload-contacts").click();
+    await sibling.locator("#reload-contacts:enabled").waitFor();
+    assert.equal((await projection(sibling)).device, primary.device);
+    assert.ok(await sibling.locator("#contacts button").filter({hasText:"Recipient"}).isVisible());
     console.log("Passed independent phones sharing the verified desktop directory.");
+    console.log("Passed simultaneous PWA origins with one desktop and separate device keys.");
   } finally {
     await siblingContext.close();
     await page.bringToFront();
@@ -3229,13 +3866,17 @@ try {
     await nextMatch(/(browser gateway access revoked)/);
     if (await page.locator("#chat").isVisible())
       await page.locator("#return").click();
-    else await page.locator("#reload-contacts").click();
+    else {
+      await page.locator("#people-tab").click();
+      await page.locator("#reload-contacts").click();
+    }
     // A concurrent chat read can also receive 403. Only the visible directory
     // response proves that the revoked device cannot refresh its contacts.
     await page
       .locator("#recipient-status")
       .getByText(/contact permissions.*403/)
       .waitFor();
+    assert.equal(await page.locator("#contacts button").count(), 0);
   });
   assert.deepEqual(errors, []);
   await verifyPhoneAudit();
@@ -3289,4 +3930,88 @@ async function cleanup() {
     }
   }
   await rm(dir, { recursive: true, force: true });
+}
+
+async function verifyDesktopRecovery(browser, options, origin, gateway, used, invite, enrollments) {
+  const desktop = await browser.newPage({
+    ...options, serviceWorkers: "block", viewport: { width: 1152, height: 710 },
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/150.0.0.0 Safari/537.36",
+  });
+  desktop.setDefaultTimeout(12000);
+  const home = origin + "/mesh-talk/pwa/";
+  const local = "https://desktop.local:8877";
+  const link = ({ code, account, source }) => home + "#link=" + [
+    code, ...[account, source.ed25519_pub, source.x25519_pub].map(bytes => Buffer.from(bytes).toString("hex")), local,
+  ].join(".") + "&tls=none";
+  try {
+    await desktop.route(home + "legacy.html", r => r.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+    await desktop.goto(home + "legacy.html");
+    const oldId = await desktop.evaluate(async (useNativeExchange) => {
+      const { result, committed } = await import("./message-storage.js");
+      const { deviceId } = await import("./device.js");
+      const signing = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+      // Chrome used native keys. WebKit can generate those keys but some
+      // versions cannot read them back from IndexedDB. Its v1 installations
+      // used wrapped keys. verifyDeviceUpgrades covers unreadable records.
+      const { createExchangePair } = await import("./wire.js");
+      const exchange = useNativeExchange
+        ? await crypto.subtle.generateKey("X25519", false, ["deriveBits"])
+        : (await createExchangePair()).storage;
+      const request = indexedDB.open("mesh-talk-pwa-devices", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("identity");
+      const db = await result(request);
+      const tx = db.transaction("identity", "readwrite");
+      tx.objectStore("identity").put({ signing, exchange }, "local");
+      await committed(tx);
+      db.close();
+      return deviceId({ signing });
+    }, browser.browserType().name() === "chromium");
+    await desktop.addInitScript(({ local, gateway }) => {
+      const send = window.fetch.bind(window);
+      window.fetch = (url, init) => {
+        if (new URL(url, location.href).origin !== local) return send(url, init);
+        if (window.unreachable || (window.contactsOffline && String(url) === local + "/v1/contacts"))
+          return Promise.reject(new TypeError("Network error"));
+        return send(String(url).replace(local, gateway), init);
+      };
+    }, { local, gateway });
+    const submit = desktop.locator("#pair button");
+    const guide = desktop.locator("#pair-guide");
+    const start = enrollments();
+    await desktop.goto(link(used));
+    await desktop.evaluate(() => { window.unreachable = true; });
+    await submit.click();
+    await guide.waitFor();
+    assert.equal(await guide.locator("a").getAttribute("href"), local + "/");
+    assert.ok(!(await guide.textContent()).includes(used.code));
+    assert.match(await guide.textContent(), /Chrome and Edge.*server\.der/);
+    await desktop.evaluate(() => { window.unreachable = false; });
+    await submit.filter({ hasText: "Test connection" }).click();
+    await desktop.locator("#scan-note").filter({ hasText: "Computer verified" }).waitFor();
+    assert.equal(enrollments(), start);
+    await submit.click();
+    await desktop.locator("#qr-feedback").filter({ hasText: "Closing the window cancels" }).waitFor();
+    assert.ok(await desktop.locator("#choose-qr").isVisible());
+    assert.ok(await guide.isHidden());
+    await desktop.goto("about:blank");
+    await desktop.goto(link(JSON.parse(await invite())));
+    await desktop.evaluate(() => { window.contactsOffline = true; });
+    await submit.click();
+    await desktop.locator("#choose").waitFor();
+    await desktop.locator('#contact-hint[data-state="failed"][data-unreachable]').waitFor();
+    await desktop.evaluate(() => { window.contactsOffline = false; });
+    await desktop.locator("#directory-retry").click();
+    await desktop.locator('#contact-hint:is([data-state="ready"],[data-state="empty"])').waitFor();
+    assert.ok(await desktop.locator("#directory-retry").isHidden());
+    assert.equal(await desktop.locator("#recipient-status").textContent(), "");
+    assert.equal(enrollments(), start + 2);
+    assert.equal(await desktop.evaluate(async () => {
+      const { deviceId, loadDevice, savedBinding } = await import("./device.js");
+      if (!(await savedBinding())) throw Error("Missing desktop binding");
+      return deviceId(await loadDevice());
+    }), oldId);
+    console.log("Passed legacy desktop identity, signed connection-only check, used-code refusal, fresh pairing and first contact retry.");
+  } finally {
+    await desktop.close();
+  }
 }

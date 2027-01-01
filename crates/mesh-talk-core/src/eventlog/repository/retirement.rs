@@ -5,6 +5,10 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ConversationChargeMetadata {
+    /// Validated in the same scope observation as the lifecycle and count,
+    /// including empty scopes left by completed retirement.
+    pub destructive_epoch: i64,
+    pub revision: i64,
     pub count: u64,
     pub stored_bytes: u64,
     pub estimated_bytes: u64,
@@ -214,12 +218,31 @@ impl EventRepository {
             .optional()?;
         nonnegative(revision.unwrap_or(0))
     }
-    pub(super) fn require_visible_id_on(
+    /// Resolve the BLOB location and its actual scope in the same seek.
+    /// A caller's header cannot establish visibility. The rowid is usable
+    /// only on this connection before releasing the read guard.
+    pub(super) fn visible_event_rowid_on(
         &self,
         c: &Connection,
         id: &EventId,
-    ) -> Result<(), LogError> {
-        self.visible_id_present_on(c, id).map(|_| ())
+    ) -> Result<i64, LogError> {
+        let (scope, rowid): (Vec<u8>, i64) = c
+            .prepare_cached(
+                "SELECT conversation,rowid FROM retained_events WHERE domain=?1 AND id=?2",
+            )?
+            .query_row(
+                params![self.domain.0.as_slice(), id.as_bytes().as_slice()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or(LogError::StaleCursor)?;
+        let conversation = ConversationId::new(
+            scope
+                .try_into()
+                .map_err(|_| corrupt("invalid event scope"))?,
+        );
+        self.require_active_on(c, &conversation)?;
+        Ok(rowid)
     }
 
     pub(super) fn visible_id_present_on(
@@ -243,6 +266,8 @@ impl EventRepository {
         let Some(scope) = scope else { return Ok(None) };
         let (stored,estimate):(i64,i64)=c.prepare_cached("SELECT stored_bytes,estimated_bytes FROM event_conversations WHERE domain=?1 AND conversation=?2")?.query_row(params![self.domain.0.as_slice(),conv.as_bytes().as_slice()],|r|Ok((r.get(0)?,r.get(1)?)))?;
         Ok(Some(ConversationChargeMetadata {
+            destructive_epoch: scope.epoch,
+            revision: scope.revision,
             count: scope.count as u64,
             stored_bytes: nonnegative(stored)? as u64,
             estimated_bytes: nonnegative(estimate)? as u64,
@@ -334,6 +359,19 @@ impl EventRepository {
             params![domain, advance(source)?],
         )?;
         c.execute("INSERT INTO event_retirement_jobs(domain,conversation,store_uuid,epoch,revision) VALUES(?1,?2,?3,?4,?5)",params![domain,conversation,self.store_uuid.as_slice(),scope.epoch,scope.revision])?;
+        self.invalidate_retired_views_on(c, conv)?;
+        Ok(RetirementBegin::Started(
+            self.retirement_token(*conv, &scope),
+        ))
+    }
+
+    fn invalidate_retired_views_on(
+        &self,
+        c: &Connection,
+        conv: &ConversationId,
+    ) -> Result<(), LogError> {
+        let domain = self.domain.0.as_slice();
+        let conversation = conv.as_bytes().as_slice();
         c.execute(
             "DELETE FROM event_profile_requests WHERE domain=?1 AND conversation=?2",
             params![domain, conversation],
@@ -342,9 +380,7 @@ impl EventRepository {
             c.execute("DELETE FROM event_order_current WHERE domain=?1 AND conversation=?2 AND order_kind=?3",params![domain,conversation,kind])?;
             c.execute("UPDATE event_order_jobs SET phase=4 WHERE domain=?1 AND conversation=?2 AND order_kind=?3",params![domain,conversation,kind])?;
         }
-        Ok(RetirementBegin::Started(
-            self.retirement_token(*conv, &scope),
-        ))
+        Ok(())
     }
     #[cfg(test)]
     pub(crate) fn reclaim_retirement(

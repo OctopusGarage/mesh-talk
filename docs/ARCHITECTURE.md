@@ -1071,7 +1071,10 @@ renames it and syncs the destination directory where supported. Export intents
 and ownership of the outer journal staging directory remain device-local.
 
 Each automatic export uses the file conversation as its stable operation ID
-within that same scope. Before writing plaintext, the encrypted participant
+within that same scope. Fresh staging and publication require a positive
+consent decision, including publication of a prepared retry. A previously
+published object can recover its receipt from verified identity and digest
+when the offer is no longer available. Before writing plaintext, the encrypted participant
 journal records the selected destination, private staging directory, expected
 size and checksum. Publication uses an exclusive same-filesystem rename.
 Interrupted writes restart from retained inputs. A prepared export verifies its
@@ -1100,10 +1103,13 @@ policy. A late recovery cannot supersede the recorded path of a newer save of
 the same attachment. The renderer refreshes the device-local path collection
 after success. It retains up to 500 entries per local user, account and device.
 
-Incoming file, folder and video manifests are offers. The node stores a manual-by-default
-receive policy in an encrypted, account-local sidecar; an explicit file decision overrides
-the global policy and the sender-account override. Raster images sent as media are
-automatic up to 16 MiB; SVG and larger images require approval. The recipient checks
+Incoming file, folder and video manifests are offers. The node stores the
+[receiving policy](features/settings.md#receiving-and-saving-files) in the
+encrypted participant database. An authenticated direct offer uses its sender
+account preference only when the parent has no channel evidence. Group offers
+use the signed parent conversation, including when another member supplies
+the bytes. Raster images sent as media are automatic up to 16 MiB. SVG and
+larger images require approval. The recipient checks
 the first decrypted chunk against the claimed raster signature before durably ingesting it,
 while text and legacy ID-only stickers remain ordinary message events. New
 [sticker media](features/customization-packs.md#sticker-message-delivery) uses the same
@@ -1649,7 +1655,9 @@ with a `SearchReference` and an explicit `per_conversation_limit` of 2,000.
 Eligibility reuses the existing search owner: available human device proofs,
 durable account conversations, and locally available channels; relay-only
 accounts and current relay devices remain excluded. The desktop hidden-contact
-preference remains a separate presentation filter.
+preference remains a separate presentation filter. The closing dialog
+must remove results as soon as it releases the device-to-account mapping.
+An exiting portal cannot reevaluate legacy hits against an empty roster.
 
 Each reference names its conversation kind and canonical message ID. Account
 references use the envelope's logical ID and account-history deduplication;
@@ -1683,6 +1691,19 @@ target. Recalled neighbors retain only their tombstone; their re-edit plaintext
 is omitted. Context reads do not change cache coverage, unread state or delivery.
 The output window contains at most 51 decoded history rows and uses the same
 canonical rank owner as recent search.
+
+[Desktop follow-ups](help/topics/history.md#flag-a-message-for-follow-up) use
+`Node::search_selected` to group up to 20 exact account and channel references
+by conversation. The host checks membership in the current local marker set,
+limits previews to 120 characters, and rechecks session, runtime and lock
+revision before publication. A recalled row can supply only a tombstone.
+The profile writer serializes changes and durably replaces the ordered list
+of up to 1,024 references under that same authority. Startup loads only IDs.
+The visible list reads on demand, history changes and foreground activation.
+There is no background sweep. Completion releases the marker, including when
+the original is unavailable. A jump uses the existing exact context path.
+An eligible conversation permits a reply from that view without advancing
+read coverage or granting other history actions.
 
 Desktop `owner_search_recent` and `owner_search_context` capture explicit session
 ownership before queued work and recheck it before publication. References are
@@ -1784,11 +1805,14 @@ observer guard is released. There is no new timer or worker. Default mode create
 no collector, command-name allocation or diagnostic output; these counts establish
 request frequency rather than successful execution or CPU cost.
 
-Settled fixed-consumer reception retirement performs no SQL mutation when
-its durable retirement cursor has not advanced. The same bounded transaction
-still checks account/lifetime ownership and drains pending metadata: an ACK
-committed before a cleanup failure must allow cleanup to resume after reopen
-without requiring another ACK.
+Fixed-consumer reception retirement checks account and lifetime authority,
+then compares the minimum durable acknowledgement with the committed retirement
+cursor. At that cursor it performs no history lookup or mutation. A committed ACK
+can outlive a failed cleanup. Retry from the retirement cursor, even after reopen.
+Seek in account and identity sequence order and read one extra pending sequence
+to locate the end of the removable prefix. Delete only the admitted rows and
+advance the cursor in the same transaction. Preserve exact replay identities.
+Reception pages use the caller's validated cursor and the same index order.
 
 Device-local [reception source](network-design-reference.md#device-local-reception-source)
 uses fixed-size metadata alongside newly admitted raw events. Its transactional
@@ -2148,8 +2172,12 @@ projections create no incoming effect. Signed same-account certification retains
 own-device attribution across recovery; retry preserves the first durable effect.
 
 The attachment receive-policy owner uses source 17 of the shared publisher and
-account-qualified SQL facts. Global automatic receive defaults to false; exact
-latest decisions across validated aliases override contact/global preferences.
+account-qualified SQL facts. Global automatic receipt defaults to false. The
+latest explicit decision across validated aliases overrides conversation and
+size preferences. A private edit shadows the original contact row, including
+a reset to inheritance. An inherited group keeps only the original row's
+request to ask. An explicit group choice supersedes that safeguard. Indexed
+lookups avoid startup enumeration and keep the old contact rows intact.
 The sequence and policy generation commit with each decision, so failed writes
 cannot advance scheduling or supersede a durable decline. Warm open reads no
 historical decision frames or maps. Adoption starts a fresh policy namespace and
@@ -2574,8 +2602,10 @@ share a 512 MiB sublimit and retain the same partial transfer cap. The
 compatibility store stays at 512 MiB. Rebuilding without the setting or
 with `512` restores the default and can trigger normal pressure retirement.
 An authenticated new event exceeding either
-envelope requests persistent draining and returns local retryable backpressure
-without inserting its body or arrival. An event unable to fit even an empty
+envelope requests persistent draining without inserting its body or arrival.
+A direct deposit can spend one maintenance turn and retry once. A larger
+shortfall returns retryable backpressure. Remember the largest outstanding
+admission cost so a small shortfall need not drain the entire slack. An event unable to fit even an empty
 envelope has a distinct local failure and cannot trigger futile eviction.
 Validation and permanent counter failures remain errors rather than capacity
 pressure. These local resource outcomes are not peer-event rejections.
@@ -2589,8 +2619,11 @@ Draining aims for the base event count and 16 MiB of file headroom, capped at
 half the budget left after plaintext reservations. Only the expiry owner frees
 plaintext leases. Those leases alone cannot trigger encrypted mailbox eviction.
 
-Indexed expiry selection
-precedes least-recently-touched capacity selection. At most one selected mailbox
+Indexed expiry selection precedes capacity selection by local commit ordinal.
+Under pressure an opaque relay can remove a single independent message head
+and update the remaining indexes, charges and visibility in the same transaction.
+The last head and expired scopes use resumable retirement. Participant logs
+cannot use this operation. At most one selected mailbox
 is pending physical reclamation, preventing unchanged physical charge from
 causing repeated over-selection. Role pending state and repository retirement
 change together; completion removes the matching arrival in the same transaction
@@ -2655,21 +2688,29 @@ Profile maintenance records pending conversations on disk and examines candidate
 in bounded steps. A background indexed scan charges at most 32 work units
 per transaction before releasing the shared database connection. The next
 turn resumes the committed cursor under the existing revision checks.
+A guarded checkpoint may update only job progress and insert or delete
+protected leaves and candidate rows. It preserves the source epoch and work
+hints. The maintenance owner schedules the next turn even if cleanup leaves
+the cursor unchanged. Migration, request retirement and publication use the
+ordinary transaction path. After validating the current job, completed
+bootstrap and scratch bound, an already complete below-threshold result
+needs no separate scan or apply transaction.
 Explicit synchronous compaction retains its ordinary page budget.
 The snapshot keeps the newest two unreferenced Profile leaves
 per author and every referenced ancestor. Deleting a child does not make its
 parent eligible in the same snapshot. The existing minimum of eight candidates
 and reclaimed-cost threshold of one eighth of the domain estimate remain in
-force. Source changes invalidate an unfinished selection without losing pending
-requests. A complete, current below-threshold snapshot survives an ordinary
-non-Profile append only when no new parent is a retained Profile. The append
-transaction advances that exact snapshot binding with the domain revision;
-Profile leaf ranking stays unchanged and the larger domain estimate cannot turn
-a negative decision into eligible deletion. References to protected Profile
-leaves invalidate too, because they can change which older leaves are protected.
-New Profiles, new requests, partial or stale snapshots and destructive changes
-retain ordinary invalidation; old tokens remain stale. Applying a complete
-selection is atomic and updates metadata,
+force. An ordinary non-Profile append with no retained Profile parent
+preserves Profile order, leaf ranks and request cutoffs. In the same transaction
+it advances the revision of an exact current unfinished scan or a completed
+below-threshold snapshot. A fresh token resumes at the saved cursor with the
+same protected leaves and candidates. Apply checks the current domain estimate.
+Increasing that estimate cannot make a negative result eligible for deletion.
+A reference to even a protected Profile leaf forces revalidation because it
+can change which older leaves are protected. New Profiles, new requests and
+destructive changes still invalidate progress without losing pending demand.
+Stale jobs and completed positive selections never advance on append. Old
+tokens remain stale. Applying a complete selection is atomic and updates metadata,
 fingerprints and ordering authority together; it may perform disk work
 proportional to the removed rows, without rewriting unrelated event bodies.
 Participant runtime maintenance now drives these bounded repository steps and
@@ -2720,7 +2761,10 @@ unchanged. Ordinary and control retries also preserve tickets when one bounded
 lookahead proves that the complete account/conversation/purpose queue was
 selected: rotating every remaining item would preserve the same relative order.
 Terminal rows still retire. Partial pages advance every unfinished attempt,
-including an oversized row, so unselected work keeps its fair turn. New
+including an individually oversized row. An item that fits only a fresh
+byte budget starts the next turn. The repository can reuse up to eight
+complete ID pages per unchanged source epoch. Overflow proceeds through
+indexed selection without displacing those pages. New
 pending work still rotates before expensive authentication, and accepted or
 definitively rejected sources retain their existing exact durable completion.
 Network callbacks retry only their actual conversation through a covering
@@ -2818,7 +2862,12 @@ Have pages and pre-send validation read no historical bodies; each export fetche
 only selected payloads once, including retransmissions. Receipt-control bindings
 and their process-local revision publish under one index lock, including complete
 cancellation replacements and individual delivery-recovery insertions; a privacy
-generation bump cannot hide a later control-map retirement. Ordinary source appends
+generation bump cannot hide a later control-map retirement. For live views,
+a newly bound receipt affects only the control conversation derived from
+the two device identities. Keep the latest revision for at most 32 such
+scopes under the same lock. Any rebind, changed replacement or overflow
+advances the common floor and releases all scoped entries. Persistent
+V3 history certificates retain the full index revision. Ordinary source appends
 preserve the original finite cutoff; current authority changes invalidate it.
 
 Opening a production view captures context without collecting retained history.
@@ -3133,6 +3182,10 @@ includes it. A late return can reflect a delayed poll or synchronous work.
 These fields contain no endpoint or account identifiers. The background
 summary retains one sample and counters for five minutes between reports.
 Interactive attempts report separately.
+The sparse `dial_deadline` host counter records final outgoing dial
+cancellations at the shared deadline or after local work overran an
+admitted poll. These do not establish remote failure. They can interrupt
+an attempt before it contributes a slow-authentication summary.
 
 At startup the logger attempts to remove its own volumes older than seven days.
 Failed file logger initialization emits a fixed stderr diagnostic. A renderer
@@ -3153,6 +3206,40 @@ the observation as unknown. The counts describe retained records, and rotation c
 [Diagnostics authority](../src-tauri/src/diagnostics.rs) rechecks the initiating
 session and lock state before returning data or admitting a save.
 
+With `MESH_TALK_TRACE_WORK=1`, the existing `receive_work` summary includes
+`retained_by_origin` and `retained_labels`. Each retained ID hit counts once
+under the operation's starting checkpoint condition. Missing, expired session,
+local change, invalid evidence, a valid receipt without a cursor, a resumed
+window, an ordinary delta and a read error describe that initial lookup.
+A relay reset overrides it for the replacement scan. Pending retries count
+separately. These best-effort totals include repeated IDs and omit blocked
+observer updates. They carry no mailbox or event identifiers and measure
+neither payload reads nor physical bytes.
+
+In the same opt-in summary, `history_probe_repeats` counts a repeat only
+when the relay, mailbox and wrapper all match the last observation in
+one of 1,024 runtime slots. All three contribute to slot selection.
+Collisions and contention can hide repeats. The cumulative count includes
+legitimate retries. No tuple is written to the log or to persistent storage.
+
+In `receive_work`, compare cumulative `replay_probes` with
+`replay_repeat_probes`, and `replay_acked_parts` with
+`replay_repeat_acked_parts`. Use the same group recovery classification as
+`probe_replay`. Count a probe at admission and an uploaded part when its
+follow-up durable HAVE succeeds, before later local checks. A cold upload
+can have no preliminary probe. Both classifications use the same 1,024
+slots with independent flags for probes and confirmed uploads. A matching
+relay, mailbox and wrapper can recur after a gap or relay reset. Neither
+count establishes duplicate durable writes or recipient delivery.
+
+Budgeted account fanout reports the same four counters with the
+`account_` prefix. `account_misses` counts negative replies to its
+pre-upload checks. `account_misses_after_ack` counts those observed after
+an account upload acknowledgement in the same slot for the exact tuple.
+`shared_recovery_probes` increments once when both workers have checked
+that tuple since slot installation. Eviction or relay replacement can
+explain a fresh miss. No slot is used for scheduling or authorization.
+
 The CLI with `MESH_TALK_TRACE_WORK=1` reports initial channel fanout completion
 and counts selected peers and those that answered the range probe with a
 legacy fallback response during that fanout. This observation describes the local turn;
@@ -3169,12 +3256,258 @@ adds to `range_reset`. Counts describe work, including retries across builds.
 They retain no keys, digests or identities. SQL row changes include derived
 nodes and cannot establish message counts.
 
+The sparse `replay_metadata`, `replay_network`, `replay_roster`,
+`replay_availability` and `replay_maintenance` counters record changed inputs
+before coalescing, scope selection and throttling. `replay_complete`,
+`replay_more`, `replay_limited` and `replay_deferred` count group recovery
+distribution outcomes. They exclude account fanout. `control_history_limited`
+counts refused history batches under the recovery worker's shared allowance.
+An input, a distribution, an admitted durable HAVE and a message are distinct
+units. Counters may span windows or lose observations. These fields carry
+no IDs, timestamps of individual messages or payloads.
+
+Count started sweeps separately. `replay_scoped` selects changed groups,
+`replay_retry` selects unfinished ones, `replay_quiet` is scheduled repair
+after settling and `replay_full` covers startup and broad invalidations.
+Continuation pages do not start a sweep. Record one sparse `replay_full_*`
+reason together with each `replay_full`. Sources are `startup`, overdue
+`repair`, `network`, lost or oversized `metadata`, `authority` (policy
+or sibling availability), `directory` (shared or uncertain bindings),
+`sibling`, `office`, a released `coalesced` refresh, a `busy` group book
+or inline scope `overflow`. When several broad wakes merge, retain the
+first reason. Counts describe the scheduling decision and carry no routes
+or identities. Older builds lack this breakdown. Bound its eleven
+saturating counters to 88 bytes per window and 512 extra serialized bytes.
+
+Count committed proof writes separately. The `proof_peer_*` fields cover
+remembering a peer during a connection. The `proof_snapshot_*` fields
+cover persisting a discovery snapshot. Each write contributes once to
+`display` (same keys, certificate, role and nonzero advertised port),
+`port` (changed port, possibly also a name) or `other` (new or reclassified
+binding). In particular, `proof_snapshot_display` includes post offices.
+Older builds could count a change to the outer signature alone, so this
+field cannot establish how many peers renamed themselves. The six sparse
+counts exclude unchanged proofs, failed writes and other writers such as
+local presence. They never include names, keys or endpoints. Aggregate per
+writer guard and report after release. Multiple writes can share a wake.
+A write and the resulting scheduling decision can fall in different windows.
+
+Count accepted bridge directory entries separately during staging.
+
+- `relay_direct_name_kept` counts a conflicting name that yielded to a
+  fresh signed announcement from a direct route.
+- `relay_source_name_kept` counts a conflicting name from a different
+  relay for the same certified device and advertised port. The roster kept
+  the current relay's signed announcement while that relay's committed
+  public presence deadline was still in the future.
+- `relay_signature_reused` counts a verified incoming announcement whose
+  signed fields and certificate matched the retained announcement exactly.
+  Only the outer signature differed. The roster kept the existing valid
+  announcement after verifying the incoming proof.
+
+Report aggregate counts after releasing the roster guard. These three
+saturating counters use 24 bytes per window and at most 132 serialized
+bytes. Omit zero counts and never include identities, names, signatures
+or addresses. Staging can roll back. The counters establish neither a
+committed introduction nor the number of disk writes avoided.
+
+The sparse `replay_paced` counts office or sibling changes deferred by
+the history limit or endpoint cooldown. A member route in the same
+observation can still trigger a scoped sweep. A broader invalidation
+can consume the pending wake.
+
+`probe_replay` is the subset of
+`probe_publication` admitted for modern group control recovery.
+`probe_account` is the disjoint subset for account-task history publications,
+including journal recovery with a confirmation target. Both are already
+included in the publication total. The sparse `probe_account_budgeted`
+subset counts account publications carrying the recovery history budget.
+It contributes once to `probe_account`. On builds with this counter, their
+difference measures account probes outside that budget. It cannot establish
+a live user action. Window boundaries need not align with the rolling
+allowance and observer contention can lose samples. Older logs cannot
+distinguish these paths. No extra event, identifier or database read is
+needed for this classification.
+
+The host's `misses` counts negative remote custody answers observed during
+history recovery. The sparse `miss_account`, `miss_control`, `miss_delivery`
+and `miss_profile` fields partition part of that total by the task processing
+the reply. Other owners contribute only to the total. A response can arrive
+in a different window than admission. These counts are independent of
+SQLite pager misses. Older summaries lack the owner breakdown. Reuse one
+activity observation per negative reply with four additional fixed counters
+and no stored identifiers, queries or new log records.
+
+The sparse `probe_profile` counts publications from the profile task,
+with or without a recovery budget. In an unsaturated window on a build
+that emits it, subtract `probe_account`, `probe_replay` and `probe_profile`
+from `probe_publication` to obtain the other publication attempts. Older
+builds include profile attempts in that remainder. These counts cannot
+identify repeated checks of the same record.
+
+On a budgeted history publication that needs more work, count the local
+cursor once at checkout. `budget_cursor_kept` means a completed page rank
+or last accepted pair survived qualification. `budget_cursor_reset` means
+an existing cursor or displaced prefix did not survive. `budget_cursor_empty`
+means neither was available. These include profile publication and exclude
+finished checkouts. An empty slot can follow eviction. A reset can be required
+by an authority change. Neither proves a repeated probe. Record counts only,
+without retaining identifiers or reading storage for diagnostics.
+
+The `budget_account_empty`, `budget_account_kept` and `budget_account_reset`
+counts are the account fanout subset of the corresponding `budget_cursor_`
+counts. Each checkout contributes to one bucket. For budgeted account
+history pages, `budget_account_advanced` counts a forward rank change on a
+nonterminal page. `budget_account_finished` counts progress reaching the end,
+including an empty final page. These counters use existing local progress
+after releasing the upload entry. They can span windows and include the
+same work after invalidation. Neither ranks nor identities are logged.
+The sparse `budget_replay_advanced` and `budget_replay_finished` counts
+apply the same progress rules to the `probe_replay` owner, excluding
+account and profile tasks. Empty terminal pages can advance without a
+probe. Older builds lack this breakdown. Each window adds two counters
+and no storage reads, identifiers, timers or additional log records.
+Page progress cannot establish unique messages or recipient delivery.
+
+On builds with reset details, `budget_reset_plan` means the previous
+cursor lacked a matching ready plan on checkout. `budget_reset_stale`
+records rejection of a live unfinished view. `budget_reset_shared` counts
+a completed cut that could not be extended exclusively and
+`budget_reset_reopen` counts the other completed cursors that had to start
+over. These four counters partition `budget_cursor_reset`.
+`budget_cursor_refreshed` is the subset of `budget_cursor_kept` that reused
+a parked selection after a full stamp change. Each outcome is counted
+with its parent in the same collector update. The five optional counters
+add 40 bytes per window, no identifiers and no additional log records.
+
+These history probes exclude mandatory post-upload acknowledgements,
+which share the same wire opcode.
+`fanout_account_complete`, `fanout_account_more`, `fanout_account_limited`
+and `fanout_account_deferred` count account fanout outcomes, independently
+of control recovery. When account fanout resumes the same round,
+`fanout_account_prefix_skipped` counts recipient positions skipped in the
+completed relay prefix. Rotating the target list adds nothing. A recipient
+can contribute again on a later retry. These counts cannot establish delivery,
+attribute all database work or measure the reads or network probes saved.
+The receive owner reports its actual
+wait result in `receive_due`, `receive_signal`, `receive_network`,
+`receive_available`, `receive_channel`, `receive_route` or `receive_repair`.
+Network interruptions during pulls count as network wakes. A notification
+may represent progress or demand. These counts exclude the independent
+group file sender and do not establish which item caused a wake.
+If a route or direct repair interrupts a pending deadline, the next
+download pass reports `receive_covered` for complete candidate selection
+or `receive_partial` when a prompt follow-up may still be needed. These
+counts describe the pass after a wake and may fall in a later window.
+Do not add them to wake totals. A covered pass can have no eligible source.
+It proves neither progress nor delivery. Empty queues have no pending
+deadline and a network interruption can cancel a pass before it reports.
+
+The desktop reports aggregate retained receive work only. On a completed
+message page, `dm_loaded` counts verified bodies read, including receipts.
+`dm_unresolved` counts loaded bodies without an available author, and
+`dm_held` counts body reads skipped while the same session is waiting.
+At retained admission, `dm_receipt` counts the receipt branch and
+`dm_unopened` counts unsuccessful opens after any eligible sibling fallback.
+Within the retained receipt branch, `dm_receipt_no_proof` counts missing
+announcements. Failed opens split into `dm_receipt_own` for a matching local
+account and `dm_receipt_rejected` for other failures. An opened receipt
+without applicable outbox work increments `dm_receipt_missing`. A mismatch
+against a reconstructed delivery increments `dm_receipt_mismatch`.
+`dm_receipt_held` counts receipts skipped before loading their bodies.
+These attempts and skips may cross window boundaries. They cannot establish
+distinct events, message loss or failed sends. Retain no event,
+peer, account or session identifiers.
+
+The sparse desktop counter `custody_live_changes` counts changed journal
+rows after signed online publication. `custody_migration_pages`,
+`custody_gap_pages` and `custody_repair_pages` count nonempty pages that
+completed during initial or legacy migration, projection gap recovery and
+scheduled integrity repair respectively. Each page visits up to 32 journal
+rows. Empty terminal reads and failed pages do not count. Counts may cross
+windows or lose samples and do not establish delivery or physical I/O.
+No identifiers or payloads enter these counters.
+
+For each bounded consent offer lookup, `consent_hit` and `consent_absent`
+distinguish a usable hint from an unknown offer. Other outcomes are
+`consent_main_changed`, `consent_policy_changed`, `consent_remote_changed`,
+`consent_floor_changed` and `consent_expired`. `consent_unscoped` counts
+offers without a qualified lookup scope, including discovery after an
+explicit delta reset. `consent_learned` and
+`consent_prepare_moved` report confirmation outcomes separately from
+lookups. The sparse desktop totals `consent_pruned` and `consent_evicted`
+count expired entries removed during admission and live entries displaced
+by capacity pressure respectively. Replacing the same key and declining
+admission add neither. A later absent lookup cannot identify the earlier
+removal. These counts cannot establish recipient delivery. No new query,
+per-offer log, identifying field or independent timer is allowed.
+
+Within `consent_floor_changed`, `consent_watch_coalesced` counts deferred
+repeat probes on a watch delta. `consent_rechecked` counts actual positive
+rechecks committed to a live hint. The two can occur in separate windows.
+The offline client report retains these aggregate totals alongside the
+sparse mailbox dial, probe closure and replacement counts.
+
+The offline `relay-review.mjs client` report groups complete desktop windows
+by the presence of `consent_floor_changed`. A change can mean a different
+mailbox revision or a regressing upper bound. Multiple offers may observe
+one change. The comparison excludes skipped or dropped observations, recorded
+IPC and file custody probes. It requires CPU time, both durations and matching
+SQL and per-owner guard totals. Site overflow affects rankings only.
+The absence of a sparse counter is meaningful only on a build that emits it.
+These groups cannot establish inactivity, causality or physical I/O.
+
+In the same offline report, `ownerWindows` separates IPC, file custody
+probes, both and neither. It includes only lossless windows with a positive
+work duration and a reconciled breakdown by the fixed database owner labels.
+The owners identify the tasks that initiated database work. A guard may
+execute several statements. Unknown owners and inconsistent counts go to
+`incomplete`. `loss` counts windows with missed observations separately.
+
+`backgroundWindows` subdivides `ownerWindows.noIpcOrFileProbe`. A negative
+custody answer places the window in `withMiss`, even if the probe was in
+an earlier window. Without a miss, an account or control replay probe
+selects `accountOrReplayWithoutMiss`. Remaining windows go to `other`.
+Each group retains the same owner breakdown and work duration alongside
+its probe, progress, inbound frame, callback and availability reply totals.
+Do not add subsets to their parents. Missing required fields, ambiguous
+counters and inconsistent partitions count toward this comparison's
+`incomplete`. Keep the original owner coverage. Dispatch, work and reply
+may cross window boundaries. No group identifies a repeated record, a
+successful upload or a failed message.
+
+`fileDispatchWindows` compares windows with a recorded remote epoch change
+against windows without one. Keep the two loss groups separate. An epoch
+change can invalidate an earlier file receipt. Earlier DM probes form part
+of the DM count and a retained cursor can overlap any clear cause. Require
+the disjoint totals to reconcile. The comparison cannot identify a file,
+relay or message and does not prove that a probe led to an upload.
+
 The `view_` counters describe participant view creation, checkout and return.
 A missing ordinary cache scope (`not_cached`) can also yield an `absent`
 checkout. A changed binding (`changed`) can be `ineligible`, fail a resume
 check (`resume_miss`) or pass that check (`resumed`) before final validation.
 `displaced` counts range insertions retiring at least one prior entry, including
-same-scope replacement. `pressure` counts explicit pressure eviction batches.
+same-scope replacement. `source_kept` counts late recent or unfinished
+returns that preserve a parked source for the same cut. This counts admission
+decisions, without predicting later reuse or bytes saved. `pressure` counts
+explicit pressure eviction batches.
+`view_directory_refresh` counts ready ordinary checkouts whose changed
+exact stamp differs only by a verified unrelated device refresh. This
+precedes live validation. `meta_directory_refresh` counts scalar hits with
+the same proof even when a competing writer prevents cache advancement.
+`history_directory_refresh` counts local, complete history plans that adopt
+a requalified stamp on return or after checkout. It records qualification
+even if the cache later declines admission. Interrupted cursors do not
+contribute. These sparse counts do not establish a successful exchange
+or delivery.
+Live participant validation can also fail independently of checkout.
+`view_reject_repository` counts errors reading or qualifying the repository
+and `view_reject_policy` counts a failed live policy check. When the observed
+inputs disagree, `view_changed_` reports each changed category among
+`destructive`, `roster`, `proofs`, `files`, `controls`, `receipts` and `members`.
+One failed validation can change several inputs. Never sum them to infer the
+number of new views or equate them with `view_changed` or `view_resume_miss`.
 These best-effort counters overlap and may straddle window boundaries.
 Sparse `publication_` counters cover outgoing history and file checkpoint
 operations. Cold reads distinguish absent rows (`missing`), invalid or stale
@@ -3192,6 +3525,12 @@ local storage outcomes, never relay custody. A primary refusal includes
 preserving a publication when the reserve has room. After a primary refusal,
 `publication_reserved` counts completed outgoing receipts admitted by the
 [bounded reserve](network-design-reference.md). They retain no key or identity.
+For interrupted group publications, `partial_saved` counts accepted hints
+and `partial_declined` counts unavailable storage or a changed legacy
+hint during migration. A write error counts under `publication_write_error`.
+`partial_loaded` counts locally validated hints before checking the remote
+binding and selection. It cannot establish how many probes were avoided.
+Only these aggregate counts appear in the existing desktop work window.
 Sparse historical counters distinguish periodic device skips (`historical_skipped`)
 from endpoint admissions deferred beyond the shared floor (`historical_backoff`).
 Completed attempts contribute to `historical_spec_failed`,
@@ -3226,8 +3565,33 @@ caller to distinguish fetch, admission, custody checks and retries.
 Private file consent reads propagate their caller through the dispatch
 checks to distinguish retry scheduling from live authorization. Exact media
 lookups propagate through path and presence helpers to their callers.
+Sent and received transcript point lookups propagate the calling operation
+through both the store and the shared repository. Contact history batches
+also propagate their static caller to distinguish phone directory pages,
+desktop roster refresh and absent-contact expiry checks. They use the same
+bounded source labels and existing counters. No conversation, message
+or device identifiers are collected.
+
+For signed phone directories the desktop adds one nonblocking observation
+to the existing work window when selection ends, including failed attempts.
+`phone_pages` counts selections. `phone_batches` and `phone_keys` count
+nonempty batches and requested keys, including retries. `phone_lookups`
+counts exact statement attempts, `phone_deferred` counts batches skipping
+a separate guard, and `phone_samples` and `phone_capped` count bounded
+index reads (including final comparisons) and saturated results.
+`phone_changed` and `phone_expired`
+count memo replacements on source change or age, with change taking
+precedence. `phone_retries` counts rejected provisional pages. These
+counts cannot establish successful disclosure or physical I/O. Omit
+zeros, retain no keys, prefixes or versions and reset with the window.
+The ten counters use 80 bytes per window and at most 345 extra ASCII
+bytes per line. The client review accepts only these named counters.
+
 Selection and checkpoint presentation use `selection_preparation.rs`
 and `presentation_preparation.rs` for their preparation modules.
+Event repository, selection and transcript metadata use `event_metadata.rs`,
+`selection_metadata.rs` and `transcript_metadata.rs` respectively. Earlier
+`metadata.rs` totals can span multiple owners at the same line number.
 Participant authority reads propagate the static caller through the shared
 revision lookup to distinguish history stamp requests and view validation.
 The participant adapter uses the fixed alias `participant_network.rs`.
@@ -3255,6 +3619,44 @@ overflow and saturated owner counters. Contention losses remain separate.
 Do not add the overlapping rankings. No paths, query text or user data enter
 the breakdown. Default launches retain the ordinary summary.
 
+On part zero, `source_site` ranks up to five retained static call sites by
+the number of callbacks that advanced the database source epoch. This
+includes changes made through a read closure. Derived work that leaves the
+epoch unchanged is excluded even if it writes pages. A callback can change
+many rows. A site count alone cannot attribute a later cache miss to a
+specific write. Keep the first-page detail suffix within 1,536 bytes and
+omit excess source entries whole. File-book and recall index labels use
+distinct static names even when their line numbers coincide.
+
+The same opt-in window budget enables two non-resetting SQLite cache
+counter samples per guard. Read the following fields after `site_calls`
+on part zero of `host_sites_v1`. `pager_measured` counts guards with two valid
+samples. `pager_quiet` counts the subset with neither hits nor misses.
+`pager_hits` and `pager_misses` sum connection-wide page cache activity,
+including scratch work. `pager_site` ranks up to three retained sites by
+misses. Optional `slow_hits` and `slow_misses` belong to the same operation
+as `slow_hold`. Ignore missing or decreasing counters and check coverage
+against `sql.calls`. These are neither SQL statement counts nor physical
+read bytes. A quiet guard can execute SQL, and a pager miss can hit the OS
+cache. No statement tracing, page eviction or extra connection is required.
+
+In the same optional details, `wrapper_history` counts completed outgoing
+mapping pages and `wrapper_semantic` counts completed incoming classification
+pages. Each prefix has three overlapping subsets. `_sql` means the page
+required a statement, `_invalidated` means it discarded nonempty cached
+batches, and `_deferred` means it left consent unexamined. Scalar retries
+and failed pages are excluded. The static caller separates the two page
+paths. Page observations follow guard release and can cross a window or
+be dropped. No keys, mapping values or message identifiers are recorded.
+
+Optional `group_page_*` counts one reason per successful group file discovery
+page read, including empty pages. When changes overlap, report the first match
+in this order. Queue overflow precedes first use, file generation, attachment
+policy, sharing pause, authority, transcript restart, due repair, continuation
+and retry from the beginning. A page can contain multiple offers. A quiet
+wake that reads no transcript page adds nothing. The observation runs after
+the transcript lock is released and carries no revision or file identifiers.
+
 Each observed guard contributes once to a fixed `db_*` owner bucket.
 `inbound` covers accepted sessions, `mailbox` watched post-office drains,
 `delivery` the delivery loop, `maintenance` account channel maintenance,
@@ -3262,6 +3664,54 @@ Each observed guard contributes once to a fixed `db_*` owner bucket.
 targeted member pulls, `sweep` broad member repair, `retry` failed member
 repair, `recovery` remaining local channel work, `account` account history
 and wake loops, `profile` publication and compaction, and `expiry` expiry work.
+`file_receive` covers the participant file receive and media recovery loop.
+`group_file` covers its separate group attachment discovery and retry loop.
+Both previously contributed to `other`. File work initiated by a mailbox
+drain, incoming session or another caller keeps that initiator's label.
+The desktop counts inbound frame dispatches separately from database work.
+
+| Initiating frame | Dispatches | Database callbacks during handling |
+| --- | --- | --- |
+| Exact storage probe | `frames_have` | `inbound_have` |
+| Ordinary history request | `frames_request` | `inbound_request` |
+| Fingerprint or capability probe | `frames_probe` | `inbound_probe` |
+| Signed chunk or availability request | `frames_chunk` | `inbound_chunk` |
+| Availability bitmap only | `frames_chunk_map` | `inbound_chunk_map` |
+| Individual chunk request only | `frames_chunk_get` | `inbound_chunk_get` |
+
+The last two rows partition the chunk totals within a window. They count
+requests, including empty or rejected ones. They reveal neither the number
+of different files nor how much content moved. Older logs can have totals
+without these fields. Keep that difference unclassified across upgrades.
+
+After sending an availability response, count exactly one outcome in
+the inbound request scope. `chunk_reply_absent` means no bitmap was sent,
+`chunk_reply_empty` means all requested slots were unavailable and
+`chunk_reply_available` means at least one slot was available. No outcome
+is counted on a failed send. A reply can fall in a later window than its
+request and does not establish receipt, download or persistent demand.
+Keep the bitmap, file, author and slot numbers out of the summary.
+
+Within one desktop window, classify each successfully sent empty bitmap
+once. The first observation from a requesting device increments
+`chunk_empty_first`. Another file for that device increments
+`chunk_empty_file`. A different author or slot range for the same pair
+increments `chunk_empty_range`. A repeated device, file, author, start
+and count increments `chunk_empty_repeat`, even across connections.
+After 64 distinct requests, continue matching known requests and count
+untracked ones in `chunk_empty_limit`. Only window-local randomized tags
+are compared. Discard them before reporting. The counts are approximate,
+cannot identify a requester across windows and convey no retry authority.
+Older logs leave their empty replies unclassified.
+
+The first counter increments once on entry, even if validation fails or
+there is no database work. The second is a subset of `db_inbound` and can
+count many calls per frame. These sparse counters can cross windows or
+lose observations. Older builds report only callbacks. Never infer frame
+counts from callbacks or add either column to database totals.
+Other frames, work dispatched after the response and separately spawned
+tasks retain their existing owner counts without a frame label.
+
 The innermost instrumented future owns the operation. Tracked runtime children
 capture the owner when wrapped, including blocking work. Unscoped operations
 and work spawned without propagation fall under `other`. Owner totals include
@@ -3282,6 +3732,11 @@ release. Its sanitized site, owner, wait, hold, optional commit and release
 times belong to that same operation. Commit is included in hold. An absent
 commit means there was no separately timed commit. Wall time includes
 scheduling delays and does not by itself identify disk latency.
+On macOS and Linux, optional `thread_cpu_us` counts CPU time on the
+connection holder during the same synchronous callback, excluding the
+initial lock wait and release. Omit it when either clock sample is
+unavailable. A large gap between hold and CPU time can reflect blocking
+or descheduling. It does not identify the resource that caused a wait.
 `profile_reused` and `profile_appended` count successful local publication
 lookups and new appends per device and payload. Each successful new
 append also records one cause. `profile_no_hint` means no matching sender
@@ -3290,11 +3745,56 @@ record, including first contact, changed payload or eviction.
 `profile_mismatch` means its kind, conversation, author or dependencies
 did not qualify. Read errors propagate without counting an append. These
 aggregate counts can land in adjacent windows or drop under contention.
+The desktop also reports committed Profile maintenance activity.
+`profile_scan_deferred` counts admissions that proved all requested
+conversations together too small for a rebuild. It excludes the final
+check before sleep. `profile_scan_stale` counts discarded staging keys,
+`profile_scan_headers` counts Profile headers examined and
+`profile_scan_staged` counts new candidate keys.
+Only `profile_scan_dropped` counts actual superseded Profile events
+removed in a committed apply. A cleanup can span several windows.
+These optional counts contain no identifiers, bodies or estimates.
+
 The separate `publication_missing` counter concerns relay checkpoints.
+`profile_relay_wakes` counts observations where only the eligible relay
+roster changed. `profile_direct_kept` counts live recipient states retained
+on a relay change because the same revision completed directly. Other
+recipients may also change on that wake. Neither counter measures SQL
+statements, distinct contacts or delivery receipts.
+
+The desktop counts a profile publication owner created for one recipient
+under its first applicable cause. In priority order these are a first
+observation (`profile_start`), a local revision change (`profile_revision`),
+a different key or account (`profile_binding`), policy or network invalidation
+(`profile_policy`), return after lease expiry (`profile_revived`), changed
+participant sockets (`profile_endpoint`) or a changed eligible office set
+or route (`profile_relay`). A removed peer can contribute another start.
+`profile_pair_kept` counts admissions using a card and avatar pair prepared
+before the current delivery owner. A retry can reuse it again. These sparse
+window counts cover scheduling only. No address, account, revision value or
+event ID is logged.
+
 `probes` is the saturating sum of `probe_duplex`, `probe_publication` and
 `probe_file`. Count each history wrapper HAVE attempt once by mailbox intent
 before awaiting the relay. Omit zero components. A segmented wrapper can
 require two attempts. These counters do not identify repeated messages.
+The file total sums `probe_file_dm` (the private manifest's DM history),
+`probe_file_chunks` (private file history) and `probe_file_group` (group
+file history). `probe_file_dm_prior` is the subset of DM attempts for
+selected rows before the requested manifest. Compare the selected inner
+event to the target even for segmented wrappers. Never add the subset to
+the total or infer a target count across builds lacking this breakdown.
+The `file_history_` counters are subsets of the corresponding
+`history_` completion checks. A remote reset can clear a receipt and the
+next check can then find it missing. Neither count measures distinct files.
+Each file completion clear has one `file_clear_` cause. Compare the saved
+proof to the current delta in order. Report `store`, `epoch` or `first_seen`
+on a change, then `upper` or `revision` on regression. Otherwise report
+`reset` for an explicit page reset or `cursor` for conflicting stream or
+unfinished transfer evidence. `file_clear_kept` overlaps these counts. It
+counts a cursor retained at the delta check, before selection validation.
+A difference identifies the failed check, not which peer action caused it.
+No file names, event IDs, recipient keys or message ages are collected here.
 `group_dial_busy` counts
 local capacity deferrals during dialing. `group_dial_deferred` counts other
 dial deferrals without a remote timeout or I/O failure. Both are separate
@@ -3302,7 +3802,10 @@ from `group_transport_failed`, which counts remote dial timeouts, dial I/O
 failures and exchange transport errors. The nonzero components are
 `group_dial_timeout`, `group_dial_io` and `group_exchange_failed`, respectively.
 `group_attempt_timeout` separately counts whole-attempt deadlines that can
-include local work. These count attempts, including
+include local work. The overlapping `group_wait_*` counts locate cancellation
+during local admission or yielding (`local`), connection setup (`dial`) or
+the pending sync phase (`probe`, `forward`, `reverse`, `finish` or `legacy`).
+A fresh dial replaces the previous phase. These count attempts, including
 retried probes. They do not establish failed message delivery.
 `rejection_paused` counts skipped duplicate retries and `rejection_repeated`
 counts unchanged rejections that renew an extended pause.
@@ -3314,6 +3817,17 @@ takes precedence (`group_rejected_zero`), followed by clean completion
 and other continuations (`group_more_zero`). An unfinished comparison may
 advance without applying events. The total and breakdown derive from the
 same counters so a window boundary cannot split them.
+
+Each `group_more_zero` adds one sparse phase count. A peer still preparing
+its range contributes to `group_more_remote_prepare`. Local preparation for
+the reverse direction contributes to `group_more_local_prepare` after the
+finish acknowledgement, even if the forward comparison also needs a page.
+Otherwise `group_more_forward`, `group_more_reverse` and `group_more_both`
+identify which comparisons remain unfinished. `group_more_unknown` covers
+unclassified turns. Older windows can have a total without phase counts.
+These counts describe the protocol state. They cannot establish whether a
+page advanced, how much storage it read or how many messages are missing.
+
 `group_probe_retry` counts closed probes selected for fresh retry within
 transport failures. None of these counts identifies individual messages.
 
@@ -3327,9 +3841,17 @@ Sparse `drain_timeout_dial`, `drain_timeout_history` and `drain_timeout_exchange
 locate stalls before an authenticated channel is available, during sibling
 history, or during a mailbox exchange. They include local waits in that phase.
 The stage and total are best-effort observations and can straddle a window.
-For mailbox exchange stalls and unavailable resources, sparse
+For mailbox exchange and sibling history stalls and unavailable resources, sparse
 `drain_stall_*` and `drain_resource_*` counters identify the last phase
-entered by the owning attempt. Background phases cover the scheduler turn,
+entered by the owning attempt. The phase counters overlap the timeout
+categories above. Older builds lack stall phases for sibling history.
+For `drain_resource_lease`, overlapping `drain_lease_*` counts distinguish
+no evictable slot in the history or receive lane (`history_full`, `receive_full`),
+a locked entry (`locked`), a lease still in use (`active`) and expiry of the
+local preparation allowance (`deadline`). This last check includes retirement
+of a displaced entry. Phase details may land in a different window than the
+total or be absent in older builds.
+Background phases cover the scheduler turn,
 negotiation, lease acquisition, receipt work, delta, incoming entry, pending
 retry, control work and legacy fallback. Within background control work,
 `control_have_send` covers encoding and sending a durable custody query,
@@ -3354,16 +3876,54 @@ A step already overdue before yielding keeps its previous phase.
 A phase includes local work
 and any wait within that step. It does not establish a remote fault.
 Only verified progress can renew the idle deadline. Phase changes never do.
+For classified mailbox transport failures, `drain_transport_dial` covers
+failure before an authenticated channel becomes available. Other sparse
+`drain_transport_*` fields use the last entered phase on the live stream.
+The desktop derives `drain_transport` by saturating addition over those
+phases in the same window. Earlier desktop builds report only the total.
+Never infer a phase from a missing field in those builds. Local capacity,
+stale authority and idle expiry retain their own categories. The phase
+identifies where the attempt ended. It cannot identify a remote peer,
+establish fault or confirm message delivery. No endpoint, error string,
+request contents or identifiers are captured by these counters.
+
+The sparse `drain_dial_fresh` and `drain_dial_reused` counters distinguish a
+successful new authentication from a successful mailbox pool checkout. A
+connection carried across peers in one batch adds neither. Replacement dials
+are counted separately.
+For background duplex turns, `drain_probe_closed_reused`,
+`drain_probe_closed_fresh` and `drain_probe_closed_replacement` count transport
+closures during the first capability probe by socket origin. A replacement
+dial contributes to `drain_probe_redial` on first poll. Only completion of
+the replacement peer turn contributes to `drain_probe_recovered`. These sparse
+counts may span reporting windows. The terminal transport total excludes
+recovered closures. Recovery alone gives no evidence of message delivery.
+
 The desktop appends nonzero `drain_` counters for gate deferrals, membership
 lookup failures, no progress, transport, store, protocol, unavailable resources,
 local capacity pressure and stale views. The last three use the relay retry
 owner's local pause classification. Attempt counters include ordinary drains
 as well as watched ones. A missing field means zero observations on builds
-with these counters enabled. The optional `drain_delta` counter records admission of a changed-peer
-pass, including passes later interrupted. The detailed trace appends resource, capacity
+with these counters enabled. The optional `drain_delta` counter records admission
+of a changed-peer pass, including passes later interrupted.
+`drain_watch_paced` counts requests deferred when only the revision changes
+again for the same peers and local source within one second of rearming
+after a successful delta. This fixed window ends sooner if full repair is due.
+At each local repair deadline, `drain_watch_covered` counts each waiting or
+ready watch retained because its completed pass already covers the current
+local source version. `drain_watch_consumed` counts remote mailbox scopes
+whose completed delta advanced the next wait beyond the triggering revision.
+Several scopes can belong to one pass. These counts do not measure database
+reads saved. The detailed trace appends resource, capacity
 and stale counts after yield. Existing labels retain their positions.
-Source wakes, dirty follow-ups, changed watch tokens, watch aborts, explicit
-restarts and watch errors use separate sparse counters. A source wake alone
+Source wakes (`drain_source_wake`), dirty follow-ups (`drain_dirty`), changed
+watch tokens (`drain_watch_changed`), watch aborts, explicit restarts and
+watch errors use separate sparse counters. Each changed reply also increments
+one `drain_watch_` category in descending priority: `store` (replacement),
+`epoch`, `rewind` (revision decreased), `first_seen` (eligibility floor),
+`repeat` (revision only, same affected peers as the previous delta), or
+`revision` (other revision increase). No token values or peer identities
+are recorded. Repetition alone does not imply pacing. A source wake alone
 does not imply that a drain ran.
 
 With `MESH_TALK_TRACE_WORK=1`, the desktop also counts registered IPC dispatch
@@ -3404,6 +3964,13 @@ route aliases. A completed exchange with that peer establishes recovery;
 expected preparation waits leave the episode unchanged. Eviction discards an
 edge's in-memory episode. Federation distinguishes stale cursors, retiring
 conversations and unavailable mailboxes (previously grouped as `state_changed`).
+Keep the exact managed listening record stable. Follow it once at startup
+with `operation=relay_budget indexed_mib=N` from the compiled indexed budget.
+The same value appears in CLI help without opening a store. Use
+`inventory_capacity` for exchange setup, staging and digest availability
+and `mailbox_capacity` for a mailbox session's store backpressure. Older
+`capacity` records lack this distinction. None of these classes alone
+establishes a physical disk shortage.
 Federation store failures distinguish admission, missing parents, author
 equivocation, invalid events, oversized events, page budgets, exhausted counters,
 schema, serialization and store integrity by fixed labels. Never include the
@@ -3424,6 +3991,39 @@ change shortened a retry deadline, otherwise zero. Every success resets the peer
 when reporting is suppressed. Eviction discards it. No timer or history is added.
 This sample excludes time before first dispatch and cannot identify a message,
 peer, mailbox or route. The two-second threshold only controls diagnostics.
+
+The managed one-shot [activity sample](network/post-office-federation.md#verify-the-indexed-office-budget)
+also enables sparse `operation=relay_live` observations for 65 minutes.
+Each fixed stage admits at most 64 records, separated by at least ten
+seconds. No additional timer or background task is started. Local append,
+upstream import and export queue signals have zero duration. An offer
+reports elapsed milliseconds since admission, including any route wait.
+A successful upload measures the signed deposit through receipt validation.
+A failed live export includes preparation and local checkpoint work.
+Cursor uploads and expedited uploads have separate labels. Contention can
+drop a sample. These observations identify neither a message nor a user.
+Never subtract unrelated stages to infer an individual route or receipt.
+
+The same local sample admits one `operation=relay_usage` delta per minute
+on activity for the lifetime of the sample. `proofs` counts paced and
+unpaced challenge attempts. `reads`, `deposits` and `presence` count proofs
+obtained for those actions, including discovery under presence. `retries`
+counts scheduled connector recovery and fresh-proof retries, which may be
+cancelled before dispatch. These overlapping counts share the sampler's
+loss and privacy rules. Do not add them as billable operations.
+
+The public Worker emits a fixed `office_usage` object to its runtime console
+on a completed call at least five minutes after writer creation or the last
+sample. It includes elapsed seconds and aggregate operation, socket, 429
+and 503 counts. Fixed deposit counters distinguish new custody (201),
+reuse (200), denied (403), expired or retired (410) and full (507).
+The eviction count records discarded live copies only after commit. The same transfer can visit multiple
+partitions. Two additional counters split local custody pressure into row
+and byte limits. Count a submission hitting both under rows. These totals
+measure operations and can include repeated attempts for the same message.
+It contains no request fields, principal, route, raw action,
+error text or URL. The counters die on eviction. No log sink, durable row
+or wake is required. See the [public usage check](network/post-office-federation.md#check-public-office-usage).
 
 A recovery reports the last failure class. Use the first retained transition
 for the initial class and count the cumulative failures once per episode.

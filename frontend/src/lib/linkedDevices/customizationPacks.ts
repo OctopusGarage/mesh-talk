@@ -5,6 +5,7 @@ import {
   receivePersonal,
 } from "../personalStickerSync";
 import { startRecoveryRefresh } from "../recoveryRefresh";
+import { readLinkedSyncPolicy, type LinkedPolicyTrigger } from "./syncPolicy";
 import { startInstalledStickerSources } from "../installedStickerSources";
 import {
   accountDocuments,
@@ -144,7 +145,7 @@ export function startLinkedCustomizationPacks(
   const installedScope = usePacks.getState().scope;
   const lib = personal();
   const stopStickerSources = startInstalledStickerSources(owner);
-  const reconcile = async () => {
+  const reconcile = async (trigger?: LinkedPolicyTrigger) => {
     if (!current()) return;
     if (running) {
       dirty = true;
@@ -152,12 +153,15 @@ export function startLinkedCustomizationPacks(
     }
     running = true;
     try {
-      await store.load(initialized ? undefined : selectedThemeId);
-      if (current()) initialized = true;
-      if (!current()) return;
-      const policy = await readWithDeadline(() =>
-        chat.getDeviceSyncPolicy(owner),
-      );
+      // A ready library can join the other readers immediately. A real
+      // catalog load must finish before beginning a fresh policy read.
+      if (!initialized || !usePacks.getState().loaded) {
+        await store.load(initialized ? undefined : selectedThemeId);
+        if (!current()) return;
+        initialized = true;
+        trigger = undefined;
+      }
+      const policy = await readLinkedSyncPolicy(owner, scope.account, trigger);
       if (!current() || !policy.appearance) return;
       await store.forEachPending(async (change) => {
         if (!current()) return;
@@ -233,11 +237,11 @@ export function startLinkedCustomizationPacks(
     )
       void reconcile();
   });
-  const unlisten = subscribeDocumentInvalidation(owner, () => {
-    void reconcile();
+  const unlisten = subscribeDocumentInvalidation(owner, (change) => {
+    void reconcile(change);
   });
   void reconcile();
-  const stopRecovery = startRecoveryRefresh(() => void reconcile());
+  const stopRecovery = startRecoveryRefresh(() => void reconcile("recovery"));
   return () => {
     active = false;
     stopStickerSources();

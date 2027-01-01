@@ -173,14 +173,33 @@
       ]
     },
     {
+      "id": "public-office-usage",
+      "paths": [
+        "scripts/diagnostics/public-office-usage.mjs",
+        "scripts/diagnostics/public-office-usage.test.mjs"
+      ],
+      "node": ["scripts/diagnostics/public-office-usage.test.mjs"],
+      "escalation": [
+        "Use the read-only account analytics check on a populated UTC window. Keep billed usage distinct from sampled estimates and relay-side action counts."
+      ]
+    },
+    {
       "id": "relay-log-review",
       "paths": [
+        "crates/mesh-talk-core/src/bin/mesh-talk-node/relay_runtime.rs",
+        "crates/mesh-talk-core/src/storage/work_summary.rs",
+        "crates/mesh-talk-core/src/node/opaque_relay/incremental.rs",
+        "crates/mesh-talk-core/src/node/session.rs",
+        "crates/mesh-talk-core/src/node/session/session_protocol.rs",
         "scripts/diagnostics/relay-review.mjs",
         "scripts/diagnostics/relay-review.test.mjs"
       ],
       "node": ["scripts/diagnostics/relay-review.test.mjs"],
       "escalation": [
-        "Check the report against retained service and desktop volumes. Verify listener ownership and crash coverage separately. Keep unresolved episodes across process boundaries."
+        "Verify staged help against the latest managed office budget with relay-review.mjs upgrade. Check pressure, expiry and retirement deltas within one process and verify the new budget after a replacement.",
+        "Compare client totals with the host's historical dial and publication counters. Separate skipped work, overlapping failure classifications, interrupted prefixes and completed receipts in the reserve.",
+        "Reconcile background windows with the lossless owner group. Compare account and replay probes separately from negative custody answers and separate incoming file requests from database callbacks and replies. Partition successful empty replies within one window and leave older replies unclassified.",
+        "Check the report against retained service and desktop volumes. Reconcile database owners and compare predecessor probes by epoch change, keeping observation loss separate. Verify listener ownership and crash coverage separately. Keep unresolved episodes across process boundaries."
       ]
     },
     {
@@ -847,6 +866,7 @@
         "tools/help/corpus.test.mjs",
         "tools/help/help.test.mjs",
         "tools/help/server.test.mjs",
+        "tools/help/site-dependencies.test.mjs",
         "tools/help/public-language.test.mjs",
         "tools/help/discovery.test.mjs"
       ],

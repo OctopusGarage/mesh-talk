@@ -1,6 +1,9 @@
 import type { RosterTicket } from "@/lib/syncInvalidation";
 import {
+  isRefreshVisible,
+  scheduleRefreshDeadline,
   startRecoveryRefresh,
+  subscribeRefreshActivation,
   RECOVERY_REFRESH_MS,
 } from "@/lib/recoveryRefresh";
 import {
@@ -52,6 +55,7 @@ const POLL_MS = 2000;
 const MAX_HISTORY = 1024;
 const RECOVERY_STABLE_MS = 5000;
 const QUALITY_STABLE_MS = 30_000;
+const CONTACT_LAYOUT_WAIT_MS = 500;
 let epoch = 0;
 type PresenceFailure =
   | { kind: "request"; message: string }
@@ -64,6 +68,8 @@ interface PresenceState {
     entries: ReadonlyMap<string, number>;
   };
   map: PresenceMap;
+  /** Layout only. Status, group counts and actions always consume map. */
+  contactLayout?: PresenceMap;
   unavailable: boolean;
   failure: PresenceFailure | null;
   clear: () => void;
@@ -74,16 +80,28 @@ export const OFFLINE: PresenceInfo = { online: false, last_seen_secs: null };
 export const OFFLINE_FOLD_AGE_SECS = 10 * 60 + 1;
 const EMPTY: PresenceMap = {};
 
-function reconcile(prev: PresenceMap, next: PresenceMap): PresenceMap {
+function reconcile(
+  prev: PresenceMap,
+  next: PresenceMap,
+  baseline?: PresenceMap,
+): PresenceMap {
   let changed = Object.keys(prev).length !== Object.keys(next).length;
   const merged: PresenceMap = {};
   for (const [key, value] of Object.entries(next)) {
-    if (prev[key] && JSON.stringify(prev[key]) === JSON.stringify(value)) {
-      merged[key] = prev[key];
-    } else {
-      merged[key] = value;
-      changed = true;
+    const displayed = prev[key];
+    const observed = baseline?.[key];
+    const encoded = (displayed || observed) && JSON.stringify(value);
+    if (displayed && JSON.stringify(displayed) === encoded) {
+      merged[key] = displayed;
+      continue;
     }
+    // A deadline may have aged the displayed row since the last observation.
+    // A renewal can still reuse that original row without a second map pass.
+    merged[key] =
+      observed && observed !== displayed && JSON.stringify(observed) === encoded
+        ? observed
+        : value;
+    changed = true;
   }
   return changed ? merged : prev;
 }
@@ -189,11 +207,9 @@ function hasFreshLocalEvidence(devices: PresenceInfo["devices"]): boolean {
   );
 }
 
-/** Age each source independently, including during IPC failure or silence. */
-export function agePresence(
-  snapshot: PresenceMap,
-  elapsed: number,
-): PresenceMap {
+// Intermediate snapshots need current evidence, but recovery confirmation
+// can still change who counts as online before publication.
+function ageRows(snapshot: PresenceMap, elapsed: number): PresenceMap {
   const next: PresenceMap = {};
   for (const [key, value] of Object.entries(snapshot)) {
     const devices = value.devices
@@ -242,8 +258,10 @@ export function agePresence(
               (value.connection_weak ||
                 (value.online && devices?.length === 0)),
           }),
-      // The host owns topology tolerance; legacy snapshots retain their short lease.
+      // Groups have counts, never person-level status. The host owns topology
+      // tolerance and legacy snapshots retain their short lease.
       online:
+        !value.member_keys &&
         value.online &&
         (value.online_expires_in_secs != null
           ? value.online_expires_in_secs > elapsed
@@ -257,12 +275,22 @@ export function agePresence(
       ...(devices ? { devices } : {}),
     };
   }
+  return next;
+}
+
+/** Age each source independently, including during IPC failure or silence. */
+export function agePresence(
+  snapshot: PresenceMap,
+  elapsed: number,
+): PresenceMap {
+  const next = ageRows(snapshot, elapsed);
   for (const value of Object.values(next)) {
     if (value.member_keys) {
-      value.online = false; // Groups have counts, never person-level status.
-      value.online_count = value.member_keys.filter(
-        (key) => next[key]?.online,
-      ).length;
+      let online = 0;
+      for (const key of value.member_keys) {
+        if (next[key]?.online) online++;
+      }
+      value.online_count = online;
     }
   }
   return next;
@@ -280,6 +308,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
     epoch++;
     set({
       deviceHistory: undefined,
+      contactLayout: undefined,
       map: EMPTY,
       unavailable: false,
       failure: null,
@@ -292,6 +321,34 @@ export const usePresence = create<PresenceState>((set, get) => ({
     let cancelled = false;
     const current = () => !cancelled && epoch === session && lease.current();
     let nextPoll = 0;
+    // Expiry can run while hidden or just before a foreground repair. Preserve
+    // one immutable input to sidebar grouping, never the roster or row content.
+    let resumePoll = Infinity;
+    let cancelLayoutWait: (() => void) | undefined;
+    const releaseLayout = () => {
+      cancelLayoutWait?.();
+      cancelLayoutWait = undefined;
+      resumePoll = Infinity;
+      if (current() && get().contactLayout) set({ contactLayout: undefined });
+    };
+    const stopLayout = subscribeRefreshActivation(
+      () => {
+        if (!current()) return;
+        if (!get().contactLayout) set({ contactLayout: get().map });
+        if (!isRefreshVisible()) {
+          cancelLayoutWait?.();
+          cancelLayoutWait = undefined;
+          resumePoll = Infinity;
+        } else if (!cancelLayoutWait) {
+          resumePoll = nextPoll + 1;
+          cancelLayoutWait = scheduleRefreshDeadline(
+            CONTACT_LAYOUT_WAIT_MS,
+            releaseLayout,
+          );
+        }
+      },
+      { background: false },
+    );
     let lastApplied = 0;
     let inFlight = 0;
     let dirty = false;
@@ -323,7 +380,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
         .then(() => {
           if (!current()) return;
           const now = Math.floor(Date.now() / 1000);
-          const merged = age();
+          const merged = ageRows(baseline, baselineAge());
           for (const [id, at] of journal.entries) {
             if (merged[id]?.last_seen_secs == null) {
               merged[id] = {
@@ -355,14 +412,13 @@ export const usePresence = create<PresenceState>((set, get) => ({
     >();
     let baselineAt = performance.now();
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;
-    const age = () =>
-      agePresence(
-        baseline,
-        Math.max(0, (performance.now() - baselineAt) / 1000),
-      );
+    const baselineAge = () =>
+      Math.max(0, (performance.now() - baselineAt) / 1000);
     const publishAge = () => {
       if (current()) {
-        set({ map: reconcile(get().map, age()) });
+        const previous = get().map;
+        const map = reconcile(previous, agePresence(baseline, baselineAge()));
+        if (map !== previous) set({ map });
         scheduleExpiry();
       }
     };
@@ -371,7 +427,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
     const scheduleExpiry = () => {
       clearTimeout(expiryTimer);
       if (!current()) return;
-      const elapsed = Math.max(0, (performance.now() - baselineAt) / 1000);
+      const elapsed = baselineAge();
       let next = Infinity;
       const consider = (deadline: number) => {
         if (deadline > elapsed) next = Math.min(next, deadline - elapsed);
@@ -425,6 +481,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
           qualityConfirmations.clear();
           set({ unavailable: true, failure });
           publishAge();
+          if (pollId >= resumePoll) releaseLayout();
         }
       };
       const timeout = setTimeout(() => fail({ kind: "timeout" }), 10000);
@@ -468,22 +525,16 @@ export const usePresence = create<PresenceState>((set, get) => ({
           return;
         }
         if (delta?.groups !== undefined && pollId > lastGroupsApplied) {
-          const previousGroupKeys = new Set(Object.keys(groups));
+          const previousGroups = groups;
           groups = delta.groups;
           groupsRevision = delta.groups_revision;
           lastGroupsApplied = pollId;
           if (pollId <= lastApplied) {
-            baseline = agePresence(
-              {
-                ...Object.fromEntries(
-                  Object.entries(age()).filter(
-                    ([key]) => !previousGroupKeys.has(key),
-                  ),
-                ),
-                ...groups,
-              },
-              0,
-            );
+            // A late group reply can still replace metadata. Keep the newer
+            // people at their current age and count them only at publication.
+            const people = ageRows(baseline, baselineAge());
+            for (const key of Object.keys(previousGroups)) delete people[key];
+            baseline = ageRows({ ...people, ...groups }, 0);
             baselineAt = performance.now();
             publishAge();
           }
@@ -496,7 +547,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
           return;
         }
         if (current() && pollId > lastApplied) {
-          const old = age();
+          const old = ageRows(baseline, baselineAge());
           if (journal && scope) {
             const now = Math.floor(Date.now() / 1000);
             const latency = Math.max(
@@ -540,7 +591,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
               };
             }
           }
-          const aged = agePresence(
+          const aged = ageRows(
             next,
             Math.max(0, (performance.now() - requested) / 1000),
           );
@@ -631,16 +682,22 @@ export const usePresence = create<PresenceState>((set, get) => ({
             }
           }
           lastApplied = pollId;
+          // Ageing builds a new map. Share this immutable snapshot until the
+          // next deadline, even when a renewal only changes the time origin.
+          const previous = get();
           baseline = reconcile(
-            baseline,
+            previous.map,
             agePresence({ ...history, ...withHistory }, 0),
+            baseline,
           );
           baselineAt = performance.now();
-          set({
-            map: reconcile(get().map, baseline),
-            unavailable: false,
-            failure: null,
-          });
+          if (
+            baseline !== previous.map ||
+            previous.unavailable ||
+            previous.failure
+          )
+            set({ map: baseline, unavailable: false, failure: null });
+          if (pollId >= resumePoll) releaseLayout();
           scheduleExpiry();
         }
       } catch (error) {
@@ -679,6 +736,8 @@ export const usePresence = create<PresenceState>((set, get) => ({
     );
     return () => {
       cancelled = true;
+      stopLayout();
+      cancelLayoutWait?.();
       stopRecovery();
       clearTimeout(expiryTimer);
       unlisten();

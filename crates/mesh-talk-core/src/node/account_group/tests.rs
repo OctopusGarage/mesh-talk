@@ -1725,12 +1725,23 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
             .into_iter()
             .zip(&addresses)
         {
-            if left.user_id() != right.user_id() {
-                advertise_configured_peer(left, right, *address);
+            if left.user_id() == right.user_id() {
+                continue;
             }
+            // Keep all sibling routes. The outside member has exactly one
+            // public path, through the original owner, in either direction.
+            if (Arc::ptr_eq(left, &external) || Arc::ptr_eq(right, &external))
+                && !(Arc::ptr_eq(left, &owner) || Arc::ptr_eq(right, &owner))
+            {
+                continue;
+            }
+            advertise_configured_peer(left, right, *address);
         }
         left.cached_peer_snapshot_async().await.unwrap();
     }
+    let owner_peer = external.routing_peer(&owner.user_id()).unwrap();
+    assert_eq!(owner_peer.public, owner.identity.public());
+    assert_eq!(owner_peer.addr, addresses[0]);
     let source_proof = configured_announcement(&owner, addresses[0].port()).unwrap();
     for requester in [&reference, &member] {
         let cached = requester.historical_author(&source_proof.ed25519_pub);
@@ -1755,7 +1766,6 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
     assert!(member.account_document_meta(&role).is_none());
 
     let mut peer_runtimes = Vec::new();
-    let mut external_runtime = None;
     for (target, listener) in [&owner, &member, &reference, &external]
         .into_iter()
         .zip(listeners)
@@ -1765,13 +1775,8 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
             listener,
         )
         .await;
-        if target.user_id() == external.user_id() {
-            external_runtime = Some(runtime.runtime_handle());
-        }
         peer_runtimes.push(runtime);
     }
-    let external_runtime =
-        external_runtime.expect("the external owner-rename peer owns its runtime");
     {
         // Both role pulls use the owner. Let each pair finish its startup
         // Wake exchanges before an explicit pull can occupy a peer socket.
@@ -2019,29 +2024,10 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
         "owner rename private receipt elapsed_ms={}",
         private_started.elapsed().as_millis()
     );
-    // Observe public receipt through its authenticated owner within the same
-    // functional convergence bound as durable private commitment.
-    {
-        let observing = external.clone();
-        let owner_public = owner.identity.public();
-        let public_receipt = async move {
-            let peer = observing.routing_peer(&owner_public.user_id()).unwrap();
-            assert_eq!(peer.public, owner_public);
-            let mut connection = observing
-                .fixture_sync_dial(peer.addr, &peer.public)
-                .await
-                .expect("the real external member must authenticate the original owner");
-            let store = observing.pull_sync_store(connection.peer_identity());
-            crate::node::session::request_round(&mut connection, &store, group)
-                .await
-                .expect("authorized public sync must retain the original owner rename");
-            drop(store);
-            observing.recycle_sync_channel(connection);
-            observing.emit_new_messages(group);
-        };
-        external_runtime.spawn(public_receipt).await.unwrap();
-        loop {
-            if reference
+        // Observe live fanout and recovery inside the original deadline. A
+        // second manual sync would race the hosts' own public exchange.
+        observe_account_fixture_condition(|| {
+            reference
                 .channel_shared_reference(group)
                 .is_some_and(|view| {
                     view.name == "After account rename" && !view.directory_reconciling
@@ -2052,12 +2038,8 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
                     .unwrap()
                     .state(&group)
                     .is_some_and(|state| state.name() == "After account rename")
-            {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    }
+        })
+        .await;
         committed
     })
     .await
@@ -2327,6 +2309,67 @@ mod selected_same_source_control_latency;
 
 mod selected_queued_source_control_latency;
 
+#[test]
+fn temporary_chat_listing_pages_live_deadlines_and_retries_storage_errors() {
+    use crate::storage::database::observations::READ_GUARDS;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = node(dir.path(), &Account::generate());
+    let database = owner.storage.database();
+    let id = |index: u8| {
+        let mut key = [0; 32];
+        key[..8].copy_from_slice(b"MTTEMP01");
+        key[31] = index;
+        ConversationId::new(key)
+    };
+    let now = owner.expiry_now() as i64;
+    database
+        .transaction(|c| {
+            for index in 1..=33 {
+                let until = if index == 2 { now } else { now + 600_000 };
+                c.execute(
+                    "INSERT INTO temporary_chats VALUES(?1,?2,0,?3,?3,0,0)",
+                    rusqlite::params![id(index).as_bytes().as_slice(), now - 1, until],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let list = |count: u8| {
+        let mut rows = vec![(ConversationId::new([0; 32]), true, 90)];
+        rows.extend((1..=count).map(|index| (id(index), false, index)));
+        rows.push((id(35), true, 35));
+        rows.push((ConversationId::new([255; 32]), false, 91));
+        owner.visible_channel_rows(rows.into_iter())
+    };
+    for (count, pages) in [(0, 0), (1, 1), (32, 1), (33, 2), (34, 2)] {
+        let before = READ_GUARDS.get();
+        let visible = list(count).unwrap();
+        let reads = READ_GUARDS.get() - before;
+        let mut expected = vec![90];
+        expected.extend((1..=count).filter(|&i| i != 2 && i != 34));
+        expected.push(91);
+        assert_eq!(visible, expected);
+        assert_eq!(reads, pages, "eligible temporary IDs: {count}");
+    }
+    let update = |value: &dyn rusqlite::ToSql| {
+        database
+            .transaction(|c| {
+                c.execute(
+                    "UPDATE temporary_chats SET deadline=?1 WHERE channel=?2",
+                    rusqlite::params![value, id(33).as_bytes().as_slice()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    };
+    update(&"invalid");
+    assert!(list(33).is_err());
+    update(&now);
+    assert!(!list(33).unwrap().contains(&33));
+    update(&(now + 600_000));
+    assert!(list(33).unwrap().contains(&33));
+}
+
 #[tokio::test]
 async fn temporary_chat_rules_and_terminal_cleanup() {
     use crate::node::TemporaryChat;
@@ -2355,6 +2398,19 @@ async fn temporary_chat_rules_and_terminal_cleanup() {
     .await
     .unwrap();
     let info = |id| owner.temporary_chat_info(id).unwrap().unwrap();
+    let visible = |node: &Node| {
+        let ids = node.listed_channel_ids().unwrap();
+        assert_eq!(
+            ids,
+            node.list_channels()
+                .unwrap()
+                .into_iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>()
+        );
+        ids
+    };
+    assert_eq!(visible(&owner).len(), 3);
     let before = info(idle);
     assert_eq!(info(until).expires_at_ms, end);
     assert_eq!(before.hard_deadline_ms, Some(before.created_at_ms + 180000));
@@ -2375,9 +2431,11 @@ async fn temporary_chat_rules_and_terminal_cleanup() {
     owner.dissolve_channel(idle).await.unwrap();
     owner.await_channel_metadata(idle).await.unwrap();
     assert_eq!(info(idle).expires_at_ms, 0);
+    assert!(!visible(&owner).contains(&idle));
     assert!(owner.channel_history(idle, 10).unwrap().is_empty());
     let deadline = info(fixed).expires_at_ms;
     Arc::get_mut(&mut owner).unwrap().expiry_clock_start = (std::time::Instant::now(), deadline);
+    assert_eq!(visible(&owner), vec![until]);
     assert!(owner.channel_history(fixed, 10).unwrap().is_empty());
     assert!(
         owner

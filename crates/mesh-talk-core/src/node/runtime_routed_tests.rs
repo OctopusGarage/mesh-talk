@@ -704,7 +704,7 @@ fn profile_republish_recent_failure_waits_while_new_revision_remains_prompt() {
     prepare_profile_publication(
         published.get_mut(&peer.public.user_id()).unwrap(),
         now,
-        || Ok(Some(ConversationId::new([0; 32]))),
+        || Ok(Some(PreparedProfile::history(ConversationId::new([0; 32])))),
     )
     .unwrap();
     // The network attempt lasts longer than its first retry delay. Only its
@@ -740,6 +740,88 @@ fn profile_republish_recent_failure_waits_while_new_revision_remains_prompt() {
         1,
         "new profile input must remain prompt despite the old failure"
     );
+}
+
+#[test]
+fn profile_republish_relay_churn_preserves_direct_completions() {
+    let peers: Vec<_> = (0..16).map(|_| fake_peer(false)).collect();
+    let mut published = std::collections::HashMap::new();
+    let now = std::time::Instant::now();
+    let mut scope = ProfilePublicationScope::default();
+    let mut repeated = 0;
+    for change in 0..=32 {
+        scope.relay_revision = change;
+        let selected = profile_republish_targets(&mut published, &peers, 1, scope, now);
+        if change == 0 {
+            assert_eq!(selected.len(), peers.len());
+        } else {
+            repeated += selected.len();
+        }
+        for peer in selected {
+            let uid = peer.public.user_id();
+            let owner = published[&uid].owner.clone();
+            finish_profile_publication(
+                &mut published,
+                &uid,
+                &owner,
+                ProfilePublicationOutcome::Complete(ProfileCompletion::Direct),
+                now,
+            );
+        }
+    }
+    assert_eq!(repeated, 0, "a relay change cannot undo direct delivery");
+    assert_eq!(
+        profile_republish_targets(&mut published, &peers, 2, scope, now).len(),
+        peers.len()
+    );
+}
+
+#[test]
+fn profile_republish_relay_change_reopens_only_dependent_work() {
+    use ProfilePublicationOutcome::{Complete, LimitedUntil, QualifiedQuiet, Retry};
+    let now = std::time::Instant::now();
+    let mut scope = ProfilePublicationScope::default();
+    let mut published = std::collections::HashMap::new();
+    let outcomes = [
+        Some(Complete(ProfileCompletion::Direct)),
+        Some(Complete(ProfileCompletion::Relay)),
+        Some(QualifiedQuiet),
+        Some(LimitedUntil(now + Duration::from_secs(30))),
+        Some(Retry),
+        None, // Still in flight.
+    ];
+    let peers: Vec<_> = outcomes.iter().map(|_| fake_peer(false)).collect();
+    let ids: Vec<_> = peers.iter().map(|p| p.public.user_id()).collect();
+    profile_republish_targets(&mut published, &peers, 1, scope, now);
+    let owners: Vec<_> = ids.iter().map(|id| published[id].owner.clone()).collect();
+    for ((id, owner), outcome) in ids.iter().zip(&owners).zip(outcomes) {
+        if let Some(result) = outcome {
+            finish_profile_publication(&mut published, id, owner, result, now);
+        }
+    }
+    scope.relay_revision += 1;
+    let targets = profile_republish_targets(&mut published, &peers, 1, scope, now);
+    assert_eq!(targets.len(), peers.len() - 1);
+    assert!(Arc::ptr_eq(&owners[0], &published[&ids[0]].owner));
+    for (id, owner) in ids.iter().zip(&owners).skip(1) {
+        assert!(!Arc::ptr_eq(owner, &published[id].owner));
+        finish_profile_publication(
+            &mut published,
+            id,
+            owner,
+            Complete(ProfileCompletion::Direct),
+            now,
+        );
+        assert!(published[id].completed.is_none());
+    }
+    // A policy change in the very same wake must still invalidate direct work.
+    scope.privacy += 1;
+    scope.relay_revision += 1;
+    assert_eq!(
+        profile_republish_targets(&mut published, &peers, 1, scope, now).len(),
+        peers.len()
+    );
+    assert!(!Arc::ptr_eq(&owners[0], &published[&ids[0]].owner));
 }
 
 #[test]
@@ -805,7 +887,7 @@ fn profile_republish_targets_fires_on_first_sight_and_on_reconnect() {
     prepare_profile_publication(
         published.get_mut(&bob.public.user_id()).unwrap(),
         now,
-        || Ok(Some(ConversationId::new([0; 32]))),
+        || Ok(Some(PreparedProfile::history(ConversationId::new([0; 32])))),
     )
     .unwrap();
     finish_profile_publication(&mut published, &bob.public.user_id(), &owner, false, now);
@@ -818,7 +900,7 @@ fn profile_republish_targets_fires_on_first_sight_and_on_reconnect() {
     prepare_profile_publication(
         published.get_mut(&charlie.public.user_id()).unwrap(),
         now + Duration::from_millis(1),
-        || Ok(Some(ConversationId::new([1; 32]))),
+        || Ok(Some(PreparedProfile::history(ConversationId::new([1; 32])))),
     )
     .unwrap();
     finish_profile_publication(
@@ -887,7 +969,7 @@ fn profile_republish_preparation_failures_back_off_and_recover() {
         1
     );
     let owner = published[&uid].owner.clone();
-    let conversation = ConversationId::new([3; 32]);
+    let conversation = PreparedProfile::history(ConversationId::new([3; 32]));
     assert_eq!(
         prepare_profile_publication(published.get_mut(&uid).unwrap(), now, || Ok(Some(
             conversation
@@ -917,25 +999,40 @@ fn profile_republish_preparation_failures_back_off_and_recover() {
 
 #[test]
 fn profile_republish_changed_inputs_reject_stale_completion() {
+    use crate::eventlog::EventId;
+    use crate::node::profile_io::ContactProfileIds;
     let now = std::time::Instant::now();
-    for change in 0..8 {
+    for change in 0..9 {
         let peer = fake_peer(false);
         let uid = peer.public.user_id();
         let mut published = std::collections::HashMap::new();
         let mut scope = ProfilePublicationScope::default();
         profile_republish_targets(&mut published, std::slice::from_ref(&peer), 1, scope, now);
         let old = published[&uid].owner.clone();
+        prepare_profile_publication(published.get_mut(&uid).unwrap(), now, || {
+            Ok(Some(PreparedProfile {
+                conversation: ConversationId::new([1; 32]),
+                contact: (change != 2).then_some(ContactProfileIds {
+                    pair: [EventId::new([2; 32]), EventId::new([3; 32])],
+                    status: None,
+                }),
+            }))
+        })
+        .unwrap();
         finish_profile_publication(&mut published, &uid, &old, false, now);
         let mut replacement = peer.clone();
+        // A simultaneous listener change cannot make invalid evidence reusable.
+        replacement.addr.set_port(2);
         let mut revision = 1;
         match change {
             0 => revision = 2,
             1 => replacement.public.x25519_pub[0] ^= 1,
-            2 => replacement.addr.set_port(2),
+            2 => {} // Listener change alone, with history-only preparation.
             3 => scope.privacy += 1,
             4 => scope.network += 1,
             5 => scope.bridge += 1,
             6 => scope.device_policy += 1,
+            7 => replacement.account_id = Some("rebound".to_owned()),
             _ => {
                 profile_republish_targets(&mut published, &[], 1, scope, now);
             }
@@ -952,6 +1049,7 @@ fn profile_republish_changed_inputs_reject_stale_completion() {
             1,
             "changed target/source/policy or reappearance must bypass old cooldown"
         );
+        assert!(published[&uid].prepared.is_none());
         let current = published[&uid].owner.clone();
         finish_profile_publication(&mut published, &uid, &old, true, now);
         assert_eq!(
@@ -2002,7 +2100,7 @@ fn profile_publication_known_route_preference_renewals_preserve_owner_and_retry(
         let uid = identity.user_id();
         profile_republish_targets(&mut published, &roster.peers(), 1, scope, now);
         let owner = published[&uid].owner.clone();
-        let conversation = ConversationId::new([9; 32]);
+        let conversation = PreparedProfile::history(ConversationId::new([9; 32]));
         prepare_profile_publication(published.get_mut(&uid).unwrap(), now, || {
             Ok(Some(conversation))
         })
@@ -2019,10 +2117,10 @@ fn profile_publication_known_route_preference_renewals_preserve_owner_and_retry(
             );
             let state = &published[&uid];
             assert!(Arc::ptr_eq(&state.owner, &owner));
-            assert_eq!(state.complete, complete);
+            assert_eq!(state.completed.is_some(), complete);
             assert_eq!(state.retry_at, retry);
             assert_eq!(state.failures, failures);
-            assert_eq!(state.conversation, Some(conversation));
+            assert_eq!(state.prepared.map(|saved| saved.ready), Some(conversation));
         }
         if let Some(due) = retry {
             let peers = roster.peers();
@@ -2182,6 +2280,367 @@ async fn profile_publisher_idle_does_not_read_on_a_three_second_poll() {
 }
 
 #[tokio::test]
+async fn profile_publisher_direct_delivery_survives_redundant_routes() {
+    use crate::discovery::Announce;
+    use crate::identity::{account::Account, device::DeviceIdentity};
+    use crate::node::test_support::node_with_files;
+    use crate::storage::database::observations::READ_GUARDS;
+
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let device = DeviceIdentity::generate();
+    let account = Account::generate();
+    let proof = Announce::new_with_account(&device, &account, "Recipient", addr.port());
+    let (a, _, _) = node_with_files(
+        src.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof,
+    );
+    let own = Announce::new_with_account(&a.identity, &a.account, "Sender", 9);
+    let (b, _, _) = node_with_files(dst.path(), device, account, &own);
+    a.set_profile_display_name("Sender").unwrap();
+    let server = tokio::spawn(b.clone().run_accept_loop(listener));
+    let scope = ProfilePublicationScope::default();
+    let mut published = std::collections::HashMap::new();
+    let mut input = ProfilePublisherInput::default();
+    let uid = b.user_id();
+    let revision = a.public_profile_revision().unwrap().unwrap();
+    let now = std::time::Instant::now();
+    let peers = a.roster.lock().unwrap().peers();
+    assert_eq!(
+        input.observe(&peers, scope, now),
+        ProfileInputChange::Refresh
+    );
+    let targets = profile_republish_targets(&mut published, &peers, revision, scope, now);
+    assert_eq!(targets.len(), 1);
+    let state = published.get_mut(&uid).unwrap();
+    let owner = state.owner.clone();
+    let ready = prepare_profile_publication(state, now, || a.prepare_current_profile(targets[0]))
+        .unwrap()
+        .unwrap();
+    let outcome =
+        Box::pin(a.deliver_profile_observing(targets[0], ready, &Default::default())).await;
+    assert_eq!(
+        outcome,
+        ProfilePublicationOutcome::Complete(ProfileCompletion::Direct)
+    );
+    finish_profile_publication(
+        &mut published,
+        &uid,
+        &owner,
+        outcome,
+        std::time::Instant::now(),
+    );
+    assert_eq!(
+        b.account_profile(&a.account_id()).unwrap().unwrap(),
+        a.account_profile(&a.account_id()).unwrap().unwrap()
+    );
+
+    // Exercise both admission and selection. A completion or timer can drive
+    // selection independently of the roster watch. No awaits in this interval.
+    let before = READ_GUARDS.get();
+    let mut refreshes = 0;
+    let mut repeats = 0;
+    for step in 0..10 {
+        let peers = {
+            let mut roster = a.roster.lock().unwrap();
+            match step {
+                0 => {
+                    roster.update(&proof, addr.ip(), &a.user_id());
+                }
+                1 => {
+                    roster.update_authenticated(&proof, addr.ip(), &a.user_id());
+                }
+                n if n % 2 == 0 => {
+                    roster.update_relayed(&proof, "127.0.0.2:21213".parse().unwrap(), &a.user_id());
+                }
+                _ => roster.forget_relayed(&uid),
+            }
+            roster.peers()
+        };
+        assert_eq!(peers.len(), 1);
+        assert_eq!(peers[0].addr, addr);
+        let at = std::time::Instant::now();
+        if input.observe(&peers, scope, at) == ProfileInputChange::Refresh {
+            refreshes += 1;
+            assert_eq!(a.public_profile_revision().unwrap(), Some(revision));
+        }
+        for peer in profile_republish_targets(&mut published, &peers, revision, scope, at) {
+            let state = published.get_mut(&uid).unwrap();
+            let attempt = state.owner.clone();
+            prepare_profile_publication(state, at, || a.prepare_current_profile(peer))
+                .unwrap()
+                .unwrap();
+            repeats += 1;
+            finish_profile_publication(&mut published, &uid, &attempt, true, at);
+        }
+    }
+    let extra = (refreshes, repeats, READ_GUARDS.get() - before);
+    server.abort();
+    let _ = server.await;
+    assert_eq!(
+        extra,
+        (0, 0, 0),
+        "local revision refreshes, repeated publications, database reads"
+    );
+    assert!(Arc::ptr_eq(&published[&uid].owner, &owner));
+
+    let mut roster = a.roster.lock().unwrap();
+    roster.update(&proof, "127.0.0.3".parse().unwrap(), &a.user_id());
+    let peers = roster.peers();
+    drop(roster);
+    let at = std::time::Instant::now();
+    assert_eq!(
+        input.observe(&peers, scope, at),
+        ProfileInputChange::Refresh
+    );
+    assert_eq!(
+        profile_republish_targets(&mut published, &peers, revision, scope, at).len(),
+        1
+    );
+    assert!(!Arc::ptr_eq(&published[&uid].owner, &owner));
+}
+
+#[tokio::test]
+async fn profile_publisher_relay_only_retries_keep_the_prepared_contact_pair() {
+    let root = tempfile::tempdir().unwrap();
+    let (node, _names) = profile_publisher_fixture(root.path());
+    node.set_profile_display_name("Publisher").unwrap();
+    let peer = node.profile_fanout_targets().into_iter().next().unwrap();
+    let uid = peer.public.user_id();
+    let peers = std::slice::from_ref(&peer);
+    let revision = node.public_profile_revision().unwrap().unwrap();
+    let mut published = std::collections::HashMap::new();
+    let mut scope = ProfilePublicationScope::default();
+    let start = std::time::Instant::now();
+    let reads = || {
+        node.log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .body_read_counts()
+    };
+    let mut prepare = |at, scope| {
+        assert_eq!(
+            profile_republish_targets(&mut published, peers, revision, scope, at).len(),
+            1
+        );
+        let publication = published.get_mut(&uid).unwrap();
+        let owner = publication.owner.clone();
+        let result =
+            prepare_profile_publication(publication, at, || node.prepare_current_profile(&peer))
+                .unwrap()
+                .unwrap();
+        finish_profile_publication(&mut published, &uid, &owner, false, at);
+        result
+    };
+    let pair = prepare(start, scope);
+    assert!(pair.contact.is_some_and(|ids| ids.status.is_none()));
+    let before = reads();
+    for i in 1..=8 {
+        scope.relay_revision += 1;
+        assert_eq!(prepare(start + Duration::from_secs(i), scope), pair);
+    }
+    let after = reads();
+    assert_eq!((after.0 - before.0, after.1 - before.1), (0, 0));
+
+    // Repeated wakes cannot slide the original preparation deadline.
+    scope.relay_revision += 1;
+    let repair = start + Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS);
+    assert_eq!(prepare(repair, scope), pair);
+    assert!(reads().0 > after.0);
+    let repaired = reads();
+    scope.privacy += 1;
+    scope.relay_revision += 1;
+    assert_eq!(prepare(repair, scope), pair);
+    assert!(reads().0 > repaired.0);
+}
+
+#[test]
+fn profile_publisher_relay_replacement_rechecks_status_history_and_queued_age() {
+    use crate::eventlog::EventId;
+    use crate::node::profile_io::ContactProfileIds;
+    let start = std::time::Instant::now();
+    let contact = ContactProfileIds {
+        pair: [EventId::new([1; 32]), EventId::new([2; 32])],
+        status: None,
+    };
+    for (ids, elapsed) in [
+        (None, 1),
+        (
+            Some(ContactProfileIds {
+                status: Some(EventId::new([3; 32])),
+                ..contact
+            }),
+            1,
+        ),
+        (Some(contact), PROFILE_PUBLICATION_REPAIR_SECS),
+    ] {
+        let peer = fake_peer(false);
+        let uid = peer.public.user_id();
+        let mut published = std::collections::HashMap::new();
+        let mut scope = ProfilePublicationScope::default();
+        let peers = std::slice::from_ref(&peer);
+        profile_republish_targets(&mut published, peers, 1, scope, start);
+        let ready = PreparedProfile {
+            conversation: ConversationId::new([4; 32]),
+            contact: ids,
+        };
+        prepare_profile_publication(published.get_mut(&uid).unwrap(), start, || Ok(Some(ready)))
+            .unwrap();
+        scope.relay_revision += 1;
+        assert_eq!(
+            profile_republish_targets(&mut published, peers, 1, scope, start).len(),
+            1
+        );
+        let state = published.get_mut(&uid).unwrap();
+        let at = start + Duration::from_secs(elapsed);
+        assert!(
+            prepare_profile_publication(state, at, || Ok(None))
+                .unwrap()
+                .is_none()
+        );
+        assert!(state.prepared.is_none());
+    }
+}
+
+#[tokio::test]
+async fn profile_publisher_new_listener_retries_without_rereading_the_contact_pair() {
+    use crate::discovery::Announce;
+    use crate::identity::{account::Account, device::DeviceIdentity};
+    use crate::node::test_support::node_with_files;
+    let root = tempfile::tempdir().unwrap();
+    let recipient = DeviceIdentity::generate();
+    let account = Account::generate();
+    let proof = |port| Announce::new_with_account(&recipient, &account, "Peer", port);
+    let (node, _, _) = node_with_files(
+        root.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof(2000),
+    );
+    node.set_profile_display_name("Publisher").unwrap();
+    let revision = node.public_profile_revision().unwrap().unwrap();
+    let uid = recipient.user_id();
+    let mut published = std::collections::HashMap::new();
+    let scope = ProfilePublicationScope::default();
+    let now = std::time::Instant::now();
+    let reads = || {
+        node.log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .body_read_counts()
+    };
+    let mut prepare = |port, elapsed| {
+        let peers = {
+            let mut roster = node.roster.lock().unwrap();
+            roster.update(&proof(port), "127.0.0.1".parse().unwrap(), &node.user_id());
+            roster.peers()
+        };
+        let at = now + Duration::from_secs(elapsed);
+        let targets = profile_republish_targets(&mut published, &peers, revision, scope, at);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].addr.port(), port);
+        let state = published.get_mut(&uid).unwrap();
+        let owner = state.owner.clone();
+        let ready =
+            prepare_profile_publication(state, at, || node.prepare_current_profile(targets[0]))
+                .unwrap()
+                .unwrap();
+        finish_profile_publication(&mut published, &uid, &owner, false, at);
+        (owner, ready)
+    };
+    let (mut owner, ready) = prepare(2000, 0);
+    assert!(ready.contact.is_some_and(|ids| ids.status.is_none()));
+    let before = reads();
+    for i in 1..=8 {
+        let (next, retried) = prepare(2000 + i, u64::from(i));
+        assert!(!Arc::ptr_eq(&owner, &next));
+        assert_eq!(retried, ready);
+        owner = next;
+    }
+    let after = reads();
+    assert_eq!((after.0 - before.0, after.1 - before.1), (0, 0));
+    assert_eq!(prepare(2010, PROFILE_PUBLICATION_REPAIR_SECS).1, ready);
+    assert!(
+        reads().0 > after.0,
+        "changing the endpoint cannot extend preparation age"
+    );
+}
+
+#[tokio::test]
+async fn profile_publisher_relay_only_wakes_skip_revision_reads() {
+    use crate::identity::{account::Account, device::DeviceIdentity};
+    let root = tempfile::tempdir().unwrap();
+    let (node, names) = profile_publisher_fixture(root.path());
+    let relay = DeviceIdentity::generate();
+    let proof = crate::discovery::Announce::new_post_office_with_account(
+        &relay,
+        &Account::generate(),
+        "Relay",
+        21213,
+    );
+    assert!(node.relay_send_allowed(&relay.public()));
+    let (sent, mut events) = tokio::sync::mpsc::unbounded_channel();
+    *node.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
+        if matches!(
+            phase.as_str(),
+            "profile_publisher_names" | "profile_publisher_read"
+        ) {
+            let _ = sent.send(phase);
+        }
+    }));
+    let owner = tokio::spawn(run_profile_publisher(
+        node.clone(),
+        node.roster.clone(),
+        names,
+        Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS),
+    ));
+    // Every roster observation snapshots the peers before the names hook.
+    // Its next pass is a barrier for the previous revision decision.
+    let observed = tokio::time::timeout(Duration::from_secs(5), async {
+        let mut reads = 0;
+        for change in 0..=9 {
+            loop {
+                match events.recv().await.as_deref() {
+                    Some("profile_publisher_names") => break,
+                    Some("profile_publisher_read") => reads += 1,
+                    _ => panic!("profile publisher stopped"),
+                }
+            }
+            // One final wake fences the eighth relay change.
+            if change == 9 {
+                break;
+            }
+            if change % 2 == 0 {
+                node.roster.lock().unwrap().update(
+                    &proof,
+                    "127.0.0.1".parse().unwrap(),
+                    &node.user_id(),
+                );
+            } else {
+                node.roster.lock().unwrap().forget(&relay.public());
+            }
+        }
+        reads
+    })
+    .await;
+    owner.abort();
+    let _ = owner.await;
+    assert_eq!(
+        observed.unwrap(),
+        1,
+        "only startup reads the local revision"
+    );
+}
+
+#[tokio::test]
 async fn profile_publisher_repair_is_not_postponed_by_irrelevant_observations() {
     let root = tempfile::tempdir().unwrap();
     let (node, names) = profile_publisher_fixture(root.path());
@@ -2274,42 +2733,63 @@ fn profile_publisher_semantic_input_retains_heartbeats_and_detects_actual_reviva
     });
     let mut input = ProfilePublisherInput::default();
     let scope = ProfilePublicationScope::default();
-    assert!(input.observe(std::slice::from_ref(&peer), scope, now));
+    assert_eq!(
+        input.observe(std::slice::from_ref(&peer), scope, now),
+        ProfileInputChange::Refresh
+    );
     // Refresh a lease before the original expires, then cross its old deadline.
     peer.routes[0].presence_expires_at = Some(now + Duration::from_secs(20));
-    assert!(!input.observe(
-        std::slice::from_ref(&peer),
-        scope,
-        now + Duration::from_secs(5)
-    ));
-    assert!(!input.observe(
-        std::slice::from_ref(&peer),
-        scope,
-        now + Duration::from_secs(11)
-    ));
+    assert_eq!(
+        input.observe(
+            std::slice::from_ref(&peer),
+            scope,
+            now + Duration::from_secs(5)
+        ),
+        ProfileInputChange::Unchanged
+    );
+    assert_eq!(
+        input.observe(
+            std::slice::from_ref(&peer),
+            scope,
+            now + Duration::from_secs(11)
+        ),
+        ProfileInputChange::Unchanged
+    );
     // A brief public evidence gap does not reset publication work.
-    assert!(!input.observe(
-        std::slice::from_ref(&peer),
-        scope,
-        now + Duration::from_secs(21)
-    ));
+    assert_eq!(
+        input.observe(
+            std::slice::from_ref(&peer),
+            scope,
+            now + Duration::from_secs(21)
+        ),
+        ProfileInputChange::Unchanged
+    );
     peer.routes[0].last_seen = now + Duration::from_secs(22);
     peer.routes[0].presence_expires_at = Some(now + Duration::from_secs(40));
-    assert!(!input.observe(
-        std::slice::from_ref(&peer),
-        scope,
-        now + Duration::from_secs(22)
-    ));
+    assert_eq!(
+        input.observe(
+            std::slice::from_ref(&peer),
+            scope,
+            now + Duration::from_secs(22)
+        ),
+        ProfileInputChange::Unchanged
+    );
     let now = now + Duration::from_secs(143);
     peer.routes[0].last_seen = now;
     peer.routes[0].presence_expires_at = Some(now + Duration::from_secs(15));
-    assert!(input.observe(std::slice::from_ref(&peer), scope, now));
+    assert_eq!(
+        input.observe(std::slice::from_ref(&peer), scope, now),
+        ProfileInputChange::Refresh
+    );
     peer.public.x25519_pub[0] ^= 1;
-    assert!(input.observe(
-        std::slice::from_ref(&peer),
-        scope,
-        now + Duration::from_secs(22)
-    ));
+    assert_eq!(
+        input.observe(
+            std::slice::from_ref(&peer),
+            scope,
+            now + Duration::from_secs(22)
+        ),
+        ProfileInputChange::Refresh
+    );
 }
 
 #[tokio::test]
@@ -2621,10 +3101,7 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
         .into_iter()
         .find(|p| p.public == recipient.public())
         .unwrap();
-    let conversation = node
-        .prepare_current_profile_delivery(&peer)
-        .unwrap()
-        .unwrap();
+    let prepared = node.prepare_current_profile(&peer).unwrap().unwrap();
     // A previously fast route now closes during authentication. Its head
     // start must still fall back to the real indexed relay.
     node.sessions
@@ -2634,17 +3111,31 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
             .routing_cost(&peer.public, peer.addr)
             .is_some_and(|cost| cost <= Duration::from_millis(100))
     );
+    // Another peer exhausted the shared window. A failed direct route
+    // must preserve the pending card and its exact local retry deadline.
+    let full = super::super::opaque_relay::ControlHistoryBudget::default();
+    full.exhaust_selection_for_test();
+    let retry = full.resume_at().unwrap().into_std();
     assert_eq!(
-        Box::pin(node.deliver_profile_observing(&peer, conversation)).await,
-        super::super::profile_io::ProfilePublicationOutcome::Complete
+        Box::pin(node.deliver_profile_observing(&peer, prepared, &full.new_attempt())).await,
+        super::super::profile_io::ProfilePublicationOutcome::LimitedUntil(retry)
     );
-    let second = Box::pin(node.deliver_profile_observing(&peer, conversation)).await;
+    let history = super::super::opaque_relay::ControlHistoryBudget::default();
+    assert_eq!(
+        Box::pin(node.deliver_profile_observing(&peer, prepared, &history.new_attempt())).await,
+        ProfilePublicationOutcome::Complete(ProfileCompletion::Relay)
+    );
+    let second =
+        Box::pin(node.deliver_profile_observing(&peer, prepared, &history.new_attempt())).await;
     assert_eq!(
         second,
         super::super::profile_io::ProfilePublicationOutcome::QualifiedQuiet
     );
     assert!(
-        !node.replicate_to_post_office(conversation).await.unwrap(),
+        !node
+            .replicate_to_post_office(prepared.conversation)
+            .await
+            .unwrap(),
         "existing bool preserves selected-result semantics"
     );
     let now = std::time::Instant::now();
@@ -2660,7 +3151,7 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
     let owner = published[&uid].owner.clone();
     finish_profile_publication(&mut published, &uid, &owner, second, now);
     let (_, empty, _) = node
-        .replicate_profile_observing(conversation, Vec::new(), None, None, true)
+        .replicate_profile_observing(prepared, Vec::new(), &history.new_attempt())
         .await
         .unwrap();
     assert_eq!(
@@ -2670,11 +3161,9 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
     let other_recipient = DeviceIdentity::generate();
     let (_, partial, _) = node
         .replicate_profile_observing(
-            conversation,
+            prepared,
             vec![recipient.public(), other_recipient.public()],
-            None,
-            None,
-            true,
+            &history.new_attempt(),
         )
         .await
         .unwrap();
@@ -2688,11 +3177,9 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
     fail_after.store(2, std::sync::atomic::Ordering::SeqCst);
     let (selected, failed, _) = node
         .replicate_profile_observing(
-            conversation,
+            prepared,
             vec![recipient.public(), other_recipient.public()],
-            None,
-            None,
-            true,
+            &history.new_attempt(),
         )
         .await
         .unwrap();
@@ -2707,7 +3194,7 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
         super::super::opaque_relay::PublicationObservation::Deferred
     );
     let observation = node
-        .observe_profile_relay(&peer.public, conversation)
+        .observe_profile_relay(&peer.public, prepared, &history.new_attempt())
         .await
         .unwrap();
     assert_eq!(
@@ -2721,33 +3208,31 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
     );
     node.set_post_office_permissions(true, true);
     let observation = node
-        .observe_profile_relay(&peer.public, conversation)
+        .observe_profile_relay(&peer.public, prepared, &history.new_attempt())
         .await
         .unwrap();
     node.set_profile_display_name("New source").unwrap();
-    node.prepare_current_profile_delivery(&peer)
-        .unwrap()
-        .unwrap();
+    node.prepare_current_profile(&peer).unwrap().unwrap();
     assert!(
         !node.publication_proofs_current(&observation.1).unwrap(),
         "a source change before the terminal report invalidates quiet"
     );
     node.set_post_office_permissions(false, false);
     assert_eq!(
-        Box::pin(node.deliver_profile_observing(&peer, conversation)).await,
+        Box::pin(node.deliver_profile_observing(&peer, prepared, &history.new_attempt())).await,
         super::super::profile_io::ProfilePublicationOutcome::Retry
     );
     node.set_post_office_permissions(true, true);
     relay_owner.abort();
     let _ = relay_owner.await;
     assert_eq!(
-        Box::pin(node.deliver_profile_observing(&peer, conversation)).await,
+        Box::pin(node.deliver_profile_observing(&peer, prepared, &history.new_attempt())).await,
         super::super::profile_io::ProfilePublicationOutcome::Retry,
         "closed relay transport stays retryable"
     );
     *node.roster.lock().unwrap() = Roster::default();
     assert_eq!(
-        node.observe_profile_relay(&peer.public, conversation)
+        node.observe_profile_relay(&peer.public, prepared, &history.new_attempt())
             .await
             .unwrap()
             .0,
@@ -2756,7 +3241,7 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
     );
     direct_owner.abort();
     let _ = direct_owner.await;
-    assert!(!published[&uid].complete);
+    assert!(published[&uid].completed.is_none());
     assert_eq!(
         published[&uid].retry_at,
         Some(now + Duration::from_secs(300))
@@ -2774,8 +3259,19 @@ fn profile_publication_quiet_retains_recovery_and_rejects_stale_owner() {
     let mut published = std::collections::HashMap::new();
     profile_republish_targets(&mut published, std::slice::from_ref(&peer), 1, scope, now);
     let owner = published[&uid].owner.clone();
+    let at = now + Duration::from_secs(30);
+    finish_profile_publication(
+        &mut published,
+        &uid,
+        &owner,
+        super::super::profile_io::ProfilePublicationOutcome::LimitedUntil(at),
+        now,
+    );
+    assert_eq!(published[&uid].retry_at, Some(at));
+    assert_eq!(published[&uid].failures, 0);
+    assert!(published[&uid].completed.is_none());
     finish_profile_publication(&mut published, &uid, &owner, QualifiedQuiet, now);
-    assert!(!published[&uid].complete);
+    assert!(published[&uid].completed.is_none());
     assert_eq!(published[&uid].failures, 0);
     assert!(
         profile_republish_targets(

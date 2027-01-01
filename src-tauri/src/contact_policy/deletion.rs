@@ -46,6 +46,30 @@ impl HiddenContactsState {
             .collect())
     }
 
+    /// Read the same owner-scoped projection as the desktop. The installed
+    /// listener already holds its own runtime lease, never reacquire it here.
+    pub(crate) fn phone_exclusions(
+        &self,
+        owner: &str,
+        node: &mesh_talk_core::node::Node,
+    ) -> Result<std::collections::HashSet<String>, String> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| "Hidden contacts lock unavailable")?;
+        let snapshot = self.personal_snapshot(owner, node)?;
+        Ok(snapshot
+            .deleted
+            .into_iter()
+            .chain(
+                snapshot
+                    .contacts
+                    .into_iter()
+                    .map(|contact| contact.account_id),
+            )
+            .collect())
+    }
+
     pub(crate) fn personal_snapshot(
         &self,
         owner: &str,
@@ -182,14 +206,22 @@ mod tests {
             result.deleted
         };
         assert!(snapshot().is_empty());
+        let hidden = "cd".repeat(16);
+        policy
+            .update_unlocked("alice", &hidden, true, "Hidden", Some(&account))
+            .unwrap();
+        let excluded = || policy.phone_exclusions("alice", &node).unwrap();
+        assert_eq!(excluded(), [hidden.clone()].into());
         node.delete_account_contact_if(&account, &peer, false, |commit| commit())
             .unwrap();
         for _ in 0..3 {
             assert_eq!(snapshot().as_slice(), std::slice::from_ref(&peer));
         }
+        assert_eq!(excluded(), [peer.clone(), hidden.clone()].into());
         node.reopen_account_conversation_if(&account, &peer, |commit| commit())
             .unwrap();
         assert!(snapshot().is_empty());
+        assert_eq!(excluded(), [hidden].into());
         tauri::async_runtime::block_on(runtime.stop());
     }
 }

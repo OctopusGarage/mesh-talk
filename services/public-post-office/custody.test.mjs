@@ -22,6 +22,9 @@ import { build } from "esbuild";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import { openOfficeStorage } from "./node-office-storage.mjs";
+import { OfficeUsage } from "./usage.mjs";
+import { transitNetwork } from "./transit.mjs";
+import { Availability, DirectoryInterests, PublicAnnouncements } from "./availability.mjs";
 import { accountClass, office } from "./office-core.mjs";
 import { checkBrowserOrigin } from "./live-check.mjs";
 import { checks } from "./node-office-verifier.mjs";
@@ -30,6 +33,7 @@ import {
   digest,
   hex,
   join,
+  officeRequestText,
   text,
 } from "../../packages/web-protocol/envelope.js";
 
@@ -171,6 +175,307 @@ test("native office proxy rebuilds HTTP framing and preserves browser origin che
     assert.equal(received[2].headers[key], value);
 });
 
+test("idle signed reads charge one durable attempt and no nonce rows", async (t) => {
+  const storage = openOfficeStorage(":memory:");
+  t.after(() => storage.close());
+  let now = 1_800_000_000_000;
+  t.mock.method(Date, "now", () => now);
+  const Account = accountClass(class {
+    constructor(ctx) { this.ctx = ctx; }
+  }, checks);
+  const open = () => new Account({ storage, getWebSockets: () => [] }, {});
+  let box = open();
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const device = hex(new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)));
+  const account = "ab".repeat(32), mailbox = "4d544633" + "cd".repeat(28);
+  const scope = { account, device, mailbox };
+  assert.equal((await box.handle("grant", { ...scope, role: "bridge" }))[0], 200);
+  const signed = async () => {
+    const [status, { nonce }] = await box.handle("challenge", scope);
+    assert.equal(status, 200);
+    const request = checks.officeRequestText("read", account, device, mailbox, nonce, "page-v1:0");
+    const signature = await crypto.subtle.sign("Ed25519", signing.privateKey, text(request));
+    return { ...scope, nonce, after: 0, signature: hex(new Uint8Array(signature)) };
+  };
+  const changes = () => storage.sql.exec("SELECT total_changes() AS n").one().n;
+  const start = changes();
+  for (let i = 0; i < 20; i++) {
+    const proof = await signed();
+    assert.deepEqual(await box.handle("read", proof), [200, { items: [], more: false }]);
+    assert.equal((await box.handle("read", proof))[0], 403);
+  }
+  assert.equal(changes() - start, 20);
+  const interrupted = await signed();
+  box = open();
+  // A lost proof never grants access or permanently disables an authorized bridge.
+  assert.equal((await box.handle("read", interrupted))[0], 503);
+  for (let i = 21; i < 60; i++)
+    assert.equal((await box.handle("read", await signed()))[0], 200);
+  box = open();
+  assert.equal((await box.handle("challenge", scope))[0], 429);
+  now += checks.challengeWindowMs;
+  const before = changes();
+  const expired = await signed();
+  assert.equal(changes() - before, 1);
+  now += checks.challengeLifetimeMs(0, 0);
+  assert.equal((await box.handle("read", expired))[0], 403);
+  const race = await signed();
+  const results = await Promise.all([box.handle("read", race), box.handle("read", race)]);
+  assert.deepEqual(results.map(([status]) => status).sort(), [200, 403]);
+});
+
+test("storage exhaustion pauses one pinned office and the phone reads its approved standby", async (t) => {
+  const { officeListener, mailRequest, officeRetryDelay, OfficeUnavailable } =
+    await import("../../pwa/src/office.ts");
+  const pool = officeListener(() => {}, () => {});
+  t.after(() => pool.reset());
+  let now = Date.UTC(2026, 11, 29, 23, 59, 50);
+  t.mock.method(Date, "now", () => now);
+  const origin = "https://example.org";
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const device = hex(new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)));
+  const account = "ab".repeat(32), mailbox = "4d544633" + "cb".repeat(28);
+  const Account = accountClass(class {
+    constructor(ctx) { this.ctx = ctx; }
+  }, checks);
+  let failure = Error("Exceeded allowed rows read or written in Durable Objects free tier.");
+  const hosts = new Map();
+  const requests = [];
+  async function provision(url) {
+    const issuer = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+    const key = hex(new Uint8Array(await crypto.subtle.exportKey("raw", issuer.publicKey)));
+    const storage = openOfficeStorage(":memory:");
+    t.after(() => storage.close());
+    const env = {
+      ACCOUNT_KEYS: account, PWA_ORIGIN: origin,
+      NODE_SIGNING_PKCS8: hex(new Uint8Array(await crypto.subtle.exportKey("pkcs8", issuer.privateKey))),
+      MAIL: { getByName(id) {
+        assert.equal(id, account);
+        if (url === primary.url && failure) throw failure;
+        return box;
+      } },
+    };
+    const box = new Account({ storage, getWebSockets: () => [] }, env);
+    await box.handle("grant", { account, device, mailbox, role: "bridge" });
+    hosts.set(url, env);
+    return { url, key };
+  }
+  const primary = await provision("https://first.test");
+  const backup = await provision("https://second.test");
+  const fetchOffice = (url, init, source = origin) => {
+    const request = new Request(url, { ...init, headers: { ...init.headers, Origin: source } });
+    return office.fetch(request, hosts.get(new URL(url).origin), checks);
+  };
+  const probe = { method: "POST", body: JSON.stringify({ account, device, mailbox }) };
+  const path = primary.url + "/v1/challenge";
+  const preflight = await fetchOffice(path, { method: "OPTIONS" });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("Access-Control-Max-Age"), "600");
+  assert.equal((await fetchOffice(path, probe, "https://other.test")).status, 403);
+  assert.equal((await fetchOffice(path, { ...probe, body: JSON.stringify({ account: "11".repeat(32) }) })).status, 403);
+  const exhausted = await fetchOffice(path, probe);
+  assert.equal(exhausted.status, 503);
+  assert.equal(exhausted.headers.get("Access-Control-Allow-Origin"), origin);
+  assert.match(exhausted.headers.get("Access-Control-Expose-Headers"), /Retry-After, Mesh-Talk-Unavailable/);
+  assert.equal(exhausted.headers.get("Retry-After"), "10");
+  assert.equal(exhausted.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(await exhausted.json(), {});
+  for (const operation of ["read", "written"]) {
+    failure = Error("Actor initialization failed", {
+      cause: Error("Exceeded allowed rows " + operation + " in Durable Objects free tier."),
+    });
+    const cold = await fetchOffice(path, probe);
+    assert.equal(cold.status, 503);
+    assert.equal(cold.headers.get("Mesh-Talk-Unavailable"), "storage-quota");
+    assert.equal(cold.headers.get("Retry-After"), "10");
+  }
+  let depositStatus;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    requests.push(url.origin + url.pathname);
+    if (depositStatus && url.pathname === "/v1/deposit")
+      return new Response("{}", {status: depositStatus});
+    return fetchOffice(url, init);
+  });
+  const read = route => mailRequest(route, { signing }, account, mailbox, "read", 0);
+  const approved = [primary, backup];
+  await assert.rejects(read(primary), OfficeUnavailable);
+  assert.equal(officeRetryDelay(primary), 10_000);
+  assert.equal(officeRetryDelay({ ...primary, key: backup.key }), 0);
+  assert.equal(officeRetryDelay({ ...primary, url: backup.url }), 0);
+  for (let i = 0; i < 10; i++) await assert.rejects(read(primary), OfficeUnavailable);
+  assert.deepEqual(requests, [primary.url + "/v1/identity", path]);
+  assert.equal(pool.rank(approved)[0], backup);
+  assert.deepEqual(await read(pool.rank(approved)[0]), { items: [], more: false });
+  now += 10_000;
+  failure = null;
+  assert.equal(pool.rank(approved)[0], primary);
+  assert.deepEqual(await read(primary), { items: [], more: false });
+  // A full mailbox can accept reads. Only a temporary refusal allows
+  // another approved route, never an access denial or a retired ID.
+  const submit = () => mailRequest(primary, { signing }, account, mailbox, "deposit", new Uint8Array(64));
+  for (depositStatus of [507, 403, 410]) {
+    await assert.rejects(submit(), e =>
+      e.status === depositStatus && (e instanceof OfficeUnavailable) === (depositStatus === 507));
+    assert.equal(officeRetryDelay(primary), 0);
+    assert.deepEqual(await read(primary), { items: [], more: false });
+  }
+  failure = Error("unrelated failure");
+  await assert.rejects(fetchOffice(path, probe), /unrelated failure/);
+  failure = Error("Exceeded allowed rows written in mailbox");
+  await assert.rejects(fetchOffice(path, probe), /in mailbox/);
+});
+
+test("capacity rejections cost attempts and stale rate slots are reclaimed on demand", async (t) => {
+  const { AccountChallenges } = await import("./challenges.mjs");
+  const storage = openOfficeStorage(":memory:");
+  t.after(() => storage.close());
+  const Account = accountClass(class {
+    constructor(ctx) { this.ctx = ctx; }
+  }, checks);
+  const box = new Account({ storage, getWebSockets: () => [] }, {});
+  const { sql } = storage, now = Date.now(), window = Math.floor(now / checks.challengeWindowMs);
+  const scope = { device: "cd".repeat(32), mailbox: "4d544633" + "ab".repeat(28) };
+  const pending = box.challenges;
+  for (let i = 0; i < 16; i++) assert.ok(pending.issue(scope, now));
+  for (let i = 16; i < 60; i++) assert.equal(pending.issue(scope, now), undefined);
+  pending.invalidate();
+  assert.equal(pending.issue(scope, now), undefined);
+  for (let i = 1; i < 256; i++)
+    sql.exec("INSERT INTO rate VALUES(?,?,1)", i.toString(16).padStart(64, "0"), window);
+  const next = { ...scope, device: "ef".repeat(32) };
+  assert.equal(pending.issue(next, now), undefined);
+  const later = now + checks.challengeWindowMs;
+  const nonce = pending.issue(next, later);
+  assert.ok(nonce);
+  assert.equal(sql.exec("SELECT COUNT(*) AS n FROM rate").one().n, 1);
+  assert.equal(pending.consume({ ...scope, nonce }, later), 403);
+  assert.equal(pending.consume({ ...next, nonce }, later), 200);
+  // An outstanding legacy SQL challenge must not revive after a rollback.
+  sql.exec("INSERT INTO challenge VALUES(?,?,?)", next.mailbox + "/" + nonce, next.device, later + 1000);
+  new AccountChallenges(sql, checks);
+  assert.equal(sql.exec("SELECT COUNT(*) AS n FROM challenge").one().n, 0);
+});
+
+test("socket challenge reservations bound durable writes and never refund attempts on eviction", async (t) => {
+  const { AccountChallenges } = await import("./challenges.mjs");
+  const storage = openOfficeStorage(":memory:");
+  t.after(() => storage.close());
+  const { sql } = storage;
+  sql.exec(
+    "CREATE TABLE challenge(nonce TEXT); CREATE TABLE rate(device TEXT PRIMARY KEY, window INTEGER, attempts INTEGER);",
+  );
+  const scope = { device: "cd".repeat(32), mailbox: "4d544633" + "ab".repeat(28) };
+  const changes = () => sql.exec("SELECT total_changes() AS n").one().n;
+  const now = 1_800_000_000_000;
+  let writer = new AccountChallenges(sql, checks);
+  function take(socket = true, time = now) {
+    const nonce = writer.issue(scope, time, socket);
+    assert.ok(nonce);
+    assert.equal(writer.consume({ ...scope, nonce }, time), 200);
+    assert.equal(writer.consume({ ...scope, nonce }, time), 403);
+  }
+  const start = changes();
+  for (let i = 0; i < 20; i++) take();
+  assert.equal(changes() - start, 5);
+  take();
+  take(false);
+  assert.equal(changes() - start, 6);
+  writer = new AccountChallenges(sql, checks);
+  // The two unused attempts from the previous writer are already charged.
+  for (let i = 24; i < 60; i++) take(i % 2 === 0);
+  assert.equal(writer.issue(scope, now, true), undefined);
+  assert.equal(writer.issue(scope, now), undefined);
+  const next = now + checks.challengeWindowMs;
+  for (let i = 0; i < 60; i++) take(true, next);
+  assert.equal(writer.issue(scope, next), undefined);
+  for (let i = 0; i < 16; i++)
+    assert.ok(writer.issue(scope, next + checks.challengeWindowMs, true));
+  for (let i = 16; i < 60; i++)
+    assert.equal(writer.issue(scope, next + checks.challengeWindowMs, true), undefined);
+  writer.invalidate();
+  assert.equal(writer.issue(scope, next + checks.challengeWindowMs, true), undefined);
+});
+
+test("only a verified inventory stream grows its reservation within one shared rate window", async (t) => {
+  const { AccountChallenges } = await import("./challenges.mjs");
+  const storage = openOfficeStorage(":memory:");
+  t.after(() => storage.close());
+  const { sql } = storage;
+  sql.exec("CREATE TABLE challenge(nonce TEXT); CREATE TABLE rate(device TEXT PRIMARY KEY, window INTEGER, attempts INTEGER);");
+  const scope = { device: "cd".repeat(32), mailbox: "4d544633" + "ab".repeat(28) };
+  const changes = () => sql.exec("SELECT total_changes() AS n").one().n;
+  const charged = () => sql.exec("SELECT attempts FROM rate").one().attempts;
+  let writer = new AccountChallenges(sql, checks);
+  let now = 1_800_000_000_000;
+  function take(channel = "inventory") {
+    const nonce = writer.issue(scope, now, channel);
+    assert.ok(nonce);
+    assert.equal(writer.consume({ ...scope, nonce }, now), 200);
+    assert.equal(writer.consume({ ...scope, nonce }, now), 403);
+  }
+  const start = changes();
+  for (let i = 0; i < 20; i++) take();
+  assert.equal(changes() - start, 3);
+  for (let i = 20; i < 60; i++) take();
+  assert.equal(changes() - start, 8);
+  for (const channel of [false, "mail", "inventory"])
+    assert.equal(writer.issue(scope, now, channel), undefined);
+  now += checks.challengeWindowMs;
+  take();
+  assert.equal(charged(), 4);
+  for (let i = 0; i < 3; i++) take(false);
+  take();
+  assert.equal(charged(), 12);
+  writer = new AccountChallenges(sql, checks);
+  take();
+  assert.equal(charged(), 13, "eviction loses unused capacity and proof history");
+  writer.invalidate();
+  take();
+  assert.equal(charged(), 14);
+  take();
+  assert.equal(charged(), 22, "a fresh consumed inventory proof restores batching");
+  now += checks.challengeWindowMs;
+  for (let i = 0; i < 5; i++) assert.ok(writer.issue(scope, now, "inventory"));
+  assert.equal(charged(), 8, "unconsumed challenges cannot enlarge a reservation");
+  now += checks.challengeWindowMs;
+  // In the worst cold-writer case only the first block wastes three slots.
+  for (let i = 0; i < 57; i++) {
+    writer = new AccountChallenges(sql, checks);
+    take();
+  }
+  assert.equal(charged(), 60);
+  assert.equal(writer.issue(scope, now, "inventory"), undefined);
+  assert.equal(writer.issue(scope, now), undefined);
+});
+
+test("office activity uses fixed counters and emits only on a completed operation", () => {
+  const usage = new OfficeUsage(0);
+  for (const action of ["challenge", "presence-bridge", "read", "deposit", "private-input"])
+    assert.equal(usage.record(action, "inventory", 200, 299999), undefined);
+  assert.deepEqual(usage.record("directory", null, 429, 300000), {
+    operation: "office_usage", seconds: 300, challenges: 1, reads: 1, deposits: 1,
+    presence: 2, other: 1, socket: 5, limited: 1, unavailable: 0,
+    accepted: 0, reused: 1, denied: 0, full: 0, rowLimit: 0, byteLimit: 0, evicted: 0, retired: 0,
+  });
+  assert.equal(usage.record("read", "mail", 503, 300010), undefined);
+  usage.mailFull(true);
+  usage.mailFull(false);
+  usage.mailEvicted(2);
+  for (const status of [201, 200, 403, 507, 410])
+    assert.equal(usage.record("deposit", "mail", status, 300100), undefined);
+  const next = usage.record("challenge", null, 200, 999000);
+  assert.equal(next.unavailable, 1);
+  assert.equal(next.limited, 0);
+  assert.equal(next.deposits, 5);
+  assert.equal(next.evicted, 2);
+  assert.equal(next.retired, 1);
+  assert.equal(next.rowLimit, 1);
+  assert.equal(next.byteLimit, 1);
+  for (const outcome of ["accepted", "reused", "denied", "full"])
+    assert.equal(next[outcome], 1);
+  assert.equal(usage.record("directory", null, 507, 1299000).full, 0);
+});
+
 test("ordinary office HTTPS requires only a timeout signal", async (t) => {
   const { checkOffice } = await import("../../packages/web-protocol/office-request.js");
   const issuer = await crypto.subtle.generateKey("Ed25519", true, [
@@ -221,6 +526,147 @@ test("phone metadata cannot cross socket scope or use a bridge", async () => {
       assert.equal(dispatched, false);
     }
   }
+});
+
+test("a socket challenge must stay in scope and prove the pinned key on every request", async (t) => {
+  const { webSocketMessage } = accountClass(class {}, checks).prototype;
+  const { attachOfficeSession, mailRequest } = await import("../../packages/web-protocol/office-request.js");
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const device = hex(new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)));
+  const route = { url: "https://office.test", key: device };
+  const account = "ab".repeat(32), mailbox = "4d544633" + "cd".repeat(28);
+  const scope = { account, device, mailbox };
+  const tags = ["account/" + account, "device/" + device, "phone", "mail/" + mailbox];
+  for (const change of [{ account: device }, { device: account }, { mailbox: account }, { client: "" }]) {
+    let closed, dispatched = false;
+    await webSocketMessage.call({
+      config: { ACCOUNT_KEYS: [account, device].join(",") },
+      busy: new Set(), ctx: { getTags: () => tags },
+      handle() { dispatched = true; },
+    }, { close(code) { closed = code; } }, JSON.stringify({
+      id: 1, action: "challenge", body: { ...scope, client: account, ...change },
+    }));
+    assert.equal(closed, 1008);
+    assert.equal(dispatched, false);
+  }
+  const lifetime = new AbortController();
+  t.after(() => lifetime.abort());
+  t.mock.method(globalThis, "fetch", async () => assert.fail("no fallback after a sent frame"));
+  const calls = [];
+  let previous;
+  const receive = attachOfficeSession(route, { ...scope, socketProof: 1 }, {
+    readyState: 1,
+    send(data) {
+      const { id, action, body } = JSON.parse(data);
+      calls.push(action);
+      if (action === "read") return receive(JSON.stringify({ id, status: 200, value: { items: [], more: false } }));
+      crypto.subtle.sign("Ed25519", signing.privateKey, text("mesh-talk-public-office-identity-v1\n" + body.client))
+        .then(bytes => {
+          previous ??= hex(new Uint8Array(bytes));
+          receive(JSON.stringify({ id, status: 200, value: { signature: previous, nonce: "cd".repeat(32) } }));
+        });
+    },
+  }, lifetime.signal, () => lifetime.abort());
+  const read = () => mailRequest(route, { signing }, account, mailbox, "read", 0);
+  assert.deepEqual(await read(), { items: [], more: false });
+  await assert.rejects(read(), /identity changed/);
+  assert.deepEqual(calls, ["challenge", "read", "challenge"]);
+});
+
+test("paired phone renewals share one negotiated socket and cancel before dispatch", async (t) => {
+  const { attachOfficeSession, mailRequest } =
+    await import("../../packages/web-protocol/office-request.js");
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const key = hex(new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)));
+  const route = { key, url: "https://office.test" };
+  const scope = {
+    account: "ab".repeat(32),
+    device: key,
+    mailbox: "4d544633" + "cd".repeat(28),
+  };
+  const lifetime = new AbortController();
+  t.after(() => lifetime.abort());
+  const frames = [],
+    sent = Array.from({ length: 5 }, () => Promise.withResolvers());
+  const http = t.mock.method(globalThis, "fetch", async () => {
+    throw Error("unexpected fallback");
+  });
+  const receive = attachOfficeSession(
+    route,
+    { ...scope, socketProof: 1 },
+    {
+      readyState: 1,
+      send(data) {
+        frames.push(JSON.parse(data));
+        sent[frames.length - 1].resolve();
+      },
+    },
+    lifetime.signal,
+    () => lifetime.abort(),
+  );
+  const renew = (action, signal = AbortSignal.timeout(3000), beforeRequest) =>
+    mailRequest(
+      { ...route, signal, availabilityOnly: action === "directory", beforeRequest },
+      { signing },
+      scope.account,
+      scope.mailbox,
+      action,
+      "{}",
+    );
+  async function reply(frame) {
+    const { id, action, body } = frame;
+    const value = {};
+    if (action === "challenge") {
+      const sig = await crypto.subtle.sign(
+        "Ed25519",
+        signing.privateKey,
+        text("mesh-talk-public-office-identity-v1\n" + body.client),
+      );
+      Object.assign(value, {
+        signature: hex(new Uint8Array(sig)),
+        nonce: "de".repeat(32),
+        directory: 1,
+        phoneSocket: 1,
+        accountAccess: true,
+        availability: 1,
+      });
+    }
+    receive(JSON.stringify({ id, status: 200, value }));
+  }
+  const started = Promise.withResolvers();
+  const first = renew("presence");
+  await sent[0].promise;
+  const pair = Promise.all([first, renew("directory", undefined, started.resolve)]);
+  await started.promise;
+  assert.equal(frames.length, 1);
+  for (let i = 0; i < 4; i++) {
+    await Promise.race([sent[i].promise, pair]);
+    assert.equal(frames.length, i + 1);
+    await reply(frames[i]);
+  }
+  await pair;
+  assert.deepEqual(frames.map((f) => f.action).sort(), [
+    "challenge",
+    "challenge",
+    "directory",
+    "presence",
+  ]);
+  const held = renew("presence");
+  await sent[4].promise;
+  const controller = new AbortController();
+  const waiting = Promise.withResolvers();
+  const queued = renew("directory", controller.signal, waiting.resolve);
+  await waiting.promise;
+  controller.abort();
+  await assert.rejects(queued, { name: "AbortError" });
+  assert.ok(!lifetime.signal.aborted);
+  const last = Promise.withResolvers();
+  const stale = renew("directory", undefined, last.resolve);
+  await last.promise;
+  lifetime.abort();
+  await Promise.all([held, stale].map((p) => assert.rejects(p, /Cannot verify HTTPS/)));
+  assert.equal(frames.length, 5);
+  assert.equal(http.mock.callCount(), 0);
 });
 
 test("phone socket capability preserves HTTPS fallback and the caller deadline", async (t) => {
@@ -539,6 +985,12 @@ test("office migration pauses expiry only for the selected account", async () =>
             MAIL: { idFromName: (name) => name },
           },
         );
+        if (id === "other") {
+          const plan = (query) => storage.sql.exec("EXPLAIN QUERY PLAN " + query, 0)
+            .toArray().map(row => row.detail).join(" ");
+          assert.match(plan("DELETE FROM mail WHERE expires<=?"), /USING .*mail_expiry/);
+          assert.match(plan("SELECT MIN(expires) FROM mail WHERE expires>?"), /USING .*mail_expiry/);
+        }
         storage.sql.exec(
           "INSERT INTO mail(mailbox,id,wire,expires) VALUES('','',X'01',1)",
         );
@@ -645,7 +1097,7 @@ test("custody survives process replacement, retries and account revocation", asy
     await crypto.subtle.exportKey("raw", keys.publicKey),
   ).toString("base64url");
   const source = await officeModules();
-  function start(origins = "https://example.org") {
+  function start(origins = "https://example.org", reject = false) {
     return startOfficeRuntime({
       source,
       resourcePersistencePath: dir,
@@ -654,6 +1106,7 @@ test("custody survives process replacement, retries and account revocation", asy
         NODE_SIGNING_PKCS8: nodePkcs8,
         ACCOUNT_KEYS: [...roots, owner].join(","),
         PWA_ORIGIN: origins,
+        ...(reject ? { MAIL_OVERFLOW: "reject" } : {}),
         ...(push
           ? {
               VAPID_PUBLIC_KEY: pubKey,
@@ -813,7 +1266,7 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.equal(result.status, 200);
       assert.deepEqual((await result.json()).mailboxes, [], "rejected deposit published a route");
     }
-    return { firstReceipt, lastReceipt, rejected };
+    return { firstReceipt, lastReceipt, firstEvent, rejected };
   }
 
   const certificate = hex(
@@ -1687,7 +2140,10 @@ test("custody survives process replacement, retries and account revocation", asy
     const retained = await signed("read", limited, { after: 0 });
     for (let i = 1; i < 16; i++)
       assert.equal((await call("challenge", limited)).status, 200);
-    assert.equal((await call("challenge", limited)).status, 429);
+    const busy = await call("challenge", limited);
+    assert.equal(busy.status, 429);
+    assert.equal(busy.headers.get("Retry-After"), "5");
+    assert.match(busy.headers.get("Access-Control-Expose-Headers"), /Retry-After/i);
     assert.equal((await call("challenge", roots[1])).status, 200);
     assert.equal((await call("read", limited, retained)).status, 200);
     assert.equal((await call("challenge", limited)).status, 200);
@@ -1852,6 +2308,25 @@ test("custody survives process replacement, retries and account revocation", asy
       const inboxGreeting = nextHint();
       inboxSocket.accept();
       assert.equal((await inboxGreeting)[0].data, "heartbeat-v1");
+      // The same certified device may opt in independently on a new socket.
+      // The existing connection above must continue to receive hints only.
+      const signingSibling = { signing: sibling, certificate: { signature } };
+      const pushProof = await mailProof(
+        { ...remote, inbox: true, pushMail: true }, signingSibling,
+        owner, mailbox, "events", '{"subscribe":true}',
+      );
+      assert.equal(pushProof.packet, '{"subscribe":true,"inbox":1,"push":1}');
+      const pushUpgrade = await runtime.dispatchFetch("https://office.test/v1/events", {
+        headers: { Origin: "https://example.org", Upgrade: "websocket",
+          "Sec-WebSocket-Protocol": "mt-mail-v2, " + Buffer.from(JSON.stringify(pushProof)).toString("base64url") },
+      });
+      assert.equal(pushUpgrade.status, 101);
+      const pushSocket = pushUpgrade.webSocket;
+      const nextPush = () => once(pushSocket, "message", {signal: AbortSignal.timeout(5000)});
+      const pushGreeting = nextPush();
+      pushSocket.accept();
+      assert.equal((await pushGreeting)[0].data, "heartbeat-v1");
+      const pushed = nextPush();
       const discovered = message();
       const old = mailbox;
       mailbox = secondBox;
@@ -1879,6 +2354,29 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.equal((await call("deposit", owner, envelope)).status, 201);
       assert.equal((await incoming)[0].data, "mail/" + secondBox);
       assert.equal((await hinted)[0].data, "inbox/" + secondBox);
+      {
+        const frame = (await pushed)[0].data;
+        const {push} = JSON.parse(frame);
+        assert.equal(push.event, wire);
+        assert.equal(push.ingress, "local");
+        assert.equal(push.mailbox, secondBox);
+        const lifetime = new AbortController();
+        const notices = [];
+        const acceptFrame = attachOfficeSession(remote, pushProof, pushSocket, lifetime.signal,
+          () => assert.fail("valid push closed the socket"), undefined, box => notices.push(box));
+        acceptFrame(frame);
+        assert.deepEqual(notices, [secondBox]);
+        const before = calls.length;
+        const page = await mailRequest(remote, signingSibling, owner, secondBox, "read", push.after);
+        assert.deepEqual(page, {items:[{id: wire.slice(0,64), cursor:push.cursor, event:wire}], more:false});
+        assert.equal(calls.length, before, "contiguous pushes require no round trip");
+        acceptFrame(JSON.stringify({ push: {...push, after:push.cursor, cursor:push.cursor+2} }));
+        const repaired = await mailRequest(remote, signingSibling, owner, secondBox, "read", push.after);
+        assert.ok(calls.length > before && repaired.items.some(item => item.event === wire),
+          "a missing predecessor requires the authenticated page");
+        lifetime.abort();
+        pushSocket.close();
+      }
       inboxSocket.close();
       assert.deepEqual((await query()).mailboxes, [secondBox]);
       const revoked = message();
@@ -1934,9 +2432,7 @@ test("custody survives process replacement, retries and account revocation", asy
       try {
         listing = await query(sessionOffice);
         assert.deepEqual(listing, snapshot);
-        assert.ok(
-          !calls.slice(before).includes("office.test/v1/presence-bridge"),
-        );
+        assert.equal(calls.length, before, "inventory and its fresh proof reuse the authorized socket");
         inventory.removeEventListener("message", receiveInventory);
         let id = 1;
         async function socketRequest(action, body, status) {
@@ -1966,6 +2462,14 @@ test("custody survives process replacement, retries and account revocation", asy
         assert.ok(page.items.some((item) => item.event === wire));
         await socketRequest("read", read, 403);
         await socketRequest("read", await proofFor(unknown, "read", 0), 403);
+        const leaseScope = await proofFor(secondBox, "presence-bridge", "{}");
+        const offered = await socketRequest("challenge", {
+          account: owner, device: leaseScope.device, mailbox: secondBox, client: "ef".repeat(32),
+        }, 200);
+        assert.equal(offered.bridgePresence, 1);
+        await socketRequest("presence-bridge", leaseScope, 200);
+        await socketRequest("presence-bridge", leaseScope, 403);
+        await socketRequest("presence-bridge", await proofFor(unknown, "presence-bridge", "{}"), 403);
         const closed = once(inventory, "close", {
           signal: AbortSignal.timeout(5000),
         });
@@ -3083,24 +3587,20 @@ test("custody survives process replacement, retries and account revocation", asy
           ),
         ),
       );
-      // Drive the same client request path as the foreground PWA. HTTPS
-      // remains available for discovery and nonces only during this exchange.
+      // Exercise the foreground PWA path, including the pin and the nonce.
       const { attachOfficeSession } =
         await import("../../packages/web-protocol/office-request.js");
       const controller = new AbortController();
       const onReply = attachOfficeSession(
         remote,
-        { account: owner, device: pub, mailbox },
+        { account: owner, device: pub, mailbox, socketProof: 1 },
         live,
         controller.signal,
         () => controller.abort(),
       );
       const deliver = ({ data }) => onReply(data);
       live.addEventListener("message", deliver);
-      globalThis.fetch = async (url, init) => {
-        assert.ok(["/v1/identity", "/v1/challenge"].includes(url.pathname));
-        return runtime.dispatchFetch(url.href, init);
-      };
+      globalThis.fetch = async () => assert.fail("an idle negotiated session needs no HTTPS preflight");
       try {
         const reader = { signing: device };
         const exchange = (action, packet) => mailRequest(
@@ -3329,10 +3829,24 @@ test("custody survives process replacement, retries and account revocation", asy
     assert.equal((await call("read", roots[1], stale)).status, 403);
 
     const [rowAccount, byteAccount] = roots.slice(2);
+    await runtime.dispose();
+    runtime = start(undefined, true);
     const largeSize = 61440 + 28;
     const largeCount = Math.floor((4 * 1024 * 1024) / (largeSize + 212));
     await checkQuota(rowAccount, 540, 256);
-    await checkQuota(byteAccount, largeSize, largeCount);
+    const filled = await checkQuota(byteAccount, largeSize, largeCount);
+    // Restart a real full Worker with the default policy. The same
+    // signed event previously refused now fits. The old one stays retired
+    // through process replacement even when the operator disables eviction.
+    await runtime.dispose();
+    runtime = start();
+    const replacement = await deposit(byteAccount, filled.rejected, 201);
+    assert.ok(replacement.cursor > filled.lastReceipt.cursor);
+    assert.deepEqual(await deposit(byteAccount, filled.rejected, 200), replacement);
+    await runtime.dispose();
+    runtime = start(undefined, true);
+    assert.deepEqual(await deposit(byteAccount, filled.firstEvent, 410), {});
+    assert.deepEqual(await deposit(byteAccount, await makeEnvelope(largeSize), 507), {});
 
     const nodeDir = await mkdtemp(pathJoin(dir, "quota-"));
     await writeFile(
@@ -3341,6 +3855,7 @@ test("custody survives process replacement, retries and account revocation", asy
         ADMIN_TOKEN_HASH: hash,
         NODE_SIGNING_PKCS8: nodePkcs8,
         ACCOUNT_KEYS: [rowAccount, byteAccount].join(","),
+        MAIL_OVERFLOW: "reject",
         PWA_ORIGIN: "https://example.org",
       }),
       { mode: 0o600 },
@@ -3653,7 +4168,7 @@ for (const role of ["bridge", "account-bridge"]) {
 
 test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (t) => {
   const { DatabaseSync } = await import("node:sqlite");
-  const { setup, enqueue, mobile, drain, clear } = await import("./mobile.mjs");
+  const { setup, enqueue, enqueueInbox, mobile, drain, clear } = await import("./mobile.mjs");
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
   const sql = {
@@ -3751,6 +4266,44 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   assert.equal(unavailable[1].enabled, false);
   const get = () => db.prepare("SELECT * FROM alerts").get();
   const expected = structuredClone(p.subscription);
+  // Opting in is separate from legacy per-chat consent. A signed account
+  // phone can replace exactly its own group, with one compare-and-set.
+  const anchor = {device: "other-phone", mailbox: "4d544633" + "aa".repeat(28)};
+  const target = "4d544633" + "bb".repeat(28);
+  const update = {...p, inbox: 1, previous: null, targets: [[target, "cd".repeat(16)]]};
+  const group = (data, verified = true, origin = env.PWA_ORIGIN, limits = checks) =>
+    mobile(ctx, both, anchor, {inbox: 1, ...data}, () => true, limits, origin, () => verified);
+  assert.equal((await group(update, false))[0], 403);
+  assert.equal((await group({...update, targets: [...update.targets, ...update.targets]}))[0], 400);
+  assert.equal((await group({...update, targets: Array(97).fill(update.targets[0])}))[0], 400);
+  assert.equal((await group(update, true, undefined, {...checks, mobileRecordLimit: 2}))[0], 507);
+  assert.equal((await group(update))[0], 200);
+  assert.equal((await group(update))[0], 409);
+  assert.equal((await group({op:"status"}, true, second))[0], 403);
+  assert.deepEqual((await group({op:"status"}))[1].inbox,
+    {version:1, revision:update.token, count:1, legacy:false});
+  const arrived = () => db.prepare("SELECT due FROM alerts WHERE device=? AND mailbox=?")
+    .get(anchor.device, target)?.due;
+  enqueueInbox(sql, {device:"sender", mailbox:"box"}, "phone");
+  assert.equal(get().due, null);
+  enqueueInbox(sql, {device:"sender", mailbox:target}, "different-phone");
+  enqueueInbox(sql, {device:anchor.device, mailbox:target});
+  assert.equal(arrived(), null);
+  enqueueInbox(sql, {device:"sender", mailbox:target}, anchor.device);
+  const initialDue = arrived();
+  assert.ok(initialDue > Date.now());
+  enqueueInbox(sql, {device:"bridge", mailbox:target});
+  assert.equal(arrived(), initialDue);
+  const renew = {...update, previous:update.token, token:"ee".repeat(16)};
+  assert.equal((await group(renew))[0], 200);
+  assert.equal(arrived(), initialDue);
+  const mute = {...renew, previous:renew.token, token:"ff".repeat(16), targets:[]};
+  assert.equal((await group(mute))[0], 200);
+  enqueueInbox(sql, {device:"bridge", mailbox:target});
+  assert.equal(arrived(), undefined);
+  assert.equal((await group({op:"unsubscribe",previous:renew.token}))[0], 409);
+  assert.equal((await group({op:"unsubscribe",previous:mute.token}))[0], 200);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM alerts").get().n, 1);
   p.subscription.extra = "x".repeat(9000);
   p.subscription.keys.extra = "unused";
   assert.equal((await call())[0], 200);
@@ -3798,20 +4351,25 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   assert.equal(send.mock.callCount(), 1);
   const { body, headers, redirect } = send.mock.calls[0].arguments[1];
   assert.equal(body.byteLength, 4096);
-  assert.equal(redirect, "error");
+  assert.equal(redirect, "manual");
   assert.match(headers.authorization, /^vapid /);
   assert.equal(get().attempts, 1);
+  status = 307;
+  await run();
+  assert.ok(get().due > Date.now());
   status = 201;
   await run();
   assert.equal(get().due, null);
   status = 410;
   await run();
   assert.equal(get(), undefined);
+  const beforeRevocation = send.mock.callCount();
+  assert.equal(beforeRevocation, 4);
   await call();
   enqueue(sql, bridge);
   clear(sql, "phone");
   await run();
-  assert.equal(send.mock.callCount(), 3);
+  assert.equal(send.mock.callCount(), beforeRevocation);
 
   await call();
   assert.equal((await mobile(ctx, env, b, { op: "test" }, () => true, checks))[0], 200);
@@ -3846,6 +4404,56 @@ test("phone message details keep receipt clocks separate and skip missing times"
   assert.match(skew, /Device clocks may differ/);
   assert.doesNotMatch(skew, /≈/);
   assert.equal(describeTimes({ clock: 0, receiptAt: Number.MAX_VALUE }, en), "");
+});
+
+test("phone presence renewal survives equivalent directories but not grant changes", async () => {
+  const { presencePermissions, OnlineObservations } = await import("../../pwa/src/office.ts");
+  const grant = { generation: "1", tag: "tag", through: 10, proof: "a" };
+  const contacts = [{ account: "a", availability: grant }, { account: "b" }];
+  const captured = presencePermissions(new Map(), contacts);
+  assert.equal(presencePermissions(captured, [
+    { account: "b", name: "Updated" },
+    { account: "a", availability: { ...grant } },
+  ]), captured);
+  for (const change of [{ generation: "2" }, { through: 11 }, { tag: "x" }, { proof: "b" }])
+    assert.notEqual(presencePermissions(captured, [
+      { account: "a", availability: { ...grant, ...change } }, contacts[1],
+    ]), captured);
+  assert.notEqual(presencePermissions(captured, [contacts[0]]), captured);
+  assert.notEqual(presencePermissions(captured, [contacts[0], { account: "c" }]), captured);
+
+  const live = new OnlineObservations();
+  for (let i = 0; i < 65; i++) live.observe(String(i), 10000, false, 0);
+  live.observe("0", 15000, false, 5000);
+  live.observe("1", 10000, false, 5000); // A replay must not refresh eviction order.
+  live.observe("65", 15000, false, 5000);
+  assert.equal(live.get("0", 6000).until, 15000);
+  assert.equal(live.get("1", 6000), undefined);
+  assert.equal(live.get("0", 15000), undefined);
+});
+
+test("routed online presentation tolerates gaps without extending proof or replay", async () => {
+  const { OnlineObservations } = await import("../../pwa/src/office.ts");
+  const peers = new OnlineObservations();
+  // The same original publication can have just 500 ms left on arrival.
+  peers.observe("routed", 15000, true, 14500);
+  peers.observe("private", 15000, false, 14500);
+  assert.equal(peers.nextChange(14500), 15000);
+  assert.deepEqual(peers.get("routed", 14999), { until: 15000, slow: false });
+  assert.equal(peers.get("private", 15000), undefined);
+  assert.deepEqual(peers.get("routed", 15000), { until: 120000, slow: true });
+  peers.observe("routed", 15000, true, 22000);
+  assert.equal(peers.nextChange(22000), 120000);
+  peers.observe("routed", 31000, false, 23000);
+  assert.equal(peers.get("routed", 24000).slow, false);
+  assert.equal(peers.nextChange(31000), 120000);
+  assert.equal(peers.get("routed", 120000), undefined);
+  peers.observe("routed", 23500, true, 21000);
+  peers.forgetMissing(new Map());
+  assert.equal(peers.get("routed", 22000), undefined);
+  peers.observe("routed", 26000, true, 24000);
+  peers.clear();
+  assert.equal(peers.nextChange(24000), Infinity);
 });
 
 test("foreground leases publish promptly and ignore stale or retired replies", async () => {
@@ -4054,6 +4662,126 @@ test("foreground heartbeats require the negotiated protocol and an outstanding p
   assert.deepEqual(changes, ["ready", "ready"]);
 });
 
+test("foreground path loss wakes a sleeping office without waiting for another online event", async (t) => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const sockets = [];
+  t.mock.property(globalThis, "WebSocket", class {
+    constructor(url, [protocol]) {
+      this.protocol = protocol;
+      this.host = url.hostname;
+      sockets.push(this);
+    }
+    close() { this.closed = true; }
+  });
+  const pool = officeListener(() => {}, () => {});
+  t.after(() => pool.reset());
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const local = { desktopId: "home", scope: "owner", url: "https://home.local",
+    proof: async () => ({ nonce: [] }) };
+  const remote = { office: { key: "remote" }, scope: "owner", url: "https://remote.test",
+    mailbox: "a", proof: async () => ({ mailbox: "a" }) };
+  const lan = { ...remote, office: { key: "lan" }, url: "https://lan.local" };
+  const attempts = () => sockets.filter(s => s.host === "remote.test");
+  pool.sync([local, lan, remote]);
+  await settle();
+  const [desktop, office] = ["home.local", "lan.local"].map(host =>
+    sockets.find(s => s.host === host));
+  for (const s of [desktop, office]) s.onmessage({ data: "heartbeat-v1" });
+  for (const delay of [1500, 2500, 4500]) {
+    attempts().at(-1).onclose();
+    t.mock.timers.tick(delay);
+    now += delay;
+    await settle();
+  }
+  assert.equal(attempts().length, 4);
+  attempts().at(-1).onclose();
+  desktop.onclose();
+  await settle();
+  assert.equal(attempts().length, 4, "one working path remains");
+  office.onclose();
+  await settle();
+  assert.equal(attempts().length, 5, "retry immediately on the last live path loss");
+  pool.networkChanged();
+  await settle();
+  assert.equal(attempts().length, 5, "do not overlap handshakes");
+  attempts().at(-1).onmessage({ data: "heartbeat-v1" });
+  pool.networkChanged();
+  t.mock.timers.tick(9000);
+  await settle();
+  assert.ok(pool.ready(remote.office));
+  assert.equal(attempts().length, 5, "cancel the old backoff timer");
+});
+
+test("desktop freshness is bound to the subscription and expires across directory changes", async (t) => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const desktopId = Buffer.from(await crypto.subtle.exportKey("raw", signing.publicKey)).toString("hex");
+  const nonce = crypto.getRandomValues(new Uint8Array(32));
+  const frame = async (seconds, value = nonce) => {
+    const body = "mesh-talk-phone-fresh-v1\n" + Buffer.from(value).toString("hex") + "\n" + seconds;
+    const signature = await crypto.subtle.sign("Ed25519", signing.privateKey, Buffer.from(body));
+    return "fresh/" + seconds + "/" + Buffer.from(signature).toString("hex");
+  };
+  let socket;
+  class Socket {
+    readyState = 1;
+    constructor(url, [protocol]) {
+      socket = this;
+      this.protocol = protocol;
+      assert.equal(url.search, "?fresh=1");
+    }
+    close() { this.closed = true; }
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const events = [], renewals = [];
+  const applied = Promise.withResolvers();
+  const pool = officeListener((_, event) => events.push(event), () => {}, (token, until) => {
+    renewals.push([token, until]);
+    applied.resolve();
+  });
+  t.after(() => pool.reset());
+  pool.sync([{ desktopId, scope: "account", url: "https://mac.local", proof: async () => ({ nonce: [...nonce] }) }]);
+  await new Promise(resolve => setImmediate(resolve));
+  const receive = data => socket.onmessage({ data });
+  receive("heartbeat-v1");
+  const original = pool.projection();
+  assert.ok(original);
+  const expires = Math.floor(Date.now() / 1000) + 9;
+  const live = await frame(expires);
+  receive(live);
+  await applied.promise;
+  assert.deepEqual(renewals, [[original, expires * 1000]]);
+  const verify = crypto.subtle.verify.bind(crypto.subtle);
+  let gate = Promise.withResolvers();
+  t.mock.method(crypto.subtle, "verify", async (...args) => {
+    const valid = await verify(...args);
+    gate.resolve();
+    return valid;
+  });
+  receive(await frame(expires - 20));
+  await gate.promise;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(renewals.length, 1, "an expired pulse cannot renew the projection");
+  gate = Promise.withResolvers();
+  // A real directory event wins while the verification is outstanding.
+  receive(live);
+  receive("directory");
+  assert.notEqual(pool.projection(), original);
+  await gate.promise;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(renewals.length, 1);
+  assert.deepEqual(events, ["ready", "directory"]);
+  receive(await frame(expires, new Uint8Array(32)));
+  for (let n = 0; !socket.closed && n < 100; n++)
+    await new Promise(resolve => setTimeout(resolve, 2));
+  assert.ok(socket.closed);
+  assert.equal(renewals.length, 1);
+  assert.equal(pool.projection(), undefined);
+});
+
 test("foreground desktops compete by latency without evicting LAN and public mailbox sockets", async (t) => {
   const { officeListener } = await import("../../pwa/src/office.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -4168,6 +4896,35 @@ test("HTTPS-only suggestions yield slots, preferred offices can join, and reset 
   assert.ok(sockets.every(s => s.closed));
 });
 
+test("challenge pressure defers metadata for one device without suppressing receipt traffic", async t => {
+  const { mailProof } = await import("../../packages/web-protocol/office-request.js");
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const key = hex(new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)));
+  const office = { url:"https://admission.test", key };
+  let clock = 1, requests = 0;
+  t.mock.method(performance,"now", () => clock);
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    requests++;
+    if (url.pathname === "/v1/challenge")
+      return new Response(null, {status:429,headers:{"Retry-After":"3"}});
+    assert.equal(url.pathname, "/v1/identity");
+    const sig = await crypto.subtle.sign("Ed25519", signing.privateKey,
+      text("mesh-talk-public-office-identity-v1\n" + JSON.parse(init.body).client));
+    return Response.json({signature:hex(new Uint8Array(sig)), accountAccess:true});
+  });
+  const request = (action, signer = signing) => assert.rejects(
+    mailProof(office, {signing:signer}, key, key, action, "{}"), { status:429 });
+  await request("directory");
+  await request("presence");
+  assert.equal(requests, 2);
+  await request("directory", await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]));
+  await request("deposit");
+  assert.equal(requests, 6);
+  clock += 3001;
+  await request("directory");
+  assert.equal(requests, 8);
+});
+
 test("account subscriptions ignore the roster and native watches require explicit frame support", async (t) => {
   const { mailProof } = await import("../../packages/web-protocol/office-request.js");
   const { federatedMailbox, federatedMailboxId } = await import("../../packages/web-protocol/mailbox.js");
@@ -4205,10 +4962,73 @@ test("account subscriptions ignore the roster and native watches require explici
     const legacy = await proof({inbox:2, inboxFrame});
     assert.match(legacy.packet, /^inbox-v1\//);
     assert.equal(Buffer.from(legacy.packet.slice(9), "base64url").length, 63 * 28);
+    assert.deepEqual([...legacy.watched], ids.slice(0, 63));
+    assert.ok(!JSON.stringify(legacy).includes("watched"));
   }
   const modern = await proof({inbox:2,inboxFrame:true});
   assert.equal(modern.watchFrame.length, 128 * 28);
+  assert.deepEqual([...modern.watched], ids);
   assert.match(modern.packet, /^inbox-v2\//);
+});
+
+test("changing the visible conversation reuses account inboxes without granting mailbox operations", async t => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  const boxes = Array.from({ length: 21 }, (_, i) => "4d544633" + (i + 1).toString(16).padStart(56, "0"));
+  const sockets = [];
+  class Socket {
+    readyState = 1;
+    constructor(url, [protocol]) {
+      this.protocol = protocol;
+      sockets.push(this);
+    }
+    close() { this.readyState = 3; }
+    send() {}
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const changes = [];
+  const pool = officeListener((_, ...event) => changes.push(event), () => {});
+  t.after(() => pool.reset());
+  let greet = false;
+  const sync = async (box, revision = 1, owner = "phone") => {
+    pool.sync(['{"subscribe":true,"inbox":1,"push":1}', "inbox-v1/", '{"subscribe":true}'].map((packet,i) => ({
+      office: { key: String(i) }, url: "https://office" + i + ".test",
+      scope: owner, recent: box, watchRevision: revision, mailbox: box,
+      proof: async (_, live) => {
+        live(true);
+        return { mailbox: box, packet, watched: i === 1 ? new Set(boxes) : undefined };
+      },
+    })));
+    await new Promise(resolve => setImmediate(resolve));
+    if (!greet) return;
+    for (const s of sockets) if (!s.greeted && s.readyState === 1) {
+      s.greeted = true;
+      s.onmessage({data:"heartbeat-v1"});
+    }
+  };
+  await sync(boxes[0]);
+  await sync(boxes[1]);
+  assert.equal(sockets.length, 3, "a slow handshake belongs to the device");
+  greet = true;
+  await sync(boxes[1]);
+  await sync(boxes[1]);
+  assert.equal(sockets.length, 4, "only the obsolete legacy proof needs replacement");
+  for (const box of boxes.slice(2)) await sync(box);
+  assert.equal(sockets.length, 3 + 20, "only the legacy scope reconnects");
+  assert.deepEqual(sockets.slice(0, 3).map(s => s.readyState), [1,1,3]);
+  assert.equal(pool.callSession({key:"1",url:"https://office1.test"},boxes[1]), undefined);
+  sockets[0].onmessage({data:"changed"});
+  sockets[1].onmessage({data:"inbox/" + boxes[1] + "/8"});
+  assert.deepEqual(changes.at(-2), ["changed", boxes[0]]);
+  assert.deepEqual(changes.at(-1), ["inbox", boxes[1], 8]);
+  await sync("4d544633" + "ff".repeat(28));
+  assert.equal(sockets[1].readyState, 3, "unwatched native target needs new proof");
+  assert.equal(sockets[0].readyState, 1);
+  sockets[0].onerror();
+  const pending = sockets.length;
+  for (const box of boxes.slice(0, 4)) await sync(box);
+  assert.equal(sockets.length, pending + 4, "office backoff survives navigation");
+  await sync(boxes[1], 2, "other-device");
+  assert.equal(sockets.length, pending + 4 + 3, "a new device never inherits a retry");
 });
 
 test("only native watch sets reconnect on a directory membership change", async (t) => {
@@ -4245,4 +5065,1071 @@ test("only native watch sets reconnect on a directory membership change", async 
   assert.deepEqual(sockets.map(s => s.readyState), [1,3,1,1]);
   await sync(2, "replacement");
   assert.deepEqual(sockets.map(s => s.readyState), [3,3,3,3,1,1,1]);
+});
+
+test("directory coverage requires a current pinned responder even for an empty answer", () => {
+  const directory = new DirectoryInterests({});
+  const end = Math.floor(Date.now() / 1000) + 15;
+  const input = {
+    lease: ["test", "owner", "device", "1", end, "session", 1, end].join("\n"),
+    grants: [["interest", "dps", "proof"]],
+    signature: "signed",
+  };
+  const sources = new Map();
+  const sent = [];
+  const read = () => directory.request(input, sources,
+    (_, frame) => sent.push(frame.split("/")[1]));
+  assert.deepEqual(read(), { coverage: "disconnected" });
+  sources.set("source", {});
+  assert.deepEqual(read(), { coverage: "pending" });
+  assert.equal(directory.accept("other", sent[0], []), false);
+  assert.deepEqual(read(), { coverage: "pending" });
+  assert.equal(directory.accept("source", sent[0], []), true);
+  assert.equal(directory.accept("source", sent[0], []), false);
+  assert.deepEqual(read(), { coverage: "answered", peers: [] });
+  assert.equal(sent.length, 1);
+  sources.clear();
+  assert.deepEqual(read(), { coverage: "disconnected" });
+  sources.set("other", {});
+  assert.deepEqual(read(), { coverage: "pending" });
+  directory.clear();
+  assert.equal(directory.accept("source", sent[0], []), false);
+});
+
+test("participant turns query only accounts missing fresh public evidence and fence late replies", async (t) => {
+  const now = 1_900_000_000;
+  t.mock.method(Date, "now", () => now * 1000);
+  const owner = "ff".repeat(32),
+    device = "ef".repeat(32);
+  const members = Array.from({ length: 5 }, (_, i) =>
+    (i + 1).toString().padStart(2, "0").repeat(32),
+  );
+  const calls = [];
+  const env = {
+    ACCOUNT_KEYS: [owner, ...members].join(","),
+    MAIL: {
+      getByName: (id) => ({
+        readAvailability: (account, viewer) => {
+          assert.equal(viewer, owner);
+          assert.equal(account, id);
+          calls.push(id);
+          return { signature: id };
+        },
+      }),
+    },
+  };
+  const office = new Availability({
+    participantReference: (_, key) => key,
+    reference: (_, key) => key,
+    lease: () => true,
+    participant: () => true,
+    grant: () => true,
+  });
+  let sequence = 0;
+  const renew = (federated, options) => {
+    calls.length = 0;
+    const data = {
+      lease: ["test", owner, device, 1, now + 120, "session", ++sequence, now + 15].join("\n"),
+      signature: "signature",
+      grants: members.slice(0, 4).map((key) => [key, "dps", "proof"]),
+      availability: 2,
+      preferAnnouncements: true,
+      ...options,
+    };
+    return office.exchange(env, { account: owner, device }, data, () => true, federated);
+  };
+  const announcement = (key, ttl = 12) => ({
+    announce: { account_cert: { account_ed25519_pub: [...bytes(key, 32)] } },
+    expires_at_secs: now + ttl,
+  });
+  const full = async () => ({
+    coverage: "federated",
+    peers: members.slice(0, 4).map((key) => announcement(key)),
+  });
+  const [status, result] = await renew(full);
+  assert.equal(status, 200);
+  assert.equal(result.peers.length, 4);
+  assert.deepEqual(result.proofs, []);
+  assert.deepEqual(calls, []);
+  await renew(async () => ({
+    coverage: "federated",
+    peers: [
+      announcement(members[0]),
+      announcement(members[1], 7),
+      announcement(members[2], 0),
+      announcement(members[3], 16),
+      announcement(members[4]),
+    ],
+  }));
+  assert.deepEqual(calls.sort(), members.slice(1, 4));
+  for (const carrier of [
+    async () => ({ coverage: "syncing" }),
+    async () => {
+      throw Error("offline");
+    },
+  ]) {
+    const [code, page] = await renew(carrier);
+    assert.equal(code, 200);
+    assert.equal(page.proofs.length, 4);
+    assert.deepEqual(calls.sort(), members.slice(0, 4));
+  }
+  await renew(full, { preferAnnouncements: undefined });
+  assert.equal(calls.length, 4);
+  await renew(full, { availability: 1 });
+  assert.equal(calls.length, 4);
+  const delayed = Promise.withResolvers();
+  const pending = renew(() => delayed.promise);
+  office.revoke(device);
+  delayed.resolve({ coverage: "unavailable" });
+  assert.deepEqual(await pending, [403, {}]);
+  assert.deepEqual(calls, []);
+});
+
+test("public announcements merge by device, expire at origin and survive loss of one source", (t) => {
+  const now = 1900000000;
+  t.mock.method(Date, "now", () => now * 1000);
+  // The signed native fixture exercises the real WASM verifier. Isolate the
+  // carrier policy, audience, cursor and lifetime here using synthetic keys.
+  const office = new PublicAnnouncements({
+    announcement: (_, name) => name === "public",
+    participantReference: (owner, account) => owner + account.slice(0, 2),
+  });
+  const pins = new Set(["west", "east"]);
+  const peer = (id, lifetime = 12, owner = 1) => ({
+    expires_at_secs: now + lifetime,
+    announce: {
+      name: "public", user_id: id.toString(16).padStart(32, "0"),
+      post_office: false, tcp_port: 443, sig: Array(64).fill(0),
+      ed25519_pub: Array(32).fill(id), x25519_pub: Array(32).fill(2),
+      account_cert: {
+        device_ed25519_pub: Array(32).fill(id),
+        account_ed25519_pub: Array(32).fill(owner), signature: Array(64).fill(0),
+      },
+    },
+  });
+  const send = (source, peers, after = "") => office.exchange(source, pins, {peers, after});
+  const read = () => office.read({lease:"test\nowner\nphone\n1\n2000000000",
+    grants:[["owner01","dps"]]}, pins);
+  const viewer = {lease:"test\nowner\nphone\n1\n2000000000\nsession\n1\n"+(now+15),
+    grants:[["owner01","dps","proof"]]};
+  const subscribe = version => office.subscribe(viewer,{id:"stream",version,expires:now+15},read());
+  assert.deepEqual(subscribe(0),{id:"stream",version:1,reset:true,peers:[],fresh:[]});
+  send("east",[peer(2,9,2)]);
+  assert.deepEqual(office.changes(pins),[]);
+  send("east",[peer(1,9)]);
+  const [update] = office.changes(pins);
+  assert.deepEqual(update.page,{id:"stream",version:2,reset:false,peers:[peer(1,9)],fresh:[]});
+  send("east",[peer(1,13)]);
+  assert.deepEqual(office.changes(pins),[]);
+  assert.deepEqual(subscribe(2),{id:"stream",version:3,reset:false,peers:[],
+    fresh:[[peer(1).announce.user_id,now+13]]});
+  // Lose the version 3 response. Recovery must return a complete current
+  // snapshot, including the signed bytes that a compact update omits.
+  assert.deepEqual(subscribe(2),{id:"stream",version:1,reset:true,peers:[peer(1,13)],fresh:[]});
+  office.withdraw("owner","phone");
+  send("west",[peer(3,14)]);
+  assert.deepEqual(office.changes(pins),[]);
+  office.clear();
+  subscribe(0);
+  Date.now.mock.mockImplementation(() => (now+16)*1000);
+  send("east",[peer(1,20)]);
+  assert.deepEqual(office.changes(pins),[]);
+  office.clear();
+  Date.now.mock.mockImplementation(() => now*1000);
+  const bad = peer(2);
+  bad.announce.name = "tampered";
+  assert.equal(send("untrusted", [peer(1)]), undefined);
+  assert.equal(send("east", [peer(1), bad]), undefined);
+  assert.equal(send("east", [peer(1,16)]), undefined);
+  assert.deepEqual(read(), []);
+  const extra = peer(1,9);
+  extra.announce.remark = "private";
+  assert.ok(send("east", [extra,peer(2,8),peer(3,12,2)]).changed);
+  assert.deepEqual(read(), [peer(1,9)]);
+  assert.ok(send("west", [peer(1,13)]).changed);
+  assert.equal(send("west", [peer(1,11)]).changed, false);
+  assert.deepEqual(read(), [peer(1,13)]);
+  office.revoke("west");
+  assert.deepEqual(read(), [peer(1,9)]);
+  pins.delete("east");
+  assert.deepEqual(read(), []);
+  pins.add("east");
+  Date.now.mock.mockImplementation(() => (now+9)*1000);
+  assert.deepEqual(read(), []);
+  office.clear();
+  Date.now.mock.mockImplementation(() => now*1000);
+  const page = Array.from({length:32},(_,i)=>peer(i+1));
+  assert.equal(send("east", [...page, peer(33)]), undefined);
+  send("east", page);
+  send("east", [peer(33)]);
+  const first = send("west", []).value;
+  assert.deepEqual(first.peers,page);
+  assert.deepEqual(send("west", [], first.next).value.peers,[peer(33)]);
+  assert.equal(send("east", []).value.peers.length,0);
+  office.clear();
+  assert.deepEqual(read(), []);
+});
+
+test("transit resolves both admission lists once without admitting relay principals or exceeding eight accounts", () => {
+  const keys = Array.from({length: 10}, (_, n) => n.toString(16).repeat(64));
+  const id = "4d544e31" + "10".repeat(28);
+  const config = {
+    ACCOUNT_KEYS: keys.slice(0, 2).join(","),
+    DIRECT_ACCOUNTS: keys.slice(1, 8).join(","),
+    TRANSIT_NETWORK: [id, keys[9]].join(","),
+  };
+  assert.deepEqual(transitNetwork(config).accounts, keys.slice(0, 8));
+  const extra = DIRECT_ACCOUNTS => transitNetwork({...config, DIRECT_ACCOUNTS}).accounts;
+  // Neither a malformed extension nor one that cannot fit may displace a legacy owner.
+  for (const entries of [keys.slice(1, 9), [keys[4], keys[9]], [keys[4], id], [keys[4], keys[4]]])
+    assert.deepEqual(extra(entries.join(",")), keys.slice(0, 2));
+  assert.deepEqual(transitNetwork({...config, ACCOUNT_KEYS: ""}).accounts, keys.slice(1, 8));
+});
+
+test("federated custody survives restart and fences prior policy and membership", async (t) => {
+  const dir = await mkdtemp(pathJoin(tmpdir(), "mesh-transit-"));
+  const scope = "4d544e31" + "10".repeat(28);
+  const mailbox = "4d544633" + "11".repeat(28);
+  const control = "4d544633" + "00".repeat(28);
+  const secret = "Bearer " + crypto.randomUUID();
+  const generate = async () => {
+    const keys = await crypto.subtle.generateKey("Ed25519", true, [
+      "sign",
+      "verify",
+    ]);
+    const device = hex(
+      new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey)),
+    );
+    const sign = async (input) =>
+      hex(
+        new Uint8Array(
+          await crypto.subtle.sign("Ed25519", keys.privateKey, input),
+        ),
+      );
+    return { device, sign, keys };
+  };
+  const [root, phone, relay, other] = await Promise.all(
+    Array.from({ length: 4 }, generate),
+  );
+  const account = root.device;
+  const certificate = await root.sign(
+    join(
+      text("mesh-talk-device-cert-v1"),
+      bytes(account, 32),
+      bytes(phone.device, 32),
+    ),
+  );
+  const sibling = await generate();
+  sibling.certificate = await root.sign(
+    join(text("mesh-talk-device-cert-v1"),bytes(account,32),bytes(sibling.device,32)),
+  );
+  phone.certificate = certificate;
+  const recipientRoot = await generate();
+  const recipient = await generate();
+  recipient.account = recipientRoot.device;
+  recipient.certificate = await recipientRoot.sign(
+    join(text("mesh-talk-device-cert-v1"), bytes(recipient.account, 32), bytes(recipient.device, 32)),
+  );
+  const source = await officeModules();
+  // Intercept the provider only after workerd has built and dispatched the
+  // encrypted request. A Node fetch mock cannot verify Worker request options.
+  const vapid = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"],
+  );
+  const pushKey = Buffer.from(await crypto.subtle.exportKey("raw", vapid.publicKey)).toString("base64url");
+  const endpoint = "https://web.push.apple.com/fixture";
+  const pushes = [];
+  source.outboundService = async (req) => {
+    pushes.push({
+      url: req.url,
+      method: req.method,
+      signed: req.headers.get("authorization")?.startsWith("vapid "),
+      encoding: req.headers.get("content-encoding"),
+      bytes: (await req.arrayBuffer()).byteLength,
+    });
+    // Accept the first alert so a retry cannot stand in for the second.
+    // A redirect must not pass the subscription request to another origin.
+    if (pushes.length === 2)
+      return new Response(null, { status: 307, headers: { Location: "https://redirect.invalid/push" } });
+    return new Response(null, { status: 201 });
+  };
+  const bindings = {
+    PWA_ORIGIN: "https://phone.test",
+    VAPID_SUBJECT: "https://phone.test",
+    VAPID_PUBLIC_KEY: pushKey,
+    VAPID_PRIVATE_KEY: (await crypto.subtle.exportKey("jwk", vapid.privateKey)).d,
+    // The phone is admitted only for direct delivery. The recipient is on
+    // both lists. Exercise the same asymmetric topology across restarts.
+    ACCOUNT_KEYS: recipient.account,
+    DIRECT_ACCOUNTS: [account, recipient.account].join(","),
+    ADMIN_TOKEN_HASH: hex(await digest(text(secret))),
+    NODE_SIGNING_PKCS8: hex(
+      new Uint8Array(
+        await crypto.subtle.exportKey("pkcs8", root.keys.privateKey),
+      ),
+    ),
+  };
+  const start = (member) =>
+    startOfficeRuntime({
+      source,
+      resourcePersistencePath: dir,
+      bindings: {
+        ...bindings,
+        TRANSIT_NETWORK: [scope, member.device].join(","),
+      },
+    });
+  let worker = start(relay);
+  const post = async (action, body, status = 200) => {
+    const reply = await worker.dispatchFetch(
+      "https://office.test/v1/" + action,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(["grant", "revoke"].includes(action)
+            ? { Authorization: secret }
+            : {}),
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    const value = await reply.json();
+    assert.equal(reply.status, status, action);
+    return value;
+  };
+  const context = (sender, box) =>
+    sender.certificate
+      ? { account: sender.account ?? account, device: sender.device, certificate: sender.certificate, mailbox: box }
+      : { account: sender.account ?? scope, device: sender.device, mailbox: box };
+  const request = async (sender, action, value, expected = 200, age = {}, dispatch = post) => {
+    const anchor = "4d544633" + "22".repeat(28);
+    const b = context(sender, action === "presence-bridge" ? control : action === "mobile" ? anchor : mailbox);
+    const { nonce } = await dispatch("challenge", b);
+    let payload =
+      action === "read"
+        ? (age.lifetime ? "page-v2:" : "page-v1:") + (age.after ?? 0)
+        : hex(
+            await digest(
+              action === "deposit" ? value : text(JSON.stringify(value)),
+            ),
+          );
+    if (age.to) payload = "direct-v1:" + age.to + ":" + payload;
+    if (age.expires) payload = "until-v1:" + age.expires + ":" + payload;
+    const signature = await sender.sign(
+      text(
+        await officeRequestText(
+          action,
+          b.account,
+          b.device,
+          b.mailbox,
+          nonce,
+          payload,
+        ),
+      ),
+    );
+    return dispatch(
+      action,
+      {
+        ...b,
+        ...age,
+        nonce,
+        signature,
+        ...(action === "read"
+          ? { after: age.after ?? 0 }
+          : action === "deposit"
+            ? { event: hex(value) }
+            : { packet: JSON.stringify(value) }),
+      },
+      expected,
+    );
+  };
+  const inventory = (sender) =>
+    request(sender, "presence-bridge", { discover: true });
+  const consent = (enabled, revision) =>
+    request(phone, "directory", {
+      transit: 1,
+      enabled,
+      revision,
+      network: scope,
+    });
+  const envelope = async (sender = phone, quiet = false) => {
+    const body = crypto.getRandomValues(new Uint8Array(540));
+    const fields = new Uint8Array(108 + body.length);
+    fields.set(bytes(mailbox, 32));
+    fields.set(bytes(sender.device, 32), 32);
+    fields.set(body.subarray(0, 8), 64);
+    if (quiet) fields.set(text("MTQ1"), 80);
+    new DataView(fields.buffer).setBigUint64(100, BigInt(body.length), true);
+    fields.set(body, 108);
+    const domain = text("mesh-talk-event-v1");
+    const id = await digest(join(domain, fields));
+    return join(
+      id,
+      fields,
+      Uint8Array.of(64, 0, 0, 0, 0, 0, 0, 0),
+      bytes(await sender.sign(join(domain, id)), 64),
+    );
+  };
+  try {
+    await post("grant", { account, role: "account" });
+    await post("grant", { account: scope, role: "account" }, 403);
+    await request(relay, "directory", { transit: 1 }, 403);
+    // Different admitted accounts share an office with no bridge or LAN.
+    await post("grant", { account: recipient.account, role: "account" });
+    const address = async (id, device) =>
+      hex(await digest(join(text("mesh-talk-account-v1"), bytes(id, 32)))).slice(0, 32) + device;
+    const to = await address(recipient.account, recipient.device);
+    await t.test("a direct copy wakes only the subscribed recipient and a retry cannot rearm it", async () => {
+      const Account = accountClass(class {
+        constructor(ctx) { this.ctx = ctx; }
+      }, checks);
+      const sender = openOfficeStorage(":memory:"), receiver = openOfficeStorage(":memory:");
+      try {
+        const inbox = new Account({storage:receiver, getWebSockets:()=>[]}, bindings);
+        const outbox = new Account({storage:sender, getWebSockets:()=>[]}, {
+          ...bindings, MAIL:{getByName(key) {
+            assert.equal(key, recipient.account);
+            return inbox;
+          }},
+        });
+        const dispatch = async (action, body, expected = 200) => {
+          const owner = body.account === account ? outbox : inbox;
+          const [status, result] = await owner.handle(action, body);
+          assert.equal(status, expected, action);
+          return result;
+        };
+        for (const value of [account, recipient.account])
+          await dispatch("grant",{account:value, role:"account"});
+        for (const [store, device] of [
+          [sender, sibling.device], [receiver, recipient.device], [receiver, other.device],
+        ]) store.sql.exec("INSERT INTO alerts VALUES(?,?,?,?,NULL,0,?)", device, mailbox,
+          JSON.stringify({inbox:"chat"}), "ab".repeat(16), crypto.randomUUID());
+        const pending = store => store.sql.exec("SELECT device FROM alerts WHERE due IS NOT NULL")
+          .toArray().map(row => row.device);
+        const quiet = await envelope(phone, true);
+        const flipped = quiet.slice();
+        flipped.fill(0, 112, 120);
+        assert.equal(checks.envelopeClass(flipped, mailbox), "Invalid");
+        assert.equal(checks.envelopeClass(quiet, mailbox), "Quiet");
+        const saved = await request(phone, "deposit", quiet, 201, {to}, dispatch);
+        await request(phone, "deposit", quiet, 200, {to}, dispatch);
+        assert.deepEqual(pending(sender), []);
+        assert.deepEqual(pending(receiver), []);
+        const page = await request(recipient, "read", null, 200, {after:0}, dispatch);
+        assert.deepEqual(page.items.map(row => row.event), [hex(quiet)]);
+        const wire = await envelope();
+        const receipt = await request(phone, "deposit", wire, 201, {to}, dispatch);
+        assert.ok(receipt.cursor > saved.cursor);
+        assert.deepEqual(pending(sender), []);
+        assert.deepEqual(pending(receiver), [recipient.device]);
+        await request(recipient, "read", null, 200, {after:receipt.cursor}, dispatch);
+        assert.deepEqual(pending(receiver), []);
+        // Simulate the first timer firing, leaving only actual expiry work.
+        for (const [owner, store] of [[inbox, receiver], [outbox, sender]]) {
+          store.clearAlarm();
+          await owner.alarm();
+          assert.ok(store.getAlarm() > Date.now() + 60000);
+        }
+        const deadlines = [sender.getAlarm(), receiver.getAlarm()];
+        await request(phone, "deposit", wire, 200, {to}, dispatch);
+        assert.deepEqual(pending(receiver), []);
+        assert.deepEqual([sender.getAlarm(), receiver.getAlarm()], deadlines);
+        await dispatch("revoke",{account:recipient.account,role:"account"});
+        assert.equal(receiver.sql.exec("SELECT COUNT(*) AS n FROM alerts").one().n, 0);
+      } finally {
+        sender.close();
+        receiver.close();
+      }
+    });
+    for (const role of ["bridge", "account-bridge"]) {
+      await t.test(role + " preserves quiet custody and immediately alerts for the next reply", async () => {
+        const Account = accountClass(class {
+          constructor(ctx) { this.ctx = ctx; }
+        }, checks);
+        const storage = openOfficeStorage(":memory:");
+        try {
+          const office = new Account({ storage, getWebSockets: () => [] }, { ...bindings, MAIL_OVERFLOW: "reject" });
+          const dispatch = async (action, body, expected = 200) => {
+            const [status, value] = await office.handle(action, body);
+            assert.equal(status, expected, action);
+            return value;
+          };
+          await dispatch("grant", { account, role: "account" });
+          await dispatch("grant", {
+            account, device: relay.device, role, ...(role === "bridge" ? { mailbox } : {}),
+          });
+          // Establish an authorized account route before the first return.
+          await request(phone, "deposit", await envelope(), 201, {}, dispatch);
+          storage.sql.exec("INSERT INTO alerts VALUES(?,?,?,?,NULL,0,?)", phone.device, mailbox,
+            JSON.stringify({ inbox: "chat" }), "ab".repeat(16), crypto.randomUUID());
+          const deposit = (event, status) =>
+            request({ ...relay, account }, "deposit", event, status, {}, dispatch);
+          // A phone can receive desktop mail over LAN and the bridge can
+          // return its own acknowledgement before the phone reconnects.
+          const local = (event, status) => request(phone, "deposit", event, status, {}, dispatch);
+          for (const [initial, echo] of [[deposit, local], [local, deposit]]) {
+            const receipt = await envelope(phone, true);
+            const saved = await initial(receipt, 201);
+            assert.equal((await echo(receipt, 200)).cursor, saved.cursor);
+            assert.equal(storage.sql.exec("SELECT due FROM alerts").one().due, null);
+          }
+          const quiet = await envelope(recipient, true);
+          const first = await deposit(quiet, 201);
+          assert.equal((await deposit(quiet, 200)).cursor, first.cursor);
+          assert.equal(storage.sql.exec("SELECT due FROM alerts").one().due, null);
+          const original = await envelope(recipient);
+          const second = await deposit(original, 201);
+          assert.ok(second.cursor > first.cursor);
+          const queued = () => storage.sql.exec("SELECT due, revision FROM alerts").one();
+          const pending = queued();
+          assert.ok(pending.due > 0);
+          await deposit(await envelope(phone, true), 201);
+          assert.deepEqual(queued(), pending);
+          // Consuming the first text must not suppress a second fresh text.
+          const page = await request(phone, "read", null, 200, { after: second.cursor }, dispatch);
+          await request(phone, "read", null, 200, { after: page.items.at(-1).cursor }, dispatch);
+          assert.equal(queued().due, null);
+          storage.clearAlarm();
+          await office.alarm();
+          const expiry = storage.getAlarm();
+          assert.ok(expiry > Date.now() + 60000);
+          assert.equal((await deposit(original, 200)).cursor, second.cursor);
+          assert.equal(storage.getAlarm(), expiry, "a replay cannot schedule an empty alert alarm");
+          await deposit(await envelope(recipient), 201);
+          assert.ok(queued().due > 0);
+          assert.ok(storage.getAlarm() < expiry);
+          assert.notEqual(queued().revision, pending.revision);
+          // A full mailbox must not rescan its retained ciphertext or arm
+          // another push on every bridge retry. Reuse still wins at capacity.
+          const sql = storage.sql, exec = sql.exec;
+          const clock = Date.now;
+          let scans = 0;
+          const limits = [];
+          office.mailFull = rows => limits.push(rows);
+          const now = clock();
+          try {
+            Date.now = () => now;
+            const limit = 256;
+            const free = limit - exec("SELECT COUNT(*) AS n FROM mail").one().n;
+            for (let i = 0; i < free; ++i)
+              exec("INSERT INTO mail(mailbox,id,wire,expires) VALUES(?,?,?,?)", mailbox, "fill-"+i, new Uint8Array(4), now+30000);
+            sql.exec = (query,...args) => {
+              if (query.includes("SUM(length(wire))")) scans++;
+              return exec(query,...args);
+            };
+            const blocked = await envelope(recipient);
+            await deposit(blocked,507);
+            storage.clearAlarm();
+            storage.setAlarm(now+30000);
+            for (let n=0;n<4;n++) await deposit(blocked,507);
+            assert.equal(scans,1);
+            assert.equal(storage.getAlarm(),now+30000);
+            assert.deepEqual(limits,[true,true,true,true,true]);
+            assert.equal((await deposit(quiet,200)).cursor,first.cursor);
+            Date.now = () => now+30001;
+            await deposit(blocked,201);
+            assert.equal(scans,2);
+          } finally { Date.now = clock; sql.exec = exec; }
+        } finally {
+          storage.close();
+        }
+      });
+    }
+    await t.test("default overflow expires first, evicts the minimum oldest prefix and fences replays", async () => {
+      const Account = accountClass(class {
+        constructor(ctx) { this.ctx = ctx; }
+      }, checks);
+      const storage = openOfficeStorage(":memory:");
+      const { exec } = storage.sql;
+      const reopen = () => new Account({ storage, getWebSockets: () => [] }, bindings);
+      let office = reopen();
+      const dispatch = async (action, body, expected = 200) => {
+        const [status, value] = await office.handle(action, body);
+        assert.equal(status, expected, action);
+        return value;
+      };
+      const deposit = (event, status) => request(phone, "deposit", event, status, {}, dispatch);
+      const count = () => exec("SELECT COUNT(*) AS n FROM mail").one().n;
+      const now = Date.now();
+      const fill = (id, size, expires = now + 60000) =>
+        exec("INSERT INTO mail(mailbox,id,wire,expires) VALUES(?,?,zeroblob(?),?)", mailbox, id, size, expires);
+      try {
+        await dispatch("grant", { account, role: "account" });
+        const original = await envelope();
+        const first = await deposit(original, 201);
+        exec("INSERT INTO transit_mail VALUES(?,?,?)", first.cursor, phone.device, 1);
+        for (let i = 0; i < 254; i++) fill("fill-"+i, 20);
+        fill("expired", 20, now - 1);
+        const saved = await deposit(await envelope(), 201);
+        assert.equal(count(), 256);
+        assert.equal((await deposit(original, 200)).cursor, first.cursor);
+        assert.equal(exec("SELECT COUNT(*) AS n FROM mail_retired").one().n, 0);
+        const incoming = await envelope();
+        storage.sql.exec = (query, ...args) => {
+          if (query.startsWith("INSERT INTO mail(")) throw Error("injected insert failure");
+          return exec(query, ...args);
+        };
+        await assert.rejects(deposit(incoming, 201), /injected insert failure/);
+        storage.sql.exec = exec;
+        assert.equal(count(), 256);
+        assert.equal((await deposit(original, 200)).cursor, first.cursor);
+        assert.equal(exec("SELECT COUNT(*) AS n FROM mail_retired").one().n, 0);
+        const fresh = await deposit(incoming, 201);
+        assert.ok(fresh.cursor > saved.cursor);
+        assert.equal(count(), 256);
+        assert.equal(exec("SELECT MIN(cursor) AS head FROM mail").one().head, first.cursor + 1);
+        assert.equal(exec("SELECT COUNT(*) AS n FROM transit_mail").one().n, 0);
+        office = reopen();
+        storage.clearAlarm();
+        await deposit(original, 410);
+        assert.equal(storage.getAlarm(), null);
+        assert.equal((await deposit(incoming, 200)).cursor, fresh.cursor);
+        assert.equal(count(), 256);
+        // A byte deficit requires two rows. A newer, larger row expires
+        // sooner than either and must survive.
+        exec("DELETE FROM mail");
+        const large = await envelope();
+        fill("one", 8, now+120000);
+        fill("two", large.length, now+120000);
+        fill("newer", 4*1024*1024 - large.length - 8);
+        await deposit(large, 201);
+        assert.equal(count(), 2);
+        assert.equal(exec("SELECT id FROM mail ORDER BY cursor LIMIT 1").one().id, "newer");
+        assert.equal(exec("SELECT COUNT(*) AS n FROM mail_retired").one().n, 3);
+        exec("UPDATE mail_retired SET expires=?", now - 1);
+        await office.alarm();
+        assert.equal(exec("SELECT COUNT(*) AS n FROM mail_retired").one().n, 0);
+      } finally { storage.close(); }
+    });
+    await t.test("a pending transit wake keeps the new mailbox urgent without losing repair", async () => {
+      const Account = accountClass(class {
+        constructor(ctx) { this.ctx = ctx; }
+      }, checks);
+      const config = { ...bindings, TRANSIT_NETWORK: [scope, relay.device].join(",") };
+      const storage = openOfficeStorage(":memory:");
+      const networkStorage = openOfficeStorage(":memory:");
+      const current = [], legacy = [];
+      const network = new Account({
+        storage: networkStorage,
+        getWebSockets: tag => tag === "inventory" ? [current, legacy] : [],
+        getTags: socket => ["account/" + scope, "device/" + relay.device,
+          ...(socket === current ? ["directional"] : [])],
+        sendSocket: (socket, frame) => socket.push(frame),
+      }, config);
+      let unavailable = true;
+      const writer = new Account({storage, getWebSockets: () => []}, {
+        ...config, MAIL: { getByName: key => {
+          assert.equal(key, scope);
+          if (unavailable) throw Error("transit offline");
+          return network;
+        } },
+      });
+      const dispatch = async (action, body, expected = 200) => {
+        const [status, result] = await writer.handle(action, body);
+        assert.equal(status, expected, action);
+        return result;
+      };
+      const pending = () => storage.sql.exec("SELECT COUNT(*) AS n FROM transit_wake").one().n;
+      try {
+        await dispatch("grant", {account, role:"account"});
+        await request(phone, "directory", {transit:1, enabled:true, revision:0, network:scope}, 200, {}, dispatch);
+        const deposit = async () => request(phone, "deposit", await envelope(), 201, {}, dispatch);
+        await deposit();
+        assert.equal(pending(), 1);
+        unavailable = false;
+        await deposit();
+        assert.deepEqual(current, ["changed/" + mailbox]);
+        assert.deepEqual(legacy, ["changed"]);
+        assert.equal(pending(), 0);
+        await deposit();
+        assert.deepEqual(current, ["changed/" + mailbox, "mail/" + mailbox]);
+        assert.deepEqual(legacy, ["changed", "changed/" + mailbox]);
+        // A member forwarding to the account partition must also wake a
+        // device subscription. Preserve the old scoped-bridge restriction.
+        for (const [device, subscription] of [[phone.device, {inbox:"chat"}],[sibling.device, {}]])
+          storage.sql.exec("INSERT INTO alerts VALUES(?,?,?,?,NULL,0,?)", device, mailbox,
+            JSON.stringify(subscription), "ab".repeat(16), crypto.randomUUID());
+        const fromRelay = async (action, body, expected) => {
+          const [status, result] = action === "challenge"
+            ? await network.handle(action, body)
+            : await writer.handle(action, body, false, null, {id:scope});
+          assert.equal(status, expected ?? 200, action);
+          return result;
+        };
+        const viaFederation = await envelope(phone, true);
+        const relayed = await request(relay, "deposit", viaFederation, 201, {}, fromRelay);
+        assert.equal((await request(phone, "deposit", viaFederation, 200, {}, dispatch)).cursor, relayed.cursor);
+        await request(relay, "deposit", await envelope(recipient, true), 201, {}, fromRelay);
+        assert.equal(storage.sql.exec("SELECT COUNT(*) AS n FROM alerts WHERE due IS NOT NULL").one().n, 0);
+        await request(relay, "deposit", await envelope(recipient), 201, {}, fromRelay);
+        const queued = () => storage.sql.exec("SELECT due, revision FROM alerts WHERE due IS NOT NULL").toArray().slice();
+        const reply = queued();
+        await request(relay, "deposit", await envelope(recipient, true), 201, {}, fromRelay);
+        assert.deepEqual(queued(), reply, "a later receipt must neither cancel nor postpone the reply");
+        assert.deepEqual(storage.sql.exec("SELECT device FROM alerts WHERE due IS NOT NULL")
+          .toArray().map(row => row.device), [phone.device]);
+      } finally {
+        storage.close();
+        networkStorage.close();
+      }
+    });
+    await t.test("a stalled direct copy cannot suppress committed mailbox wakes", async () => {
+      const storage = openOfficeStorage(":memory:");
+      const Account = accountClass(class {
+        constructor(ctx) { this.ctx = ctx; }
+      }, checks);
+      const entered = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const hints = [];
+      const channel = { readyState: 1 };
+      const writer = new Account({
+        storage,
+        getWebSockets: tag => tag === "inventory" || tag === "mail/" + mailbox ? [channel] : [],
+        getTags: () => ["directional", "device/" + relay.device],
+        sendSocket: (_, frame) => hints.push(frame),
+      }, {
+        ...bindings,
+        TRANSIT_NETWORK: [scope, relay.device].join(","),
+        MAIL: { getByName: key => {
+          if (key === scope) return { transitChanged: (_, id) => hints.push("transit/" + id) };
+          assert.equal(key, recipient.account);
+          return { handle: () => { entered.resolve(); return release.promise; } };
+        } },
+      });
+      const dispatch = async (action, body, expected = 200) => {
+        const [status, result] = await writer.handle(action, body);
+        assert.equal(status, expected, action);
+        return result;
+      };
+      try {
+        await dispatch("grant", { account, role: "account" });
+        await request(phone, "directory", { transit: 1, enabled: true, revision: 0,
+          network: scope }, 200, {}, dispatch);
+        hints.length = 0;
+        const event = await envelope();
+        const submit = () => request(phone, "deposit", event, 503, { to }, dispatch);
+        const first = submit();
+        let beforeRelease;
+        try {
+          await Promise.race([entered.promise, first]);
+          beforeRelease = [...hints];
+        } finally {
+          release.resolve([503, {}]);
+          await first;
+        }
+        assert.deepEqual(beforeRelease.sort(), ["changed", "changed/" + mailbox, "transit/" + mailbox]);
+        await submit();
+        assert.equal(hints.length, 3);
+        assert.equal(storage.sql.exec("SELECT COUNT(*) AS n FROM mail").one().n, 1);
+        assert.equal(storage.sql.exec("SELECT COUNT(*) AS n FROM transit_wake").one().n, 0);
+      } finally {
+        storage.close();
+      }
+    });
+    const { mailRequest, mailProof } = await import("../../packages/web-protocol/office-request.js");
+    const fetch = t.mock.method(globalThis, "fetch", (url, init) => {
+      assert.equal(url.origin, "https://office.test");
+      return worker.dispatchFetch(url.href, init);
+    });
+    const browser = async (sender, peer) => {
+      const target = await address(peer.account ?? account, peer.device);
+      const office = {
+        url: "https://office.test",
+        key: account,
+        recipient: {
+          account: target.slice(0, 32),
+          public: { ed25519_pub: bytes(peer.device, 32) },
+        },
+      };
+      const device = { signing: sender.keys, certificate: { signature: bytes(sender.certificate, 64) } };
+      const args = [office, device, sender.account ?? account, mailbox];
+      return {
+        deposit: value => mailRequest(...args, "deposit", value),
+        read: () => mailRequest(...args, "read", 0),
+        proof: value => mailProof(...args, "deposit", value),
+      };
+    };
+    try {
+      const origin = await browser(phone, recipient);
+      const destination = await browser(recipient, phone);
+      const direct = await envelope();
+      const proof = await origin.proof(direct);
+      assert.equal(proof.to, to);
+      await post("deposit", { ...proof, to: await address(recipient.account, sibling.device) }, 403);
+      assert.deepEqual((await destination.read()).items, []);
+      const token = "ab".repeat(16);
+      const notify = data => request(recipient, "mobile", { inbox: 1, ...data });
+      await notify({
+        op: "subscribe", token, previous: null, targets: [[mailbox, "cd".repeat(16)]],
+        subscription: { endpoint, keys: { auth: Buffer.alloc(16).toString("base64url"), p256dh: pushKey } },
+      });
+      await notify({ op: "test", previous: token });
+      const acceptedDirect = await origin.deposit(direct);
+      assert.equal((await origin.deposit(direct)).cursor, acceptedDirect.cursor);
+      await t.test("Worker alarms dispatch a self-test and one direct alert without following redirects", async t => {
+        await t.waitFor(() => assert.equal(pushes.length, 2), { timeout: 8000 });
+        await notify({ op: "unsubscribe", previous: token });
+        for (const push of pushes) assert.deepEqual(push, {
+          url: endpoint, method: "POST", signed: true, encoding: "aes128gcm", bytes: 4096,
+        });
+      });
+      const delivered = await destination.read();
+      assert.deepEqual(delivered.items.map(row => row.event), [hex(direct)]);
+      assert.equal(delivered.items[0].id, acceptedDirect.id);
+      const reply = await envelope(recipient);
+      await destination.deposit(reply);
+      assert.equal((await origin.read()).items.at(-1).event, hex(reply));
+    } finally {
+      fetch.mock.restore();
+    }
+    assert.deepEqual((await inventory(relay)).mailboxes, []);
+    await post("revoke", { account: recipient.account, role: "account" });
+    await request(phone, "deposit", await envelope(), 201, { to });
+    await post("grant", { account: recipient.account, role: "account" });
+    assert.equal((await request(recipient, "read")).items.length, 2);
+    assert.equal(pushes.length, 2, "no redirects or alerts after unsubscribe");
+    const old = await envelope();
+    assert.equal((await post("challenge", context(phone, mailbox))).transit, 1);
+    assert.equal((await request(phone, "directory", { transit: 1 })).enabled, false);
+    await request(phone, "deposit", old, 201);
+    assert.deepEqual((await inventory(relay)).mailboxes, []);
+    assert.equal((await consent(true, 0)).connected, false);
+    await request(phone, "deposit", old);
+    assert.deepEqual((await inventory(relay)).mailboxes, []);
+    const current = await envelope();
+    const accepted = await request(phone, "deposit", current, 201);
+    assert.deepEqual(await inventory(relay), {
+      network: scope,
+      mailboxes: [mailbox],
+      denied: [],
+    });
+    await worker.dispose();
+    worker = start(other);
+    await post("challenge", context(relay, control), 403);
+    assert.deepEqual((await inventory(other)).mailboxes, [mailbox]);
+    const page = await request(other, "read");
+    assert.deepEqual(
+      page.items.map((item) => item.id),
+      [accepted.id],
+    );
+    assert.equal(
+      (await request(phone, "deposit", current)).expires,
+      accepted.expires,
+    );
+    assert.equal(page.items[0].expires,undefined);
+    const [proof] = (await request(other,"read",null,200,{lifetime:1})).items;
+    assert.equal(proof.expires,accepted.expires);
+    assert.match(proof.signature,/^[0-9a-f]{128}$/);
+    const end = Date.now()+120_000;
+    const reverse = await envelope();
+    await request(phone,"deposit",reverse,403,{expires:end});
+    await request(other,"deposit",reverse,410,{expires:Date.now()-1});
+    const receipt = await request(other,"deposit",reverse,201,{expires:end});
+    assert.equal(receipt.expires,end);
+    assert.equal((await request(phone,"read")).items.filter(row => row.id === receipt.id).length, 1);
+    assert.deepEqual(await request(other,"deposit",reverse,200,{expires:end+1}),receipt);
+    assert.equal((await request(other,"deposit",reverse,200,{expires:end-1})).expires,end-1);
+    await consent(false, 1);
+    await request(other, "read", null, 403);
+    await consent(true, 2);
+    await request(phone, "deposit", await envelope(), 201);
+    const next = await request(other, "read");
+    assert.equal(next.items.length, 1);
+    assert.notEqual(next.items[0].id, accepted.id);
+    const state = sender => request(sender,"directory",{transit:1});
+    const change = (sender,scopeName,enabled,prior,status=200) =>
+      request(sender,"directory",{transit:2,scope:scopeName,network:scope,enabled,
+        accountRevision:prior.accountRevision,revision:prior.revision},status);
+    const first = await state(phone);
+    assert.equal(first.followsAccount,false);
+    const before = await state(sibling);
+    assert.equal(before.enabled,false);
+    const oldSibling = await envelope();
+    await request(sibling,"deposit",oldSibling,201);
+    const stale = context(sibling,mailbox);
+    const {nonce} = await post("challenge",stale);
+    const pending = await envelope();
+    const payload = await officeRequestText("deposit",account,sibling.device,mailbox,nonce,hex(await digest(pending)));
+    const signature = await sibling.sign(text(payload));
+    const on = await change(phone,"account",true,first);
+    await post("deposit",{...stale,nonce,signature,event:hex(pending)},403);
+    assert.equal(on.accountEnabled,true);
+    await change(sibling,"account",false,before,409);
+    await worker.dispose();
+    worker = start(other);
+    const inherited = await state(sibling);
+    assert.equal(inherited.followsAccount,true);
+    assert.equal(inherited.enabled,true);
+    assert.equal(inherited.accountRevision,on.accountRevision);
+    await request(sibling,"deposit",oldSibling);
+    const shared = await request(sibling,"deposit",await envelope(),201);
+    assert.deepEqual((await request(other,"read")).items.map(x=>x.id),[next.items[0].id,shared.id]);
+    const off = await change(sibling,"device",false,inherited);
+    assert.equal(off.followsAccount,false);
+    assert.equal(off.accountEnabled,true);
+    const stopped = await change(phone,"account",false,on);
+    assert.equal(stopped.enabled,true);
+    await change(phone,"account",true,stopped);
+    assert.equal((await state(sibling)).enabled,false);
+    await change(sibling,"follow",true,off,409);
+    const live = await change(sibling,"follow",true,await state(sibling));
+    assert.equal(live.followsAccount,true);
+    await request(sibling,"deposit",await envelope(),201);
+    const rows = (await request(other,"read")).items;
+    assert.equal(rows.length,2);
+    assert(!rows.some(row=>row.id===shared.id));
+    await change(phone,"follow",true,await state(phone));
+    assert.equal((await request(other,"read")).items.length,2);
+    const stop = await change(sibling,"account",false,await state(sibling));
+    assert.deepEqual((await inventory(other)).mailboxes,[]);
+    await change(phone,"account",true,await state(phone));
+    assert.equal((await state(sibling)).enabled,true);
+    assert.deepEqual((await inventory(other)).mailboxes,[]);
+    assert(!stop.enabled);
+    await request(sibling,"deposit",await envelope(),201);
+    assert.equal((await request(other,"read")).items.length,1);
+    // Both endpoints independently authorize the same opaque conversation.
+    // Their SQLite cursors are unrelated, including after a restart or withdrawal.
+    const firstPage = await request(other,"read",null,200,{lifetime:1});
+    const offset = firstPage.items[0].cursor;
+    await change(recipient,"device",true,await state(recipient));
+    const inbound = await envelope(recipient);
+    const back = await request(recipient,"deposit",inbound,201);
+    const forward = await request(sibling,"deposit",await envelope(),201);
+    const both = await request(other,"read",null,200,{lifetime:1,after:offset});
+    assert.deepEqual(both.items.map(row=>row.id).sort(),[back.id,forward.id].sort());
+    assert.ok(both.items[0].cursor > offset && both.items[1].cursor > both.items[0].cursor);
+    assert.deepEqual((await inventory(other)).mailboxes,[mailbox]);
+    assert.equal((await request(other,"deposit",inbound)).id, back.id);
+    // Native bridges round down to seconds. An exact echo can shorten the
+    // matching row without designating either endpoint for a new write.
+    const earlier = Math.floor((back.expires-1)/1000)*1000;
+    await request(other,"deposit",inbound,410,{expires:Date.now()-1});
+    const echo = await request(other,"deposit",inbound,200,{expires:earlier});
+    assert.equal(echo.expires,earlier);
+    assert.equal((await request(recipient,"deposit",inbound)).expires,earlier);
+    const prior = await request(other,"read",null,200,{lifetime:1,after:offset});
+    assert.deepEqual(prior.items.map(row=>row.cursor),both.items.map(row=>row.cursor));
+    assert.equal(prior.items.find(row=>row.id===back.id).expires,earlier);
+    await request(other,"deposit",await envelope(),403);
+    await worker.dispose();
+    worker = start(other);
+    assert.deepEqual((await request(other,"read",null,200,{lifetime:1,after:offset})).items,prior.items);
+    const expected = [];
+    for (let i = 0; i < 13; ++i) {
+      const writer = i % 2 ? recipient : sibling;
+      expected.push((await request(writer,"deposit",await envelope(writer),201)).id);
+    }
+    const delivered = [];
+    let after = both.items.at(-1).cursor;
+    for (let i = 0; i < 4; i++) {
+      const result = await request(other,"read",null,200,{after});
+      assert.ok(result.items.length <= 8);
+      for (const item of result.items) {
+        assert.ok(item.cursor > after);
+        delivered.push(item.id);
+        after = item.cursor;
+      }
+      if (!result.more) break;
+    }
+    assert.deepEqual(delivered.sort(),expected.sort());
+    await change(recipient,"device",false,await state(recipient));
+    const remaining = await request(other,"read",null,200,{after:offset});
+    assert.ok(remaining.items.every(item=>item.id !== back.id));
+    assert.ok(remaining.items.some(item=>item.id === forward.id));
+    assert.deepEqual((await request(other,"read",null,200,{after})).items,[]);
+    await post("revoke", { account, device: phone.device });
+    assert.equal((await state(sibling)).enabled,false);
+    assert.deepEqual((await inventory(other)).mailboxes, []);
+    await request(other, "read", null, 403);
+
+    await t.test("an over-budget direct extension cannot advertise or change an unrouteable policy", async () => {
+      await worker.dispose();
+      bindings.ACCOUNT_KEYS = [account, ...Array.from({length: 7}, (_, i) =>
+        (i + 1).toString().repeat(64))].join(",");
+      worker = start(other);
+      const directOnly = await post("challenge", context(recipient, mailbox));
+      assert.equal(directOnly.direct, 1);
+      assert.equal(directOnly.transit, undefined);
+      await request(recipient, "directory", {transit: 1}, 403);
+      await request(recipient, "directory", {
+        transit: 1, enabled: true, revision: 0, network: scope,
+      }, 403);
+      assert.equal((await post("challenge", context(sibling, mailbox))).transit, 1);
+      assert.deepEqual((await inventory(other)).mailboxes, []);
+    });
+  } finally {
+    await worker.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("participant pushes are bound to one negotiated viewer and socket lifetime", async () => {
+  const {attachOfficeSession,observeOffice} = await import("../../packages/web-protocol/office-request.js");
+  const {leasePeer} = await import("../../pwa/src/office.ts");
+  const route = {url:"https://test.example",key:"11".repeat(32)};
+  const proof = {account:"22".repeat(32),device:"33".repeat(32),mailbox:"44".repeat(32)};
+  const values = [];
+  const open = capability => {
+    const life = new AbortController();
+    const read = attachOfficeSession(route,{...proof,participantStream:capability},
+      {readyState:1},life.signal,() => life.abort());
+    return version => read(JSON.stringify({participants:{version}}));
+  };
+  const listen = (scope,override) => observeOffice(route,proof.account,proof.device,
+    override ?? proof.mailbox,scope,current => ({current,update:page=>values.push(page.version)}));
+  open(undefined);
+  assert.equal(listen("a"),undefined);
+  const first = open(1);
+  const recent = "55".repeat(32);
+  const nodes = [{...route,participantOnly:true}];
+  assert.equal(listen("a",recent),undefined);
+  assert.equal(leasePeer(recent,proof.mailbox,nodes,{via:route,inRoster:true}),recent);
+  assert.equal(leasePeer(recent,proof.mailbox,nodes,{inRoster:false}),recent);
+  assert.equal(leasePeer(recent,undefined,nodes),recent);
+  assert.equal(leasePeer(recent,proof.mailbox,[...nodes,route]),recent);
+  const a = listen("a",leasePeer(recent,proof.mailbox,nodes));
+  assert.ok(a?.current());
+  assert.equal(listen("a",leasePeer(recent,proof.mailbox,nodes,{inRoster:true})),a);
+  assert.equal(a,listen("a"));
+  first(1);
+  const b = listen("b");
+  assert.ok(!a.current() && b.current());
+  const next = open(1);
+  assert.equal(b.current(),false);
+  first(2);
+  next(3);
+  listen("c");
+  next(4);
+  assert.deepEqual(values,[1,4]);
+});
+
+test("foreground live mail overtakes a stalled scan without overlapping one chat", async () => {
+  const { inboxQueue } = await import("../../pwa/src/office.ts");
+  const observed = [];
+  const blocked = [];
+  const reader = inboxQueue(item => item.chat, (key,item) => {
+    observed.push([key,item.chat]);
+    return new Promise(resolve => blocked.push(resolve));
+  });
+  reader.set("history", {chat:"a"});
+  reader.set("queued", {chat:"b"});
+  reader.set("duplicate", {chat:"a"}, true);
+  reader.set("live", {chat:"c"}, true);
+  reader.set("third", {chat:"d"}, true);
+  assert.deepEqual(observed, [["history","a"],["live","c"]]);
+  blocked[1]();
+  await Promise.resolve();
+  assert.deepEqual(observed.at(-1), ["third","d"]);
+  blocked[0]();
+  await Promise.resolve();
+  assert.deepEqual(observed.at(-1), ["duplicate","a"]);
+  reader.clear();
+  blocked[2]();
+  blocked[3]();
+  await Promise.resolve();
+  assert.equal(observed.length, 4);
+  reader.set("new", {chat:"b"});
+  assert.deepEqual(observed.at(-1), ["new","b"]);
+  blocked[4]();
 });

@@ -6,9 +6,10 @@ mod socket;
 
 use self::socket::{AccountSocket, MailSocket};
 use super::office_http::Office;
+use crate::service_output::live::{Stage, Upstream, count, note};
 use futures_util::{SinkExt, StreamExt};
 use mesh_talk_core::postoffice::mailbox_http::{
-    IO_TIMEOUT, MailPage, MailboxHttp, Socket, fixed_hex, reply_status,
+    DepositGone, IO_TIMEOUT, MailPage, MailboxHttp, Socket, action_status, fixed_hex,
 };
 use mesh_talk_core::{
     eventlog::ConversationId,
@@ -42,7 +43,9 @@ const SUBSCRIBE: &str = r#"{"subscribe":true}"#;
 struct Settings {
     url: String,
     key: String,
+    #[serde(default)]
     account: String,
+    network: Option<String>,
     mailbox: Option<String>,
     #[serde(default)]
     discover: bool,
@@ -51,6 +54,8 @@ struct Settings {
     #[serde(default)]
     publish: bool,
     start_on_phone: Option<String>,
+    #[serde(default)]
+    federate_presence: bool,
 }
 
 #[derive(Clone)]
@@ -70,6 +75,7 @@ struct Remote {
     key: [u8; 32],
     account: String,
     account_id: [u8; 32],
+    transit: bool,
     device: DeviceIdentity,
     admission: Option<tokio::sync::Mutex<Instant>>,
     account_socket: AccountSocket,
@@ -126,8 +132,23 @@ impl OfficeConnector {
                 .ed25519_pub,
         );
         for path in paths {
-            let settings: Settings = serde_json::from_slice(&read_file(path, 4096)?)
+            let mut settings: Settings = serde_json::from_slice(&read_file(path, 4096)?)
                 .map_err(|_| invalid("invalid office upstream settings"))?;
+            // A transit scope is a separate principal. Its configured pin
+            // authorizes only the network inventory, never a local account.
+            if let Some(network) = &settings.network {
+                if !network.starts_with("4d544e31")
+                    || !settings.account.is_empty()
+                    || !settings.discover
+                    || !settings.publish
+                    || settings.mailbox.is_some()
+                    || settings.start_on_phone.is_some()
+                    || settings.federate_presence
+                {
+                    return Err(invalid("invalid federation transit scope"));
+                }
+                settings.account.clone_from(network);
+            }
             let origin = mesh_talk_core::browser_gateway::https_origin(&settings.url)
                 .map_err(|_| invalid("invalid upstream origin"))?
                 .origin()
@@ -136,7 +157,18 @@ impl OfficeConnector {
                 return Err(invalid("office cannot connect to itself"));
             }
             for (prior_origin, prior) in &configs {
-                if prior_origin == &origin || prior.key == settings.key {
+                // Each discovered account has its own grants, inventory,
+                // cursors and socket. Share only the exact pinned service.
+                if (prior_origin == &origin || prior.key == settings.key)
+                    && (prior_origin != &origin
+                        || prior.key != settings.key
+                        || !prior.discover
+                        || !settings.discover
+                        || prior.account == settings.account
+                        || prior.ca_der != settings.ca_der
+                        || prior.loopback_proxy_port != settings.loopback_proxy_port
+                        || (prior.federate_presence && settings.federate_presence))
+                {
                     return Err(invalid("duplicate upstream origin or key"));
                 }
                 if prior.account == settings.account && (prior.discover || settings.discover) {
@@ -176,6 +208,13 @@ impl OfficeConnector {
         store: IndexedPostOffice,
         local_office: Option<Arc<Office>>,
     ) -> io::Result<Self> {
+        if settings.federate_presence
+            && (!settings.discover || !settings.publish || settings.start_on_phone.is_some())
+        {
+            return Err(invalid(
+                "presence federation requires ungated discovery and publication",
+            ));
+        }
         let key = fixed_hex(&settings.key)?;
         let account = fixed_hex(&settings.account)?;
         if settings.discover == settings.mailbox.is_some() {
@@ -197,6 +236,7 @@ impl OfficeConnector {
             key,
             account: settings.account,
             account_id: account,
+            transit: settings.network.is_some(),
             device,
             account_socket: AccountSocket::default(),
             admission: settings
@@ -231,8 +271,15 @@ impl OfficeConnector {
             return Ok(Self::Mailbox(route));
         }
         let office = local_office.ok_or(invalid("account discovery requires a LAN office"))?;
-        account::AccountUpstream::new(remote, store, office, settings.publish, gate)
-            .map(Self::Account)
+        account::AccountUpstream::new(
+            remote,
+            store,
+            office,
+            settings.publish,
+            gate,
+            settings.federate_presence,
+        )
+        .map(Self::Account)
     }
 
     pub(super) async fn run(self, stop: watch::Receiver<bool>) {
@@ -245,24 +292,63 @@ impl OfficeConnector {
 
 impl Remote {
     async fn proof(&self, mailbox: &str, action: &str, payload: &str) -> io::Result<Value> {
+        self.session_proof(mailbox, action, payload)
+            .await
+            .map(|(proof, _)| proof)
+    }
+
+    async fn session_proof(
+        &self,
+        mailbox: &str,
+        action: &str,
+        payload: &str,
+    ) -> io::Result<(Value, bool)> {
         if let Some(next) = &self.admission {
             let mut next = next.lock().await;
             sleep_until(*next).await;
             *next = Instant::now() + Duration::from_millis(1100);
         }
-        self.http
-            .bridge_proof(&self.device, &self.account, mailbox, action, payload)
-            .await
+        count(Upstream::Proof);
+        let result = self
+            .http
+            .bridge_session_proof(
+                &self.device,
+                &self.account,
+                mailbox,
+                action,
+                payload,
+                async |body| self.account_socket.negotiated("challenge", &body).await,
+            )
+            .await;
+        if result.is_ok() {
+            match action {
+                "read" => count(Upstream::Read),
+                "deposit" => count(Upstream::Deposit),
+                "presence-bridge" => count(Upstream::Presence),
+                _ => {}
+            }
+        }
+        result
     }
 
-    async fn subscribe(&self, mailbox: &str, directional: bool) -> io::Result<Socket> {
+    async fn subscribe(
+        &self,
+        mailbox: &str,
+        directional: bool,
+        directory: Option<u8>,
+    ) -> io::Result<(Socket, bool)> {
         let payload = hex::encode(Sha256::digest(SUBSCRIBE.as_bytes()));
-        let mut body = self.proof(mailbox, "presence-bridge", &payload).await?;
+        let (mut body, supports_proofs) = self
+            .session_proof(mailbox, "presence-bridge", &payload)
+            .await?;
         body["packet"] = json!(SUBSCRIBE);
         if directional {
             body["directional"] = json!(true);
         }
-        self.http.bridge_socket(&body).await
+        if let Some(version) = directory {
+            body["directoryHints"] = json!(version);
+        }
+        Ok((self.http.bridge_socket(&body).await?, supports_proofs))
     }
 
     async fn signed_request(
@@ -270,20 +356,22 @@ impl Remote {
         mailbox: &str,
         action: &'static str,
         payload: &str,
-        (field, value): (&str, Value),
+        fields: Value,
         active: &mut Option<MailSocket>,
         authorize: impl Fn() -> io::Result<()> + Sync,
     ) -> io::Result<Value> {
         authorize()?;
         let mut body = self.proof(mailbox, action, payload).await?;
-        body[field] = value.clone();
+        body.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
         authorize()?;
         let result = match active {
             Some(socket) => socket.request(action, &body, None).await,
             None => self.account_socket.request(action, &body).await,
         };
         match result {
-            Ok(Some(reply)) => return reply.into_value(),
+            Ok(Some(reply)) => return reply.into_value(action),
             Ok(None) => {} // The proof has not been submitted.
             Err(error)
                 if matches!(
@@ -295,8 +383,11 @@ impl Remote {
                 // The peer may have committed the original envelope. Retry its
                 // exact ID over HTTPS with a fresh proof.
                 authorize()?;
+                count(Upstream::Retry);
                 body = self.proof(mailbox, action, payload).await?;
-                body[field] = value;
+                body.as_object_mut()
+                    .unwrap()
+                    .extend(fields.as_object().unwrap().clone());
             }
             Err(error) => {
                 if error.kind() == io::ErrorKind::InvalidData {
@@ -313,7 +404,14 @@ impl Remote {
         let payload = hex::encode(Sha256::digest(packet.as_bytes()));
         let mut body = self.proof(mailbox, "presence-bridge", &payload).await?;
         body["packet"] = json!(packet);
-        self.http.post("presence-bridge", &body).await
+        match self
+            .account_socket
+            .negotiated("presence-bridge", &body)
+            .await?
+        {
+            Some(reply) => Ok(reply),
+            None => self.http.post("presence-bridge", &body).await,
+        }
     }
 }
 
@@ -459,8 +557,8 @@ impl OfficeUpstream {
                 .signed_request(
                     &self.mailbox,
                     "read",
-                    &format!("page-v1:{cursor}"),
-                    ("after", json!(cursor)),
+                    &format!("page-v2:{cursor}"),
+                    json!({"after":cursor, "lifetime":1}),
                     socket,
                     || self.check_mail_authority(),
                 )
@@ -469,13 +567,15 @@ impl OfficeUpstream {
     }
 
     fn import(&self, cursor: i64, page: MailPage, stop: watch::Receiver<bool>) -> io::Result<i64> {
-        page.visit(&self.mailbox_id, cursor, |event, previous, next| {
+        page.visit(&self.mailbox_id, cursor, |event, previous, item| {
             if *stop.borrow() {
                 return Ok(false);
             }
+            let proof = json!({"id":item.id,"cursor":item.cursor,"expires":item.expires,"signature":item.signature});
+            let expires = self.remote.http.verify_receipt(&self.remote.account,&self.mailbox,event.id.as_bytes(),&proof)?;
             self.with_mail_authority(|| {
                 self.store
-                    .import_office_mail(&self.progress, event, previous, next)
+                    .import_office_mail(&self.progress, event, previous, item.cursor, expires as u64)
                     .map_err(io::Error::other)
             })?;
             Ok(true)
@@ -520,23 +620,87 @@ impl OfficeUpstream {
         &self,
         id: &[u8; 32],
         wire: &[u8],
+        expires_ms: u64,
         socket: &mut Option<MailSocket>,
-    ) -> io::Result<()> {
-        let receipt = self
+    ) -> io::Result<bool> {
+        let result = self
             .remote
             .signed_request(
                 &self.mailbox,
                 "deposit",
-                &hex::encode(Sha256::digest(wire)),
-                ("event", json!(hex::encode(wire))),
+                &format!(
+                    "until-v1:{expires_ms}:{}",
+                    hex::encode(Sha256::digest(wire))
+                ),
+                json!({"event":hex::encode(wire),"expires":expires_ms}),
                 socket,
                 || self.check_mail_authority(),
             )
-            .await?;
-        self.remote
-            .http
-            .verify_receipt(&self.remote.account, &self.mailbox, id, &receipt)?;
-        Ok(())
+            .await;
+        // A terminal refusal on this authorized route releases the export
+        // cursor only. It is never a custody receipt or a delivery signal.
+        let receipt = match result {
+            Err(e) if e.get_ref().is_some_and(|e| e.is::<DepositGone>()) => return Ok(false),
+            result => result?,
+        };
+        let end =
+            self.remote
+                .http
+                .verify_receipt(&self.remote.account, &self.mailbox, id, &receipt)?;
+        if end as u64 > expires_ms {
+            return Err(invalid("upstream extended custody"));
+        }
+        Ok(true)
+    }
+
+    async fn export_arrival(
+        self: &Arc<Self>,
+        arrival: mesh_talk_core::postoffice::live::Arrival,
+        stop: &mut watch::Receiver<bool>,
+    ) -> io::Result<()> {
+        if !self.publish || arrival.mailbox.as_bytes() != &self.mailbox_id {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        self.check_mail_authority()?;
+        let store = self.store.clone();
+        let checkpoint = self.progress.clone();
+        let item = tokio::task::spawn_blocking(move || {
+            let cursor = checkpoint.export_cursor()?;
+            if checkpoint.export_excluded(arrival.id.as_bytes())? {
+                return Ok(None);
+            }
+            Ok::<_, mesh_talk_core::eventlog::LogError>(
+                store
+                    .live_mail(&arrival)?
+                    .filter(|item| item.cursor > cursor),
+            )
+        })
+        .await
+        .map_err(io::Error::other)?
+        .map_err(io::Error::other)?;
+        let Some(item) = item else { return Ok(()) };
+        let mut socket = None;
+        let started = Instant::now();
+        let accepted = tokio::select! {
+            biased;
+            _ = stopped(stop) => return Ok(()),
+            result = self.deposit(&item.id, &item.wire, item.expires_ms, &mut socket) => result?,
+        };
+        if !accepted {
+            return Ok(());
+        }
+        note(Stage::Exported, started.elapsed());
+        let upstream = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            upstream.with_mail_authority(|| {
+                upstream
+                    .progress
+                    .exported_ahead(&item.id, item.cursor)
+                    .map_err(io::Error::other)
+            })
+        })
+        .await
+        .map_err(io::Error::other)?
     }
 
     async fn export_page(
@@ -557,7 +721,8 @@ impl OfficeUpstream {
         .await
         .map_err(io::Error::other)?
         .map_err(io::Error::other)?;
-        for item in page.items {
+        let mut items = page.items.into_iter();
+        while let Some(item) = items.next() {
             if *stop.borrow() {
                 return Ok(false);
             }
@@ -569,10 +734,14 @@ impl OfficeUpstream {
                 .map_err(io::Error::other)?;
             if !excluded {
                 self.check_mail_authority()?;
-                tokio::select! {
+                let started = Instant::now();
+                let accepted = tokio::select! {
                     biased;
                     _ = stopped(stop) => return Ok(false),
-                    result = self.deposit(&item.id, &item.wire, socket) => result?,
+                    result = self.deposit(&item.id, &item.wire, item.expires_ms, socket) => result?,
+                };
+                if accepted {
+                    note(Stage::Repaired, started.elapsed());
                 }
             }
             let upstream = Arc::clone(self);
@@ -588,6 +757,11 @@ impl OfficeUpstream {
             .await
             .map_err(io::Error::other)??;
             cursor = next;
+            // A shared writer must return to pending live mail after one
+            // paced upload. Never yield before committing the export cursor.
+            if !excluded && self.remote.admission.is_some() && items.len() > 0 {
+                return Ok(true);
+            }
         }
         Ok(page.more)
     }
@@ -598,10 +772,10 @@ impl OfficeUpstream {
         let subscription = tokio::select! {
             biased;
             _ = stopped(stop) => return Ok(()),
-            result = self.remote.subscribe(&self.mailbox, self.gate.is_some()) => result,
+            result = self.remote.subscribe(&self.mailbox, self.gate.is_some(), None) => result,
         };
         let mut socket = match subscription {
-            Ok(socket) => Some(MailSocket::new(socket)),
+            Ok((socket, _)) => Some(MailSocket::new(socket)),
             Err(error)
                 if matches!(
                     error.kind(),
@@ -693,7 +867,7 @@ impl OfficeUpstream {
                     match self.export_page(stop, &mut socket).await {
                         Ok(more) => export_pending = more,
                         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Err(error),
-                        Err(_) => export_retry = Instant::now() + Duration::from_secs(5),
+                        Err(_) => {count(Upstream::Retry); export_retry = Instant::now() + Duration::from_secs(5);},
                     }
                 }
             }
@@ -710,7 +884,7 @@ impl OfficeUpstream {
                     stopped(&mut stop).await;
                     return;
                 }
-                Err(_) => {}
+                Err(_) => count(Upstream::Retry),
             }
             tokio::select! {
                 _ = stopped(&mut stop) => return,
@@ -755,6 +929,25 @@ mod tests {
         });
         fs::write(&paths[0], first.to_string()).unwrap();
         let mut other = first.clone();
+        fs::write(&paths[1], other.to_string()).unwrap();
+        assert_eq!(check(&paths), "duplicate upstream origin or key");
+        other["account"] = json!(hex::encode([14; 32]));
+        other["url"] = json!("https://A.example:443/");
+        fs::write(&paths[1], other.to_string()).unwrap();
+        assert_eq!(check(&paths), "account discovery requires a LAN office");
+        for (field, value) in [
+            ("key", json!(hex::encode([13; 32]))),
+            ("url", json!("https://b.example")),
+            ("loopback_proxy_port", json!(9090)),
+            ("ca_der", json!("other.der")),
+            ("discover", json!(false)),
+        ] {
+            let mut conflicting = other.clone();
+            conflicting[field] = value;
+            fs::write(&paths[1], conflicting.to_string()).unwrap();
+            assert_eq!(check(&paths), "duplicate upstream origin or key");
+        }
+        other = first.clone();
         other["url"] = json!("https://b.example");
         fs::write(&paths[1], other.to_string()).unwrap();
         assert_eq!(check(&paths), "duplicate upstream origin or key");
@@ -794,11 +987,19 @@ mod tests {
         };
         let first = packet(1);
         let second = packet(2);
+        let office = DeviceIdentity::generate();
+        let key = office.public().ed25519_pub;
+        let expires = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            * 1000
+            + 86_400_123;
         fs::write(
             &settings,
             json!({
                 "url": "https://office.example/",
-                "key": hex::encode([11; 32]),
+                "key": hex::encode(key),
                 "account": hex::encode([12; 32]),
                 "mailbox": hex::encode(first.conversation_id.as_bytes()),
                 "publish": true,
@@ -824,14 +1025,43 @@ mod tests {
             };
             upstream
         };
-        let make_item = |cursor, event: &Event| MailItem {
-            cursor,
-            id: event.id.to_hex(),
-            event: hex::encode(bincode::serialize(event).unwrap()),
+        let make_item = |cursor: i64, event: &Event| {
+            let id = event.id.to_hex();
+            let proof = mesh_talk_protocol::mailbox::browser::custody_text(
+                &hex::encode([12; 32]),
+                &hex::encode(event.conversation_id.as_bytes()),
+                &id,
+                &cursor.to_string(),
+                &expires.to_string(),
+            );
+            MailItem {
+                cursor,
+                id,
+                expires: Some(expires as i64),
+                signature: Some(hex::encode(office.sign(proof.as_bytes()))),
+                event: hex::encode(bincode::serialize(event).unwrap()),
+            }
         };
         let (_stop, rx) = watch::channel(false);
         let upstream = open();
         assert_eq!(upstream.progress.cursor().unwrap(), 0);
+        for expiry in [None, Some(expires as i64 + 1)] {
+            let mut forged = make_item(1, &first);
+            forged.expires = expiry;
+            assert!(
+                upstream
+                    .import(
+                        0,
+                        MailPage {
+                            items: vec![forged],
+                            more: false
+                        },
+                        rx.clone()
+                    )
+                    .is_err()
+            );
+            assert_eq!(upstream.progress.cursor().unwrap(), 0);
+        }
         let mut malformed = make_item(2, &second);
         malformed.id = "00".repeat(32);
         let first_page = MailPage {
@@ -857,7 +1087,7 @@ mod tests {
         );
         let registry = upstream
             .store
-            .office_ingress([11; 32], [12; 32], account::CONTROL)
+            .office_ingress(key, [12; 32], account::CONTROL)
             .unwrap();
         registry
             .reconcile_inventory(&[*first.conversation_id.as_bytes()])
@@ -929,5 +1159,25 @@ mod tests {
             .unwrap();
         assert_eq!(retained.items.len(), 2);
         assert_eq!(retained.items[1].id, *second.id.as_bytes());
+        assert!(
+            retained
+                .items
+                .iter()
+                .all(|item| item.expires_ms == expires / 1000 * 1000)
+        );
+        let earlier = expires - 60_000;
+        upstream.store.ingest_bridge(&second, earlier).unwrap();
+        upstream.store.ingest_bridge(&second, expires).unwrap();
+        assert!(upstream.store.ingest_bridge(&second, 1).is_err());
+        let page = upstream
+            .store
+            .browser_mail_page(&first.conversation_id, 0)
+            .unwrap();
+        assert_eq!(page.items.len(), 2);
+        assert!(
+            page.items
+                .iter()
+                .all(|item| item.expires_ms == earlier / 1000 * 1000)
+        );
     }
 }

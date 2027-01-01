@@ -3,6 +3,18 @@ pub use super::storage::role::network::{
     IndexedRelayExportCursor, IndexedRelayHaveCursor, IndexedRelayView,
 };
 use super::storage::role::{IndexedRelayState, RelayAdmission};
+
+/// Native v3 carries whole-second mailbox origins. Round down once and use
+/// the earliest admitted origin, including corrections on signed duplicates.
+pub(super) fn custody_origin(expires_ms: u64, now: u64) -> Result<u64, LogError> {
+    let deadline = expires_ms / 1000;
+    if deadline <= now {
+        return Err(LogError::RelayMailboxUnavailable);
+    }
+    Ok(deadline
+        .saturating_sub(super::MAX_RELAY_AGE.as_secs())
+        .min(now))
+}
 use crate::{
     eventlog::{
         AppendOutcome, ConversationId, Event, EventId, LogError,
@@ -39,6 +51,9 @@ pub struct IndexedPostOffice {
     pub(crate) public_custody: Option<super::public_custody::PublicCustody>,
 }
 impl IndexedPostOffice {
+    /// Compiled ciphertext budget before slack. Available without opening a profile.
+    pub const INDEXED_MIB: usize = super::INDEXED_RELAY_BYTES / (1024 * 1024);
+
     /// Optional cumulative ingest outcomes in fixed order: appended, duplicate,
     /// peer-classified rejection, locally unavailable, authoritative failure.
     /// Peer classification includes admission revocation; it does not assign blame.
@@ -106,6 +121,13 @@ impl IndexedPostOffice {
         self.state.browser_mail_receipt(scope, id)
     }
 
+    pub fn live_mail(
+        &self,
+        arrival: &super::live::Arrival,
+    ) -> Result<Option<super::browser_mail_page::BrowserMail>, LogError> {
+        self.state.live_mail(&arrival.mailbox, &arrival.id)
+    }
+
     pub fn browser_mail_page(
         &self,
         scope: &ConversationId,
@@ -135,9 +157,17 @@ impl IndexedPostOffice {
         event: &Event,
         previous: i64,
         cursor: i64,
+        expires_ms: u64,
     ) -> Result<(), LogError> {
         self.state
-            .record_upstream(upstream, event, previous, cursor)
+            .record_upstream(upstream, event, previous, cursor, expires_ms)
+    }
+
+    /// Accept a bridge's signed deposit under the same retention rule as an upstream read.
+    pub fn ingest_bridge(&self, event: &Event, expires_ms: u64) -> Result<AppendOutcome, LogError> {
+        let now = super::network::unix_now();
+        self.state
+            .record_with_reclaim(event, Some(custody_origin(expires_ms, now)?))
     }
 
     /// Process-local hint for outbound preparation waiters. Every exchange
@@ -213,7 +243,7 @@ impl NetworkSyncStore for IndexedPostOffice {
             .network_export_at(view, have, after, budget, super::network::unix_now())
     }
     fn ingest(&mut self, event: Event) -> Result<AppendOutcome, LogError> {
-        self.state.record(&event, super::network::unix_now(), None)
+        self.state.record_with_reclaim(&event, None)
     }
     fn durable_have(&self, conv: &ConversationId, id: &EventId) -> Result<bool, LogError> {
         self.state

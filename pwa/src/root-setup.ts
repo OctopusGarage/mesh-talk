@@ -96,6 +96,34 @@ export function rootSetup(
               "在下载目录选 Mesh-Talk-Phone-CA.cer，确认安装。",
             ),
       ],
+      macos: [
+        t(
+          "Check your login keychain first. If the matching root is missing, open the .cer file and add it there.",
+          "先查看「登录」钥匙串。找不到指纹相同的根证书时，再双击 .cer 文件添加。",
+        ),
+        t(
+          "In Keychain Access, find Mesh Talk Phone CA. Double-click the matching certificate and expand Trust.",
+          "在「钥匙串访问」中搜索 Mesh Talk Phone CA，双击指纹一致的证书，展开「信任」。",
+        ),
+        t(
+          "Always Trust for Secure Sockets Layer (SSL) on a root can affect other sites. Only enable it if you trust this issuer for HTTPS. Close and authenticate.",
+          "为根证书的「安全套接字层（SSL）」开启「始终信任」会影响其他站点。仅在信任该签发者用于 HTTPS 时开启，关闭窗口并验证身份。",
+        ),
+      ],
+      windows: [
+        t(
+          "Open the .cer file. Select Install Certificate, then Current User.",
+          "双击 .cer 文件，点「安装证书」，选择「当前用户」。",
+        ),
+        t(
+          "Select Place all certificates in the following store. Browse to Trusted Root Certification Authorities.",
+          "选择「将所有的证书都放入下列存储」，点「浏览」，选「受信任的根证书颁发机构」。",
+        ),
+        t(
+          "Finish the import only if you verified the root fingerprint. Allow local network access for this site if prompted.",
+          "请确认根证书指纹一致后再完成导入。若浏览器询问，请允许本站访问本地网络。",
+        ),
+      ],
       other: [
         t(
           "Install the verified CA for HTTPS in your system certificate settings.",
@@ -146,8 +174,8 @@ export function rootSetup(
               "安装后返回此页点「安装后连接」。停用此邮局时移除这张根证书。",
             )
           : t(
-              "Return here and tap Connect after setup. If the two-minute code expired, scan a new one without reinstalling. Remove the CA when testing ends.",
-              "返回此页点「安装后连接」。两分钟配对码已过期时，重新扫码即可，无需重复安装。测试结束后请移除该证书。",
+              "Production and preview share this computer’s certificate. If the code expires, get a new code. Keep the certificate until you stop using this computer.",
+              "正式版和开发版可共用这张证书。配对码过期只需换新码，无需重装证书。停用这台电脑后请移除此证书。",
             ),
     ),
   );

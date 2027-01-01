@@ -172,8 +172,12 @@ reconstructed reliably from an ID alone.
 
 For direct messaging, matching installed artwork can supply the image locally.
 The desktop prepares only artwork requested by the current account's existing
-pending downloads. Startup, file invalidations and sparse recovery read bounded
-metadata pages; they must not preload installed packs without matching demand.
+pending downloads. Without an installed sticker pack, first resolve the scoped
+personal catalog through its shared metadata reader. No saved or recent artwork
+means zero pending pages on startup, invalidation and sparse repair. Undo-only
+rows and pending deletions cannot supply artwork. A failed read stays retryable.
+Newly usable local or linked images wake the same worker, while rank changes
+alone do not. With a source, read bounded demand pages before loading artwork.
 The serial source worker reads one matching pack transiently and registers only
 the selected image. Current owner, account and pack-content checks fence awaited
 work. Finish paged suffixes before one coalesced fresh-head sweep. Further changes

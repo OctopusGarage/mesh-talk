@@ -72,6 +72,24 @@ fn inherited_service_directory_does_not_capture_participant_output() {
 }
 
 #[test]
+fn relay_budget_is_visible_before_install_without_opening_a_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mesh-talk-node"))
+        .arg("--help")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let expected = option_env!("MESH_TALK_INDEXED_RELAY_MIB").unwrap_or("512");
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains(&format!("indexed_mib={expected}"))
+    );
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn managed_post_office_readiness_omits_identity_and_endpoints() {
     let dir = tempfile::tempdir().unwrap();
     let request = dir.path().join("relay-activity.once");
@@ -93,6 +111,9 @@ fn managed_post_office_readiness_omits_identity_and_endpoints() {
         if let Some(line) = text
             .lines()
             .find(|line| line.contains("operation=service_start"))
+            && let Some(budget) = text
+                .lines()
+                .find(|line| line.contains("operation=relay_budget"))
         {
             let (stamp, fields) = line.split_once(' ').unwrap();
             assert!(
@@ -103,6 +124,11 @@ fn managed_post_office_readiness_omits_identity_and_endpoints() {
                     .is_ok()
             );
             assert_eq!(fields, "level=INFO operation=service_start state=listening");
+            let expected = option_env!("MESH_TALK_INDEXED_RELAY_MIB").unwrap_or("512");
+            assert_eq!(
+                budget.split_once(' ').unwrap().1,
+                format!("level=INFO operation=relay_budget indexed_mib={expected}")
+            );
             assert!(!request.exists());
             assert!(!text.contains("relay_activity") && !text.contains("relay_storage"));
             assert!(!text.contains("listening on tcp/"));
@@ -348,6 +374,16 @@ async fn all_dedicated_modes_use_indexed_storage_and_join_shutdown_before_releas
         )
         .await
         .unwrap();
+        // The dedicated service advertises a certified office. Device-only
+        // authentication cannot satisfy an account-pinned drain checkout.
+        let proof = admitted
+            .peer_announcement()
+            .expect("dedicated relay authenticates its advertised office");
+        assert!(proof.valid_presence() && proof.post_office);
+        assert!(proof.account_cert.is_some());
+        assert_eq!(proof.public(), identity.public());
+        assert_eq!(proof.tcp_port, port);
+        assert_eq!(proof.name, "acceptance");
         relay.stop();
         assert!(
             tokio::time::timeout(Duration::from_secs(1), admitted.recv())

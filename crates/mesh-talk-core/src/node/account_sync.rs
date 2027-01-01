@@ -56,6 +56,7 @@ use document_comparisons::{ControlInputs, DocumentComparisons};
 mod attachment_selection;
 mod availability;
 mod fanout;
+pub(in crate::node) use fanout::AccountRelayTurn;
 mod favorite_attachment;
 mod favorites;
 pub(in crate::node) mod forum;
@@ -3025,33 +3026,10 @@ impl Node {
         let mut fanout_routes = fanout::FanoutRoutes::default();
         // Subscribe before snapshotting so a concurrent semantic change remains
         // observable, but an unchanged first heartbeat grants no retry credit.
-        let observe_fanout_routes = |tracker: &mut fanout::FanoutRoutes| {
-            let peers = self.roster.lock().expect("roster lock").peers();
-            let now = std::time::Instant::now();
-            tracker.observe(
-                peers.into_iter().map(|peer| {
-                    let deadline = peer.scheduling_deadline(now);
-                    let routes = peer
-                        .routes
-                        .iter()
-                        .map(|route| route.addr)
-                        .chain([peer.addr]);
-                    (
-                        wake::wake_identity(&peer.public),
-                        (
-                            (routes.collect(), peer.account_id, peer.post_office),
-                            deadline,
-                        ),
-                    )
-                }),
-                now,
-            )
-        };
-        observe_fanout_routes(&mut fanout_routes);
-        // Hash only roster-owned semantic inputs. Local publication can change
-        // document/source revisions and must not make the next heartbeat dirty.
-        // This is work admission, never an authorization or delivery proof.
-        let observe_roster_work = || {
+        // Capture both decisions under one roster observation. Fanout ranks
+        // introducing offices. Local work needs signed metadata, reachability
+        // and actual endpoints, never a retry for a different introducer alone.
+        let observe_roster_work = |tracker: &mut fanout::FanoutRoutes| {
             let (mut proofs, mut live, peers) = {
                 let roster = self.roster.lock().expect("roster lock");
                 (
@@ -3063,6 +3041,23 @@ impl Node {
             proofs.sort_by_key(|proof| proof.user_id.clone());
             live.sort_by_key(|proof| proof.user_id.clone());
             let now = std::time::Instant::now();
+            let changes = tracker.observe(
+                peers.iter().map(|peer| {
+                    let routes = peer
+                        .routes
+                        .iter()
+                        .map(|route| route.addr)
+                        .chain([peer.addr]);
+                    (
+                        wake::wake_identity(&peer.public),
+                        (
+                            (routes.collect(), peer.account_id.clone(), peer.post_office),
+                            peer.scheduling_deadline(now),
+                        ),
+                    )
+                }),
+                now,
+            );
             let mut peers: Vec<_> = peers
                 .into_iter()
                 .map(|peer| {
@@ -3070,7 +3065,13 @@ impl Node {
                     // its shorter public sync lease has expired.
                     let online = peer.scheduling_deadline(now).is_some_and(|at| at > now);
                     let fresh = peer.presence_deadline(now).is_some();
-                    let routes = peer.scheduling_endpoints();
+                    let mut routes = peer.scheduling_endpoints();
+                    if !peer.post_office {
+                        // Preserve source provenance for direct attachment paths.
+                        routes.0.retain(|&(_, source)| {
+                            source != crate::discovery::roster::RouteSource::PostOffice as u8
+                        });
+                    }
                     (
                         peer.public,
                         peer.account_id,
@@ -3083,11 +3084,12 @@ impl Node {
                 })
                 .collect();
             peers.sort_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
-            bincode::serialize(&(proofs, live, peers))
+            let projection = bincode::serialize(&(proofs, live, peers))
                 .ok()
-                .map(|bytes| <[u8; 32]>::from(Sha256::digest(bytes)))
+                .map(|bytes| <[u8; 32]>::from(Sha256::digest(bytes)));
+            (changes, projection)
         };
-        let mut roster_projection = observe_roster_work();
+        let (_, mut roster_projection) = observe_roster_work(&mut fanout_routes);
         let mut online_routes: HashMap<
             wake::WakeIdentity,
             (
@@ -3147,7 +3149,7 @@ impl Node {
             HashMap::new();
         let mut attachment_unsupported: HashMap<String, tokio::time::Instant> = HashMap::new();
         let mut revision = self.device_sync_policy_snapshot().1;
-        let mut fanout = fanout::FanoutQueue::default();
+        let mut fanout = fanout::FanoutQueue::new();
         let mut fanout_cursor = 0u64;
         let mut fanout_tasks = tokio::task::JoinSet::new();
         let mut fanout_owners = HashMap::new();
@@ -3339,7 +3341,9 @@ impl Node {
                     attachment_owners.insert(task.id(), owner);
                 }
             }
-            if maintenance_requested && let Some(state) = local_maintenance.take() {
+            if (maintenance_requested || fanout.needs_refill())
+                && let Some(state) = local_maintenance.take()
+            {
                 maintenance_requested = false;
                 let node = self.clone();
                 let Some(permit) = self.runtime_work.admit() else {
@@ -3616,6 +3620,7 @@ impl Node {
                 document_owners.insert(task.id(), owner);
             }
             while let Some(group) = fanout.start_next() {
+                let recovery = fanout.recovery_targets(group);
                 let node = self.clone();
                 let Some(permit) = self.runtime_work.admit() else {
                     return;
@@ -3643,7 +3648,9 @@ impl Node {
                         return (group, super::channels::FanoutProgress::Deferred);
                     }
                     let members = node.channel_members(group);
-                    let deferred = node.distribute_account_group_effects(group, &members).await;
+                    let deferred = node
+                        .distribute_account_group_effects_with_recovery(group, &members, &recovery)
+                        .await;
                     (group, deferred)
                 }));
                 fanout_owners.insert(task.id(), group);
@@ -3796,6 +3803,12 @@ impl Node {
                 }));
                 history_owners.insert(task.id(), owner);
             }
+            // Starting the last ready worker can release one fairness slot.
+            // Admit that refill before waiting on a potentially slow peer.
+            // The next pass takes local_maintenance before reaching this point.
+            if local_maintenance.is_some() && fanout.needs_refill() {
+                continue;
+            }
             let mut enqueue_all = initial_refresh;
             let mut reconcile_all = initial_refresh;
             initial_refresh = false;
@@ -3865,7 +3878,10 @@ impl Node {
             self.trace_account_client(&self.identity.public(), || {
                 format!(
                     "account_owner_local_state idle={}",
-                    !maintenance_requested && local_tasks.is_empty() && local_maintenance.is_some(),
+                    !maintenance_requested
+                        && !fanout.needs_refill()
+                        && local_tasks.is_empty()
+                        && local_maintenance.is_some(),
                 )
             });
             tokio::select! {
@@ -3877,9 +3893,9 @@ impl Node {
                             #[cfg(test)]
                             self.trace_account_client(&self.identity.public(), ||
                                 "operation_owner phase=local_turn_completed".into());
-                            local_maintenance::observe_fanout_turn(
-                                &mut fanout, &mut fanout_cursor,
-                                turn.fanout_after, turn.fanout, turn.affected,
+                            fanout.observe_page(
+                                &mut fanout_cursor,
+                                turn.fanout_after, turn.fanout, turn.fanout_more, turn.affected,
                             );
                             if let Some(turn) = turn.data {
                                 // Selection is read-only. Reserve against current
@@ -3973,17 +3989,16 @@ impl Node {
                     reconcile_all = true;
                 }
                 _ = roster_changes.changed() => {
-                    let changed = observe_fanout_routes(&mut fanout_routes);
+                    let (changes, projection) = observe_roster_work(&mut fanout_routes);
                     #[cfg(test)]
                     self.trace_account_client(&self.identity.public(), ||
                         "account_owner_roster_observed".into());
-                    if !changed.is_empty() {
+                    if !changes.affected.is_empty() {
                         fanout.wake_pending_for(|group| self.channel_members(group).iter().any(
-                            |member| changed.contains(&wake::wake_identity(member)),
+                            |member| changes.affected.contains(&wake::wake_identity(member)),
                         ));
                     }
-                    let projection = observe_roster_work();
-                    let semantic_change = !changed.is_empty()
+                    let semantic_change = changes.recovered
                         || projection.is_none()
                         || projection != roster_projection;
                     if !semantic_change {
@@ -4018,7 +4033,9 @@ impl Node {
                     self.trace_account_client(&self.identity.public(), || "account_local_work_dirty".into());
                 }
                 result = fanout_tasks.join_next_with_id(), if !fanout_tasks.is_empty() => {
-                    maintenance_requested = true;
+                    // Retirement releases capacity. The queue knows whether
+                    // the journal has more work. Other local lanes own their
+                    // own dirty notifications and repair deadlines.
                     let completion = match result {
                         Some(Ok((task, completion))) => {
                             fanout_owners.remove(&task);
@@ -4026,7 +4043,10 @@ impl Node {
                         },
                         Some(Err(error)) => {
                             log::debug!("account control fanout worker terminated: {error}");
-                            fanout_owners.remove(&error.id()).map(|group| (group, super::channels::FanoutProgress::Deferred))
+                            fanout_owners.remove(&error.id()).map(|group| {
+                                fanout.recovery_targets(group).invalidate_account_suffix();
+                                (group, super::channels::FanoutProgress::Deferred)
+                            })
                         }
                         None => None,
                     };
@@ -4483,7 +4503,9 @@ impl Node {
                 }
                 pending_refresh.retain(|id| certified.contains(id));
                 let directed = self.take_sibling_pull_requests();
-                let selected_sources = self.pending_account_operation_source_requests();
+                // Workers may have committed while we waited. Take one fresh
+                // snapshot only if a peer needs the mandatory control lane.
+                let mut selected_sources = None;
                 let mut current_routes = HashMap::new();
                 for device in devices {
                     let id = device.public.user_id();
@@ -4510,14 +4532,8 @@ impl Node {
                     let identity = wake::wake_identity(&device.public);
                     let routes = self
                         .routing_peer(&id)
-                        .map(|peer| {
-                            let mut routes: Vec<_> =
-                                peer.routes.iter().map(|route| route.addr).collect();
-                            routes.push(peer.addr);
-                            routes.sort_unstable();
-                            routes.dedup();
-                            routes
-                        })
+                        .as_ref()
+                        .map(wake::wake_routes)
                         .unwrap_or_default();
                     let changed = online_routes.get(&identity).is_none_or(
                         |(known_routes, previous, scope)| {
@@ -4545,7 +4561,11 @@ impl Node {
                     );
                     let requested = directed.contains(&identity);
                     let mandatory_only = !reconcile_all && !changed && !requested;
-                    if mandatory_only && !selected_sources.contains_key(&identity) {
+                    if mandatory_only
+                        && !selected_sources
+                            .get_or_insert_with(|| self.pending_account_operation_source_requests())
+                            .contains_key(&identity)
+                    {
                         continue;
                     }
                     if id == self.user_id() {

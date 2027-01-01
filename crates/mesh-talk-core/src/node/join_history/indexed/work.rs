@@ -56,6 +56,10 @@ impl HistoryWork {
         }
         Ok(())
     }
+    pub(in crate::node) fn receiving(&self, channel: ConversationId) -> bool {
+        self.receive.contains_key(&channel)
+    }
+
     pub(super) fn receive_full(&self) -> bool {
         self.receive.len() >= ACTIVE
     }

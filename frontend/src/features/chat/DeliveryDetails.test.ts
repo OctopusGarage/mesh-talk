@@ -885,3 +885,62 @@ it("retries unavailable times, caps secondary confirmations and discards stale a
     vi.unstubAllGlobals();
   }
 });
+
+it("updates an open delivered DM on later device receipts with one bounded trailing read", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { MessageTimes } = await import("./DeliveryDetails");
+  const { chat } = await import("@/lib/api/chat");
+  const { notifySyncInvalidation } = await import("@/lib/syncInvalidation");
+  const timing = { confirmed_at: 500, receipt_received_at: 1000 };
+  const row = { id: base.id!, status: "delivered" as const };
+  let release!: (rows: (typeof row)[]) => void;
+  const reads = vi
+    .spyOn(chat, "deliveryStatuses")
+    .mockResolvedValueOnce([row])
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    )
+    .mockResolvedValueOnce([{ ...row, other_confirmations: [timing] }]);
+  const user = useAuth.getState().user,
+    active = useChat.getState().active;
+  useAuth.setState({ user: { id: "me", username: "me", display_name: "Me" } });
+  useChat.setState({ active: { kind: "account", id: "peer", name: "Peer" } });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const wake = () => notifySyncInvalidation({ owner: "me", kind: "delivery" });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(MessageTimes, {
+          message: { ...base, delivery: "delivered", deliveryTiming: timing },
+        }),
+      ),
+    );
+    notifySyncInvalidation({ owner: "another", kind: "delivery" });
+    notifySyncInvalidation({ owner: "me", kind: "roster" });
+    notifySyncInvalidation({ owner: "me", kind: "state", scope: "documents" });
+    expect(reads).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      for (let i = 0; i < 20; i++) wake();
+    });
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(host.querySelectorAll(".border-t")).toHaveLength(0);
+    await act(async () => release([row]));
+    expect(reads).toHaveBeenCalledTimes(3);
+    expect(reads).toHaveBeenLastCalledWith("me", "peer", [base.id!]);
+    expect(host.querySelectorAll(".border-t")).toHaveLength(1);
+    useChat.setState({ active: null });
+    wake();
+    expect(reads).toHaveBeenCalledTimes(3);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    reads.mockRestore();
+    useAuth.setState({ user });
+    useChat.setState({ active });
+    vi.unstubAllGlobals();
+  }
+});

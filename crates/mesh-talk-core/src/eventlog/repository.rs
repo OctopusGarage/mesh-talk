@@ -28,6 +28,7 @@ pub(crate) mod retirement;
 mod schema;
 pub(crate) use metadata::ConversationMetadata;
 pub(crate) use metadata::DomainChargeMetadata;
+pub(crate) use metadata::ProfilePublication;
 pub(crate) use retirement::ConversationChargeMetadata;
 #[cfg(test)]
 mod tests;
@@ -59,7 +60,7 @@ pub(crate) struct CommittedHeader {
     pub header: EventHeader,
     pub active: bool,
 }
-const SELECT_SCOPED_RETAINED_ID: &str = "SELECT EXISTS(SELECT 1 FROM retained_events INDEXED BY retained_events_ids WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB) AND id=CAST(?3 AS BLOB))";
+const SELECT_SCOPED_RETAINED_ID: &str = "SELECT 1 FROM retained_events INDEXED BY retained_events_ids WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB) AND id=CAST(?3 AS BLOB)";
 const HEADER_COLUMNS: &str = "id,conversation,author,seq,lamport,wall_clock,kind,parent_count,encoded_bytes,ciphertext_bytes,signature_bytes,stored_bytes";
 // Intrinsic Ed25519 evidence only: no bodies, visibility or authorization. Exact
 // bytes are fetched and their canonical content hash is checked on every read.
@@ -92,9 +93,14 @@ struct RankedHeader {
     source_epoch: u64,
     commit: i64,
     header: EventHeader,
+    // Static format discriminator only. Never retain bytes from a body,
+    // a BLOB location, a grant or the outcome of the full receipt parser.
+    excluded_prefix: Option<(CommittedSource, &'static [&'static [u8]])>,
 }
 
 type NetworkAuthorityRevisions = (i64, i64, Option<[i64; 32]>);
+
+type RevisionPairCache = std::sync::Mutex<Option<(CommittedSource, (i64, i64))>>;
 
 struct NetworkRevisionSnapshot {
     committed: CommittedSource,
@@ -110,6 +116,23 @@ struct PublishedOrder {
     generation: order::OrderGeneration,
 }
 
+/// Raw facts for one published logical order. Consumers select their own
+/// event kinds. A matching source never grants access to a conversation.
+#[derive(Clone, Copy)]
+pub(crate) struct OrderedSelection {
+    pub(crate) generation: order::OrderGeneration,
+    pub(crate) kinds: [i64; 32],
+    pub(crate) destructive: i64,
+}
+
+// One local publication slice. Control and directory consumers walk it
+// separately in the same order. Retain no event bodies or access decisions.
+const SELECTION_PAGE_SIZE: usize = 16;
+struct SelectionPage {
+    source: CommittedSource,
+    entries: std::collections::VecDeque<(ConversationId, OrderedSelection)>,
+}
+
 pub(crate) struct EventRepository {
     database: RepositoryOwner,
     domain: EventDomainId,
@@ -121,10 +144,14 @@ pub(crate) struct EventRepository {
     store_uuid: [u8; 16],
     selection_owner: [u8; 16],
     selection_admission: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    projection_revisions: std::sync::Mutex<Option<(CommittedSource, (i64, i64))>>,
+    projection_revisions: RevisionPairCache,
+    mailbox_revisions: RevisionPairCache,
     network_revisions: std::sync::Mutex<Option<NetworkRevisionSnapshot>>,
+    last_kind_probe: std::sync::Mutex<Option<metadata::KindProbe>>,
+    last_active_event: std::sync::Mutex<Option<(CommittedSource, EventId, ConversationId)>>,
     history_binding: std::sync::Mutex<Option<(CommittedSource, network::HistorySyncBinding)>>,
     published_order: std::sync::Mutex<Option<PublishedOrder>>,
+    selection_page: std::sync::Mutex<Option<SelectionPage>>,
     rank_headers: std::sync::Mutex<Vec<Option<RankedHeader>>>,
     receive_owner: std::sync::OnceLock<receiving::ReceiveOwner>,
     #[cfg(test)]
@@ -236,9 +263,13 @@ impl EventRepository {
             selection_owner: *uuid::Uuid::new_v4().as_bytes(),
             selection_admission: Default::default(),
             projection_revisions: Default::default(),
+            mailbox_revisions: Default::default(),
             network_revisions: Default::default(),
+            last_kind_probe: Default::default(),
+            last_active_event: Default::default(),
             history_binding: Default::default(),
             published_order: Default::default(),
+            selection_page: Default::default(),
             rank_headers: Default::default(),
             receive_owner: Default::default(),
             #[cfg(test)]
@@ -441,7 +472,7 @@ impl EventRepository {
         c.execute("INSERT INTO event_author_max VALUES(?1,?2,?3,?4) ON CONFLICT(domain,conversation,author) DO UPDATE SET max_seq=max(max_seq,excluded.max_seq)",params![domain,conv,event.author.ed25519_pub().as_slice(),event.seq.to_be_bytes().as_slice()])?;
         c.execute("UPDATE event_conversations SET revision=?3,event_count=?4,stored_bytes=?5,max_lamport=?6,v2_count=?7,v3_count=?8,v4_count=?9,estimated_bytes=?10 WHERE domain=?1 AND conversation=?2",params![domain,conv,revision,count,stored,max.max(event.lamport).to_be_bytes().as_slice(),v2,v3,v4,estimated])?;
         if event.kind != EventKind::Profile && !has_profile_parent {
-            self.carry_negative_profile_snapshot_on(
+            self.carry_profile_progress_on(
                 c,
                 previous_source_revision,
                 source_revision,
@@ -468,42 +499,54 @@ impl EventRepository {
         ids: &[EventId],
         scope_hint: &mut Option<ConversationId>,
     ) -> Result<usize, LogError> {
-        self.database.read(|c| {
-            // The exclusive connection guard covers the whole page. Consecutive
-            // IDs in one conversation share its current retirement check.
-            let mut active: Option<ConversationId> = None;
-            let mut retained = c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?;
-            for (index, id) in ids.iter().enumerate() {
-                if let Some(conv) = active.or(*scope_hint) {
-                    // A covering index proves the exact ID without touching the
-                    // signed body's table page. A miss may belong to another scope.
-                    let present: bool = retained.query_row(
-                        params![
-                            self.domain.0.as_slice(),
-                            conv.as_bytes().as_slice(),
-                            id.as_bytes().as_slice()
-                        ],
-                        |row| row.get(0),
-                    )?;
-                    if present {
-                        // A previous page suggests only an index key. Retirement
-                        // authority never survives the connection guard.
-                        if active.is_none() {
-                            self.require_active_on(c, &conv)?;
-                            active = Some(conv);
-                        }
-                        continue;
+        self.database
+            .read(|c| self.retained_prefix_len_on(c, ids, scope_hint, |id| Ok(Some(*id))))
+    }
+
+    /// Resolve keys lazily on this repository's guarded connection. Neither
+    /// a missing mapping nor an absent event permits skipping the next key.
+    pub(crate) fn retained_prefix_len_on(
+        &self,
+        c: &Connection,
+        ids: &[EventId],
+        scope_hint: &mut Option<ConversationId>,
+        mut resolve: impl FnMut(&EventId) -> Result<Option<EventId>, LogError>,
+    ) -> Result<usize, LogError> {
+        // The exclusive connection guard covers the whole page. Consecutive
+        // IDs in one conversation share its current retirement check.
+        let mut active: Option<ConversationId> = None;
+        let mut retained = c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?;
+        retained.raw_bind_parameter(1, self.domain.0.as_slice())?;
+        if let Some(conv) = *scope_hint {
+            retained.raw_bind_parameter(2, conv.as_bytes().as_slice())?;
+        }
+        for (index, key) in ids.iter().enumerate() {
+            let Some(id) = resolve(key)? else {
+                return Ok(index);
+            };
+            if let Some(conv) = active.or(*scope_hint) {
+                // A covering index proves the exact ID without touching the
+                // signed body's table page. A miss may belong to another scope.
+                retained.raw_bind_parameter(3, id.as_bytes().as_slice())?;
+                if retained.raw_query().next()?.is_some() {
+                    // A previous page suggests only an index key. Retirement
+                    // authority never survives the connection guard.
+                    if active.is_none() {
+                        self.require_active_on(c, &conv)?;
+                        active = Some(conv);
                     }
+                    continue;
                 }
-                let Some(conv) = self.event_conversation_on(c, id)? else {
-                    return Ok(index);
-                };
-                self.require_active_on(c, &conv)?;
-                active = Some(conv);
-                *scope_hint = active;
             }
-            Ok(ids.len())
-        })
+            let Some(conv) = self.event_conversation_on(c, &id)? else {
+                return Ok(index);
+            };
+            self.require_active_on(c, &conv)?;
+            retained.raw_bind_parameter(2, conv.as_bytes().as_slice())?;
+            active = Some(conv);
+            *scope_hint = active;
+        }
+        Ok(ids.len())
     }
 
     /// Inherent allocation bound: one complete signed Event, including arbitrarily
@@ -531,22 +574,23 @@ impl EventRepository {
             return Err(LogError::InvalidPageBudget);
         }
         self.database.read(|c| {
-            let Some(header) = self.header_on(c, id)? else {
-                return Ok(None);
-            };
-            let required = header
-                .stored_bytes
-                .checked_mul(3)
-                .and_then(|n| n.checked_add(std::mem::size_of::<Event>()))
-                .ok_or(LogError::RepositoryCounterExhausted)?;
-            if required > bytes {
-                return Err(LogError::PageBudgetTooSmall { required });
-            }
-            self.get_on(c, id)
+            self.get_with_header_on(
+                c,
+                id,
+                |row| {
+                    let header = self.visible_header_on(c, row)?;
+                    let required = header.body_allocation()?;
+                    if required > bytes {
+                        return Err(LogError::PageBudgetTooSmall { required });
+                    }
+                    Ok(header)
+                },
+                |_| Ok(()),
+            )
         })
     }
     pub(crate) fn get_on(&self, c: &Connection, id: &EventId) -> Result<Option<Event>, LogError> {
-        self.get_checked_on(c, id, |_| Ok(()))
+        self.get_checked_on(c, id, None, |_| Ok(()))
     }
 
     // Keep the header cursor open through the body copy. Callers can enforce
@@ -555,6 +599,70 @@ impl EventRepository {
         &self,
         c: &Connection,
         id: &EventId,
+        upload: Option<&network::NetworkView>,
+        check: impl FnOnce(&EventHeader) -> Result<(), LogError>,
+    ) -> Result<Option<Event>, LogError> {
+        self.get_with_header_on(
+            c,
+            id,
+            |row| {
+                if let Some(view) = upload {
+                    // Keep retirement validation inside this active MAIN row. A
+                    // scratch selection alone cannot establish the body's scope.
+                    if ConversationId::new(blob(row, 1)?) != view.binding.conversation {
+                        return Err(corrupt("selected upload conversation differs"));
+                    }
+                    self.validate_committed_view_on(c, view, None)?;
+                    read_header(row)
+                } else {
+                    self.visible_header_on(c, row)
+                }
+            },
+            check,
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn scope_query_count(&self) -> usize {
+        self.scope_queries
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(super) fn read_parent_page(
+        &self,
+        walk: &mut super::persist::ParentWalk,
+        #[cfg(test)] check_read: impl Fn(&EventId) -> Result<(), LogError>,
+    ) -> Result<(), LogError> {
+        self.database.read(|c| {
+            // Only this connection guard excludes local retirement. Resolve
+            // the actual scope before decoding each row, including a foreign
+            // parent that can itself be retiring. Never reuse a body proof.
+            let mut active = None;
+            walk.read_page(|id| {
+                #[cfg(test)]
+                check_read(id)?;
+                self.get_with_header_on(
+                    c,
+                    id,
+                    |row| {
+                        let actual = ConversationId::new(blob(row, 1)?);
+                        if active != Some(actual) {
+                            self.require_active_on(c, &actual)?;
+                            active = Some(actual);
+                        }
+                        read_header(row)
+                    },
+                    |_| Ok(()),
+                )
+            })
+        })
+    }
+
+    fn get_with_header_on(
+        &self,
+        c: &Connection,
+        id: &EventId,
+        visible_header: impl FnOnce(&Row<'_>) -> Result<EventHeader, LogError>,
         check: impl FnOnce(&EventHeader) -> Result<(), LogError>,
     ) -> Result<Option<Event>, LogError> {
         // End both SQL result lifetimes before deserializing. During the BLOB
@@ -569,22 +677,38 @@ impl EventRepository {
             let Some(row) = rows.next()? else {
                 return Ok(None);
             };
-            let header = self.visible_header_on(c, row)?;
+            let header = visible_header(row)?;
             if size(row, 12)? != size(row, 11)? {
                 return Err(corrupt("stored event length disagrees with body"));
             }
             check(&header)?;
-            #[cfg(test)]
-            self.body_fetches
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let bytes: Vec<u8> = c
-                .prepare_cached("SELECT body FROM retained_events WHERE domain=?1 AND id=?2")?
+            (header, self.copy_body_on(c, id)?)
+        };
+        self.decode_body_on(c, id, header, bytes).map(Some)
+    }
+
+    // The caller still holds the row whose scope, stored length and budget
+    // it checked. Never take this shortcut with a header from a previous read.
+    fn copy_body_on(&self, c: &Connection, id: &EventId) -> Result<Vec<u8>, LogError> {
+        #[cfg(test)]
+        self.body_fetches
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(
+            c.prepare_cached("SELECT body FROM retained_events WHERE domain=?1 AND id=?2")?
                 .query_row(
                     params![self.domain.0.as_slice(), id.as_bytes().as_slice()],
                     |row| row.get(0),
-                )?;
-            (header, bytes)
-        };
+                )?,
+        )
+    }
+
+    fn decode_body_on(
+        &self,
+        c: &Connection,
+        id: &EventId,
+        header: EventHeader,
+        bytes: Vec<u8>,
+    ) -> Result<Event, LogError> {
         let packed = header.stored_bytes != bytes.len();
         let mut disk_header = header;
         if packed {
@@ -613,7 +737,7 @@ impl EventRepository {
         {
             return Err(corrupt("event body and indexed metadata disagree"));
         }
-        Ok(Some(event))
+        Ok(event)
     }
     /// Called only after current source/header, canonical form and content hash
     /// checks. A hit proves the same signature, never permission to read an ID.
@@ -670,6 +794,13 @@ impl EventRepository {
     }
 }
 impl EventHeader {
+    fn body_allocation(&self) -> Result<usize, LogError> {
+        self.stored_bytes
+            .checked_mul(3)
+            .and_then(|n| n.checked_add(std::mem::size_of::<Event>()))
+            .ok_or(LogError::RepositoryCounterExhausted)
+    }
+
     pub(crate) fn of(event: &Event, stored_bytes: usize) -> Self {
         Self {
             id: event.id,

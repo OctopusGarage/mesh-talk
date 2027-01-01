@@ -11,8 +11,11 @@ use crate::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bincode::Options;
 use futures_util::StreamExt;
-use std::sync::Arc;
-use tokio::{net::TcpStream, time::timeout};
+use std::sync::{Arc, Mutex};
+use tokio::{
+    net::TcpStream,
+    time::{Instant, timeout},
+};
 use tokio_rustls::rustls::{ClientConfig, RootCertStore, crypto::ring, pki_types::CertificateDer};
 use tokio_tungstenite::{
     Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
@@ -50,10 +53,30 @@ pub struct MailItem {
     pub id: String,
     pub cursor: i64,
     pub event: String,
+    pub expires: Option<i64>,
+    pub signature: Option<String>,
 }
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+/// Only a completed deposit can report terminal expiry or eviction. A
+/// challenge refusal or transport error must never advance the export cursor.
+#[derive(Debug)]
+pub struct DepositGone;
+impl std::fmt::Display for DepositGone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("office no longer accepts this envelope")
+    }
+}
+impl std::error::Error for DepositGone {}
+
+pub fn action_status(action: &str, status: u16) -> io::Result<()> {
+    if action == "deposit" && status == 410 {
+        return Err(io::Error::other(DepositGone));
+    }
+    reply_status(status)
 }
 
 pub fn reply_status(status: u16) -> io::Result<()> {
@@ -79,6 +102,7 @@ struct Signer<'a> {
     device: &'a DeviceIdentity,
     account: &'a str,
     certificate: Option<&'a DeviceCertificate>,
+    recipient: Option<&'a str>,
     authorize: Authority<'a>,
 }
 
@@ -88,6 +112,9 @@ pub struct MailboxHttp {
     client: reqwest::Client,
     socket_tls: Connector,
     proxy: Option<std::net::SocketAddrV4>,
+    // Only this pinned client's existing retry owners observe the pause.
+    // No sleeping task, shared global state or lock across network I/O.
+    unavailable_until: Mutex<Option<Instant>>,
 }
 
 // Only the configured office authority is visible before the TLS handshake.
@@ -175,7 +202,38 @@ impl MailboxHttp {
             url,
             key,
             client: client.build().map_err(io::Error::other)?,
+            unavailable_until: Mutex::new(None),
         })
+    }
+
+    fn check_available(&self) -> io::Result<()> {
+        if self
+            .unavailable_until
+            .lock()
+            .expect("office retry")
+            .is_some_and(|at| Instant::now() < at)
+        {
+            return Err(io::ErrorKind::ConnectionRefused.into());
+        }
+        Ok(())
+    }
+
+    fn observe_unavailable(&self, status: u16, headers: &reqwest::header::HeaderMap) {
+        if status == 503
+            && headers
+                .get("mesh-talk-unavailable")
+                .is_some_and(|v| v == "storage-quota")
+            && let Some(seconds) = headers
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .filter(|s| {
+                    s.len() <= 3 && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit())
+                })
+                .and_then(|s| s.parse::<u64>().ok())
+        {
+            let until = Instant::now() + Duration::from_secs(seconds.min(300));
+            *self.unavailable_until.lock().expect("office retry") = Some(until);
+        }
     }
 
     pub async fn bridge_socket(&self, body: &Value) -> io::Result<Socket> {
@@ -183,6 +241,7 @@ impl MailboxHttp {
     }
 
     async fn upgrade(&self, path: &str, body: &Value) -> io::Result<Socket> {
+        self.check_available()?;
         let mut url = self.url.join(path).map_err(io::Error::other)?;
         url.set_scheme("wss")
             .map_err(|_| invalid("invalid office socket origin"))?;
@@ -211,10 +270,14 @@ impl MailboxHttp {
         .await
         .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
         .map_err(|error| match error {
-            tokio_tungstenite::tungstenite::Error::Http(response)
-                if response.status().as_u16() == 403 =>
-            {
-                io::Error::from(io::ErrorKind::PermissionDenied)
+            tokio_tungstenite::tungstenite::Error::Http(response) => {
+                let status = response.status().as_u16();
+                self.observe_unavailable(status, response.headers());
+                if status == 403 {
+                    io::ErrorKind::PermissionDenied.into()
+                } else {
+                    io::ErrorKind::ConnectionRefused.into()
+                }
             }
             _ => io::Error::from(io::ErrorKind::ConnectionRefused),
         })?;
@@ -230,6 +293,7 @@ impl MailboxHttp {
     }
 
     pub async fn post(&self, action: &'static str, body: &Value) -> io::Result<Value> {
+        self.check_available()?;
         let target = self
             .url
             .join(&format!("/v1/{action}"))
@@ -242,7 +306,8 @@ impl MailboxHttp {
             .send()
             .await
             .map_err(io::Error::other)?;
-        reply_status(response.status().as_u16())?;
+        self.observe_unavailable(response.status().as_u16(), response.headers());
+        action_status(action, response.status().as_u16())?;
         let mut data = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(io::Error::other)? {
             if chunk.len() > MAX_RESPONSE - data.len() {
@@ -253,11 +318,7 @@ impl MailboxHttp {
         serde_json::from_slice(&data).map_err(|_| invalid("invalid office reply"))
     }
 
-    async fn verify_identity(&self) -> io::Result<()> {
-        let mut challenge = [0u8; 32];
-        OsRng.fill_bytes(&mut challenge);
-        let challenge = hex::encode(challenge);
-        let identity = self.post("identity", &json!({"client":challenge})).await?;
+    fn verify_identity(&self, challenge: &str, identity: &Value) -> io::Result<()> {
         let signature = identity["signature"]
             .as_str()
             .ok_or(invalid("missing office identity proof"))?;
@@ -276,16 +337,37 @@ impl MailboxHttp {
         action: &str,
         payload: &str,
     ) -> io::Result<Value> {
+        self.bridge_session_proof(device, account, mailbox, action, payload, async |_| {
+            Ok(None)
+        })
+        .await
+        .map(|(proof, _)| proof)
+    }
+
+    /// An existing authenticated inventory connection can return a fresh
+    /// office signature and one-use challenge together. None means no frame
+    /// was submitted. Never repeat an ambiguous request on another transport.
+    pub async fn bridge_session_proof(
+        &self,
+        device: &DeviceIdentity,
+        account: &str,
+        mailbox: &str,
+        action: &str,
+        payload: &str,
+        session: impl AsyncFnOnce(Value) -> io::Result<Option<Value>>,
+    ) -> io::Result<(Value, bool)> {
         self.proof(
             Signer {
                 device,
                 account,
                 certificate: None,
+                recipient: None,
                 authorize: &|| Ok(()),
             },
             mailbox,
             action,
             payload,
+            session,
         )
         .await
     }
@@ -296,31 +378,57 @@ impl MailboxHttp {
         mailbox: &str,
         action: &str,
         payload: &str,
-    ) -> io::Result<Value> {
+        session: impl AsyncFnOnce(Value) -> io::Result<Option<Value>>,
+    ) -> io::Result<(Value, bool)> {
         let Signer {
             device,
             account,
             certificate,
+            recipient,
             authorize,
         } = signer;
         authorize()?;
         let device_key = hex::encode(device.public().ed25519_pub);
-        self.verify_identity().await?;
-        authorize()?;
+        self.check_available()?;
         let mut body = json!({"account":account,"device":device_key,"mailbox":mailbox});
         if let Some(cert) = certificate {
             body["certificate"] = json!(hex::encode(cert.signature));
         }
-        let challenge = self.post("challenge", &body).await?;
+        let mut client = [0u8; 32];
+        OsRng.fill_bytes(&mut client);
+        let client = hex::encode(client);
+        let mut request = body.clone();
+        request["client"] = json!(client);
+        let challenge = if let Some(reply) = session(request).await? {
+            self.verify_identity(&client, &reply)?;
+            reply
+        } else {
+            let identity = self.post("identity", &json!({"client":client})).await?;
+            self.verify_identity(&client, &identity)?;
+            authorize()?;
+            self.post("challenge", &body).await?
+        };
         authorize()?;
         let nonce = challenge["nonce"]
             .as_str()
             .ok_or(invalid("missing office nonce"))?;
         fixed_hex::<32>(nonce)?;
         body["nonce"] = json!(nonce);
+        let addressed;
+        let payload = if let Some(to) = recipient
+            && action == "deposit"
+            && challenge["direct"] == 1
+            && challenge["accountAccess"] == true
+        {
+            body["to"] = json!(to);
+            addressed = format!("direct-v1:{to}:{payload}");
+            &addressed
+        } else {
+            payload
+        };
         let signed = office_request_text(action, account, &device_key, mailbox, nonce, payload);
         body["signature"] = json!(hex::encode(device.sign(signed.as_bytes())));
-        Ok(body)
+        Ok((body, challenge["socketProof"] == 1))
     }
 
     pub fn verify_receipt(
@@ -382,7 +490,7 @@ impl MailPage {
         self,
         mailbox: &[u8; 32],
         mut cursor: i64,
-        mut commit: impl FnMut(&Event, i64, i64) -> io::Result<bool>,
+        mut commit: impl FnMut(&Event, i64, &MailItem) -> io::Result<bool>,
     ) -> io::Result<i64> {
         if !(0..=MAX_CURSOR).contains(&cursor) {
             return Err(invalid("invalid mailbox cursor"));
@@ -392,7 +500,8 @@ impl MailPage {
             if item.cursor <= cursor || item.cursor > MAX_CURSOR || item.event.len() > 131_038 {
                 return Err(invalid("invalid upstream mailbox item"));
             }
-            let wire = hex::decode(item.event).map_err(|_| invalid("invalid upstream envelope"))?;
+            let wire =
+                hex::decode(&item.event).map_err(|_| invalid("invalid upstream envelope"))?;
             let size = wire.len() as u32;
             if !browser_mail_page_allows(index as u32, bytes, size)
                 || wire.get(..32) != Some(fixed_hex::<32>(&item.id)?.as_slice())
@@ -406,7 +515,7 @@ impl MailPage {
                 .deserialize(&wire)
                 .map_err(|_| invalid("invalid upstream event"))?;
 
-            if !commit(&event, cursor, item.cursor)? {
+            if !commit(&event, cursor, &item)? {
                 break;
             }
             cursor = item.cursor;
@@ -424,6 +533,8 @@ pub struct DeviceMailbox<'a> {
     device: &'a DeviceIdentity,
     certificate: DeviceCertificate,
     mailbox: RelayMailbox,
+    peer: [u8; 32],
+    recipient: Option<String>,
     account: String,
     id: String,
 }
@@ -446,6 +557,8 @@ impl MailboxHttp {
             device,
             account: hex::encode(certificate.account_ed25519_pub),
             id: hex::encode(mailbox.id().as_bytes()),
+            peer: peer.ed25519_pub,
+            recipient: None,
             certificate,
             mailbox,
         })
@@ -453,6 +566,15 @@ impl MailboxHttp {
 }
 
 impl<'a> DeviceMailbox<'a> {
+    /// Use only a verified account binding for this exact peer. Old offices
+    /// continue to receive the original, unaddressed deposit proof.
+    pub(crate) fn addressed_to(mut self, account: Option<&str>) -> Self {
+        if let Some(id) = account.filter(|id| fixed_hex::<16>(id).is_ok()) {
+            self.recipient = Some(format!("{id}{}", hex::encode(self.peer)));
+        }
+        self
+    }
+
     pub fn authorized_by(mut self, authorize: Authority<'a>) -> Self {
         self.authorize = authorize;
         self
@@ -464,18 +586,20 @@ impl<'a> DeviceMailbox<'a> {
         field: &str,
         value: Value,
     ) -> io::Result<Value> {
-        let mut body = self
+        let (mut body, _) = self
             .http
             .proof(
                 Signer {
                     device: self.device,
                     account: &self.account,
                     certificate: Some(&self.certificate),
+                    recipient: self.recipient.as_deref(),
                     authorize: self.authorize,
                 },
                 &self.id,
                 action,
                 payload,
+                async |_| Ok(None),
             )
             .await?;
         body[field] = value;
@@ -535,18 +659,20 @@ impl<'a> DeviceMailbox<'a> {
 
     async fn event_proof(&self) -> io::Result<Value> {
         const SUBSCRIBE: &str = r#"{"subscribe":true}"#;
-        let mut proof = self
+        let (mut proof, _) = self
             .http
             .proof(
                 Signer {
                     device: self.device,
                     account: &self.account,
                     certificate: Some(&self.certificate),
+                    recipient: self.recipient.as_deref(),
                     authorize: self.authorize,
                 },
                 &self.id,
                 "events",
                 &hex::encode(Sha256::digest(SUBSCRIBE.as_bytes())),
+                async |_| Ok(None),
             )
             .await?;
         proof["packet"] = json!(SUBSCRIBE);
@@ -590,13 +716,13 @@ impl<'a> DeviceMailbox<'a> {
         let cursor = page.visit(
             self.mailbox.id().as_bytes(),
             after,
-            |outer, previous, next| {
+            |outer, previous, item| {
                 (self.authorize)()?;
                 let inner = self
                     .mailbox
                     .open(outer)
                     .map_err(|_| invalid("invalid device envelope"))?;
-                commit(inner, previous, next)?;
+                commit(inner, previous, item.cursor)?;
                 Ok(true)
             },
         )?;

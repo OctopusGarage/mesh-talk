@@ -300,6 +300,53 @@ impl IndexedFileMessageIdentities {
                 .map_or(event, |key| key.1))
         })
     }
+    pub(super) const LOOKUP_PAGE: usize = 64;
+
+    // Resolve only requested metadata. A retained miss could hide a later
+    // identity import. Keep the bindings local to this page and this profile.
+    pub(super) fn resolve_page(
+        &self,
+        host: ConversationId,
+        page: &mut [EventId],
+    ) -> Result<(), LogError> {
+        match page {
+            [] => return Ok(()),
+            [id] => {
+                *id = self.logical(host, *id)?;
+                return Ok(());
+            }
+            _ if page.len() > Self::LOOKUP_PAGE => return Err(LogError::InvalidPageBudget),
+            _ => {}
+        }
+        let placeholders = vec!["?"; page.len()].join(",");
+        let sql = format!(
+            "SELECT manifest,host,logical FROM file_identity_aliases WHERE manifest IN ({placeholders})"
+        );
+        let bindings = self.source.profile().database().read(|c| {
+            let mut statement = c.prepare_cached(&sql)?;
+            let keys = page.iter().map(|id| id.as_bytes().as_slice());
+            let mut rows = statement.query(rusqlite::params_from_iter(keys))?;
+            let mut bindings = std::collections::HashMap::new();
+            while let Some(row) = rows.next()? {
+                let manifest = EventId::new(blob(row, 0)?);
+                let conversation = ConversationId::new(blob(row, 1)?);
+                let logical = EventId::new(blob(row, 2)?);
+                if conversation == host {
+                    bindings.insert(manifest, logical);
+                }
+            }
+            Ok(bindings)
+        })?;
+        // SQL may reorder keys and collapse duplicates. Preserve caller order
+        // and apply exactly one binding, including for repeated manifests.
+        for id in page {
+            if let Some(&logical) = bindings.get(id) {
+                *id = logical;
+            }
+        }
+        Ok(())
+    }
+
     fn verify_recent(&self, event: &Event) -> Option<Identity> {
         // Each wire body has a fixed prefix and at most 8 KiB of payload.
         const CAPACITY: usize = 4;

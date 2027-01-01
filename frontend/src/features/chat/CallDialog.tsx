@@ -24,7 +24,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { IdentityGlyph } from "@/components/identity";
-import { usePresenceFor } from "@/store/presence";
+import { usePresence } from "@/store/presence";
 import { useCalls, type CallPhase } from "@/store/calls";
 import { useChat } from "@/store/chat";
 import { useSettings } from "@/store/settings";
@@ -63,8 +63,9 @@ export function CallButtons({
   const { t } = useTranslation();
   const callsEnabled = useSettings((s) => s.callsEnabled);
   const phase = useCalls((s) => s.phase);
-  const presence = usePresenceFor(accountId);
-  const online = presence.online;
+  const online = usePresence(
+    (s) => callsEnabled && s.map[accountId]?.online === true,
+  );
   const [choosing, choose] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const compactTrigger = useRef<HTMLButtonElement | null>(null);

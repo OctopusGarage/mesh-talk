@@ -1,5 +1,6 @@
 import {
   result,
+  localPreference,
   committed,
   storageKey,
   protect,
@@ -19,9 +20,10 @@ import {
 } from "./device.js";
 import { outboxPolicy, receiptIsLive, type OutboxPolicy } from "./envelope.js";
 import { makeReceipt, openReceipt } from "./receipt.js";
-import { federatedMailbox, wrapMail, openMail } from "./mailbox.js";
+import { federatedMailbox, wrapMail, openMail, newMessageId } from "./mailbox.js";
 import { ConnectionProblem } from "./connection.js";
-import { mailRequest, officeCandidateLimit } from "./office.js";
+import { readRestrictions } from "./office-access.js";
+import { mailRequest, officeCandidateLimit, OfficeUnavailable } from "./office.js";
 import {
   GatewayError,
   accountChat,
@@ -85,6 +87,9 @@ interface Row {
   officeKey?: string;
   fallbackKey?: string;
   alternates?: string[];
+  // Same immutable event, bounded by the approvals at enqueue time.
+  // Absence on older installations preserves the single-office decision.
+  officeSet?: string[];
   custody?: { office: string; receipt: CustodyReceipt; observedAt?: number };
   requiresRetry?: boolean;
   historyCustody?: boolean;
@@ -119,16 +124,30 @@ export interface View extends Array<
 }
 interface SubmitOptions {
   eventIds?: string[];
+  remainingOffices?: readonly Office[];
   current?: () => boolean;
   recoveryOnly?: boolean;
   explicitRetry?: boolean;
   transfer?: boolean;
+  // User-confirmed retry of a specific batch of older, single-office rows.
+  confirmedMove?: { from: string; to: string };
   probe?: () => Promise<boolean>;
 }
 
 // Order the visible window by send time before eviction. Stable ties keep
 // the existing order. Mailbox cursors and ratchet processing stay in wire order.
 function recentMessages(rows: StoredMessage[]) {
+  // A desktop projection can precede or follow the same office delivery.
+  // Keep the local record (including its receipt times) in both the live
+  // window and the eviction candidates. Also repairs older mixed snapshots
+  // on read without touching the durable cursor or skipping a receipt.
+  const local = new Set(rows.map((row) => row.id));
+  let kept = 0;
+  for (const row of rows) {
+    if (row.native && local.has(row.native)) continue;
+    rows[kept++] = row;
+  }
+  rows.length = kept;
   return rows.sort((a, b) => a.clock - b.clock).slice(-32);
 }
 
@@ -270,7 +289,7 @@ export async function queueText(
             next: null,
           };
       current.inbox = inboxForPeer(current, peer);
-      const id = hex(crypto.getRandomValues(new Uint8Array(32)));
+      const id = hex(newMessageId());
       const prepared = !office
         ? {
             event: undefined,
@@ -359,9 +378,13 @@ export async function queueText(
       archive(tx);
       tx.objectStore("sessions").put(saved, scope);
       if (intent) outbox.delete(intent.eventId);
+      const approved = office && [...new Set([
+        office.key,
+        ...(intent ? [intent.fallbackKey!, ...(intent.alternates ?? [])] : fallbackKeys ?? []),
+      ])].slice(0, officeCandidateLimit);
       const row: Row = {
         ...(office
-          ? { officeKey: office.key }
+          ? { officeKey: office.key, ...(approved && approved.length > 1 ? { officeSet: approved } : {}) }
           : fallbackKeys?.length
             ? {
                 fallbackKey: fallbackKeys[0],
@@ -535,6 +558,7 @@ async function depositHistory(
 
 export function temporaryDeliveryFailure(error: unknown) {
   return (
+    error instanceof OfficeUnavailable ||
     (error instanceof ConnectionProblem && !error.status) ||
     (error instanceof GatewayError && [502, 503, 504].includes(error.status))
   );
@@ -564,7 +588,10 @@ async function pinRoute(
   }
   delete current.fallbackKey;
   delete current.alternates;
-  if (office) current.officeKey = office.key;
+  if (office) {
+    current.officeKey = office.key;
+    if (transfer) delete current.officeSet;
+  }
   else {
     current.route = "desktop";
     if (!current.desktop && desktop) current.desktop = desktop;
@@ -585,7 +612,8 @@ function hasLiveCustody(row: Row, now: number) {
   );
 }
 
-// Only on chat open, route changes or submission. The window of 32 rendered
+// On open, route change, submission or a receipt while retry is visible.
+// The window of 32 rendered
 // messages cannot prove that the bounded, durable queue is empty.
 export async function pendingWork(target: Target, office?: Office) {
   const binding = await savedBinding();
@@ -693,9 +721,11 @@ export async function deliverPending(
   {
     current,
     eventIds,
+    remainingOffices,
     recoveryOnly = false,
     explicitRetry = false,
     transfer = false,
+    confirmedMove,
     probe,
   }: SubmitOptions = {},
 ) {
@@ -710,6 +740,18 @@ export async function deliverPending(
     const db = await borrowDatabase();
     let attempted;
     try {
+      if (confirmedMove) {
+        if (!office || !explicitRetry || !current?.() || !eventIds?.length ||
+            transfer || recoveryOnly || confirmedMove.to !== office.key ||
+            confirmedMove.from === office.key) return 0;
+        const saved = await localPreference<{office?: Office; backups?: Office[]}>(
+          "route/" + target.account + "/" + target.device,
+        );
+        if ((await readRestrictions()).some(r => r.key === office.key) ||
+            saved?.office?.key !== confirmedMove.from ||
+            !saved.backups?.some(o => o.key === office.key && o.url === office.url))
+          return 0;
+      }
       const store = db.transaction("outbox").objectStore("outbox");
       // Recheck only this batch under the submission lock. A receipt in
       // another window may have retired a row since the account scan.
@@ -733,6 +775,12 @@ export async function deliverPending(
         if (recoveryOnly && (!office || row.recoveryOffice !== office.key))
           continue;
         if (row.account !== owner || row.recipient !== target.device) continue;
+        if (confirmedMove) {
+          if (confirmedMove.from !== row.officeKey ||
+              row.route !== "office" || !row.event || row.custody || row.desktop ||
+              row.recoveryOffice || row.requiresRetry || row.officeSet) continue;
+          row = { ...row, officeSet: [confirmedMove.from, confirmedMove.to] };
+        }
         if (!policy.canSubmit(row, office, transfer)) continue;
         const action = policy.retryAction(
           await hasLiveCustody(row, Date.now()),
@@ -779,7 +827,7 @@ export async function deliverPending(
             throw Error("Missing assigned message");
           row = converted;
           attempted = row.eventId;
-        } else if (office && row.officeKey !== office.key) {
+        } else if (office && row.officeKey !== office.key && transfer) {
           const pinned = await pinRoute(policy, db, row, office, transfer);
           if (!pinned) {
             attempted = undefined;
@@ -873,14 +921,31 @@ export async function deliverPending(
           continue;
         }
         if (!row.event) throw Error("Missing queued event");
+        if (row.eventId !== hex(row.event.subarray(0, 32)))
+          throw Error("Queued message identity changed");
         let receipt;
         {
           const box = await federatedMailbox(device, peer);
-          await announceAtOffice(office, device, binding, peer, box).catch(
+          // Recheck the row after any desktop conversion and under the
+          // submission lock. The last eligible office retains its normal
+          // timeout. Do not carry a short deadline into sibling history.
+          const budget = remainingOffices?.some(next =>
+            next.key !== office.key && policy.canSubmit(row, next))
+            ? AbortSignal.timeout(5000) : undefined;
+          const route = budget ? {
+            ...office,
+            signal: office.signal ? AbortSignal.any([office.signal, budget]) : budget,
+            beforeRequest() {
+              office.beforeRequest?.();
+              if (budget.aborted) throw new ConnectionProblem(new URL(office.url).origin);
+            },
+          } : office;
+          await announceAtOffice(route, device, binding, peer, box).catch(
             () => {},
           );
+          if (current && !current()) break;
           receipt = await mailRequest(
-            office,
+            { ...route, recipient: peer },
             device,
             hex(binding.certificate.account_ed25519_pub),
             hex(box.id),
@@ -905,6 +970,8 @@ export async function deliverPending(
         )
           tx.objectStore("outbox").put({
             ...row,
+            officeKey: office.key,
+            officeSet: undefined,
             requiresRetry: false,
             custody: { office: office.key, receipt, observedAt },
           });
@@ -1266,18 +1333,15 @@ export async function replies(
             // Reconcile only the desktop projection. Never discard pending drafts or
             // independently verified office messages when a desktop page changes.
             const local = inbox.messages.filter((m) => !m.native);
-            const ids = new Set(local.map((m) => m.id));
             const merged = [
               ...local,
-              ...answer.messages
-                .filter((m) => !ids.has(m.id))
-                .map((m) => ({
-                  native: m.id,
-                  clock: m.clock,
-                  text: m.text,
-                  own: m.own,
-                  delivered: m.delivered,
-                })),
+              ...answer.messages.map((m) => ({
+                native: m.id,
+                clock: m.clock,
+                text: m.text,
+                own: m.own,
+                delivered: m.delivered,
+              })),
             ];
             const messages = recentMessages(merged);
             if (
@@ -1321,12 +1385,14 @@ export async function replies(
               }
             : undefined;
         }
-        if (
+        // A mailbox head only describes incoming mail. Its last transaction
+        // may also have committed a receipt that still needs signed custody.
+        const caughtUp =
           standby &&
           office &&
           hintedTail &&
-          (inbox.cursors?.[office.key] ?? 0) >= hintedTail
-        )
+          (inbox.cursors?.[office.key] ?? 0) >= hintedTail;
+        if (office && caughtUp && !inbox.pendingReceipts?.[office.key])
           return [];
         if (refresh && office) {
           // Attach the guard to this read only. Never persist it on the route.
@@ -1352,7 +1418,6 @@ export async function replies(
               kind,
               inbox.cursors?.[office.key] ?? 0,
             );
-          presence = presenceFor(readOffice, device, binding, peer, box);
           inbox.cursors ??= {};
           inbox.ahead ??= [];
           async function save(
@@ -1392,22 +1457,43 @@ export async function replies(
           }
           // A failed standby upload must not stall another office's inbox.
           const pending = (inbox.pendingReceipts ??= {});
+          let retriedReceipt = false;
           const flushReceipt = async () => {
             const receipt = pending[office.key];
             if (!receipt) return;
-            const wire = unhex(receipt, receipt.length / 2);
-            await mailRequest(
-              readOffice,
-              device,
-              hex(binding.certificate.account_ed25519_pub),
-              hex(box.id),
-              "deposit",
-              await wrapMail(box, wire),
-            );
+            const envelope = await wrapMail(box, unhex(receipt, receipt.length / 2));
+            const upload = () =>
+              mailRequest(
+                { ...readOffice, recipient: peer },
+                device,
+                hex(binding.certificate.account_ed25519_pub),
+                hex(box.id),
+                "deposit",
+                envelope,
+              );
+            try {
+              await upload();
+            } catch (error) {
+              // A lost response leaves custody unknown. Reuse the exact
+              // envelope with fresh proof once per foreground read pass.
+              if (
+                retriedReceipt ||
+                !(error instanceof ConnectionProblem) ||
+                error.status ||
+                document.hidden ||
+                !navigator.onLine
+              )
+                throw error;
+              guard?.();
+              retriedReceipt = true;
+              await upload();
+            }
             delete pending[office.key];
             await save();
           };
           await flushReceipt();
+          if (caughtUp) return visibleMessages(db, inbox);
+          presence = presenceFor(readOffice, device, binding, peer, box);
           if (inbox.recoveryHead) {
             const head = await result(
               db

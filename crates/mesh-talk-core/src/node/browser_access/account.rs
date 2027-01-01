@@ -13,12 +13,19 @@ struct Command {
     target: String,
     account: String,
     send: Option<SendText>,
+    remark: Option<Remark>,
     #[serde(rename = "knownHistory")]
     known_history: Option<String>,
     #[serde(default, rename = "reuseRows")]
     reuse_rows: bool,
     #[serde(default)]
     copies: Vec<SentCopy>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Remark {
+    previous: String,
+    value: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -187,12 +194,56 @@ impl BrowserAccess {
     ) -> Result<String, NodeError> {
         let denied = || NodeError::Authorization("phone command denied".into());
         self.authenticate(&device, nonce, DOMAIN, &sealed, signature)?;
-        let _grant = self.granted(&device).await?;
+        let grant = self.grants.clone().read_owned().await;
+        self.require_certified(&device)?;
         let bytes = crate::dm::open(&self.node.identity, &device.x25519_pub, &sealed)
             .map_err(|_| denied())?;
         let command: Command =
             serde_json::from_slice(bytes.strip_prefix(DOMAIN).ok_or_else(denied)?)
                 .map_err(|_| denied())?;
+        if let Some(edit) = &command.remark {
+            if command.send.is_some()
+                || !command.copies.is_empty()
+                || command.known_history.is_some()
+                || command.reuse_rows
+                || [&edit.previous, &edit.value]
+                    .iter()
+                    .any(|v| v.len() > 1024 || v.chars().count() > 256 || v.trim() != v.as_str())
+            {
+                return Err(denied());
+            }
+            let store = self.remarks.clone().ok_or_else(denied)?;
+            let check = self.exclusions.clone().ok_or_else(denied)?;
+            {
+                // Host contact policy and favorites each have their own lane.
+                // Release privacy before waiting on either one or the session.
+                let _privacy = self.node.privacy.gate.read().await;
+                self.authorize_target(&device, &command)?;
+            }
+            let node = self.node.clone();
+            let account = command.account.clone();
+            let edit = command.remark.unwrap();
+            let work = node.runtime_work.admit().ok_or_else(denied)?;
+            let updated = work
+                .spawn_blocking(move || {
+                    // Revocation cannot overtake a committed write if the HTTP
+                    // waiter disappears. No network or UI wait inside the lane.
+                    let _authority = grant;
+                    if check(&node)?.contains(&account) {
+                        return Err("contact unavailable".into());
+                    }
+                    store.replace(&account, &edit.previous, &edit.value)
+                })
+                .await
+                .map_err(|_| denied())?
+                .into_inner()
+                .map_err(|_| denied())?;
+            if !updated {
+                return Err(NodeError::RequestConflict);
+            }
+            let reply = serde_json::json!({"nonce":hex::encode(nonce),"account":command.account,"remarkSaved":true});
+            return self.seal_answer(&device, &reply);
+        }
         if !command.copies.is_empty() && command.send.is_some() {
             return Err(denied());
         }
@@ -327,8 +378,17 @@ impl BrowserAccess {
             "displayName": self.node.profile_display_name(&self.node.account_id()).ok().flatten(),
             "historySync":self.node.device_sync_policy().history, "copied":copied, "messages":messages, "offices":offices
         });
+        self.seal_answer(&device, &reply)
+    }
+
+    fn seal_answer(
+        &self,
+        device: &PublicIdentity,
+        reply: &serde_json::Value,
+    ) -> Result<String, NodeError> {
+        let denied = || NodeError::Authorization("phone command denied".into());
         let mut plaintext = DOMAIN.to_vec();
-        serde_json::to_writer(&mut plaintext, &reply).map_err(|_| denied())?;
+        serde_json::to_writer(&mut plaintext, reply).map_err(|_| denied())?;
         let reply = crate::dm::seal(&self.node.identity, &device.x25519_pub, &plaintext)
             .map_err(|_| denied())?;
         Ok(hex::encode(reply))
@@ -488,6 +548,7 @@ mod tests {
             target: "cd".repeat(16),
             account: "ef".repeat(16),
             send: None,
+            remark: None,
             known_history: None,
             reuse_rows: false,
             copies: vec![SentCopy {

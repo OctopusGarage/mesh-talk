@@ -152,7 +152,8 @@ pub async fn start_phone_linking(
     app: tauri::State<'_, AppState>,
     state: tauri::State<'_, NodeState>,
     password: Option<String>,
-) -> Result<String, CommandError> {
+    include_origins: Option<bool>,
+) -> Result<serde_json::Value, CommandError> {
     let admission = RuntimeAdmission::capture_current(&app, &state)?
         .verify_identity(password, "link a phone to Mesh Talk")
         .await?;
@@ -182,7 +183,14 @@ pub async fn start_phone_linking(
                     URL_SAFE_NO_PAD.encode(&root)
                 ));
             }
-            Ok(url)
+            // Only offer the origins actually accepted by this listener, never
+            // an unsaved draft or a configuration waiting for restart.
+            if include_origins == Some(true) {
+                let (_, origins) = rt.phone_gateway_configuration().ok_or_else(unavailable)?;
+                Ok(serde_json::json!({"url": url, "origins": origins.split(',').collect::<Vec<_>>() }))
+            } else {
+                Ok(url.into())
+            }
         })
         .await
 }
@@ -354,12 +362,11 @@ pub async fn list_accounts(
             let personal = policy.personal_snapshot(&owner, &rt.handle())?;
             let deleted: std::collections::HashSet<_> = personal.deleted.iter().cloned().collect();
             rows.retain(|row| !deleted.contains(&row.account_id));
-            let accounts: Vec<_> = rows
-                .iter()
-                .filter(|row| !legacy_history.contains(&row.account_id))
-                .map(|row| row.account_id.clone())
-                .collect();
-            match rt.handle().contact_history_account_ids(&accounts) {
+            match rt.handle().additional_contact_history_account_ids(
+                rows.iter().map(|row| row.account_id.as_str()),
+                &legacy_history,
+                &deleted,
+            ) {
                 Ok(mut ever_history) => {
                     // Positive legacy history can arrive via custody while its
                     // verified sender is absent from the live roster. Discovery

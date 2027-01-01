@@ -1,6 +1,7 @@
 //! A browser proves possession of its enrolled signing key for each lookup.
 //! Outstanding challenges belong to the lifetime of this gateway listener.
 mod account;
+mod availability;
 mod lan;
 pub(super) use account::OfficeHint;
 pub use lan::LanOfficeDirectory;
@@ -72,14 +73,38 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+const CONTACT_PAGE_SIZE: usize = 64;
+
+// Sporadic matches in a sparse directory must not repeatedly shrink a
+// full lookup batch to the few rows still needed for this page.
+fn contact_refill_width(width: usize, accepted: usize, remaining: usize) -> usize {
+    if accepted * 2 < width {
+        (width * 2).min(super::queries::CONTACT_HISTORY_BATCH)
+    } else {
+        remaining
+    }
+}
+
+struct DirectoryDevice {
+    account: String,
+    public: PublicIdentity,
+    // Only the current roster provides a last-seen time. Historical devices
+    // require independent account history before they can supply a row.
+    seen: Option<Instant>,
+}
+
 type VerifiedPhoneGrant = ([u8; 32], PublicIdentity);
 
 pub struct BrowserAccess {
+    pub(crate) remarks: Option<Arc<dyn crate::browser_gateway::PhoneRemarks>>,
+    pub(crate) exclusions: Option<crate::browser_gateway::PhoneExclusions>,
     offices: Vec<OfficeHint>,
     lan: lan::Discovery,
     directory_offices: Mutex<(Vec<OfficeHint>, lan::Batch)>,
     grants: Arc<tokio::sync::RwLock<()>>,
     verified: Mutex<HashMap<String, VerifiedPhoneGrant>>,
+    // Drop the directory profile reference before the node can close it.
+    directory_history: super::transcript_repository::PhoneHistory,
     node: Arc<Node>,
     last_warning: Mutex<Option<Instant>>,
     challenges: Mutex<HashMap<[u8; 32], Instant>>,
@@ -126,9 +151,14 @@ impl BrowserAccess {
                 }),
         );
         Self {
+            remarks: None,
+            exclusions: None,
             lan: Default::default(),
             directory_offices: Mutex::new((offices.clone(), Default::default())),
             offices,
+            directory_history: super::transcript_repository::PhoneHistory::new(
+                node.storage.clone(),
+            ),
             node,
             grants: Arc::default(),
             verified: Mutex::default(),
@@ -219,6 +249,30 @@ impl BrowserAccess {
             self.node.subscribe_desktop_ui_changes(),
             self.node.subscribe_roster_changes(),
         ))
+    }
+
+    pub(crate) fn phone_directory_stamp(&self) -> u64 {
+        self.node
+            .roster
+            .lock()
+            .expect("roster")
+            .phone_directory_stamp(Instant::now())
+    }
+
+    /// A freshness hint can only renew an already verified projection from
+    /// this exact subscription. No contact identifiers leave the gateway.
+    pub(crate) fn phone_freshness(&self, nonce: &[u8; 32]) -> String {
+        let expires = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+            + 10;
+        let proof = format!(
+            "mesh-talk-phone-fresh-v1\n{}\n{expires}",
+            hex::encode(nonce)
+        );
+        let signature = self.node.identity.sign(proof.as_bytes());
+        format!("fresh/{expires}/{}", hex::encode(signature))
     }
 
     pub(crate) async fn phone_authorized(
@@ -339,6 +393,92 @@ impl BrowserAccess {
         })
     }
 
+    // The caller holds the current grant and privacy gate, never the roster
+    // mutex. Recheck proofs and contact eligibility on each signed page.
+    fn directory_proofs(
+        &self,
+        devices: &[DirectoryDevice],
+    ) -> Result<Vec<Announce>, super::NodeError> {
+        self.directory_history
+            .checked_page(|page| self.select_directory_proofs(devices, page))
+    }
+
+    // Keep the pass local and side-effect free. A changed transcript source
+    // may require a second pass before we can expose any part of this page.
+    fn select_directory_proofs(
+        &self,
+        devices: &[DirectoryDevice],
+        history_page: &super::transcript_repository::PhoneHistoryPage<'_>,
+    ) -> Result<Vec<Announce>, super::NodeError> {
+        let mut groups = devices.chunk_by(|a, b| a.account == b.account);
+        let resolve = |group: &[DirectoryDevice], roster: bool| {
+            group
+                .iter()
+                .filter(|d| d.seen.is_some() == roster)
+                .find_map(|d| {
+                    let proof = self.recipient_proof(&d.public.user_id())?;
+                    (proof.tcp_port != 0
+                        && proof.public() == d.public
+                        && proof.account_id().as_ref() == Some(&d.account))
+                    .then_some(proof)
+                })
+        };
+        let restored = std::cell::LazyCell::new(|| {
+            self.node
+                .recovery_contacts
+                .iter()
+                .map(String::as_str)
+                .collect::<std::collections::HashSet<_>>()
+        });
+        let mut history = self.node.contact_history_lookup();
+        history.phone = Some(history_page);
+        let mut page = Vec::new();
+        let target = CONTACT_PAGE_SIZE + 1;
+        let mut width = target;
+        while page.len() < target {
+            // Start with just the page and its continuation. Never split an
+            // account or repeat a successful roster proof during fallback.
+            let mut checked = Vec::new();
+            let mut candidates = Vec::new();
+            let mut confirmed = page.len();
+            for group in groups.by_ref().take(width) {
+                let proof = resolve(group, true);
+                let account = &group[0].account;
+                if proof.is_some() {
+                    confirmed += 1;
+                } else if group.iter().any(|d| d.seen.is_none())
+                    && !restored.contains(account.as_str())
+                {
+                    candidates.push(account.clone());
+                }
+                checked.push((group, proof));
+                if confirmed == target {
+                    break;
+                }
+            }
+            if checked.is_empty() {
+                break;
+            }
+            let previous = history.matching_accounts(&candidates)?;
+            let before = page.len();
+            for (group, proof) in checked {
+                let account = &group[0].account;
+                if let Some(proof) = proof {
+                    page.push(proof);
+                } else if (restored.contains(account.as_str()) || previous.contains(account))
+                    && let Some(proof) = resolve(group, false)
+                {
+                    page.push(proof);
+                }
+                if page.len() == target {
+                    break;
+                }
+            }
+            width = contact_refill_width(width, page.len() - before, target - page.len());
+        }
+        Ok(page)
+    }
+
     /// Recipient rows exclude peer addresses. Only verified account siblings
     /// can appear in the separately signed gateway list.
     pub async fn contacts(
@@ -360,10 +500,27 @@ impl BrowserAccess {
         avatars: &std::collections::HashMap<String, String>,
         after: Option<&str>,
     ) -> Result<serde_json::Value, super::NodeError> {
+        self.contacts_page_options(device, nonce, signature, avatars, after, false)
+            .await
+    }
+
+    pub(crate) async fn contacts_page_options(
+        &self,
+        device: &PublicIdentity,
+        nonce: [u8; 32],
+        signature: [u8; 64],
+        avatars: &std::collections::HashMap<String, String>,
+        after: Option<&str>,
+        availability: bool,
+    ) -> Result<serde_json::Value, super::NodeError> {
         self.authenticate(
             device,
             nonce,
-            b"mesh-talk-browser-contacts-v1",
+            if availability {
+                b"mesh-talk-browser-availability-v1"
+            } else {
+                b"mesh-talk-browser-contacts-v1"
+            },
             after.unwrap_or_default().as_bytes(),
             signature,
         )?;
@@ -373,11 +530,38 @@ impl BrowserAccess {
             .lan
             .lookup(&self.node, &self.offices, LAN_OFFICE_LIMIT)
             .await;
+        // Host policy can read disk. Do not hold grants, privacy or the
+        // roster while waiting. A failed read must not reveal hidden rows.
+        let (excluded, remarks) = if let Some(read) = self.exclusions.clone() {
+            let store = self.remarks.clone();
+            let unavailable =
+                || super::NodeError::Authorization("phone directory unavailable".into());
+            let node = self.node.clone();
+            node.runtime_work
+                .admit()
+                .ok_or_else(unavailable)?
+                .spawn_blocking(move || {
+                    let excluded = read(&node)?;
+                    // A locked or unavailable host withholds remarks. A missing
+                    // projection is different from an explicit removal.
+                    let remarks = store.and_then(|s| s.snapshot().ok());
+                    Ok::<_, String>((excluded, remarks))
+                })
+                .await
+                .map_err(|_| unavailable())?
+                .into_inner()
+                .map_err(|_| unavailable())?
+        } else {
+            Default::default()
+        };
         let _grant = self.granted(device).await?;
         let _transition = self.node.privacy.gate.read().await;
         self.require_certified(device)?;
         let own = self.node.account_id();
         let now = Instant::now();
+        let eligible = |id: &str| {
+            id != own && after.is_none_or(|cursor| id > cursor) && !excluded.contains(id)
+        };
         let mut online = std::collections::HashSet::new();
         let mut peers: Vec<_> = self
             .node
@@ -385,55 +569,86 @@ impl BrowserAccess {
             .lock()
             .expect("roster")
             .peer_records()
-            .filter(|p| !p.post_office && p.account_id.as_ref().is_some_and(|id| id != &own))
-            .map(|p| {
+            .filter(|p| !p.post_office)
+            .filter_map(|p| {
+                let account = p.account_id.as_ref()?;
+                if !eligible(account) {
+                    return None;
+                }
                 if p.presence_deadline(now).is_some() {
                     online.insert(p.account_id.clone());
                 }
-                (p.last_seen, p.public.clone(), p.account_id.clone())
+                Some(DirectoryDevice {
+                    account: account.clone(),
+                    public: p.public.clone(),
+                    seen: Some(p.last_seen),
+                })
             })
             .collect();
-        peers.sort_unstable_by_key(|p| std::cmp::Reverse(p.0));
-        let cached = self.node.cached_routing_peers();
-        let candidates: Vec<_> = cached
-            .iter()
-            .filter_map(|p| p.account_id.clone())
-            .filter(|id| id != &own)
-            .collect();
-        if !candidates.is_empty() {
-            let previous = self.node.contact_history_account_ids(&candidates)?;
-            peers.extend(
-                cached
-                    .into_iter()
-                    .filter(|p| {
-                        !p.post_office
-                            && p.account_id
-                                .as_ref()
-                                .is_some_and(|id| id != &own && previous.contains(id))
-                    })
-                    .map(|p| (p.last_seen, p.public, p.account_id)),
-            );
-        }
-        // Stable account order keeps pagination independent of presence churn.
-        peers.sort_by(|a, b| a.2.cmp(&b.2));
-        let mut accounts = std::collections::HashSet::new();
-        let mut remaining = 256 * 1024;
-        let mut proofs: Vec<_> = peers
+        peers.sort_unstable_by_key(|p| std::cmp::Reverse(p.seen));
+        let mut offline: Vec<_> = self
+            .node
+            .historical_dm_peers()
             .into_iter()
-            .filter(|(_, _, account)| account.as_deref() > after)
-            .filter_map(|(_, public, account)| {
-                let proof = self.recipient_proof(&public.user_id())?;
-                (proof.tcp_port != 0
-                    && proof.public() == public
-                    && proof.account_id() == account
-                    && accounts.insert(account))
-                .then_some(proof)
+            .filter_map(|proof| {
+                let account = proof.account_id().filter(|id| eligible(id))?;
+                Some(DirectoryDevice {
+                    account,
+                    public: proof.public(),
+                    seen: None,
+                })
             })
-            .take(65)
             .collect();
-        let next = if proofs.len() > 64 {
+        offline.sort_unstable_by_key(|p| p.public.ed25519_pub);
+        peers.extend(offline);
+        // Stable account order preserves roster priority and device fallback.
+        peers.sort_by(|a, b| a.account.cmp(&b.account));
+        let mut proofs = self.directory_proofs(&peers)?;
+        drop(peers);
+        let mut remaining = 256 * 1024;
+        let next = if proofs.len() > CONTACT_PAGE_SIZE {
             proofs.pop();
             proofs.last().and_then(|p| p.account_id())
+        } else {
+            None
+        };
+        let note_links = if availability && after.is_none() && remarks.is_some() {
+            self.note_links(device, nonce)
+        } else {
+            None
+        };
+        let availability = if availability {
+            self.availability_grants(device, &proofs, nonce)
+        } else {
+            None
+        };
+        // Seal private remarks only for this phone, in verified page order.
+        // Never mix them into public peer announcements, office hints or logs.
+        let sealed_remarks = if let Some(remarks) = remarks {
+            let names: Vec<_> = proofs
+                .iter()
+                .map(|p| {
+                    p.account_id()
+                        .and_then(|id| remarks.get(&id))
+                        .filter(|alias| alias.len() <= 1024 && alias.chars().count() <= 256)
+                })
+                .collect();
+            let body = serde_json::json!([
+                "mesh-talk-phone-remarks-v1",
+                hex::encode(nonce),
+                proofs.iter().map(|p| &p.user_id).collect::<Vec<_>>(),
+                names
+            ]);
+            Some(hex::encode(
+                crate::dm::seal(
+                    &self.node.identity,
+                    &device.x25519_pub,
+                    body.to_string().as_bytes(),
+                )
+                .map_err(|_| {
+                    super::NodeError::Authorization("phone projection unavailable".into())
+                })?,
+            ))
         } else {
             None
         };
@@ -492,7 +707,7 @@ impl BrowserAccess {
         ]);
         let page_proof = self.node.identity.sign(page.to_string().as_bytes());
         Ok(
-            serde_json::json!({"next":next,"pageProof":hex::encode(page_proof),"records":records,"gateways":gateways,"offices":offices,"gatewayProof":hex::encode(proof)}),
+            serde_json::json!({"noteLinks":note_links,"availability":availability,"remarks":sealed_remarks,"next":next,"pageProof":hex::encode(page_proof),"records":records,"gateways":gateways,"offices":offices,"gatewayProof":hex::encode(proof)}),
         )
     }
 
@@ -688,14 +903,7 @@ impl Node {
             || !self
                 .historical_author(&phone.ed25519_pub)
                 .is_some_and(|prior| {
-                    // Both records are authenticated. WebCrypto may randomize the signature
-                    // over otherwise identical announcement bytes.
-                    prior.public() == phone
-                        && prior.account_cert == author.account_cert
-                        && prior.user_id == author.user_id
-                        && prior.name == author.name
-                        && prior.tcp_port == author.tcp_port
-                        && prior.post_office == author.post_office
+                    crate::discovery::announce::same_verified_contents(&prior, &author)
                 })
             || author.tcp_port != 0
             || !self.account_allowed(&phone, Some(&author))

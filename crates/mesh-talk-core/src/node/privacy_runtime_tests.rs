@@ -10,6 +10,219 @@ use tokio::{net::TcpListener, sync::mpsc};
 const DEADLINE: Duration = Duration::from_secs(3);
 
 #[tokio::test(start_paused = true)]
+async fn dial_deadline_does_not_resume_a_ready_connect_after_its_limit() {
+    for (budget, seconds) in [
+        (ConnectBudget::HistoricalProbe, 8),
+        (ConnectBudget::SlowRetry, 4),
+    ] {
+        let polls = std::cell::Cell::new(0);
+        let connect = budget.connect(std::future::poll_fn(|_| {
+            polls.set(polls.get() + 1);
+            if polls.get() == 1 {
+                std::task::Poll::Pending
+            } else {
+                std::task::Poll::Ready(Ok(()))
+            }
+        }));
+        tokio::pin!(connect);
+        assert!(futures_util::poll!(&mut connect).is_pending());
+        tokio::time::advance(Duration::from_secs(seconds)).await;
+        assert_eq!(connect.await.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(polls.get(), 1);
+        budget.connect(async { Ok(()) }).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn dial_deadline_skips_late_admission_and_allows_a_fresh_handshake() {
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = node(&dir.path().join("alice"));
+    let (bob, _) = node(&dir.path().join("bob"));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let expected = bob.identity.public();
+    let connects = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    *alice.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let connects = connects.clone();
+        move |_, phase| {
+            if phase == "dial_tcp_connect_begin" {
+                connects.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }));
+    let writer = alice.privacy.gate.write().await;
+    tokio::time::pause();
+    let dial = alice.privacy_dial(address, &expected);
+    tokio::pin!(dial);
+    assert!(futures_util::poll!(&mut dial).is_pending());
+    tokio::time::advance(super::route_timing::MAX_AUTHENTICATION_DEADLINE).await;
+    drop(writer);
+    assert!(matches!(
+        dial.await,
+        Err(TransportError::Noise(message)) if message == "dial deadline exceeded"
+    ));
+    assert_eq!(connects.load(Ordering::Relaxed), 0);
+    assert!(alice.privacy.gate.try_write().is_ok());
+    tokio::time::resume();
+    let (client, server) = tokio::time::timeout(DEADLINE, async {
+        tokio::join!(alice.privacy_dial(address, &expected), async {
+            let (stream, _) = listener.accept().await.unwrap();
+            bob.privacy_accept(stream).await
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(client.unwrap().peer_identity(), &expected);
+    assert_eq!(server.unwrap().peer_identity(), &alice.identity.public());
+    assert_eq!(connects.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn dial_deadline_rechecks_control_budget_before_late_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = node(dir.path());
+    let remote = DeviceIdentity::generate().public();
+    let address = "127.0.0.1:47479".parse().unwrap();
+    alice
+        .preferred_routes
+        .lock()
+        .unwrap()
+        .insert(remote.user_id(), address);
+    for elapsed in [16, 60] {
+        let (send, ready) = tokio::sync::oneshot::channel();
+        let dispatched = std::cell::Cell::new(false);
+        let op = alice.adaptive_control_timeout(&remote, async {
+            ready.await.unwrap();
+            dispatched.set(true);
+        });
+        tokio::pin!(op);
+        assert!(futures_util::poll!(&mut op).is_pending());
+        if elapsed == 16 {
+            // The new measurement arrived while this control operation slept.
+            alice
+                .sessions
+                .authentication_succeeded(&remote, address, Duration::from_secs(8));
+        }
+        send.send(()).unwrap();
+        tokio::time::advance(Duration::from_secs(elapsed)).await;
+        assert_eq!(op.await.is_some(), elapsed == 16);
+        assert_eq!(dispatched.get(), elapsed == 16);
+    }
+}
+
+#[tokio::test]
+async fn dial_deadline_distinguishes_route_expiry_from_whole_dial_cancellation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = node(dir.path());
+    for (seconds, reason) in [
+        (11, DialFailure::RemoteTimeout),
+        (54, DialFailure::DialDeadline),
+    ] {
+        let remote = DeviceIdentity::generate().public();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let original = alice.sessions.authentication_timeout(&remote, address);
+        let dial = alice.privacy_dial(address, &remote);
+        tokio::pin!(dial);
+        // Establish real TCP but never reply to the client's handshake.
+        let (_stalled, _) = tokio::select! {
+            result = &mut dial => panic!("dial ended before accept, ok={}", result.is_ok()),
+            accepted = tokio::time::timeout(DEADLINE, listener.accept()) => accepted.unwrap().unwrap(),
+        };
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(seconds)).await;
+        let Err(error) = dial.await else {
+            panic!("expired dial admitted");
+        };
+        tokio::time::resume();
+        assert_eq!(DialFailure::classify(&error), Some(reason));
+        let learned = alice.sessions.authentication_timeout(&remote, address);
+        if reason == DialFailure::RemoteTimeout {
+            assert!(learned > original);
+        } else {
+            assert_eq!(learned, original);
+        }
+        assert!(alice.privacy.gate.try_write().is_ok());
+    }
+}
+
+#[test]
+fn slow_route_cooldown_covers_only_unreachable_connects_before_tcp() {
+    let slow = Duration::from_secs(2);
+    for purpose in [DialPurpose::Ordinary, DialPurpose::ScheduledProbe] {
+        let pacing = purpose.pacing(
+            AuthenticationPriority::Ordinary,
+            AuthenticationAdmission::Backpressure,
+        );
+        let pause = |error: &TransportError, elapsed, tcp_ready, historical| {
+            should_pause_slow_route(error, elapsed, tcp_ready, historical, pacing)
+        };
+        for kind in [
+            io::ErrorKind::HostUnreachable,
+            io::ErrorKind::NetworkUnreachable,
+        ] {
+            let error = TransportError::Io(kind.into());
+            assert!(pause(&error, slow, None, false), "{kind:?}");
+            assert!(!pause(&error, Duration::from_millis(1999), None, false));
+            assert!(!pause(&error, slow, Some(slow), false));
+            assert!(!pause(&error, slow, None, true));
+        }
+        // Existing remote timeouts and resets still count during the handshake.
+        for error in [
+            DialFailure::RemoteTimeout.transport(),
+            TransportError::Io(io::ErrorKind::ConnectionReset.into()),
+        ] {
+            assert!(pause(&error, slow, Some(slow), false));
+        }
+    }
+}
+
+#[test]
+fn slow_route_cooldown_excludes_protected_dials_and_local_failures() {
+    use super::session_pool::AuthenticationAdmission::{
+        Backpressure, Mailbox, PhoneSubmit, Receive, RecipientDelivery, RouteProgress,
+    };
+    let slow = Duration::from_secs(3);
+    let ordinary = AuthenticationPriority::Ordinary;
+    let unreachable = TransportError::Io(io::ErrorKind::HostUnreachable.into());
+    for pacing in [
+        DialPurpose::Interactive.pacing(ordinary, Backpressure),
+        DialPurpose::ForcedProbe.pacing(ordinary, Backpressure),
+        DialPurpose::MailboxWatch.pacing(ordinary, Backpressure),
+        DialPurpose::Ordinary.pacing(AuthenticationPriority::Control, Backpressure),
+        DialPurpose::Ordinary.pacing(ordinary, RouteProgress),
+        DialPurpose::Ordinary.pacing(ordinary, RecipientDelivery),
+        DialPurpose::Ordinary.pacing(ordinary, Receive),
+        DialPurpose::Ordinary.pacing(ordinary, Mailbox),
+        DialPurpose::Ordinary.pacing(ordinary, PhoneSubmit),
+    ] {
+        assert!(pacing == HistoricalPacing::Standard);
+        assert!(!should_pause_slow_route(
+            &unreachable,
+            slow,
+            None,
+            false,
+            pacing
+        ));
+    }
+    for error in [
+        TransportError::AdmissionDenied,
+        TransportError::Io(io::ErrorKind::PermissionDenied.into()),
+        DialFailure::Tcp.transport(),
+        DialFailure::DialDeadline.transport(),
+        DialFailure::SlowRouteCooldown.transport(),
+    ] {
+        assert!(!should_pause_slow_route(
+            &error,
+            slow,
+            None,
+            false,
+            HistoricalPacing::Speculative
+        ));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn private_probe_connect_stall_finishes_before_round_cancellation() {
     use super::session_pool::HistoricalPacing::{Speculative, Standard};
     let round = crate::node::transport::HANDSHAKE_TIMEOUT;
@@ -1152,6 +1365,92 @@ async fn discovery_snapshot_legacy_current_policy_and_route_failure_recovery() {
 }
 
 #[test]
+fn discovery_snapshot_classifies_only_committed_proof_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bob, _) = node(&dir.path().join("bob"));
+    let mut directory = PeerDirectory::open(&dir.path().join("proofs"), "pw").unwrap();
+    let mut batch = ProfileFactWake {
+        changed: false,
+        writer: ProofWriter::Snapshot,
+        proofs: ProofWrites::default(),
+        wake: None,
+    };
+    let original = bob.signed_announce("Bob", 1234);
+    batch.record(&mut directory, &original).unwrap();
+    assert!(batch.changed);
+    batch.changed = false;
+    batch.record(&mut directory, &original).unwrap();
+    assert!(!batch.changed);
+    batch
+        .record(&mut directory, &bob.signed_announce("Ben", 1234))
+        .unwrap();
+    batch
+        .record(&mut directory, &bob.signed_announce("Bob", 1235))
+        .unwrap();
+    let mut invalid = original;
+    invalid.sig.clear();
+    batch.changed = false;
+    assert!(batch.record(&mut directory, &invalid).is_err());
+    assert!(!batch.changed);
+    assert_eq!(
+        batch.proofs,
+        ProofWrites {
+            display: 1,
+            port: 1,
+            other: 1
+        }
+    );
+}
+
+#[test]
+fn discovery_snapshot_keeps_direct_display_durable_across_relay_refreshes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("alice");
+    let (alice, _) = node(&root);
+    let (bob, _) = node(&dir.path().join("bob"));
+    alice
+        .configure_privacy(
+            &root,
+            "pw",
+            &alice.signed_announce("Alice", 1234),
+            Arc::new(DiscoveryVisibility::new(true)),
+        )
+        .unwrap();
+    let path = root.join("peer-proofs");
+    let lan = "127.0.0.2".parse().unwrap();
+    let relay = "127.0.0.3:7777".parse().unwrap();
+    let direct = bob.signed_announce("Live", 4321);
+    let forwarded = bob.signed_announce("Copy", 4321);
+    let refresh = |proof: &Announce, via_relay| {
+        let mut roster = alice.roster.lock().unwrap();
+        if via_relay {
+            roster
+                .stage_relayed(proof, relay, &alice.user_id())
+                .unwrap();
+        } else {
+            roster.update(proof, lan, &alice.user_id());
+        }
+        drop(roster);
+        alice.cached_peer_snapshot().unwrap();
+        std::fs::read(&path).unwrap()
+    };
+    let initial = refresh(&direct, false);
+    let mut rewrites = 0;
+    let mut previous = initial.clone();
+    for _ in 0..8 {
+        for next in [refresh(&forwarded, true), refresh(&direct, false)] {
+            rewrites += usize::from(previous != next);
+            previous = next;
+        }
+    }
+    assert_eq!(rewrites, 0);
+    let renamed = bob.signed_announce("Next", 4321);
+    assert_ne!(refresh(&renamed, false), initial);
+    let reopened = PeerDirectory::open(&path, "pw").unwrap();
+    assert_eq!(reopened.by_id(&renamed.user_id), Some(&renamed));
+}
+
+#[test]
 fn discovery_snapshot_caches_both_verified_addresses() {
     let dir = tempfile::tempdir().unwrap();
     let (alice, _) = node(&dir.path().join("alice"));
@@ -1365,6 +1664,179 @@ fn rejected_discovery_proof_does_not_hide_successfully_persisted_peer() {
             .iter()
             .any(|p| p.public == alice.identity.public())
     );
+}
+
+// Public interoperability fixture from two standard CryptoKit signatures
+// over the same phone announcement. Only the outer signatures differ.
+fn resigned_phone_announcements() -> [Announce; 2] {
+    use crate::identity::account::DeviceCertificate;
+    fn bytes<const N: usize>(value: &str) -> [u8; N] {
+        hex::decode(value).unwrap().try_into().unwrap()
+    }
+    let ed = bytes("6371c655dd1bedb7bd42ccdf557a62225f5ed17f79a0a28416c2999c81fdfab4");
+    let original = Announce {
+        user_id: "cb847c406025c52967eee2a5856a1c15".into(),
+        ed25519_pub: ed,
+        x25519_pub: bytes("ce77b22d9ea3c448a792234e377c09fb78ee673ff4c368bbb2a6b221e555ec35"),
+        name: "Phone".into(),
+        tcp_port: 443,
+        post_office: false,
+        account_cert: Some(DeviceCertificate {
+            account_ed25519_pub: bytes("18141bd10c655c6ee7afc03a17d25b2f4c9ff1c194d05d986739711ebfd1dda8"),
+            device_ed25519_pub: ed,
+            signature: bytes("e21d723cf8e2afb5f315272205c607acbf18c51de5226c5ea87d927d9b9b99c41a48b5320e15adbcf0d9e291ce6792af442b349036df9071c14ca4568ef72707"),
+        }),
+        sig: hex::decode("f9fb33870473ea24cbaa5e224a2a3c97aa180019df4f6421a17d3f030b1279c9e7cf24157df64690759654482a2b9445624364321d2a1bea6794a076ce94e90a").unwrap(),
+    };
+    let renewed = Announce {
+        sig: hex::decode("07c9ef12d7ec8844820165f81d9e71b9de6c9139f715ca72258f28e5a792f32c932957b98063340981132b108263c1da1c79718f725540227eaf044667845f0e").unwrap(),
+        ..original.clone()
+    };
+    assert_ne!(original, renewed);
+    assert!(original.valid_presence() && renewed.valid_presence());
+    [original, renewed]
+}
+
+#[test]
+fn discovery_snapshot_resigned_contents_preserve_the_encrypted_directory() {
+    let [initial, fresh] = resigned_phone_announcements();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("proofs");
+    let mut directory = PeerDirectory::open(&path, "pw").unwrap();
+    directory.record(&initial).unwrap();
+    let before = directory.revision();
+    let encrypted = std::fs::read(&path).unwrap();
+    let mut invalid = fresh.clone();
+    invalid.sig.clear();
+    assert!(directory.record(&invalid).is_err());
+    for _ in 0..8 {
+        directory.record(&fresh).unwrap();
+        directory.record(&initial).unwrap();
+    }
+    assert_eq!(directory.revision() - before, 0);
+    assert_eq!(std::fs::read(&path).unwrap(), encrypted);
+    assert_eq!(
+        PeerDirectory::open(&path, "pw")
+            .unwrap()
+            .by_id(&initial.user_id),
+        Some(&initial)
+    );
+}
+
+#[test]
+fn discovery_snapshot_resigned_contents_keep_metadata_and_refresh_routes() {
+    let [initial, fresh] = resigned_phone_announcements();
+    let mut roster = crate::discovery::Roster::default();
+    let first = "127.0.0.1:47479".parse().unwrap();
+    let second = "127.0.0.2:47479".parse().unwrap();
+    let id = &initial.user_id;
+    roster.stage_relayed(&initial, first, "self").unwrap();
+    let epoch = roster.metadata_epoch();
+    let mut invalid = fresh.clone();
+    invalid.sig.clear();
+    assert!(roster.stage_relayed(&invalid, second, "self").is_none());
+    assert_eq!(roster.get(id).unwrap().routes.len(), 1);
+    let renewed = roster.stage_relayed(&fresh, second, "self").unwrap();
+    assert_eq!(
+        renewed.display,
+        crate::discovery::roster::RelayDisplay::ReusedSignature
+    );
+    assert_eq!(roster.get(id).unwrap().routes.len(), 2);
+    assert_eq!(roster.metadata_epoch(), epoch);
+    assert_eq!(roster.announcement(&fresh.public()), Some(&initial));
+    assert_eq!(roster.historical_by_id(id), Some(&initial));
+}
+
+#[test]
+fn discovery_snapshot_alternating_relay_names_preserve_a_fresh_proof() {
+    use crate::discovery::roster::{PUBLIC_PRESENCE_TTL, RouteSource};
+    use std::time::Instant;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (bob, _) = node(dir.path());
+    bob.configure_privacy(
+        dir.path(),
+        "pw",
+        &bob.signed_announce("Bob", 1234),
+        Arc::new(DiscoveryVisibility::new(true)),
+    )
+    .unwrap();
+    let device = DeviceIdentity::generate();
+    let account = crate::identity::account::Account::generate();
+    let sign = |name| Announce::new_with_account(&device, &account, name, 47475);
+    let first = sign("Alice");
+    let other = sign("Carol");
+    let renamed = sign("Ellen");
+    let id = &first.user_id;
+    let primary = "127.0.0.1:47479".parse().unwrap();
+    let alternate = "127.0.0.2:47479".parse().unwrap();
+    let path = dir.path().join("peer-proofs");
+    let publish = |proof: &Announce, relay, origin_secs| {
+        // As in bridge publication, accept the route before persistence and
+        // publish its public lease only after the snapshot succeeds.
+        bob.roster
+            .lock()
+            .unwrap()
+            .stage_relayed(proof, relay, &bob.user_id())
+            .unwrap();
+        let peers = bob.cached_peer_snapshot().unwrap();
+        assert_eq!(peers.len(), 1);
+        assert_eq!(peers[0].public, device.public());
+        bob.roster.lock().unwrap().set_directory_expiry(
+            id,
+            relay,
+            Instant::now() + PUBLIC_PRESENCE_TTL,
+            origin_secs,
+        );
+    };
+    let revision = || {
+        bob.privacy
+            .state
+            .read()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .proofs
+            .revision()
+    };
+    let assert_saved = |expected: &Announce| {
+        let saved = PeerDirectory::open(&path, "pw").unwrap();
+        assert_eq!(saved.by_id(id), Some(expected));
+    };
+
+    publish(&first, primary, 1);
+    let initial = revision();
+    let encrypted = std::fs::read(&path).unwrap();
+    for origin_secs in 2..=9 {
+        publish(&other, alternate, origin_secs);
+        publish(&first, primary, origin_secs);
+    }
+    assert_eq!(revision() - initial, 0);
+    assert_eq!(std::fs::read(&path).unwrap(), encrypted);
+    {
+        let roster = bob.roster.lock().unwrap();
+        let peer = roster.get(id).unwrap();
+        assert_eq!(peer.name, first.name);
+        assert_eq!(roster.announcement(&device.public()), Some(&first));
+        for addr in [primary, alternate] {
+            assert!(peer.routes.iter().any(|r| {
+                r.source == RouteSource::PostOffice
+                    && r.addr == addr
+                    && r.presence_origin_expires_at == Some(9)
+            }));
+        }
+    }
+
+    publish(&renamed, primary, 10);
+    assert_eq!(revision(), initial + 1);
+    assert_saved(&renamed);
+    bob.roster
+        .lock()
+        .unwrap()
+        .set_directory_expiry(id, primary, Instant::now(), 10);
+    publish(&other, alternate, 11);
+    assert_eq!(revision(), initial + 2);
+    assert_saved(&other);
 }
 
 #[tokio::test]
@@ -2242,6 +2714,13 @@ fn sent_scope_repair_failure_installs_no_permission_and_retry_recovers() {
             Arc::new(DiscoveryVisibility::new(true)),
         )
         .unwrap();
+    let revisions = || {
+        (
+            alice.file_scope_revision().unwrap().1,
+            alice.privacy.projection_revision.load(Ordering::SeqCst),
+        )
+    };
+    let before = revisions();
     let path = dir.path().join("sent-manifest-scopes.log");
     let backup = dir.path().join("scopes-backup");
     std::fs::rename(&path, &backup).unwrap();
@@ -2255,15 +2734,23 @@ fn sent_scope_repair_failure_installs_no_permission_and_retry_recovers() {
             .remember_sent_manifest_scope(file, parent, author, event)
             .is_err()
     );
+    assert_eq!(revisions(), before);
     assert!(!alice.has_file_scope(file).unwrap());
     std::fs::remove_dir(&path).unwrap();
     std::fs::rename(&backup, &path).unwrap();
     alice
-        .remember_sent_manifest_scope(file, parent, author, event)
+        .remember_sent_manifest_scope(file, file, author, event)
         .unwrap();
+    assert_eq!(revisions(), before, "self-scopes are ignored");
     alice
         .remember_sent_manifest_scope(file, parent, author, event)
         .unwrap();
+    let repaired = revisions();
+    assert_eq!(repaired, (before.0 + 1, before.1 + 1));
+    alice
+        .remember_sent_manifest_scope(file, parent, author, event)
+        .unwrap();
+    assert_eq!(revisions(), repaired, "duplicate recovery must stay quiet");
     let count: i64 = alice
         .storage
         .database()

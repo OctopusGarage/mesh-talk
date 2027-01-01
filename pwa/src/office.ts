@@ -1,9 +1,11 @@
-import { attachOfficeSession, mailRequest } from "./office-request.js";
-export { checkOffice, mailProof, mailRequest } from "./office-request.js";
+import { attachOfficeSession, mailRequest, officeRetryDelay, pushInbox } from "./office-request.js";
+export { checkOffice, mailProof, mailRequest, officeRetryDelay, OfficeUnavailable } from "./office-request.js";
 
 import type { Office, SigningDevice, Subscription } from "./office-request.js";
 
+import { hex, unhex, utf8, verify } from "./wire.js";
 import type { PublicDevice } from "./device.js";
+import type { Permission } from "./availability.js";
 
 // The signed gateway projection has independent configured and live LAN budgets.
 export const officeCandidateLimit = 8 + 8;
@@ -16,6 +18,7 @@ interface DesktopProof {
 
 type Endpoint = Office | undefined;
 type Hint =
+  | "push"
   | "inbox"
   | "changed"
   | "changed/1"
@@ -26,6 +29,8 @@ type Hint =
 interface Route {
   desktopId?: string;
   scope: string;
+  recent?: string;
+  requireLiveScope?: boolean;
   watchRevision?: number;
   url: string;
   office?: Office;
@@ -37,19 +42,97 @@ interface Route {
   ): Promise<DesktopProof | Subscription | undefined>;
 }
 interface Link extends Route {
+  projection?: object;
   live?: boolean;
   inbox?: boolean;
   watchesDirectory?: boolean;
+  watched?: ReadonlySet<string>;
   failures: number;
   ready: boolean;
   rtt: number;
   samples?: boolean;
   penalty?: number;
   timer?: number;
+  backoff?: { until: number; resume: () => void };
   controller?: AbortController;
   socket?: WebSocket;
   mailboxes: string[];
   retry?: Set<string>;
+}
+
+// Renewal captures this map as its authorization generation. A name,
+// avatar or ordering change must not discard a verified in-flight reply.
+export function presencePermissions(
+  current: ReadonlyMap<string, Permission | undefined>,
+  contacts: readonly { account: string; availability?: Permission }[],
+) {
+  const next = new Map(contacts.map(peer => [peer.account, peer.availability]));
+  if (next.size !== current.size) return next;
+  for (const [id, grant] of next) {
+    const prior = current.get(id);
+    if (
+      !current.has(id) ||
+      prior?.generation !== grant?.generation ||
+      prior?.through !== grant?.through ||
+      prior?.tag !== grant?.tag ||
+      prior?.proof !== grant?.proof
+    ) return next;
+  }
+  return current;
+}
+
+// Keep the shared person presentation window separate from proof validity.
+// Only a verified public announcement can contribute routed tolerance.
+// Derive the deadline from the original lease, never from replay time.
+export class OnlineObservations {
+  private readonly rows = new Map<string, { fresh: number; routed: number }>();
+  clear() {
+    this.rows.clear();
+  }
+  forgetMissing(accounts: ReadonlyMap<string, unknown>) {
+    for (const account of this.rows.keys())
+      if (!accounts.has(account)) this.rows.delete(account);
+  }
+  observe(account: string, until: number, routed = false, now = Date.now()) {
+    if (!Number.isFinite(until) || until <= now || until > now + 16000) return;
+    const row = this.rows.get(account) ?? { fresh: 0, routed: 0 };
+    const grace = routed ? until - 15000 + 120000 : 0;
+    if (until <= row.fresh && grace <= row.routed) return;
+    row.fresh = Math.max(row.fresh, until);
+    row.routed = Math.max(row.routed, grace);
+    // A repeatedly renewed contact must not be evicted as the oldest
+    // entry when scrolling a full page of presence interests.
+    this.rows.delete(account);
+    if (this.rows.size >= 65)
+      this.rows.delete(this.rows.keys().next().value!);
+    this.rows.set(account, row);
+  }
+  get(account: string, now = Date.now()) {
+    const row = this.rows.get(account);
+    if (row && row.fresh > now) return { until: row.fresh, slow: false };
+    if (row && row.routed > now) return { until: row.routed, slow: true };
+    this.rows.delete(account);
+  }
+  nextChange(now: number) {
+    let next = Infinity;
+    for (const id of this.rows.keys()) {
+      const state = this.get(id, now);
+      if (state) next = Math.min(next, state.until);
+    }
+    return next;
+  }
+}
+
+// A desktop chat keeps offices on account presence just like the list.
+// A conversation using an office still needs its private introduction.
+export function leasePeer<T>(
+  peer: T,
+  source: T | undefined,
+  nodes: readonly Office[],
+  chat?: { via?: Office; inRoster: boolean },
+) {
+  if (chat && (chat.via || !chat.inRoster)) return peer;
+  return source && nodes.length && nodes.every(o => o.participantOnly) ? source : peer;
 }
 
 // Network time counts toward the foreground interval. Never overlap turns
@@ -87,6 +170,7 @@ export function officeListener(
     tail?: number,
   ) => void,
   status: (office: Endpoint, ready: boolean, rtt?: number) => void,
+  fresh?: (projection: object, expires: number) => void,
 ) {
   const links = new Map<string, Link>();
   const key = (office: Endpoint, desktopId?: string) =>
@@ -96,6 +180,7 @@ export function officeListener(
   const standby = new Map<string, Route>();
   const unsupported = new Map<string, Route>();
   let preferred: string | undefined;
+  let nextNetworkProbe = 0;
   function desktop() {
     let best = selected?.ready ? selected : undefined;
     const score = (link: Link) => link.rtt + (link.penalty ?? 0);
@@ -122,15 +207,24 @@ export function officeListener(
   }
   function stop(link: Link) {
     clearTimeout(link.timer);
+    link.backoff = undefined;
     link.controller?.abort();
     if (link.socket) {
       link.socket.onclose = link.socket.onerror = link.socket.onmessage = null;
       link.socket.close();
     }
     link.socket = undefined;
+    link.projection = undefined;
     link.ready = false;
     link.live = false;
     link.retry?.clear();
+  }
+  function disconnectOffice(id: string) {
+    for (const [route, link] of links) {
+      if (link.office?.key !== id) continue;
+      stop(link);
+      links.delete(route);
+    }
   }
   function reset() {
     for (const link of links.values()) stop(link);
@@ -140,9 +234,27 @@ export function officeListener(
     unsupported.clear();
     preferred = undefined;
     selected = undefined;
+    nextNetworkProbe = 0;
+  }
+  // iOS can move from Wi-Fi to cellular without ever going offline. Give
+  // sleeping routes one early turn when the last live path disappears.
+  function networkChanged() {
+    const now = performance.now();
+    if (now < nextNetworkProbe) return;
+    for (const link of [...links.values()]) {
+      const wait = link.backoff;
+      if (!wait || wait.until <= now + 1000 || officeRetryDelay(link.office))
+        continue;
+      nextNetworkProbe = now + 10000;
+      clearTimeout(link.timer);
+      link.backoff = undefined;
+      wait.resume();
+    }
   }
   function connect(link: Link) {
     stop(link);
+    // Keep the issued proof distinct from the next desired subscription.
+    const { recent, watchRevision } = link;
     const controller = (link.controller = new AbortController());
     const current = () =>
       !controller.signal.aborted &&
@@ -156,9 +268,11 @@ export function officeListener(
       const next = queue.entries().next().value;
       if (!next && retry) return connect(link);
       links.delete(id);
-      const { scope, url, desktopId, office, mailbox, bias, proof } = link;
+      const { scope, recent, requireLiveScope, url, desktopId, office, mailbox, bias, proof } = link;
       (retry ? queue : unsupported).set(id, {
         scope,
+        recent,
+        requireLiveScope,
         watchRevision: link.watchRevision,
         url,
         desktopId,
@@ -174,12 +288,20 @@ export function officeListener(
     }
     function fail() {
       if (!current()) return;
+      const dropped = link.ready;
       stop(link);
-      link.timer = setTimeout(
-        () => rotate(true),
-        Math.min(60000, 1000 * 2 ** Math.min(6, link.failures++)) +
-          Math.random() * 500,
-      );
+      if (dropped && ![...links.values()].some(other => other.ready))
+        networkChanged();
+      // Do not park a scarce socket slot while an approved standby can take it.
+      const pause = officeRetryDelay(link.office);
+      const waitingForSlot = pause && [...standby.values()].some(r => !officeRetryDelay(r.office));
+      const delay = waitingForSlot ? 0 :
+        (pause || Math.min(60000, 1000 * 2 ** Math.min(6, link.failures++))) +
+          Math.random() * 500;
+      const resume = () => rotate(true);
+      if (!pause && link.failures > 1)
+        link.backoff = { until: performance.now() + delay, resume };
+      link.timer = setTimeout(resume, delay);
       publish(link);
     }
     function supersede() {
@@ -190,6 +312,7 @@ export function officeListener(
       publish(link);
     }
     async function listen() {
+      if (officeRetryDelay(link.office)) return fail();
       const proof = await link.proof(controller.signal, (enabled) => {
         if (current()) link.live = enabled;
       });
@@ -207,8 +330,10 @@ export function officeListener(
       link.watchesDirectory =
         !!subscription?.watchFrame ||
         !!subscription?.packet?.startsWith("inbox-v1/");
+      link.watched = subscription?.watched;
       link.inbox =
         link.watchesDirectory ||
+        subscription?.packet === pushInbox ||
         subscription?.packet === '{"subscribe":true,"inbox":1}';
       link.mailboxes = subscription
         ? [
@@ -219,6 +344,7 @@ export function officeListener(
       const url = new URL("/v1/events", link.url);
       if (url.protocol !== "https:") throw Error("HTTPS required");
       url.protocol = "wss:";
+      if (!subscription && fresh) url.search = "fresh=1";
       const protocol = link.office ? "mt-mail-v2" : "mt-wake-v1";
       const socket = (link.socket = new WebSocket(url, [
         protocol,
@@ -233,6 +359,26 @@ export function officeListener(
           if (current()) socket.send(frame);
         };
       socket.onclose = socket.onerror = fail;
+      // A suspended socket or a late verification must never renew a
+      // replacement directory. Bound work to one pending verification.
+      let verifying = false;
+      const pulse = async (data: string) => {
+        const token = link.projection;
+        if (!token || !link.desktopId || !fresh || verifying || link !== desktop()) return;
+        const match = /^fresh\/(\d{10})\/([0-9a-f]{128})$/.exec(data);
+        if (!match || !Array.isArray(proof.nonce)) return fail();
+        verifying = true;
+        try {
+          const text = "mesh-talk-phone-fresh-v1\n" + hex(proof.nonce) + "\n" + match[1];
+          if (!(await verify(unhex(link.desktopId,32),unhex(match[2],64),utf8(text)))) return fail();
+          const expires = Number(match[1]) * 1000;
+          const now = Date.now();
+          if (current() && token === link.projection && link === desktop() && expires > now)
+            fresh(token, Math.min(expires, now + 10000));
+        } finally {
+          verifying = false;
+        }
+      };
       let ping: number | undefined;
       let reply: ReturnType<typeof attachOfficeSession> | undefined;
       socket.onmessage = ({ data }) => {
@@ -257,6 +403,10 @@ export function officeListener(
             data.slice(6, 70),
             data.length > 70 ? Number(data.slice(71)) : undefined,
           );
+        if (link.ready && !link.office && typeof data === "string" && data.startsWith("fresh/")) {
+          void pulse(data).catch(fail);
+          return;
+        }
         if (reply && typeof data === "string" && data.startsWith("{"))
           return reply(data);
         if (
@@ -271,10 +421,12 @@ export function officeListener(
             ? subscription?.also?.[index - 1]?.mailbox
             : subscription?.mailbox;
           if (index && !mailbox) return fail();
+          if (!link.office && data === "directory") link.projection = {};
           return changed(link.office, data, mailbox);
         }
         if (data !== (link.ready ? "pong" : "heartbeat-v1")) return fail();
         if (!link.ready && link.office && subscription) {
+          if (!covers(link, link, recent, watchRevision)) return connect(link);
           reply = attachOfficeSession(
             link.office,
             subscription,
@@ -282,11 +434,15 @@ export function officeListener(
             controller.signal,
             fail,
             supersede,
+            (mailbox) => {
+              if (current()) changed(link.office, "push", mailbox);
+            },
           );
           if (!current()) return;
         }
         if (link.ready && ping === undefined) return fail();
         const elapsed = now - (ping ?? started);
+        if (!link.ready && !link.office) link.projection = {};
         link.ready = true;
         link.failures = 0;
         link.rtt =
@@ -336,6 +492,16 @@ export function officeListener(
     };
     links.set(id, link);
     connect(link);
+  }
+  function covers(link: Link, route: Route, recent?: string, revision?: number) {
+    if (!link.inbox && route.recent !== recent) return false;
+    if (link.watchesDirectory && route.watchRevision !== revision) return false;
+    const box = route.mailbox;
+    if (!box) return box === link.mailbox;
+    // Inbox coverage authorizes wakeups only. Calls need the exact proof.
+    return link.mailboxes.includes(box) ||
+      !!(link.inbox && !route.requireLiveScope &&
+        (!link.watchesDirectory || link.watched?.has(box)));
   }
   function sync(routes: readonly Route[], active?: Office) {
     const computers = new Map<string, Route>();
@@ -392,17 +558,13 @@ export function officeListener(
     fill(computers, waiting, 4);
     for (const [id, link] of links) {
       const route = desired.get(id);
-      if (
-        route &&
-        route.scope === link.scope &&
-        (route.watchRevision === link.watchRevision ||
-          (link.ready && !link.watchesDirectory)) &&
-        route.url === link.url &&
-        (route.mailbox === link.mailbox ||
-          (route.mailbox !== undefined &&
-            link.mailboxes.includes(route.mailbox)))
-      ) {
+      // Navigation updates the next proof without cancelling a pending
+      // handshake or its retry timer. Check actual coverage at heartbeat.
+      if (route && route.scope === link.scope && route.url === link.url &&
+          (!link.ready || covers(link, route, link.recent, link.watchRevision))) {
         link.watchRevision = route.watchRevision;
+        link.recent = route.recent;
+        link.requireLiveScope = route.requireLiveScope;
         link.proof = route.proof;
         link.mailbox = route.mailbox;
         continue;
@@ -416,6 +578,7 @@ export function officeListener(
     return !!routeFor(office)?.ready;
   }
   function cost(office: Endpoint) {
+    if (officeRetryDelay(office)) return Infinity;
     const link = routeFor(office);
     if (!link?.ready) return link?.failures ? 10000 : 5000;
     return Math.min(3000, link.rtt) + (link.penalty ?? 0) + (link.bias ?? 0);
@@ -473,7 +636,9 @@ export function officeListener(
   }
   return {
     desktopId: () => desktop()?.desktopId,
+    projection: () => desktop()?.projection,
     desktopStates,
+    disconnectOffice,
     sync,
     reset,
     ready,
@@ -481,6 +646,7 @@ export function officeListener(
     cost,
     result,
     report,
+    networkChanged,
     retryRead,
     callSession,
   };
@@ -529,4 +695,50 @@ export function longPollListener(changed: () => void) {
       });
   }
   return { start, reset };
+}
+
+// One ordinary drain and one reserved live drain. A committed envelope can
+// overtake a slow history read for a different chat, never its own writer.
+export function inboxQueue<T>(
+  owner: (item: T) => string,
+  read: (key: string, item: T) => Promise<void>,
+) {
+  const pending = new Map<string, T>();
+  const urgent = new Set<string>();
+  const active = new Set<string>();
+  function drain() {
+    while (active.size < 2) {
+      let selected: string | undefined;
+      const keys = active.size ? urgent : pending.keys();
+      for (const key of keys) {
+        const item = pending.get(key);
+        if (item && !active.has(owner(item))) {
+          selected = key;
+          break;
+        }
+      }
+      if (selected === undefined) return;
+      const item = pending.get(selected)!;
+      const id = owner(item);
+      pending.delete(selected);
+      urgent.delete(selected);
+      active.add(id);
+      void read(selected, item).finally(() => {
+        active.delete(id);
+        drain();
+      });
+    }
+  }
+  return {
+    get: (key: string) => pending.get(key),
+    set(key: string, value: T, live = false) {
+      pending.set(key, value);
+      if (live) urgent.add(key);
+      drain();
+    },
+    clear() {
+      pending.clear();
+      urgent.clear();
+    },
+  };
 }

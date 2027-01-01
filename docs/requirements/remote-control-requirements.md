@@ -26,6 +26,10 @@ choose another window or monitor with the picker. Cancellation keeps the
 old source. Success releases it without extending the deadline. Closing
 during selection or replacement discards the new track. Prepared grants
 and keyboard/mouse control never follow a source change.
+During input setup, distinguish pending permission from active control
+and view-only sharing. The host can switch to view only while the channel
+is pending. This cancels late input. Pending permission alone never
+enables the clipboard.
 Close either dialog to stop. Leaving the conversation also
 unmounts the session. After a failed attempt, **Retry** starts a new
 negotiation with the same device ID and repeats membership checks. Requests for input require fresh

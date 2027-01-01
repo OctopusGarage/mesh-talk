@@ -1,7 +1,8 @@
 //! Dedicated relay production lifecycle: one owner for storage and all sessions.
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use mesh_talk_core::{
-    identity::device::DeviceIdentity,
+    discovery::Announce,
+    identity::{account::Account, device::DeviceIdentity},
     postoffice::{
         IndexedPostOffice,
         federation::{IndexedRelayEndpoint, IndexedRelayError},
@@ -334,10 +335,39 @@ fn report_activity(office: &IndexedPostOffice, trace: bool) {
     }
 }
 
+/// One signed public presence for discovery and all authenticated sessions.
+/// The account signing key stays out of the accept loop.
+pub(super) struct OfficeIdentity {
+    device: DeviceIdentity,
+    pub(super) announcement: Announce,
+}
+
+impl OfficeIdentity {
+    pub(super) fn new(
+        device: DeviceIdentity,
+        account: &Account,
+        name: &str,
+        port: u16,
+    ) -> std::io::Result<Self> {
+        let announcement = Announce::new_post_office_with_account(&device, account, name, port);
+        // Reject invalid configuration before reporting service readiness.
+        if !announcement.valid_presence() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid post-office announcement",
+            ));
+        }
+        Ok(Self {
+            device,
+            announcement,
+        })
+    }
+}
+
 pub(super) async fn run(
     office: IndexedPostOffice,
     endpoint: IndexedRelayEndpoint,
-    identity: DeviceIdentity,
+    identity: OfficeIdentity,
     listener: TcpListener,
     outgoing: impl Future<Output = Result<(), IndexedRelayError>>,
     mut background: BackgroundTasks,
@@ -394,9 +424,16 @@ pub(super) async fn run(
                                 sessions.spawn(async move {
                                     stream.set_nodelay(true)?;
                                     mesh_talk_core::transport::net::set_tcp_keepalive(&stream);
-                                    let channel=tokio::time::timeout(Duration::from_secs(10),SecureChannel::accept(stream,&identity)).await
-                                        .map_err(|_|IndexedRelayError::Protocol("relay handshake deadline exceeded".into()))??;
-                                    endpoint.serve_tcp_connection_checked(channel,&identity).await
+                                    let auth = SecureChannel::accept_with_presence(
+                                        stream,
+                                        &identity.device,
+                                        Some(&identity.announcement),
+                                        |_| true,
+                                    );
+                                    let channel = tokio::time::timeout(Duration::from_secs(10), auth)
+                                        .await
+                                        .map_err(|_| IndexedRelayError::Protocol("relay handshake deadline exceeded".into()))??;
+                                    endpoint.serve_tcp_connection_checked(channel, &identity.device).await
                                 });
                             }
                             Err(error)=>break Err(Box::new(error) as Box<dyn std::error::Error>),
@@ -428,6 +465,17 @@ pub(super) async fn run(
 mod tests {
     use super::*;
     use mesh_talk_core::storage::profile::ProfileStorageLease;
+    #[test]
+    fn invalid_office_presence_is_rejected_before_accepting_connections() {
+        let account = Account::generate();
+        for (port, name) in [(0, "office"), (47475, "x".repeat(1025).as_str())] {
+            let result = OfficeIdentity::new(DeviceIdentity::generate(), &account, name, port);
+            assert!(
+                matches!(result, Err(error) if error.kind() == std::io::ErrorKind::InvalidInput)
+            );
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn managed_activity_samples_twice_without_catching_up_after_delay() {
         let start = tokio::time::Instant::now();
@@ -665,7 +713,13 @@ mod tests {
                 run(
                     office,
                     endpoint,
-                    DeviceIdentity::from_secret_bytes(ed, x),
+                    OfficeIdentity::new(
+                        DeviceIdentity::from_secret_bytes(ed, x),
+                        &Account::generate(),
+                        "Office",
+                        listener.local_addr().unwrap().port(),
+                    )
+                    .unwrap(),
                     listener,
                     std::future::pending(),
                     background,

@@ -216,7 +216,8 @@ export function SettingsDialog({
       const fallback = panel.current;
       fallback?.focus({ preventScroll: true });
       if (
-        editor.id === "setting-attachment-receive" &&
+        (editor.id === "setting-attachment-receive" ||
+          editor.id === "setting-attachment-limit") &&
         editor.getAttribute("aria-busy") === "true"
       ) {
         const observer = new MutationObserver(() => {
@@ -351,6 +352,15 @@ export function SettingsDialog({
             event.preventDefault();
         }}
         onOpenAutoFocus={(event) => {
+          // A cached page can mount in the portal after the parent's layout
+          // effect, without a category change or another lazy-load callback.
+          if (initialCategory === "files" && initialControlId) {
+            focusRequestedControl();
+            if (panel.current?.contains(document.activeElement)) {
+              event.preventDefault();
+              return;
+            }
+          }
           const active = navigation.current?.querySelector<HTMLButtonElement>(
             '[aria-current="page"]',
           );

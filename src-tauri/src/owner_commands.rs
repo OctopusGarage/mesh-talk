@@ -1614,6 +1614,8 @@ mod tests {
                     crate::chat_commands::publish_avatar,
                     crate::chat_commands::set_attachment_global_auto,
                     crate::chat_commands::set_attachment_contact_auto,
+                    crate::chat_commands::set_attachment_group_auto,
+                    crate::chat_commands::set_attachment_auto_limit,
                     crate::chat_commands::decide_attachment,
                     crate::chat_commands::file_statuses,
                     crate::chat_commands::group_attachment_receipts,
@@ -6360,6 +6362,11 @@ mod tests {
                 "set_attachment_global_auto",
                 serde_json::json!({"auto":false}),
             ),
+            (
+                "set_attachment_group_auto",
+                serde_json::json!({"group":channel,"auto":true}),
+            ),
+            ("set_attachment_auto_limit", serde_json::json!({"mib":10})),
             (
                 "set_attachment_contact_auto",
                 serde_json::json!({"account":"peer","auto":false}),

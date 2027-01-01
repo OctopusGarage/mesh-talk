@@ -40,6 +40,14 @@ impl Default for Availability {
         }
     }
 }
+impl Availability {
+    fn queue_pull(&self, identity: Identity) {
+        let mut demand = self.demand.lock().expect("sibling demand mutex");
+        if demand.len() < 64 {
+            demand.insert(identity);
+        }
+    }
+}
 impl Node {
     /// Coalesced unavailable-to-available transitions, not authentication renewals.
     /// Scheduling evidence only; callers still recheck authority at use.
@@ -63,7 +71,9 @@ impl Node {
         if !self.certified_sibling(public) {
             return;
         }
-        self.record_sibling_availability(public, self.sibling_availability_scope(), true);
+        let scope = self.sibling_availability_scope();
+        let recovered = !self.sibling_sync_available(public);
+        self.record_sibling_availability(public, scope, recovered);
     }
     pub(super) fn renew_sibling_availability(&self, public: &PublicIdentity, scope: Scope) {
         // Actual successful work may outlive the lease that admitted it, but
@@ -73,28 +83,29 @@ impl Node {
         }
     }
     fn record_sibling_availability(&self, public: &PublicIdentity, scope: Scope, signal: bool) {
-        let was_available = self.sibling_sync_available(public);
-        let now = Instant::now();
         let certified: HashSet<_> = self
             .linked_devices()
             .iter()
             .map(|device| wake::wake_identity(&device.public))
             .collect();
-        let mut evidence = self
-            .account_wake
-            .availability
+        let availability = &self.account_wake.availability;
+        let mut evidence = availability
             .evidence
             .lock()
             .expect("sibling availability mutex");
+        let now = Instant::now();
         evidence.retain(|identity, value| certified.contains(identity) && value.until > now);
         let identity = wake::wake_identity(public);
-        if evidence.get(&identity).is_some_and(|value| {
+        let previous = evidence.get(&identity);
+        if previous.is_some_and(|value| {
             value.scope.0 > scope.0 || value.scope.1 > scope.1 || value.scope.2 > scope.2
         }) {
             return;
         }
-        let changed = !was_available;
-        if evidence.len() < 64 || evidence.contains_key(&identity) {
+        // Two authenticated connections can both observe a lapse. Only the
+        // first to restore this lease needs to publish the transition.
+        let changed = signal && previous.is_none_or(|value| value.scope != scope);
+        if evidence.len() < 64 || previous.is_some() {
             evidence.insert(
                 identity,
                 Evidence {
@@ -104,10 +115,11 @@ impl Node {
             );
         }
         drop(evidence);
-        if changed && signal {
-            self.request_sibling_pull(public);
-            self.account_wake
-                .availability
+        if changed && self.certified_sibling(public) {
+            // The owner subscribes before taking its startup snapshot. Queue
+            // demand first, then wake it through the availability watch alone.
+            availability.queue_pull(identity);
+            availability
                 .changed
                 .send_modify(|generation| *generation = generation.wrapping_add(1));
         }
@@ -149,16 +161,10 @@ impl Node {
         if !self.certified_sibling(public) {
             return;
         }
-        let mut demand = self
-            .account_wake
+        // A signed Wake may arrive without a reachability change.
+        self.account_wake
             .availability
-            .demand
-            .lock()
-            .expect("sibling demand mutex");
-        if demand.len() < 64 {
-            demand.insert(wake::wake_identity(public));
-        }
-        drop(demand);
+            .queue_pull(wake::wake_identity(public));
         self.account_sync_notify.notify_one();
     }
     /// Exercise the real receiver-owned demand without manufacturing a publisher Wake.
@@ -206,22 +212,121 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn private_evidence_wakes_account_maintenance_once_and_preserves_independent_pulls() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+        let (_dir, source, receiver) = super::super::selection_tests::sibling_nodes();
+        let public = source.identity.public();
+        let identity = wake::wake_identity(&public);
+        let availability = &receiver.account_wake.availability;
+        // The first observation precedes subscription. The startup snapshot
+        // must consume its demand even though the watch starts at that version.
+        receiver.observe_sibling_availability(&public);
+        assert!(availability.demand.lock().unwrap().contains(&identity));
+        let mut changes = receiver.subscribe_sibling_availability();
+        assert!(!changes.has_changed().unwrap());
+        let turns = Arc::new(AtomicUsize::new(0));
+        let idle = Arc::new(AtomicBool::new(false));
+        *receiver.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+            let turns = turns.clone();
+            let idle = idle.clone();
+            move |_, phase| {
+                if phase == "operation_owner phase=local_turn_completed" {
+                    turns.fetch_add(1, Ordering::AcqRel);
+                }
+                if let Some(state) = phase.strip_prefix("account_owner_local_state idle=") {
+                    idle.store(state == "true", Ordering::Release);
+                }
+            }
+        }));
+        // No public route or periodic tick can supply a second recovery turn.
+        let mut owner = Box::pin(receiver.clone().run_account_history_loop_with_tick(None));
+        async fn settle(
+            owner: &mut std::pin::Pin<Box<impl std::future::Future<Output = ()>>>,
+            idle: &AtomicBool,
+        ) {
+            idle.store(false, Ordering::Release);
+            tokio::time::timeout(
+                Duration::from_secs(30),
+                futures_util::future::poll_fn(|cx| {
+                    assert!(owner.as_mut().poll(cx).is_pending());
+                    if idle.load(Ordering::Acquire) {
+                        std::task::Poll::Ready(())
+                    } else {
+                        std::task::Poll::Pending
+                    }
+                }),
+            )
+            .await
+            .unwrap();
+        }
+        settle(&mut owner, &idle).await;
+        assert!(availability.demand.lock().unwrap().is_empty());
+        let before = turns.load(Ordering::Acquire);
+        assert!(before > 0);
+
+        availability
+            .evidence
+            .lock()
+            .unwrap()
+            .get_mut(&identity)
+            .unwrap()
+            .until = Instant::now() - Duration::from_secs(1);
+        receiver.observe_sibling_availability(&public);
+        assert!(changes.has_changed().unwrap());
+        changes.borrow_and_update();
+        receiver.observe_sibling_availability(&public);
+        assert!(!changes.has_changed().unwrap());
+        settle(&mut owner, &idle).await;
+        assert!(availability.demand.lock().unwrap().is_empty());
+        assert_eq!(
+            turns.load(Ordering::Acquire) - before,
+            1,
+            "one recovery must not schedule both a watch and a Notify turn"
+        );
+
+        receiver.request_sibling_pull(&public);
+        assert!(!changes.has_changed().unwrap());
+        settle(&mut owner, &idle).await;
+        assert!(availability.demand.lock().unwrap().is_empty());
+        assert_eq!(turns.load(Ordering::Acquire) - before, 2);
+    }
+
+    #[tokio::test]
     async fn private_evidence_coalesces_and_expires_without_public_presence() {
+        use futures_util::FutureExt;
+
         let (_dir, source, receiver) = super::super::selection_tests::sibling_nodes();
         let mut changes = receiver.account_wake.availability.changed.subscribe();
         let public = source.identity.public();
+        let dirty = || {
+            receiver
+                .account_sync_notify
+                .notified()
+                .now_or_never()
+                .is_some()
+        };
+        let _ = dirty(); // Ignore any demand from fixture creation.
+        let scope = receiver.sibling_availability_scope();
         assert!(!receiver.sibling_sync_available(&public));
         receiver.observe_sibling_availability(&public);
         assert!(receiver.sibling_sync_available(&public));
         assert!(changes.has_changed().unwrap());
         changes.borrow_and_update();
+        assert!(!dirty(), "availability already wakes the account owner");
         receiver.take_sibling_pull_requests();
+        // A second authentication observed the same lapse before the first
+        // acquired the evidence lock. Its commit can arrive after consumption.
+        receiver.record_sibling_availability(&public, scope, true);
+        assert!(!changes.has_changed().unwrap());
+        assert!(receiver.take_sibling_pull_requests().is_empty());
         receiver.observe_sibling_availability(&public);
         assert!(
             !changes.has_changed().unwrap(),
             "authentication heartbeat must coalesce"
         );
         assert!(receiver.take_sibling_pull_requests().is_empty());
+        assert!(!dirty());
         assert!(receiver.roster.lock().unwrap().peers().is_empty());
         receiver
             .account_wake
@@ -233,8 +338,12 @@ mod tests {
             .unwrap()
             .until = Instant::now() - Duration::from_secs(1);
         assert!(!receiver.sibling_sync_available(&public));
+        // An independent Wake can precede the recovery. Neither consumer
+        // should have to drain or discard another producer's notification.
+        receiver.request_sibling_pull(&public);
         receiver.observe_sibling_availability(&public);
         assert!(changes.has_changed().unwrap());
+        assert!(dirty());
         assert!(
             receiver
                 .take_sibling_pull_requests()

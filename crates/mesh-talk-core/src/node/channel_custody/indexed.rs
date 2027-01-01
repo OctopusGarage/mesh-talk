@@ -9,7 +9,7 @@ use crate::{
         record_log::EncryptedRecordLog,
     },
 };
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
@@ -22,6 +22,9 @@ pub(in crate::node) struct IndexedChannelCustodyStore {
     profile: Arc<ProfileStorage>,
     source: PublishedHistorySource,
     revision: u64,
+    // Every open starts a cold migration. Subsequent live writes already
+    // have signed documents and only invalidate readers of the journal.
+    migration_revision: u64,
     #[cfg(test)]
     pub(in crate::node) peer_reads: std::cell::Cell<usize>,
     #[cfg(test)]
@@ -98,6 +101,7 @@ impl IndexedChannelCustodyStore {
             profile,
             source,
             revision: 0,
+            migration_revision: 0,
             #[cfg(test)]
             peer_reads: Default::default(),
             #[cfg(test)]
@@ -111,6 +115,9 @@ impl IndexedChannelCustodyStore {
     /// Runtime invalidation only; durable rows remain authoritative.
     pub(in crate::node) fn revision(&self) -> u64 {
         self.revision
+    }
+    pub(in crate::node) fn migration_revision(&self) -> u64 {
+        self.migration_revision
     }
     pub(in crate::node) fn peers(&self, event: EventId) -> Result<HashSet<String>, LogError> {
         self.profile.database().read(|c| {
@@ -198,7 +205,18 @@ impl IndexedChannelCustodyStore {
             Ok(page)
         })
     }
-    pub(in crate::node) fn confirm(&mut self, event: EventId, peer: &str) -> Result<(), LogError> {
+    /// The online writer must have published the signed observation for
+    /// this exact key first. Never acknowledge prior unsigned mutations.
+    pub(in crate::node) fn record_published(
+        &mut self,
+        event: EventId,
+        peer: &str,
+        held: bool,
+    ) -> Result<bool, LogError> {
+        self.record(event, peer, held)
+    }
+
+    fn record(&mut self, event: EventId, peer: &str, held: bool) -> Result<bool, LogError> {
         if peer.starts_with('!') {
             return Err(LogError::CorruptFile("invalid custody peer".into()));
         }
@@ -207,37 +225,38 @@ impl IndexedChannelCustodyStore {
             .revision
             .checked_add(1)
             .ok_or(LogError::RepositoryCounterExhausted)?;
-        let changed = self
-            .profile
-            .database()
-            .transaction(|c| Self::put_on(c, event, peer, true))?;
-        if changed {
-            self.revision = next;
-        }
-        Ok(())
-    }
-    pub(in crate::node) fn revoke(&mut self, event: EventId, peer: &str) -> Result<(), LogError> {
-        self.source.check_write()?;
-        let next = self
-            .revision
-            .checked_add(1)
-            .ok_or(LogError::RepositoryCounterExhausted)?;
         let changed = self.profile.database().transaction(|c| {
-            let held: Option<bool> = c
-                .query_row(
-                    "SELECT held FROM channel_custody_observations WHERE event=?1 AND peer=?2",
+            if held {
+                Self::put_on(c, event, peer, true)
+            } else {
+                // A negative answer must not create an absent journal row.
+                Ok(c.execute(
+                    "UPDATE channel_custody_observations SET held=0 WHERE event=?1 AND peer=?2 AND held=1",
                     params![event.as_bytes().as_slice(), peer],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if held == Some(true) {
-                return Self::put_on(c, event, peer, false);
+                )? != 0)
             }
-            Ok(false)
         })?;
         if changed {
             self.revision = next;
         }
+        Ok(changed)
+    }
+
+    // Only fixtures inject legacy records after import. Production writers
+    // go through the combined publication path.
+    #[cfg(test)]
+    fn record_legacy(&mut self, event: EventId, peer: &str, held: bool) -> Result<(), LogError> {
+        if self.record(event, peer, held)? {
+            self.migration_revision = self.revision;
+        }
         Ok(())
+    }
+    #[cfg(test)]
+    pub(in crate::node) fn confirm(&mut self, event: EventId, peer: &str) -> Result<(), LogError> {
+        self.record_legacy(event, peer, true)
+    }
+    #[cfg(test)]
+    pub(in crate::node) fn revoke(&mut self, event: EventId, peer: &str) -> Result<(), LogError> {
+        self.record_legacy(event, peer, false)
     }
 }

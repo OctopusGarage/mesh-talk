@@ -1,12 +1,13 @@
 import { startRecoveryRefresh } from "../recoveryRefresh";
+import { readLinkedSyncPolicy, type LinkedPolicyTrigger } from "./syncPolicy";
 import { captureRuntimeOwner } from "@/store/ownership";
 import { readWithDeadline } from "../readDeadline";
 import {
   isDocumentInvalidation,
   subscribeSyncInvalidation,
 } from "../syncInvalidation";
-import type { FavoriteInfo, HiddenContactsSnapshot } from "../types";
-import { chat } from "@/lib/api/chat";
+import type { FavoriteInfo } from "../types";
+import { chat, type AccountPreference } from "@/lib/api/chat";
 import { contactPolicy, favorites } from "@/lib/api";
 import { useChat } from "@/store/chat";
 import { useContactPolicy } from "@/store/contactPolicy";
@@ -73,12 +74,14 @@ export async function publishContactsBeforeLink(owner: string): Promise<void> {
   if (!current()) throw new Error("Account changed during contact preparation");
 }
 
+type HiddenChange = { account: string; hidden: boolean; name: string };
+
 function parseContactPreference(
   key: string,
   value: string | null,
 ): {
   favorite?: FavoriteInfo;
-  hidden?: { account: string; hidden: boolean; name: string };
+  hidden?: HiddenChange;
 } {
   if (key.startsWith("favorite:")) {
     const id = key.slice("favorite:".length);
@@ -139,6 +142,13 @@ function parseContactPreference(
   return {};
 }
 
+// Native favorites prune empty records and normalize missing optional fields.
+function projectedFavorite(favorite: FavoriteInfo) {
+  return favorite.pinned || favorite.custom_alias || favorite.hidden
+    ? favoriteValue(favorite)
+    : undefined;
+}
+
 /** Sync local pin/alias/visibility choices through the account preference log. */
 export function startLinkedContacts(owner: string): () => void {
   let active = true;
@@ -152,8 +162,7 @@ export function startLinkedContacts(owner: string): () => void {
     useChat.getState().myAccountId === accountId;
   let polling = false;
   let dirty = false;
-  let initialized = false;
-  const baseline = new Map<string, string>();
+  let baseline: Map<string, string> | undefined;
   const publisher = createLinkedPreferencePublisher(
     (key, value) => {
       if (!current())
@@ -170,7 +179,7 @@ export function startLinkedContacts(owner: string): () => void {
     },
     (error) => console.warn("Could not save linked contact preference", error),
   );
-  const reconcile = async () => {
+  const reconcile = async (trigger?: LinkedPolicyTrigger) => {
     if (!current()) return;
     if (polling) {
       dirty = true;
@@ -178,115 +187,110 @@ export function startLinkedContacts(owner: string): () => void {
     }
     polling = true;
     try {
-      const [policy, remote, snapshot] = await Promise.all([
-        readWithDeadline(() => chat.getDeviceSyncPolicy(owner)),
+      // Hold retries until the current policy and latest committed edits are known.
+      publisher.setEnabled(false);
+      let initial;
+      if (!baseline) {
+        // A joining device's existing choices are not edits. Keep this one
+        // snapshot across paused checks, even if the first policy read fails.
+        initial = await localValues(owner);
+        if (!current()) return;
+        baseline = initial.values;
+        trigger = undefined;
+      }
+      const policy = await readLinkedSyncPolicy(owner, accountId!, trigger);
+      if (!current() || !policy.contacts) return;
+      const [remote, snapshot] = await Promise.all([
         readWithDeadline(() => chat.getAccountPreferences("contacts", owner)),
-        localValues(owner),
+        initial ?? localValues(owner),
       ]);
       if (!current()) return;
       const local = snapshot.values;
-      publisher.setEnabled(policy.contacts);
-      if (!initialized) {
-        // A joining installation may still retain another account's local
-        // choices. Only later committed edits are outgoing; explicit source
-        // preparation is the sole migration seed.
-        for (const [key, value] of local) baseline.set(key, value);
-        initialized = true;
-      } else {
-        for (const key of new Set([...baseline.keys(), ...local.keys()])) {
-          const before = baseline.get(key) ?? null;
-          const after = local.get(key) ?? null;
-          if (before !== after) {
-            baseline.delete(key);
-            if (after !== null) baseline.set(key, after);
-            publisher.publish(key, after);
-          }
+      if (!initial) {
+        for (const [key, value] of local) {
+          if (baseline.get(key) !== value) publisher.publish(key, value);
+        }
+        for (const key of baseline.keys()) {
+          if (!local.has(key)) publisher.publish(key, null);
+        }
+        baseline = local;
+      }
+      publisher.setEnabled(true);
+      const pinned = new Map<AccountPreference, FavoriteInfo>();
+      const hidden = new Map<AccountPreference, HiddenChange>();
+      const acknowledge = (record: AccountPreference) =>
+        publisher.markApplied(record.key, record.revision, record.device_id);
+      for (const record of remote) {
+        if (
+          !publisher.shouldApply(record.key, record.revision, record.device_id)
+        )
+          continue;
+        const change = parseContactPreference(record.key, record.value);
+        const before = local.get(record.key);
+        if (change.favorite && projectedFavorite(change.favorite) !== before) {
+          pinned.set(record, change.favorite);
+        } else if (change.hidden) {
+          if (snapshot.deleted.has(change.hidden.account)) continue;
+          const after = change.hidden.hidden
+            ? JSON.stringify(change.hidden.name)
+            : undefined;
+          if (after !== before) hidden.set(record, change.hidden);
+          else acknowledge(record);
+        } else {
+          // Equal and unsupported values need no write. Unknown formats must
+          // never turn into local deletions.
+          acknowledge(record);
         }
       }
-      if (policy.contacts) {
-        const selected = remote.filter(
-          (record) =>
-            !(
-              record.key.startsWith("hidden:") &&
-              snapshot.deleted.has(record.key.slice("hidden:".length))
-            ) &&
-            publisher.shouldApply(
-              record.key,
-              record.revision,
-              record.device_id,
-            ),
+
+      // The two native stores commit independently. Advance the baseline for
+      // each successful batch before another write or UI reload can fail.
+      const committed = (
+        record: AccountPreference,
+        value: string | undefined,
+      ) => {
+        if (value === undefined) local.delete(record.key);
+        else local.set(record.key, value);
+        acknowledge(record);
+      };
+      if (pinned.size) {
+        await favorites.apply(
+          owner,
+          accountId,
+          [...pinned.values()],
+          Object.fromEntries(
+            Array.from(pinned, ([record, favorite]) => [
+              favorite.id,
+              JSON.parse(local.get(record.key) ?? "null"),
+            ]),
+          ),
         );
-        const parsed = selected.map((record) =>
-          parseContactPreference(record.key, record.value),
-        );
-        const pinned = parsed.flatMap((record) =>
-          record.favorite ? [record.favorite] : [],
-        );
-        const hidden = parsed.flatMap((record) =>
-          record.hidden ? [record.hidden] : [],
-        );
-        if (pinned.length)
-          await favorites.apply(
-            owner,
-            accountId,
-            pinned,
-            Object.fromEntries(
-              pinned.map((record) => {
-                const previous = local.get(`favorite:${record.id}`);
-                return [
-                  record.id,
-                  previous === undefined ? null : JSON.parse(previous),
-                ];
-              }),
-            ),
-          );
         if (!current()) return;
-        let committedHidden: HiddenContactsSnapshot | undefined;
-        if (hidden.length)
-          committedHidden = await contactPolicy.apply(
-            owner,
-            accountId,
-            hidden,
-            Object.fromEntries(
-              hidden.map((record) => {
-                const previous = local.get(`hidden:${record.account}`);
-                return [
-                  record.account,
-                  previous === undefined ? null : JSON.parse(previous),
-                ];
-              }),
-            ),
-          );
+        for (const [record, favorite] of pinned)
+          committed(record, projectedFavorite(favorite));
+        await useChat.getState().loadFavorites();
         if (!current()) return;
-        // Publish complete committed projections once per imported batch.
-        await Promise.all([
-          pinned.length ? useChat.getState().loadFavorites() : undefined,
-          hidden.length ? useContactPolicy.getState().load(owner) : undefined,
-        ]);
+      }
+      if (hidden.size) {
+        const saved = await contactPolicy.apply(
+          owner,
+          accountId,
+          [...hidden.values()],
+          Object.fromEntries(
+            Array.from(hidden, ([record, change]) => [
+              change.account,
+              JSON.parse(local.get(record.key) ?? "null"),
+            ]),
+          ),
+        );
         if (!current()) return;
-        for (const [index, record] of selected.entries()) {
-          publisher.markApplied(record.key, record.revision, record.device_id);
-          // Unsupported records remain owned by the publishing client. They are
-          // not local deletions and must never become outgoing tombstones.
-          if (!parsed[index].favorite && !parsed[index].hidden) continue;
-          const favorite = parsed[index].favorite;
-          const hidden = parsed[index].hidden;
-          // Compare future local snapshots with the committed representation,
-          // not the wire JSON. Optional fields, trimmed aliases and pruned empty
-          // rows must not become false local edits that overwrite newer peers.
-          if (favorite) {
-            if (!favorite.pinned && !favorite.custom_alias && !favorite.hidden)
-              baseline.delete(record.key);
-            else baseline.set(record.key, favoriteValue(favorite));
-          } else if (hidden) {
-            const committed = committedHidden?.contacts.find(
-              (entry) => entry.account_id === hidden.account,
-            );
-            if (committed)
-              baseline.set(record.key, JSON.stringify(committed.name));
-            else baseline.delete(record.key);
-          }
-        }
+        // Use the native normalized names, including removals.
+        const names = new Map(
+          saved.contacts.map((entry) => [entry.account_id, entry.name]),
+        );
+        for (const [record, change] of hidden)
+          committed(record, JSON.stringify(names.get(change.account)));
+        await useContactPolicy.getState().load(owner);
       }
     } catch (error) {
       if (import.meta.env.PROD)
@@ -304,10 +308,10 @@ export function startLinkedContacts(owner: string): () => void {
       change.owner === owner &&
       (isDocumentInvalidation(change) || change.kind === "contacts")
     )
-      void reconcile();
+      void reconcile(change);
   });
   void reconcile();
-  const stopRecovery = startRecoveryRefresh(() => void reconcile());
+  const stopRecovery = startRecoveryRefresh(() => void reconcile("recovery"));
   return () => {
     active = false;
     publisher.stop();

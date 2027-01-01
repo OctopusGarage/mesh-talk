@@ -174,6 +174,7 @@ test("form inputs and selects keep 44px touch targets", async ({
   await expect(page.getByTestId("sidebar-overflow-menu")).toBeVisible();
   const linkAction = page.getByTestId("sidebar-action-link");
   await linkAction.click();
+  await page.locator("#link-view-computer").click();
   const link = page.getByTestId("link-device-dialog");
   for (const control of [
     link.getByRole("combobox", { name: "Device" }),

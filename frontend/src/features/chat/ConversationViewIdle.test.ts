@@ -631,7 +631,10 @@ it("keeps virtual row identity, group presentation and message actions wired thr
   observed.renderRows = true;
   observed.bubble.mockClear();
   observed.collection.selecting = true;
-  observed.collection.selected = [first];
+  observed.collection.selected = [second, first];
+  const write = vi
+    .spyOn(await import("@/lib/sensitiveClipboard"), "copySensitiveText")
+    .mockResolvedValue(true);
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -642,6 +645,22 @@ it("keeps virtual row identity, group presentation and message actions wired thr
   try {
     await act(async () => root.render(createElement(ConversationView)));
     expect(observed.keys).toEqual(["first", "second"]);
+    expect(bubble("first").selecting).toBe(true);
+    const copy = host.querySelector<HTMLButtonElement>(
+      '[data-testid="selection-copy"]',
+    )!;
+    await act(async () => copy.click());
+    expect(write).toHaveBeenCalledWith(
+      "@Me hello\nfollow-up",
+      expect.any(String),
+    );
+    expect(host.textContent).toContain("copied");
+    write.mockRejectedValueOnce(new Error("denied"));
+    await act(async () => copy.click());
+    expect(host.textContent).toContain("Check clipboard access");
+    observed.collection.selected = [first];
+    await act(async () => root.render(createElement(ConversationView)));
+    expect(host.textContent).not.toContain("Check clipboard access");
     expect(bubble("second").readHistory?.(1)).toEqual([
       { text: first.text, outgoing: false, speaker: 1 },
     ]);
@@ -724,6 +743,7 @@ it("keeps virtual row identity, group presentation and message actions wired thr
       host.querySelector('[data-testid="reaction-review"]'),
     ).not.toBeNull();
     await act(async () => useChat.setState({ messages: { [key]: [second] } }));
+    expect(copy.disabled).toBe(true);
     expect(host.querySelector('[data-testid="reaction-review"]')).toBeNull();
     await act(async () =>
       useChat.setState({ messages: { [key]: [first, second] } }),
@@ -1408,6 +1428,66 @@ it("retries failed preferences and drafts, then bounds reply targets and rejects
     useDrafts.setState(drafts, true);
     useChat.setState(chat, true);
     useAuth.setState(auth, true);
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the transcript mounted across route renewals and reacts to identity changes", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const before = useChat.getState();
+  const alice = {
+    user_id: "a",
+    name: "Alice",
+    account_id: "alice",
+    addr: "lan:1",
+    post_office: false,
+  };
+  const bob = { ...alice, user_id: "b", name: "Bob", account_id: "bob" };
+  const root = createRoot(document.createElement("div"));
+  useChat.setState({
+    active: { kind: "account", id: "alice", name: "Alice" },
+    myAccountId: "self",
+    peers: [alice, bob],
+    accounts: [],
+    ready: true,
+    loading: false,
+    messages: {
+      "account:alice": [
+        {
+          id: "message",
+          fromMe: false,
+          who: "a",
+          text: "hello",
+          wallClock: 1000,
+          replyTo: null,
+        },
+      ],
+    },
+  });
+  try {
+    await act(async () => root.render(createElement(ConversationView)));
+    expect(observed.keys).toContain("message");
+    const initial = observed.viewport.mock.calls.length;
+    for (let i = 1; i <= 12; i++) {
+      const next = {
+        ...alice,
+        addr: "lan:" + i,
+        directly_reachable: i % 2 === 0,
+        relay_call_available: i % 2 !== 0,
+      };
+      await act(async () =>
+        useChat.setState({ peers: i % 2 ? [bob, next] : [next, bob] }),
+      );
+    }
+    expect(useChat.getState().peers[0]?.addr).toBe("lan:12");
+    expect(observed.viewport.mock.calls.length - initial).toBe(0);
+    await act(async () =>
+      useChat.setState({ peers: [{ ...alice, name: "Alicia" }, bob] }),
+    );
+    expect(observed.viewport.mock.calls.length).toBeGreaterThan(initial);
+  } finally {
+    await act(async () => root.unmount());
+    useChat.setState(before, true);
     vi.unstubAllGlobals();
   }
 });

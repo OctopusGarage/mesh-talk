@@ -6,17 +6,29 @@ impl EventRepository {
         conv: &ConversationId,
         kind: CausalOrder,
     ) -> Result<Option<OrderGeneration>, LogError> {
-        self.database
-            .read(|c| self.published_order_on(c, conv, kind, self.committed_source_on(c)?))
+        self.database.read(|c| self.current_order_on(c, conv, kind))
     }
 
-    // The stamp must come from this same guarded connection.
+    /// Share an exact order lookup with its consumer. The caller must check
+    /// uses_database before entering that database's read guard.
+    pub(crate) fn current_order_on(
+        &self,
+        c: &Connection,
+        conv: &ConversationId,
+        kind: CausalOrder,
+    ) -> Result<Option<OrderGeneration>, LogError> {
+        self.published_order_on(c, conv, kind, self.committed_source_on(c)?, None)
+    }
+
+    // Both the stamp and any current metadata must come from this guarded
+    // connection after checking retirement. Never use frozen view metadata.
     pub(in crate::eventlog::repository) fn published_order_on(
         &self,
         c: &Connection,
         conv: &ConversationId,
         kind: CausalOrder,
         source: Option<CommittedSource>,
+        checked: Option<ConversationMetadata>,
     ) -> Result<Option<OrderGeneration>, LogError> {
         if let Some(source) = source
             && let Ok(last) = self.published_order.try_lock()
@@ -27,7 +39,7 @@ impl EventRepository {
         {
             return Ok(Some(last.generation));
         }
-        let generation = self.order_generation_on(c, conv, kind)?;
+        let generation = self.order_generation_on(c, conv, kind, checked)?;
         if let (Some(source), Some(generation)) = (source, generation)
             && let Ok(mut last) = self.published_order.try_lock()
         {
@@ -45,8 +57,14 @@ impl EventRepository {
         c: &Connection,
         conv: &ConversationId,
         kind: CausalOrder,
+        checked: Option<ConversationMetadata>,
     ) -> Result<Option<OrderGeneration>, LogError> {
-        let Some(metadata) = self.metadata_on(c, conv)?.filter(|m| m.count > 0) else {
+        let metadata = match checked {
+            Some(row) if row.conversation == *conv => Some(row),
+            Some(_) => return Err(LogError::StaleCursor),
+            None => self.metadata_on(c, conv)?,
+        };
+        let Some(metadata) = metadata.filter(|m| m.count > 0) else {
             return Ok(None);
         };
         let mut statement = c.prepare_cached(
@@ -103,7 +121,7 @@ impl EventRepository {
     ) -> Result<OrderReadState<EventHeader>, LogError> {
         self.database.read(|c| {
             let generation = self
-                .order_generation_on(c, conv, kind)?
+                .order_generation_on(c, conv, kind, None)?
                 .ok_or(LogError::StaleCursor)?;
             if generation.job != job
                 || last_rank < -1
@@ -269,11 +287,7 @@ impl EventRepository {
                 return Err(corrupt("stored event length disagrees with body"));
             }
             let cost = if bodies {
-                header
-                    .stored_bytes
-                    .checked_mul(3)
-                    .and_then(|n| n.checked_add(std::mem::size_of::<Event>()))
-                    .ok_or(LogError::RepositoryCounterExhausted)?
+                header.body_allocation()?
             } else {
                 std::mem::size_of::<EventHeader>()
             };

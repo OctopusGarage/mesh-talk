@@ -24,7 +24,7 @@ impl ReceptionEffects {
             // A fresh participant has no transcript source to query yet. This
             // also avoids reopening body indexes for an unchanged observation.
             if after==through { return Ok(ReceptionPage {rows:Vec::new(),next:through,through,complete:true,body_bytes:0,serialized_bound:JSON_ENVELOPE_BYTES}); }
-            let mut statement=c.prepare("SELECT i.sequence,i.kind,i.conversation,i.event_id,p.metadata,t.ordinal,t.body_bytes,t.sender_bytes,t.clock FROM reception_pending p JOIN reception_identities i ON i.sequence=p.sequence LEFT JOIN transcript_rows t ON i.kind<>4 AND t.kind=CASE WHEN i.kind=3 THEN 3 ELSE 2 END AND t.conversation=i.conversation AND t.row_key=i.event_id AND (t.deadline IS NULL OR t.deadline>?4) AND NOT EXISTS(SELECT 1 FROM transcript_suppression s WHERE s.conversation=t.conversation AND (s.id=t.row_key OR s.id=t.logical_id)) WHERE p.sequence>?1 AND p.sequence<=?2 AND i.account=?5 ORDER BY p.sequence LIMIT ?3")?;
+            let mut statement=c.prepare("SELECT i.sequence,i.kind,i.conversation,i.event_id,p.metadata,t.ordinal,t.body_bytes,t.sender_bytes,t.clock FROM reception_identities i JOIN reception_pending p ON p.sequence=i.sequence LEFT JOIN transcript_rows t ON i.kind<>4 AND t.kind=CASE WHEN i.kind=3 THEN 3 ELSE 2 END AND t.conversation=i.conversation AND t.row_key=i.event_id AND (t.deadline IS NULL OR t.deadline>?4) AND NOT EXISTS(SELECT 1 FROM transcript_suppression s WHERE s.conversation=t.conversation AND (s.id=t.row_key OR s.id=t.logical_id)) WHERE i.account=?5 AND i.sequence>?1 AND i.sequence<=?2 ORDER BY i.sequence LIMIT ?3")?;
             let mut rows=statement.query(params![integer(after.sequence)?,integer(through.sequence)?,limit.rows as i64,now.to_be_bytes().as_slice(),self.account.as_slice()])?;
             let mut result=ReceptionPage { rows:Vec::new(),next:after,through,complete:false,body_bytes:0,serialized_bound:JSON_ENVELOPE_BYTES };
             let mut examined=0;
@@ -64,6 +64,11 @@ impl ReceptionEffects {
                 };
                 result.rows.push(ReceptionFact {#[cfg(test)] sequence,source,metadata,entry});
                 result.body_bytes=next_body; result.serialized_bound=next_serialized; result.next.sequence=sequence; examined+=1;
+            }
+            #[cfg(test)]
+            {
+                drop(rows);
+                super::tests::observe_selection(&statement);
             }
             // A fixed scan budget includes hidden rows. An empty follow-up page
             // can finish a prefix without ever collecting its deleted history.

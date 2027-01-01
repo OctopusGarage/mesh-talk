@@ -62,13 +62,26 @@ impl Node {
         &self,
         group: ConversationId,
     ) -> (Vec<GroupControlHead>, bool) {
+        self.group_control_snapshot_reusing(group, None)
+    }
+
+    fn group_control_snapshot_reusing(
+        &self,
+        group: ConversationId,
+        verified: Option<(&AccountDocumentMeta, &GroupControlHead)>,
+    ) -> (Vec<GroupControlHead>, bool) {
         let mut store = self.account_documents.lock().expect("documents mutex");
         let rows = store.group_control_rows(&hex::encode(group.as_bytes()));
         let expected = rows.len();
         let heads: Vec<_> = rows
             .into_iter()
             .filter_map(|meta| {
-                let mut head = store.control_head(&meta, &self.account.public().ed25519_pub)?;
+                // The publisher already read its own signed body in this turn.
+                // Select live rows and attach the current private receipt even on a hit.
+                let mut head = match verified {
+                    Some((selected, head)) if selected == &meta => head.clone(),
+                    _ => store.control_head(&meta, &self.account.public().ed25519_pub)?,
+                };
                 if head.proof.public() == self.identity.public() {
                     head.access.local_frontier = store
                         .local_publication_frontier(&meta, &head.proof.public())
@@ -153,9 +166,14 @@ impl Node {
                     }
                 }
             }
-            let access = match self
-                .account_group_local_observation(*group, old.as_ref().map(|head| &head.access))
-            {
+            let access = match self.account_group_local_observation_with_heads(
+                *group,
+                old.as_ref().map(|head| &head.access),
+                || {
+                    self.group_control_snapshot_reusing(*group, previous.as_ref().zip(old.as_ref()))
+                        .0
+                },
+            ) {
                 Ok(Some(access)) => access,
                 Ok(None) => continue,
                 Err(error) => {

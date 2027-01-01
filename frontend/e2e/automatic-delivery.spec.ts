@@ -748,7 +748,12 @@ test("a scoped native delivery invalidation refreshes status without a polling r
       };
       __mockEmit(event: string, payload: unknown): void;
       __mockSetDelivery(account: string, id: string, status: string): void;
-      __pushDelivery: { id: string; allowed: boolean; reads: number };
+      __pushDelivery: {
+        id: string;
+        allowed: boolean;
+        reads: number;
+        second?: boolean;
+      };
     };
     const original = host.__TAURI_INTERNALS__.invoke.bind(
       host.__TAURI_INTERNALS__,
@@ -761,6 +766,17 @@ test("a scoped native delivery invalidation refreshes status without a polling r
             .filter((id) => id === host.__pushDelivery.id)
             .map((id) => ({ id, status: "awaiting" }));
         host.__pushDelivery.reads++;
+        if (host.__pushDelivery.second) {
+          return [
+            {
+              id: host.__pushDelivery.id,
+              status: "delivered",
+              other_confirmations: [
+                { confirmed_at: 1000, receipt_received_at: 2000 },
+              ],
+            },
+          ];
+        }
       }
       const result = await original(command, args);
       if (command === "owner_enqueue_text")
@@ -800,6 +816,28 @@ test("a scoped native delivery invalidation refreshes status without a polling r
           .__pushDelivery.reads,
     ),
   ).toBe(1);
+
+  // A later device receipt leaves the summary at Delivered.
+  await page.evaluate(() => {
+    (
+      window as unknown as { __pushDelivery: { allowed: boolean } }
+    ).__pushDelivery.allowed = true;
+  });
+  const bubble = page
+    .getByTestId("message-bubble")
+    .filter({ hasText: "push driven status" });
+  await bubble.getByTestId("message-info-trigger").click();
+  const panel = bubble.getByTestId("message-info");
+  await expect(panel).toBeVisible();
+  await expect(panel).not.toContainText("Recipient device · 2");
+  await page.evaluate(() => {
+    (
+      window as unknown as { __pushDelivery: { second: boolean } }
+    ).__pushDelivery.second = true;
+  });
+  await notifyDeliveryChanged(page);
+  await expect(panel).toContainText("Recipient device · 2");
+  await expect(bubble.locator('[data-delivery="delivered"]')).toHaveCount(1);
 });
 
 test("delivery recovery survives its receipt and returns focus safely, then retires on logout", async ({

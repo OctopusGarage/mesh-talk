@@ -65,6 +65,15 @@ fn incoming_file_wal_reserves_completion_and_erase_exactly_once_at_tight_cap() {
             file: card.clone(),
         })
         .unwrap();
+    assert!(!store.check_file_slot(&card).unwrap());
+    assert_eq!(store.pending_file_scans.get(), 0);
+    // At capacity only the ID already reserved by the WAL can install.
+    store.limits.completed_receipts = 1;
+    assert!(!store.check_file_slot(&card).unwrap());
+    let mut unrelated = card.clone();
+    unrelated.id = EventId::new([81; 32]);
+    assert!(store.check_file_slot(&unrelated).is_err());
+    assert_eq!(store.pending_file_scans.get(), 2);
     drop(store);
     let mut store = DeliveryStore::open_with_limits(dir.path(), "pw", limits).unwrap();
     let mut log = PersistentEventLog::open(&dir.path().join("events"), "pw").unwrap();
@@ -2984,10 +2993,13 @@ fn duplicate_group_file_reservation_does_not_resync_confirmed_outbox() {
     store.retain_incoming_group_file(card.clone()).unwrap();
     let records = store.outbox_records;
     let validations = store.record_validations.get();
+    store.limits.completed_receipts = 1;
+    let scans = store.pending_file_scans.get();
     sync_observations::reset();
     for _ in 0..4 {
         store.retain_incoming_group_file(card.clone()).unwrap();
     }
+    assert_eq!(store.pending_file_scans.get(), scans);
     assert_eq!(store.outbox_records, records);
     assert_eq!(
         store.record_validations.get(),
@@ -3239,4 +3251,65 @@ fn legacy_manifest_in_transaction_keeps_completion_binding() {
     };
     assert!(file.transfer_mode.is_encrypted());
     assert!(file.completion_binding == binding);
+}
+
+#[tokio::test]
+async fn retained_receipt_wait_bounds_scopes_and_ids_without_retiring_work() {
+    use super::super::delivery_runtime_tests::ReceiptRetirementFixture;
+    use crate::node::receive_waits::{IDS as RECEIPT_WAIT_IDS, SCOPES as RECEIPT_WAIT_SCOPES};
+    let f = ReceiptRetirementFixture::new(false).await;
+    let mut store = f.sender.delivery.lock().unwrap();
+    let mut log = f.sender.log.lock().unwrap();
+    let mut defer = |peer: &DeviceIdentity, seq: u64| {
+        let conv = super::super::delivery_receipt::delivery_conversation_id(
+            &f.sender.identity.public(),
+            &peer.public(),
+        );
+        let event = Event::new(
+            peer,
+            conv,
+            seq,
+            vec![],
+            seq,
+            seq,
+            EventKind::Message,
+            vec![0; 32],
+        );
+        let id = event.id;
+        log.append_durable(event).unwrap();
+        let retained = log.get_verified_retained(&id).unwrap().unwrap();
+        store.defer_retained_receipt(&retained, None, None);
+        if conv == f.receipt.conversation_id {
+            assert_eq!(
+                store.receipt_waits_for_input(conv, id),
+                seq <= RECEIPT_WAIT_IDS as u64
+            );
+        }
+        id
+    };
+    let expected: BTreeSet<_> = (0..=RECEIPT_WAIT_IDS)
+        .map(|i| defer(&f.recipient.identity, i as u64 + 1))
+        .collect();
+    assert_eq!(expected.len(), RECEIPT_WAIT_IDS + 1);
+    for _ in 0..RECEIPT_WAIT_SCOPES {
+        defer(&DeviceIdentity::generate(), 1);
+    }
+    assert_eq!(
+        expected
+            .iter()
+            .filter(|&&id| store.receipt_waits_for_input(f.receipt.conversation_id, id))
+            .count(),
+        RECEIPT_WAIT_IDS
+    );
+    drop(log);
+    drop(store);
+    // Discovery advances 128 commits at a time, including the outgoing
+    // original. Cover the second discovery page and one full queue rotation.
+    let mut observed = BTreeSet::new();
+    for _ in 0..3 {
+        let page = f.pending();
+        assert!(page.len() <= 128);
+        observed.extend(page);
+    }
+    assert_eq!(observed, expected);
 }

@@ -1271,6 +1271,10 @@ the startup Wake acknowledgements separately for each sibling and the owner
 before either explicit pull. Both three-second proofs retain their signed
 revision floors. Keep the original owner's single public effect, the private
 receipt and the reference device's lack of public membership as separate checks.
+Keep all sibling routes and advertise the external member only to the original
+owner, with the reciprocal route. Observe the hosts' authenticated delivery
+without injecting another sync request. Require the external member's one
+signed rename to match the committed event ID within the same functional turn.
 
 `cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack`
 checks proof stability and rejects another peer's acknowledgement, a send
@@ -1683,7 +1687,10 @@ which rejects failed, skipped or incomplete dependencies.
 Each CodeQL matrix job validates the local SARIF directory returned by its actual
 analysis action after uploading results. Upload success alone does not certify
 zero unresolved findings. Reject unknown or changed findings at every severity,
-analysis errors, and missing or malformed reports. The finite
+analysis errors, and missing or malformed reports. For execution errors, use
+the diagnostic IDs and relative source locations from the local gate. The
+uploaded report can omit invocation data. Identical extraction warning counts
+alone cannot identify the failing diagnostic. The finite
 `.github/codeql/reviewed-findings.json` inventory binds previously reviewed false
 positives to their exact rule, path, primary-line fingerprint and normalized
 data-flow evidence, including the actual checked-out source spans, with the

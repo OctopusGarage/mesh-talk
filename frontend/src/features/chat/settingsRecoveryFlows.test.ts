@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   global: vi.fn(),
   video: vi.fn(),
   contact: vi.fn(),
+  group: vi.fn(),
+  limit: vi.fn(),
   prepare: vi.fn(),
   setup: vi.fn(),
   confirmKey: vi.fn(),
@@ -35,6 +37,8 @@ vi.mock("@/lib/api", () => ({
     setAttachmentGlobalAuto: mocks.global,
     setVideoAuto: mocks.video,
     setAttachmentContactAuto: mocks.contact,
+    setAttachmentGroupAuto: mocks.group,
+    setAttachmentAutoLimit: mocks.limit,
   },
   recovery: {
     prepareKey: mocks.prepare,
@@ -936,4 +940,89 @@ it("discards a late video preference save after navigating back to global settin
   expect(
     host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked,
   ).toBe(true);
+});
+
+it("keeps file approval local to the selected group and restores inheritance", async () => {
+  mocks.policy.mockResolvedValue({
+    global_auto: true,
+    group_auto: null,
+    contact_auto: false,
+  });
+  await render(createElement(AttachmentReceiveSettings, { group: "group-a" }));
+  expect(mocks.policy).toHaveBeenCalledWith(undefined, "group-a");
+  expect(select().value).toBe("inherit");
+  for (const [value, auto] of [
+    ["ask", false],
+    ["auto", true],
+    ["inherit", null],
+  ] as const) {
+    await act(async () => {
+      select().value = value;
+      select().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(mocks.group).toHaveBeenLastCalledWith("group-a", auto);
+    expect(select().value).toBe(value);
+  }
+  expect(mocks.contact).not.toHaveBeenCalled();
+  expect(mocks.global).not.toHaveBeenCalled();
+});
+it("keeps the file size limit separate and restores the acknowledged limit after failure", async () => {
+  mocks.policy.mockResolvedValue({ global_auto: false, max_mib: 100 });
+  await render(createElement(AttachmentReceiveSettings));
+  const limit = host.querySelector<HTMLSelectElement>(
+    '[data-testid="attachment-auto-limit"]',
+  )!;
+  expect(limit?.value).toBe("100");
+  mocks.limit.mockRejectedValueOnce(new Error("failed"));
+  await act(async () => {
+    limit.value = "10";
+    limit.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(limit.value).toBe("100");
+  await act(async () => {
+    limit.value = "all";
+    limit.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(mocks.limit).toHaveBeenLastCalledWith(null);
+  expect(limit.value).toBe("all");
+  expect(mocks.global).not.toHaveBeenCalled();
+});
+
+it("opens the size menu with the keyboard and commits a pointer choice", async () => {
+  const load = deferred<{ global_auto: boolean; max_mib: number }>();
+  mocks.policy.mockReturnValue(load.promise);
+  await render(createElement(AttachmentReceiveSettings));
+  const limit = host.querySelector<HTMLSelectElement>(
+    "#setting-attachment-limit",
+  )!;
+  expect(limit?.disabled).toBe(true);
+  expect(limit.value).toBe("");
+  await act(async () => load.resolve({ global_auto: false, max_mib: 50 }));
+  await act(async () => {
+    limit.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowUp",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  const rows = document.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
+  expect(rows).toHaveLength(5);
+  expect(rows[1].getAttribute("aria-checked")).toBe("true");
+  await act(async () => {
+    rows[1].focus();
+    rows[1].dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "ArrowDown",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    await vi.waitFor(() => expect(document.activeElement).toBe(rows[2]));
+  });
+  expect(mocks.limit).not.toHaveBeenCalled();
+  await act(async () => rows[2].click());
+  expect(mocks.limit).toHaveBeenCalledWith(100);
+  expect(limit.value).toBe("100");
 });

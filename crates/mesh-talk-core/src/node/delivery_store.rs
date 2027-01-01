@@ -19,6 +19,7 @@ pub(in crate::node) use group_file::GroupFileWitness;
 use super::account_group::operations::journal::OperationReference;
 use super::dm_envelope::DmEnvelope;
 use super::dm_ratchet::{DmRatchet, PreparedRatchet};
+use super::receive_waits::ReceiveWaits;
 use super::received_log::{ReceivedEntry, ReceivedLog};
 use super::sentlog::SentEntry;
 #[cfg(test)]
@@ -223,6 +224,10 @@ pub(crate) struct ControlBinding {
 pub(in crate::node) struct DeliveryControlIndex {
     bindings: std::collections::HashMap<EventId, ControlBinding>,
     revision: u64,
+    // A new receipt can only grant access in its own device-pair scope.
+    // Retirements, replacements and overflow conservatively fence all views.
+    view_floor: u64,
+    view_revisions: std::collections::HashMap<ConversationId, u64>,
 }
 impl DeliveryControlIndex {
     pub(in crate::node) fn new(
@@ -231,6 +236,8 @@ impl DeliveryControlIndex {
         Self {
             bindings,
             revision: 0,
+            view_floor: 0,
+            view_revisions: Default::default(),
         }
     }
     pub(in crate::node) fn get(&self, id: &EventId) -> Option<&ControlBinding> {
@@ -239,10 +246,38 @@ impl DeliveryControlIndex {
     pub(in crate::node) fn revision(&self) -> u64 {
         self.revision
     }
-    pub(in crate::node) fn insert(&mut self, id: EventId, binding: ControlBinding) {
-        if self.bindings.get(&id) != Some(&binding) {
-            self.bindings.insert(id, binding);
-            self.revision = self.revision.wrapping_add(1);
+    const VIEW_SCOPES: usize = 32;
+
+    pub(in crate::node) fn view_revision(&self, scope: &ConversationId) -> u64 {
+        self.view_revisions
+            .get(scope)
+            .copied()
+            .unwrap_or(self.view_floor)
+    }
+
+    fn invalidate_views(&mut self) {
+        self.view_floor = self.revision;
+        self.view_revisions.clear();
+    }
+
+    pub(in crate::node) fn insert(
+        &mut self,
+        own: &PublicIdentity,
+        id: EventId,
+        binding: ControlBinding,
+    ) {
+        if self.bindings.get(&id) == Some(&binding) {
+            return;
+        }
+        let scope = super::delivery_receipt::delivery_conversation_id(own, &binding.device);
+        self.revision = self.revision.wrapping_add(1);
+        if self.bindings.insert(id, binding).is_some()
+            || (self.view_revisions.len() == Self::VIEW_SCOPES
+                && !self.view_revisions.contains_key(&scope))
+        {
+            self.invalidate_views();
+        } else {
+            self.view_revisions.insert(scope, self.revision);
         }
     }
     pub(in crate::node) fn replace(
@@ -252,6 +287,7 @@ impl DeliveryControlIndex {
         if self.bindings != bindings {
             self.bindings = bindings;
             self.revision = self.revision.wrapping_add(1);
+            self.invalidate_views();
         }
     }
 }
@@ -259,6 +295,44 @@ impl DeliveryControlIndex {
 #[cfg(test)]
 mod control_index_tests {
     use super::*;
+
+    #[test]
+    fn new_receipts_only_invalidate_their_pair_until_rebind_or_overflow() {
+        use crate::identity::device::DeviceIdentity;
+        let own = DeviceIdentity::generate().public();
+        let unrelated = ConversationId::new([0; 32]);
+        let mut index = DeliveryControlIndex::new(Default::default());
+        let make_binding = || ControlBinding {
+            device: DeviceIdentity::generate().public(),
+            account: None,
+        };
+        let mut scopes = Vec::new();
+        for i in 0..DeliveryControlIndex::VIEW_SCOPES {
+            let id = EventId::new([i as u8; 32]);
+            let binding = make_binding();
+            let scope =
+                super::super::delivery_receipt::delivery_conversation_id(&own, &binding.device);
+            let before = index.revision();
+            index.insert(&own, id, binding.clone());
+            index.insert(&own, id, binding);
+            assert_eq!(index.revision(), before + 1);
+            assert_eq!(index.view_revision(&unrelated), 0);
+            scopes.push((scope, index.revision()));
+        }
+        for (scope, revision) in &scopes {
+            assert_eq!(index.view_revision(scope), *revision);
+        }
+        let id = EventId::new([255; 32]);
+        index.insert(&own, id, make_binding());
+        assert!(index.view_revisions.is_empty());
+        let floor = index.revision();
+        assert_eq!(index.view_revision(&unrelated), floor);
+        for (scope, _) in &scopes {
+            assert_eq!(index.view_revision(scope), floor);
+        }
+        index.insert(&own, id, make_binding());
+        assert_eq!(index.view_revision(&unrelated), floor + 1);
+    }
 
     #[test]
     fn equal_replacement_is_quiet_while_retirement_and_aba_invalidate() {
@@ -283,7 +357,11 @@ mod control_index_tests {
             "retirement must revoke old selections"
         );
         let retired = index.revision();
-        index.insert(id, binding);
+        index.insert(
+            &crate::identity::device::DeviceIdentity::generate().public(),
+            id,
+            binding,
+        );
         assert_ne!(
             index.revision(),
             retired,
@@ -732,6 +810,19 @@ struct OnlineRetryScan {
 
 const RETRY_WINDOW_MS: u64 = 10 * 24 * 60 * 60 * 1000;
 
+// A missing announcement differs from a signed device without an account.
+#[derive(PartialEq)]
+struct ReceiptAuthor {
+    author: [u8; 32],
+    binding: Option<(PublicIdentity, Option<String>)>,
+}
+
+struct ReceiptTarget {
+    logical: EventId,
+    original: EventId,
+    owner: Option<EventId>,
+}
+
 /// One owner per profile, protected by the Node's delivery transaction guard.
 /// The append-only outbox contains no plaintext or historical ratchet keys.
 /// Completing a transaction rewrites only the small secret journal, not the
@@ -775,8 +866,7 @@ pub(crate) struct DeliveryStore {
     outbox_records: usize,
     needs_sync: bool,
     deferred_profile_binding: bool,
-    // Authenticated retained receipts awaiting either of their immutable delivery keys.
-    deferred_receipts: VecDeque<(EventId, EventId, EventId)>,
+    deferred_receipts: ReceiveWaits<ReceiptAuthor, Option<ReceiptTarget>>,
     // Covers only the installed messages and receipts of this in-memory replay.
     // Insertions extend or invalidate it. Removals preserve it. WAL intents
     // remain independently qualified before each recovery.
@@ -792,6 +882,8 @@ pub(crate) struct DeliveryStore {
     outbox_owner_scans: usize,
     #[cfg(test)]
     record_validations: std::cell::Cell<usize>,
+    #[cfg(test)]
+    pending_file_scans: std::cell::Cell<usize>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1216,13 +1308,15 @@ impl DeliveryStore {
             outbox_records: records.len(),
             needs_sync: false,
             deferred_profile_binding: false,
-            deferred_receipts: VecDeque::new(),
+            deferred_receipts: ReceiveWaits::new(),
             validated_outbox_owner: None,
             staged_chains: VecDeque::new(),
             #[cfg(test)]
             outbox_owner_scans: 0,
             #[cfg(test)]
             record_validations: std::cell::Cell::new(0),
+            #[cfg(test)]
+            pending_file_scans: std::cell::Cell::new(0),
         };
         for record in records {
             store.validate_record(&record)?;
@@ -2191,46 +2285,60 @@ impl DeliveryStore {
         self.messages.get(&id)
     }
 
-    fn lacks_receipt_original(&self, logical: EventId, original: EventId) -> bool {
-        !self.messages.contains_key(&logical)
-            && !self.completed.contains_key(&logical)
-            && !self.work_events.contains_key(&original)
-    }
-
     pub(super) fn defer_retained_receipt(
         &mut self,
-        receipt: EventId,
-        logical: EventId,
-        original: EventId,
+        retained: &crate::eventlog::repository::VerifiedRetainedEvent,
+        proof: Option<&crate::discovery::Announce>,
+        opened: Option<&super::delivery_receipt::OpenedReceipt>,
     ) {
-        if self.lacks_receipt_original(logical, original)
-            && !self
-                .deferred_receipts
-                .iter()
-                .any(|entry| entry.0 == receipt)
-        {
-            if self.deferred_receipts.len() == 128 {
-                self.deferred_receipts.pop_front();
-            }
-            self.deferred_receipts
-                .push_back((receipt, logical, original));
+        if self.needs_sync || !self.pending.is_empty() {
+            return;
         }
+        let event = retained.event();
+        let author = *event.author.ed25519_pub();
+        let conversation = event.conversation_id;
+        let binding = proof.map(|p| (p.public(), p.account_id()));
+        let target = opened.map(|r| ReceiptTarget {
+            logical: r.logical_id(),
+            original: r.original_event_id(),
+            owner: self.logical_for_original(r.original_event_id()),
+        });
+        self.deferred_receipts.remember(
+            conversation,
+            event.id,
+            ReceiptAuthor { author, binding },
+            target,
+        );
     }
 
-    pub(super) fn receipt_waits_for_original(&mut self, receipt: EventId) -> bool {
-        let Some(index) = self
-            .deferred_receipts
-            .iter()
-            .position(|entry| entry.0 == receipt)
-        else {
-            return false;
-        };
-        let (_, logical, original) = self.deferred_receipts[index];
-        if self.lacks_receipt_original(logical, original) {
-            return true;
-        }
-        self.deferred_receipts.remove(index);
-        false
+    // Resolve the author once per selected receipt conversation. This can
+    // only suppress retries. Every fresh attempt reads its own current proof.
+    pub(super) fn refresh_receipt_waits(
+        &mut self,
+        conversation: ConversationId,
+        lookup: impl FnOnce(&[u8; 32]) -> Option<crate::discovery::Announce>,
+    ) {
+        let ready = !self.needs_sync && self.pending.is_empty();
+        self.deferred_receipts.refresh(
+            conversation,
+            |scope| {
+                ready
+                    && scope.binding == lookup(&scope.author).map(|p| (p.public(), p.account_id()))
+            },
+            |key| {
+                key.as_ref().is_none_or(|target| {
+                    self.work_events.get(&target.original).copied() == target.owner
+                })
+            },
+        );
+    }
+
+    pub(super) fn receipt_waits_for_input(
+        &self,
+        conversation: ConversationId,
+        id: EventId,
+    ) -> bool {
+        self.deferred_receipts.binding(conversation, id).is_some()
     }
 
     pub(crate) fn logical_for_original(&self, original: EventId) -> Option<EventId> {
@@ -2249,11 +2357,9 @@ impl DeliveryStore {
         if !file.destinations.is_empty() || file.completion_binding.is_none() {
             return Err(invalid("invalid incoming group file reservation"));
         }
-        self.check_file_slot(&file)?;
-        // Installed cards were authenticated before durable acceptance (or on
-        // reopen). Exact equality reuses only immutable evidence; the live
-        // erasure/capacity checks above and pending durability retry stay active.
-        if self.files.get(&file.id) == Some(&file) {
+        // An exact installed binding already owns its slot. Keep the live
+        // erasure check and retry any outstanding durability work.
+        if self.check_file_slot(&file)? {
             return self.outbox.sync();
         }
         self.install_record(OutboxRecord::FileCard(file))
@@ -2453,7 +2559,25 @@ impl DeliveryStore {
         self.install_record(OutboxRecord::RetireFileDestination(id, original))
     }
 
-    fn check_file_slot(&self, file: &FileCard) -> Result<(), LogError> {
+    /// Returns true only for an identical installed card. A pending
+    /// reservation consumes capacity but still needs installation.
+    fn check_file_slot(&self, file: &FileCard) -> Result<bool, LogError> {
+        let rejected = || invalid("file card capacity or binding rejected");
+        if self.file_erased(file.conversation, file.id) {
+            return Err(rejected());
+        }
+        if let Some(existing) = self.files.get(&file.id) {
+            return (existing == file).then_some(true).ok_or_else(rejected);
+        }
+        // Each pending transaction can reserve at most one distinct file.
+        // Only count those IDs exactly when the upper bound reaches the limit.
+        let occupied = self.files.len().saturating_add(self.erased_files.len());
+        if occupied.saturating_add(self.pending.len()) < self.limits.completed_receipts {
+            return Ok(false);
+        }
+        #[cfg(test)]
+        self.pending_file_scans
+            .set(self.pending_file_scans.get() + 1);
         let pending_slots = self
             .pending
             .iter()
@@ -2467,23 +2591,12 @@ impl DeliveryStore {
                 _ => None,
             })
             .collect::<HashSet<_>>();
-        if self.file_erased(file.conversation, file.id)
-            || (self
-                .files
-                .get(&file.id)
-                .is_some_and(|existing| existing != file))
-            || (!self.files.contains_key(&file.id)
-                && !pending_slots.contains(&file.id)
-                && self
-                    .files
-                    .len()
-                    .saturating_add(self.erased_files.len())
-                    .saturating_add(pending_slots.len())
-                    >= self.limits.completed_receipts)
+        if !pending_slots.contains(&file.id)
+            && occupied.saturating_add(pending_slots.len()) >= self.limits.completed_receipts
         {
-            return Err(invalid("file card capacity or binding rejected"));
+            return Err(rejected());
         }
-        Ok(())
+        Ok(false)
     }
 
     pub(in crate::node) fn remember_staged_chain(
@@ -3226,6 +3339,12 @@ impl DeliveryStore {
             _ => None,
         };
         if let Some(id) = changed {
+            // A changed completion or destination can make the very next
+            // queued receipt relevant, including within this same receive turn.
+            self.deferred_receipts.retain_targets(|key| {
+                key.as_ref()
+                    .is_none_or(|target| target.logical != id && target.owner != Some(id))
+            });
             if let Some(m) = self.messages.get(&id) {
                 if let Some(account) = &m.recipient_account
                     && m.conversation

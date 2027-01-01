@@ -211,21 +211,434 @@ enum MailboxIntent {
     FileDispatch,
 }
 
-#[derive(Clone, Copy)]
-enum RoundObservation<'a> {
-    None,
-    Publication,
-    Drain(&'a DrainBudget),
+/// One control recovery worker owns this window across all groups, member
+/// devices, offices, mailbox generations, route wakes and retry attempts.
+/// Retain only timing and bounded work counts. A grant is never custody evidence.
+#[derive(Clone, Default)]
+pub(in crate::node) struct ControlHistoryBudget {
+    window: std::sync::Arc<Mutex<ControlHistoryWindow>>,
+    refusal: std::sync::Arc<std::sync::OnceLock<HistoryRefusal>>,
 }
 
-impl RoundObservation<'_> {
+// A held middle page can wait longer than the ordinary selection lane.
+// Keep that deadline on the attempt so first pages can still start.
+struct HistoryRefusal {
+    release: tokio::time::Instant,
+    held_until: Option<tokio::time::Instant>,
+    ordinary_retry: std::sync::atomic::AtomicBool,
+}
+
+enum HistoryCheck {
+    Reserve,
+    Preview { wrote: bool },
+}
+
+#[derive(Default)]
+struct ControlHistoryWindow {
+    selected: VecDeque<tokio::time::Instant>,
+    probes: VecDeque<tokio::time::Instant>,
+    resume_at: Option<tokio::time::Instant>,
+    middle_until: Option<tokio::time::Instant>,
+    pace: HistoryPace,
+}
+
+#[derive(Default)]
+enum HistoryPace {
+    #[default]
+    Standard,
+    Recovery {
+        last_upload: Option<tokio::time::Instant>,
+        held: Option<HeldPages>,
+    },
+}
+
+// Worker-local pressure, independent of the number of groups or offices.
+// This is never a receipt and cannot advance any selection.
+struct HeldPages {
+    count: usize,
+    last: tokio::time::Instant,
+}
+
+impl HistoryPace {
+    fn held_pages(&self, now: tokio::time::Instant) -> usize {
+        match self {
+            Self::Recovery {
+                held: Some(run), ..
+            } if now < run.last + 3 * ControlHistoryBudget::WINDOW => run.count,
+            _ => 0,
+        }
+    }
+
+    fn selection_limit(&self, now: tokio::time::Instant, batch: &HistoryBatch) -> usize {
+        let limit = self.limit(now);
+        // Rotating through several short histories can keep the worker
+        // busy even when each prefix is small. Keep the first page, exact
+        // targets, sparse work, the tail and the probe lane at normal pace.
+        if limit < ControlHistoryBudget::LIMIT
+            && let HistoryBatch::DensePage { prior_rows, .. } = batch
+            && *prior_rows > 0
+            && (*prior_rows >= (2 * ControlHistoryBudget::LIMIT) as u64
+                || self.held_pages(now) >= ControlHistoryBudget::QUIET_PAGES)
+        {
+            return incremental::WRAPPER_PAGE_IDS;
+        }
+        limit
+    }
+
+    fn limit(&self, now: tokio::time::Instant) -> usize {
+        match self {
+            Self::Recovery { last_upload, .. }
+                if last_upload.is_none_or(|at| at + ControlHistoryBudget::WINDOW <= now) =>
+            {
+                2 * incremental::WRAPPER_PAGE_IDS
+            }
+            _ => ControlHistoryBudget::LIMIT,
+        }
+    }
+}
+
+enum HistoryBatch {
+    Selected(usize),
+    // Only one page is charged. Later ranks bound a scheduling hint.
+    DensePage { prior_rows: u64, following: usize },
+    Probes { count: usize, reselect: usize },
+}
+
+impl ControlHistoryBudget {
+    const LIMIT: usize = 4 * incremental::WRAPPER_PAGE_IDS;
+    const QUIET_PAGES: usize = 2 * Self::LIMIT / incremental::WRAPPER_PAGE_IDS;
+    // Four two-page windows followed by eight single-page windows.
+    const HELD_PREFIX: u64 = (4 * Self::LIMIT) as u64;
+    const SUSTAINED_PAGES: usize = Self::HELD_PREFIX as usize / incremental::WRAPPER_PAGE_IDS;
+    const COALESCE: std::time::Duration = std::time::Duration::from_millis(500);
+    pub(in crate::node) const WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+
+    pub(in crate::node) fn background() -> Self {
+        Self {
+            window: std::sync::Arc::new(Mutex::new(ControlHistoryWindow {
+                pace: HistoryPace::Recovery {
+                    last_upload: None,
+                    held: None,
+                },
+                ..Default::default()
+            })),
+            refusal: Default::default(),
+        }
+    }
+
+    // Called after releasing the upload entry and finishing a whole dense
+    // page. A sibling's acknowledged repair takes precedence over old work.
+    fn note_held_page(&self) {
+        let mut window = self.window.lock().expect("control history budget");
+        let now = tokio::time::Instant::now();
+        let count = window.pace.held_pages(now);
+        if let HistoryPace::Recovery { last_upload, held } = &mut window.pace
+            && last_upload.is_none_or(|at| at + Self::WINDOW <= now)
+        {
+            *held = Some(HeldPages {
+                count: (count + 1).min(Self::SUSTAINED_PAGES),
+                last: now,
+            });
+        }
+    }
+
+    // Only a successful upload can raise the background allowance. A probe,
+    // reconnect or new job cannot renew it or erase either sliding queue.
+    fn note_upload(&self) {
+        let mut window = self.window.lock().expect("control history budget");
+        let now = tokio::time::Instant::now();
+        let was_quiet = window.pace.limit(now) < Self::LIMIT;
+        window.middle_until = None;
+        if let HistoryPace::Recovery { last_upload, held } = &mut window.pace {
+            *last_upload = Some(now);
+            *held = None;
+        }
+        // A sibling may have been refused while this upload was in flight.
+        // Its attempt remains terminal. Let new attempts use the extra room
+        // only when a whole page can fit in both lanes.
+        if was_quiet
+            && window.resume_at.is_some()
+            && window.selected.len().max(window.probes.len()) + incremental::WRAPPER_PAGE_IDS
+                <= Self::LIMIT
+        {
+            window.resume_at = None;
+        }
+    }
+
+    // Admission is shared. A refusal belongs to the particular attempt even
+    // if capacity becomes available while its channel is being released.
+    pub(in crate::node) fn new_attempt(&self) -> Self {
+        Self {
+            window: self.window.clone(),
+            refusal: Default::default(),
+        }
+    }
+
+    pub(in crate::node) fn refused_at(&self) -> Option<tokio::time::Instant> {
+        let refusal = self.refusal.get()?;
+        Some(self.held_retry_at().unwrap_or(refusal.release))
+    }
+
+    fn history_only_refusal(&self) -> Option<&HistoryRefusal> {
+        self.refusal.get().filter(|refusal| {
+            !refusal
+                .ordinary_retry
+                .load(std::sync::atomic::Ordering::Acquire)
+        })
+    }
+
+    pub(in crate::node) fn waiting_for_history(&self) -> bool {
+        self.history_only_refusal().is_some()
+    }
+
+    pub(in crate::node) fn held_retry_at(&self) -> Option<tokio::time::Instant> {
+        self.history_only_refusal()?.held_until
+    }
+
+    // Once direct and relay work have both returned, other failures and
+    // unfinished direct work must retain the ordinary retry.
+    pub(in crate::node) fn keep_ordinary_retry(&self) {
+        if let Some(refusal) = self.refusal.get() {
+            refusal
+                .ordinary_retry
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    pub(in crate::node) fn blocked(&self) -> bool {
+        if let Some(at) = self.resume_at() {
+            let _ = self.refusal.set(HistoryRefusal {
+                release: at,
+                held_until: None,
+                ordinary_retry: false.into(),
+            });
+        }
+        self.refused_at().is_some()
+    }
+
+    #[cfg(test)]
+    pub(in crate::node) fn refuse_held_history_for_test(&self) {
+        let page = incremental::WRAPPER_PAGE_IDS;
+        let dense = |prior_rows| HistoryBatch::DensePage {
+            prior_rows,
+            following: 2 * page,
+        };
+        self.admit(dense(256 - page as u64)).unwrap();
+        self.admit_probes(page, page).unwrap();
+        assert!(
+            self.check_batch(dense(256), HistoryCheck::Preview { wrote: false })
+                .is_err()
+        );
+    }
+
+    #[cfg(test)]
+    pub(in crate::node) fn exhaust_selection_for_test(&self) {
+        let limit = self
+            .window
+            .lock()
+            .unwrap()
+            .pace
+            .limit(tokio::time::Instant::now());
+        self.admit(HistoryBatch::Selected(limit)).unwrap();
+        assert!(self.admit(HistoryBatch::Selected(1)).is_err());
+    }
+
+    pub(in crate::node) fn resume_at(&self) -> Option<tokio::time::Instant> {
+        self.window
+            .lock()
+            .expect("control history budget")
+            .resume_at
+            .filter(|at| *at > tokio::time::Instant::now())
+    }
+
+    fn admit_probes(
+        &self,
+        count: usize,
+        reselect: usize,
+    ) -> Result<(), super::session::SessionError> {
+        self.admit(HistoryBatch::Probes { count, reselect })
+    }
+
+    fn release_for(
+        admitted: &VecDeque<tokio::time::Instant>,
+        count: usize,
+        limit: usize,
+    ) -> Option<tokio::time::Instant> {
+        debug_assert!(count <= limit);
+        // After a repair burst expires, the queue can exceed the quiet
+        // limit. Wait for the whole excess and the next batch to fit.
+        let index = (admitted.len() + count).checked_sub(limit + 1)?;
+        Some(admitted[index] + Self::WINDOW)
+    }
+
+    // Reserve the whole batch before sending its first frame. Never leave
+    // unread answers on the stream or promote a partially visited page.
+    fn admit(&self, batch: HistoryBatch) -> Result<(), super::session::SessionError> {
+        self.check_batch(batch, HistoryCheck::Reserve)
+    }
+
+    // The prefix can only predict a refusal. Success reserves nothing, so
+    // another worker can still spend the capacity before real admission.
+    fn check_batch(
+        &self,
+        batch: HistoryBatch,
+        check: HistoryCheck,
+    ) -> Result<(), super::session::SessionError> {
+        let (count, reselect) = match batch {
+            HistoryBatch::Selected(count) => (count, None),
+            HistoryBatch::DensePage { .. } => (incremental::WRAPPER_PAGE_IDS, None),
+            HistoryBatch::Probes { count, reselect } => (count, Some(reselect)),
+        };
+        if count == 0 {
+            return Ok(());
+        }
+        let mut window = self.window.lock().expect("control history budget");
+        let now = tokio::time::Instant::now();
+        let limit = window.pace.selection_limit(now, &batch);
+        // Rotating groups can fill every quiet window even while each
+        // individual cursor is yielding. Space only long middle pages.
+        let sustained = matches!(batch, HistoryBatch::DensePage { prior_rows, following }
+                if prior_rows > 0 && following > incremental::WRAPPER_PAGE_IDS)
+            && window.pace.held_pages(now) >= Self::SUSTAINED_PAGES;
+        let middle_until = window.middle_until.filter(|at| sustained && *at > now);
+        let admitted = if reselect.is_some() {
+            &mut window.probes
+        } else {
+            &mut window.selected
+        };
+        while admitted
+            .front()
+            .is_some_and(|start| *start + Self::WINDOW <= now)
+        {
+            admitted.pop_front();
+        }
+        if admitted.len() + count <= limit {
+            if let Some(at) = middle_until {
+                // No shared refusal. The ordinary lane has capacity and
+                // unrelated work can still use it before this deadline.
+                return self.refuse(window, at, Some(at));
+            }
+            if matches!(check, HistoryCheck::Reserve) {
+                admitted.extend(std::iter::repeat_n(now, count));
+                if sustained {
+                    // Only a reservation starts this interval. Another
+                    // preview, refusal or route wake cannot extend it.
+                    window.middle_until = Some(now + 2 * Self::WINDOW);
+                }
+            }
+            return Ok(());
+        }
+        // A rejected probe ends the stream. Only its retry must reserve
+        // both the probes and the unfinished selection again.
+        let release_at = |limit| {
+            let lane = if reselect.is_some() {
+                &window.probes
+            } else {
+                &window.selected
+            };
+            let at = Self::release_for(lane, count, limit).expect("saturated history lane");
+            reselect
+                .filter(|&rows| rows > 0)
+                .and_then(|rows| Self::release_for(&window.selected, rows, limit))
+                .map_or(at, |other| at.max(other))
+        };
+        let mut release = release_at(limit);
+        // Account for a repair burst expiring before reconnect. An idle
+        // reset can raise the limit. Never delay this retry for extra pages.
+        let next_limit = limit.min(window.pace.selection_limit(release, &batch));
+        if next_limit < limit {
+            release = release_at(next_limit);
+        }
+        // A saturated long run can otherwise reopen a stream for every
+        // page in the preceding burst. Wait only for whole pages already
+        // due close to the first release. Never chain the grace period.
+        if let HistoryBatch::DensePage { following, .. } = batch
+            && window.selected.len() >= next_limit
+        {
+            let cutoff = release + Self::COALESCE;
+            let wanted = count + following.min(next_limit - count);
+            for rows in (2 * count..=wanted).step_by(count) {
+                let Some(at) = Self::release_for(&window.selected, rows, next_limit) else {
+                    break;
+                };
+                if at > cutoff || window.pace.selection_limit(at, &batch) < next_limit {
+                    break;
+                }
+                release = at;
+            }
+        }
+        // A refused preview follows a page actually acknowledged on this
+        // stream. A cold checkout refused by a sibling has no such evidence.
+        // Leave the last two pages, active repairs and sparse work alone.
+        let held = matches!(check, HistoryCheck::Preview { wrote: false })
+            && matches!(batch, HistoryBatch::DensePage { prior_rows, following }
+                if (prior_rows >= Self::HELD_PREFIX || sustained)
+                    && following > incremental::WRAPPER_PAGE_IDS)
+            && matches!(window.pace, HistoryPace::Recovery { last_upload, .. }
+                if last_upload.is_none_or(|at| at + Self::WINDOW * 2 <= now));
+        // A sibling may have reserved a middle page after both workers
+        // passed preflight. Even when the shared lane is full, honor an
+        // existing later deadline for this page only. Other work can use
+        // the first release, including a concurrent direct retry.
+        let held_until = if held {
+            Some(release + Self::WINDOW)
+        } else {
+            middle_until.filter(|at| *at > release)
+        };
+        window.resume_at = Some(release);
+        self.refuse(window, release, held_until)
+    }
+
+    fn refuse(
+        &self,
+        window: std::sync::MutexGuard<'_, ControlHistoryWindow>,
+        release: tokio::time::Instant,
+        held_until: Option<tokio::time::Instant>,
+    ) -> Result<(), super::session::SessionError> {
+        let _ = self.refusal.set(HistoryRefusal {
+            release,
+            held_until,
+            ordinary_retry: false.into(),
+        });
+        drop(window);
+        use crate::storage::work_summary::{Activity, activity};
+        activity(Activity::ControlHistoryLimited);
+        Err(super::session::SessionError::ResourceUnavailable)
+    }
+}
+
+/// Reports a fully consumed remote prefix to this pass's watch owner.
+/// The owner discards all reports if any exchange is interrupted.
+pub(super) type CoveredMailbox<'a> =
+    dyn Fn(&mesh_talk_protocol::mailbox::rpc::MailboxCursor) + Sync + 'a;
+
+#[derive(Clone, Copy)]
+pub(in crate::node) enum RoundObservation<'a> {
+    None,
+    Publication(
+        &'a ControlHistoryBudget,
+        Option<&'a super::profile_io::ContactProfileIds>,
+    ),
+    ControlReplay(&'a super::channels::ControlReplayTargets),
+    Drain(&'a DrainBudget, Option<&'a CoveredMailbox<'a>>),
+    // Observe the same local work and waits as a duplex drain. Only
+    // Drain may renew its idle allowance on admitted incoming entries.
+    SiblingHistory(&'a DrainBudget),
+}
+
+impl<'a> RoundObservation<'a> {
+    fn drain_budget(self) -> Option<&'a DrainBudget> {
+        match self {
+            Self::Drain(budget, _) | Self::SiblingHistory(budget) => Some(budget),
+            Self::None | Self::Publication(..) | Self::ControlReplay(_) => None,
+        }
+    }
+
     // Capture only a live idle deadline. An already overdue network step
     // or an earlier fairness cap cannot be blamed on local preparation.
     fn start_preparation(self, phase: DrainPhase) -> Option<tokio::time::Instant> {
         self.phase(phase);
-        let Self::Drain(budget) = self else {
-            return None;
-        };
+        let budget = self.drain_budget()?;
         let idle = *budget.idle.lock().expect("drain deadline");
         (idle <= budget.hard && tokio::time::Instant::now() < idle).then_some(idle)
     }
@@ -243,7 +656,7 @@ impl RoundObservation<'_> {
     }
 
     fn phase(self, phase: DrainPhase) {
-        if let Self::Drain(budget) = self {
+        if let Some(budget) = self.drain_budget() {
             budget.set_phase(phase);
         }
     }
@@ -255,6 +668,7 @@ pub(super) struct DrainBudget {
     allowance: std::time::Duration,
     idle: Mutex<tokio::time::Instant>,
     phase: Mutex<DrainPhase>,
+    probe_answered: std::sync::atomic::AtomicBool,
     hard: tokio::time::Instant,
 }
 
@@ -265,6 +679,7 @@ impl DrainBudget {
             allowance,
             idle: Mutex::new(now + allowance),
             phase: Mutex::new(DrainPhase::Gate),
+            probe_answered: std::sync::atomic::AtomicBool::new(false),
             hard: now + (allowance * 3).min(super::route_timing::MAX_CONTROL_DEADLINE),
         }
     }
@@ -277,6 +692,12 @@ impl DrainBudget {
 
     pub(super) fn phase(&self) -> DrainPhase {
         *self.phase.lock().expect("drain phase")
+    }
+
+    // Both mailbox generations negotiate. Even a legacy reply ends replay
+    // eligibility for the entire peer turn, regardless of imported row count.
+    pub(super) fn awaiting_first_probe(&self) -> bool {
+        self.phase() == DrainPhase::Negotiate && !self.probe_answered.load(Ordering::Relaxed)
     }
 
     fn begin_turn(&self) {
@@ -313,16 +734,8 @@ impl DrainBudget {
             if self.hard <= tokio::time::Instant::now() {
                 return Err(DrainExpiry::Yield);
             }
-            // timeout_at polls its inner future first. If both are ready after
-            // scheduler delay, recheck progress before resuming any network IO.
             let until = deadline.min(self.hard);
-            let guarded = std::future::poll_fn(|cx| {
-                if tokio::time::Instant::now() >= until {
-                    return std::task::Poll::Ready(None);
-                }
-                attempt.as_mut().poll(cx).map(Some)
-            });
-            if let Ok(Some(result)) = tokio::time::timeout_at(until, guarded).await {
+            if let Some(result) = super::route_timing::poll_before(until, attempt.as_mut()).await {
                 return Ok(result);
             }
         }
@@ -345,6 +758,15 @@ enum ProcessedWrapper {
     SessionOnly,
 }
 
+/// Only a background control replay without an exact target may leave
+/// an old completion untouched across a proven unrelated route change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HistoryReplay {
+    Exact,
+    Background,
+    KeptCompletion,
+}
+
 /// One mailbox projection retained only between complete protocol exchanges.
 /// Cancellation requires discarding this state together with its channel.
 /// Retains principal-bound IDs and a two-MiB wrapper cache. Outgoing pages are
@@ -353,6 +775,8 @@ enum ProcessedWrapper {
 /// the bounded cache; ordinary streamed transfer therefore performs O(N) wraps.
 pub(in crate::node) struct OpaqueMailboxProgress {
     intent: MailboxIntent,
+    control_history: Option<ControlHistoryBudget>,
+    history_replay: HistoryReplay,
     mailbox: RelayMailbox,
     recipient: PublicIdentity,
     relay: PublicIdentity,
@@ -393,6 +817,8 @@ impl OpaqueMailboxProgress {
     ) -> Self {
         Self {
             intent: MailboxIntent::Duplex,
+            control_history: None,
+            history_replay: HistoryReplay::Exact,
             mailbox,
             recipient: recipient.clone(),
             relay: relay.clone(),
@@ -473,17 +899,16 @@ enum SelectedOpaqueControlKind {
 }
 
 impl SelectedOpaqueControl {
-    fn from_event(event: &Event) -> Result<Self, LogError> {
-        let kind = if super::file_message_identity::is_bundle(event) {
-            SelectedOpaqueControlKind::Identity(super::file_message_identity::bundle_references(
-                event,
-            ))
-        } else {
-            let decision = super::file_consent::Decision::open(event)
-                .ok_or_else(|| LogError::Serialization("invalid selected opaque control".into()))?;
-            SelectedOpaqueControlKind::Consent(decision.file, decision.manifest)
+    // A prepared consent already binds this exact offer. Queue only its IDs.
+    // Selection still resolves the live control and requires the same event ID.
+    fn from_prepared(event: Event, consent: Option<(ConversationId, EventId)>) -> Self {
+        let kind = match consent {
+            Some((file, manifest)) => SelectedOpaqueControlKind::Consent(file, manifest),
+            None => SelectedOpaqueControlKind::Identity(
+                super::file_message_identity::bundle_references(&event),
+            ),
         };
-        Ok(Self { id: event.id, kind })
+        Self { id: event.id, kind }
     }
 }
 
@@ -586,6 +1011,7 @@ impl Node {
         &self,
         channel: &mut crate::transport::SecureChannel<IO>,
         sibling: &PublicIdentity,
+        budget: &DrainBudget,
     ) -> Result<(), super::session::SessionError>
     where
         IO: AsyncRead + AsyncWrite + Unpin + Send,
@@ -600,7 +1026,12 @@ impl Node {
             && self.certified_sibling(sibling)
         {
             if self
-                .advance_opaque_mailbox_if(channel, &mut progress, &|| false)
+                .advance_opaque_mailbox_observing(
+                    channel,
+                    &mut progress,
+                    &|| false,
+                    RoundObservation::SiblingHistory(budget),
+                )
                 .await?
             {
                 break;
@@ -614,6 +1045,7 @@ impl Node {
         channel: &mut crate::transport::SecureChannel<IO>,
         recipient: &PublicIdentity,
         budget: &DrainBudget,
+        covered: Option<&CoveredMailbox<'_>>,
     ) -> Result<(), super::session::SessionError> {
         self.opaque_relay_round_with_intent_observing(
             channel,
@@ -621,7 +1053,7 @@ impl Node {
             None,
             None,
             MailboxIntent::Duplex,
-            RoundObservation::Drain(budget),
+            RoundObservation::Drain(budget, covered),
         )
         .await
         .map(|_| ())
@@ -674,6 +1106,27 @@ impl Node {
     where
         IO: AsyncRead + AsyncWrite + Unpin + Send,
     {
+        self.publish_history_round(
+            channel,
+            recipient,
+            conversation,
+            confirm,
+            RoundObservation::None,
+        )
+        .await
+    }
+
+    pub(in crate::node) async fn publish_history_round<IO>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        recipient: &PublicIdentity,
+        conversation: ConversationId,
+        confirm: Option<EventId>,
+        observe: RoundObservation<'_>,
+    ) -> Result<(Vec<(EventId, EventId)>, bool), super::session::SessionError>
+    where
+        IO: AsyncRead + AsyncWrite + Unpin + Send,
+    {
         if !self.relay_send_allowed(channel.peer_identity()) {
             return Ok((Vec::new(), false));
         }
@@ -686,7 +1139,7 @@ impl Node {
                 Some(conversation),
                 confirm,
                 MailboxIntent::HistoryPublication,
-                RoundObservation::None,
+                observe,
             )
             .await?;
         let mut held = publication.confirmed;
@@ -756,6 +1209,7 @@ impl Node {
         channel: &mut crate::transport::SecureChannel<IO>,
         recipient: &PublicIdentity,
         conversation: ConversationId,
+        mode: RoundObservation<'_>,
     ) -> Result<
         (
             Vec<(EventId, EventId)>,
@@ -774,7 +1228,7 @@ impl Node {
                 Some(conversation),
                 None,
                 MailboxIntent::HistoryPublication,
-                RoundObservation::Publication,
+                mode,
             )
             .await?;
         let observation = if !result.selected.is_empty() {
@@ -980,15 +1434,39 @@ impl Node {
                 None,
             ),
         };
+        if intent == MailboxIntent::HistoryPublication {
+            // Ordinary relay confirmations do not set priority_target.
+            // Only this boundary knows whether a confirmation was requested.
+            if confirm.is_none() && matches!(observe, RoundObservation::ControlReplay(_)) {
+                progress.history_replay = HistoryReplay::Background;
+            }
+            progress.control_history = match observe {
+                RoundObservation::ControlReplay(targets) => Some(targets.history.clone()),
+                RoundObservation::Publication(history, _) => Some(history.clone()),
+                _ => None,
+            };
+        }
         // Modern negotiation yields before any history rows. Arm the target
         // once for this exchange only. Legacy duplex keeps its original order.
         let mut priority = confirm.filter(|_| {
             intent == MailboxIntent::HistoryPublication
                 && RelayMailbox::is_federated_id(&progress.mailbox.id())
         });
+        let contact = match observe {
+            RoundObservation::Publication(_, contact) => contact,
+            _ => None,
+        };
+        let federated = RelayMailbox::is_federated_id(&progress.mailbox.id());
+        let current = || {
+            contact.is_none()
+                || (self.privacy.generation.load(Ordering::SeqCst) == privacy
+                    && (!federated
+                        || (self.bridge_directory_allowed()
+                            && self.bridge_generation.load(Ordering::SeqCst) == bridge)))
+        };
         loop {
             let done = self
-                .advance_opaque_mailbox_observing(channel, &mut progress, &|| true, observe)
+                .advance_opaque_mailbox_observing(channel, &mut progress, &current, observe)
                 .await?;
             if let Some(target) = priority.take()
                 && let incremental::Mode::Active(active) = &mut progress.incremental
@@ -997,6 +1475,23 @@ impl Node {
             }
             if done {
                 break;
+            }
+        }
+        if let Some(ids) = contact
+            && let incremental::Mode::Active(active) = &progress.incremental
+        {
+            if !current() || !channel.io_admitted() || !self.relay_send_allowed(&progress.relay) {
+                return Err(super::session::SessionError::UnexpectedMessage);
+            }
+            // A continuation can finish an older finite DM cut after a new
+            // profile was appended. Preserve its progress without crediting
+            // the new publication for unrelated records.
+            if !active.history_skipped
+                && !ids
+                    .ids()
+                    .all(|id| progress.uploaded.iter().any(|(inner, _)| *inner == id))
+            {
+                return Err(super::session::SessionError::NoProgress);
             }
         }
         let mut confirmed = false;
@@ -1030,8 +1525,10 @@ impl Node {
             } else {
                 None
             };
-            let outer = self
-                .resolve_opaque_confirmation(&mut progress, inner, &current)
+            // Keep the ready export under the existing lease until the
+            // exact HAVE and any repair finish. No guard crosses the wait.
+            let (outer, selection) = self
+                .resolve_opaque_confirmation_at(&mut progress, inner, source.as_ref(), &current)
                 .await?;
             let outer = if modern_publication {
                 match outer {
@@ -1072,9 +1569,12 @@ impl Node {
                     }
                     progress.uploaded.push((inner, outer));
                 }
+                if let Some(selection) = selection {
+                    selection.return_selection(self);
+                }
             }
         }
-        let local = if matches!(observe, RoundObservation::Publication)
+        let local = if matches!(observe, RoundObservation::Publication(..))
             && confirm.is_none()
             && channel.io_admitted()
             && channel.peer_identity() == &progress.relay
@@ -1206,7 +1706,7 @@ impl Node {
                     .expect("projection lock not poisoned")
                     .authorized_event_ids(&conv)?;
             }
-            controls = self.opaque_controls(progress, authorize_upload)?;
+            controls = self.legacy_opaque_controls(progress, authorize_upload, |event, _| event)?;
         }
         let requested: HashSet<_> = source_ids.iter().copied().collect();
         source_ids.extend(controls.keys().copied());
@@ -1292,11 +1792,12 @@ impl Node {
         }
         Ok(complete)
     }
-    fn opaque_controls<F: Fn() -> bool + Sync>(
+    fn legacy_opaque_controls<T>(
         &self,
         progress: &mut OpaqueMailboxProgress,
-        authorize_upload: &F,
-    ) -> Result<HashMap<EventId, Event>, LogError> {
+        authorize_upload: &(impl Fn() -> bool + Sync),
+        select: impl Fn(Event, Option<(ConversationId, EventId)>) -> T,
+    ) -> Result<HashMap<EventId, T>, LogError> {
         let mut controls = HashMap::new();
         if RelayMailbox::short_expiry(&progress.mailbox.id()).is_some() {
             return Ok(controls);
@@ -1313,46 +1814,28 @@ impl Node {
                         bundle.id,
                         &super::file_message_identity::bundle_references(bundle),
                     )? {
-                        controls.insert(current.id, current);
+                        controls.insert(current.id, select(current, None));
                     }
                 }
             }
-            // Receive decisions are published by the shared duplex drain, not
-            // once again for every unrelated outgoing file. Keep identity
-            // supplements above so relay-only receivers can authenticate data.
-            if progress.intent == MailboxIntent::Duplex
-                || !matches!(progress.incremental, incremental::Mode::Active(_))
-            {
-                if progress.consent_offers.is_none() {
-                    progress.consent_offers = Some(self.file_consent_offers(&progress.recipient)?);
-                }
-                let offers = self.unsettled_consent_offers(progress);
-                let prepared =
-                    self.prepare_file_consent_controls(&progress.recipient, &offers, false)?;
-                #[cfg(test)]
-                self.trace_account_client(&progress.recipient, || {
-                    "consent_controls_prepared".into()
-                });
-                let mut no_control_due = Vec::new();
-                for outcome in prepared {
-                    match outcome {
-                        super::file_consent::ConsentControlOutcome::Prepared(event) => {
-                            controls.insert(event.id, event);
-                        }
-                        super::file_consent::ConsentControlOutcome::PendingNoPublishedControl(
-                            file,
-                            manifest,
-                        ) => {
-                            no_control_due.push((file, manifest));
-                        }
-                    }
-                }
-                // The per-offer owner has returned and released delivery,
-                // consent and publication guards before any scope recapture.
-                if matches!(progress.incremental, incremental::Mode::Active(_)) {
-                    self.remember_no_control_due(progress, &no_control_due)?;
+            // Legacy rounds rebuild outgoing bodies from a fixed discovery
+            // page. Incremental rounds queue only identifiers and resolve
+            // one signed decision immediately before its wire operation.
+            if progress.consent_offers.is_none() {
+                progress.consent_offers = Some(self.file_consent_offers(&progress.recipient)?);
+            }
+            let offers = progress.consent_offers.as_deref().unwrap_or_default();
+            crate::storage::work_summary::activity_count(
+                crate::storage::work_summary::Activity::ConsentUnscoped,
+                offers.len() as u64,
+            );
+            for outcome in self.prepare_file_consent_controls(&progress.recipient, offers, false)? {
+                if let Some((event, offer)) = outcome.into_prepared() {
+                    controls.insert(event.id, select(event, Some(offer)));
                 }
             }
+            #[cfg(test)]
+            self.trace_account_client(&progress.recipient, || "consent_controls_prepared".into());
         }
         Ok(controls)
     }
@@ -1501,11 +1984,20 @@ impl Node {
                 }
                 match self.accept_file_consent_event(&event, &progress.recipient) {
                     Ok(true) => {
-                        self.remember_consent_transport(progress.mailbox.id(), outer_id, &event)?;
+                        self.remember_consent_transport(
+                            progress.mailbox.id(),
+                            outer_id,
+                            &event,
+                            &progress.recipient,
+                        )?;
                         // Recognized controls include ineligible/malformed ones.
                         // Only an exact durable decision or authenticated own echo
                         // qualifies this cursor for reuse in another runtime.
-                        if self.consent_transport_seen(progress.mailbox.id(), outer_id)? {
+                        if self.consent_transport_seen(
+                            progress.mailbox.id(),
+                            outer_id,
+                            &progress.recipient,
+                        )? {
                             semantic.push((outer_id, event.id));
                         }
                         self.observe_mailbox_work(
@@ -1764,7 +2256,7 @@ mod drain_budget_tests {
     #[tokio::test(start_paused = true)]
     async fn local_control_selection_expires_before_the_first_request() {
         let budget = DrainBudget::new(Duration::from_secs(5));
-        let observe = RoundObservation::Drain(&budget);
+        let observe = RoundObservation::Drain(&budget, None);
         let deadline = observe.start_preparation(DrainPhase::Control);
         tokio::time::advance(Duration::from_secs(5)).await;
         let error = observe.check_preparation(deadline).unwrap_err();
@@ -1772,7 +2264,7 @@ mod drain_budget_tests {
         assert_eq!(budget.phase(), DrainPhase::Control);
         assert!(observe.start_preparation(DrainPhase::Control).is_none());
         assert!(
-            RoundObservation::Publication
+            RoundObservation::Publication(&Default::default(), None)
                 .start_preparation(DrainPhase::Control)
                 .is_none()
         );
@@ -1789,7 +2281,7 @@ mod drain_budget_tests {
         let start = Instant::now();
         let result = budget
             .run(async {
-                let observe = RoundObservation::Drain(&budget);
+                let observe = RoundObservation::Drain(&budget, None);
                 let deadline = observe.start_preparation(DrainPhase::Control);
                 sleep(Duration::from_secs(4)).await;
                 observe.check_preparation(deadline).unwrap();
@@ -1808,7 +2300,7 @@ mod drain_budget_tests {
         let start = Instant::now();
         let result = budget
             .run(async {
-                let observe = RoundObservation::Drain(&budget);
+                let observe = RoundObservation::Drain(&budget, None);
                 observe.phase(DrainPhase::Negotiate);
                 sleep(Duration::from_secs(4)).await;
                 observe.phase(DrainPhase::Delta);

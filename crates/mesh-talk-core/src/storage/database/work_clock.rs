@@ -1,5 +1,5 @@
 //! Runtime work evidence; ordinary database writes remain conservative fences.
-//! Only guarded selection/transport-hint transactions may acknowledge their writes.
+//! Derived transactions and local profile appends have distinct write boundaries.
 use super::{Connection, MainWriteStamp};
 use std::{
     ops::{Deref, DerefMut},
@@ -11,16 +11,24 @@ use std::{
 pub(crate) struct WorkStamp {
     owner: u64,
     generation: u64,
+    last_offer_change: u64,
 }
 impl WorkStamp {
     pub(crate) fn unchanged_since(&self, current: &Self) -> bool {
         self == current
+    }
+
+    /// Only for skipping a previously settled consent offer. Never use this
+    /// comparison to admit a probe, publish a control or extend an expiry.
+    pub(crate) fn settled_offers_unchanged_since(&self, current: &Self) -> bool {
+        self.owner == current.owner && self.last_offer_change == current.last_offer_change
     }
 }
 
 struct Clock {
     owner: Option<u64>,
     generation: Option<u64>,
+    last_offer_change: u64,
     last: Option<MainWriteStamp>,
 }
 impl Default for Clock {
@@ -44,6 +52,7 @@ impl Default for Clock {
         Self {
             owner,
             generation: Some(0),
+            last_offer_change: 0,
             last: None,
         }
     }
@@ -56,12 +65,21 @@ impl Clock {
         };
         if self.last.is_some_and(|old| !old.unchanged_since(&stamp)) {
             self.generation = self.generation.and_then(|n| n.checked_add(1));
+            self.last_offer_change = self.generation?;
         }
         self.last = Some(stamp);
         Some(WorkStamp {
             owner: self.owner?,
             generation: self.generation?,
+            last_offer_change: self.last_offer_change,
         })
+    }
+    // The caller has already observed preceding writes under the same
+    // connection lock. Preserve only the offer comparison across this slice.
+    fn observe_profile_append(&mut self, stamp: Option<MainWriteStamp>) {
+        let prior = self.last_offer_change;
+        self.observe(stamp);
+        self.last_offer_change = prior;
     }
     fn acknowledge_derived(&mut self, stamp: Option<MainWriteStamp>) {
         if stamp.is_none() {
@@ -87,6 +105,9 @@ impl OwnedConnection {
     }
     pub(super) fn acknowledge_derived(&mut self, stamp: Option<MainWriteStamp>) {
         self.clock.acknowledge_derived(stamp);
+    }
+    pub(super) fn observe_profile_append(&mut self, stamp: Option<MainWriteStamp>) {
+        self.clock.observe_profile_append(stamp);
     }
     pub(super) fn into_connection(self) -> Connection {
         self.connection
@@ -125,6 +146,28 @@ mod tests {
         assert_eq!(clock.observe(raw(4)), Some(changed));
         assert_ne!(Clock::default().observe(raw(4)), Some(changed));
     }
+    #[test]
+    fn profile_observation_retains_prior_invalidations_and_never_revives_an_unknown_clock() {
+        let mut clock = Clock::default();
+        let first = clock.observe(raw(1)).unwrap();
+        clock.observe_profile_append(raw(2));
+        let second = clock.observe(raw(2)).unwrap();
+        assert_ne!(first, second);
+        assert!(first.settled_offers_unchanged_since(&second));
+        let changed = clock.observe(raw(3)).unwrap();
+        clock.observe_profile_append(raw(4));
+        let last = clock.observe(raw(4)).unwrap();
+        assert!(!first.settled_offers_unchanged_since(&last));
+        assert!(changed.settled_offers_unchanged_since(&last));
+        clock.observe_profile_append(None);
+        assert!(clock.observe(raw(5)).is_none());
+        let mut clock = Clock::default();
+        clock.observe(raw(1));
+        clock.generation = Some(u64::MAX);
+        clock.observe_profile_append(raw(2));
+        assert!(clock.observe(raw(3)).is_none());
+    }
+
     #[test]
     fn unknown_or_exhausted_work_evidence_cannot_be_reenabled_by_acknowledgement() {
         let mut clock = Clock::default();

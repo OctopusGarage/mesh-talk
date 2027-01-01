@@ -124,7 +124,10 @@ pub(crate) struct PeerDirectory {
     key: EncryptionKey,
     records: Vec<Announce>,
     heads: Vec<TransitionHead>,
-    revision: u64,
+    changes: super::privacy_routes::RouteChanges,
+    // Last directory revision that can change a live participant selection.
+    // Runtime only. Routes and persisted completion proofs use every revision.
+    selection_revision: u64,
     ambiguous_accounts: Vec<PublicIdentity>,
     // Reconstructed from the durable local account-device registry at startup.
     linked_bindings: Vec<super::account_devices::AccountDevice>,
@@ -139,7 +142,8 @@ impl PeerDirectory {
                 key: EncryptionKey::from_password(password, &salt).map_err(invalid_error)?,
                 records: Vec::new(),
                 heads: Vec::new(),
-                revision: 0,
+                changes: Default::default(),
+                selection_revision: 0,
                 ambiguous_accounts: Vec::new(),
                 linked_bindings: Vec::new(),
             };
@@ -266,7 +270,8 @@ impl PeerDirectory {
             key,
             records: snapshot.records,
             heads,
-            revision: 0,
+            changes: Default::default(),
+            selection_revision: 0,
             ambiguous_accounts,
             linked_bindings: Vec::new(),
         })
@@ -397,14 +402,24 @@ impl PeerDirectory {
         }
         ambiguous_accounts.sort_by_key(PublicIdentity::user_id);
         self.save_snapshot(&records, &heads, &ambiguous_accounts)?;
-        self.revision = self.revision.wrapping_add(1);
+        self.invalidate_bindings();
         self.records = records;
         self.heads = heads;
         self.ambiguous_accounts = ambiguous_accounts;
         Ok(())
     }
+    fn invalidate_bindings(&mut self) {
+        self.changes.invalidate();
+        self.selection_revision = self.changes.revision();
+    }
+    pub(in crate::node) fn selection_revision(&self) -> u64 {
+        self.selection_revision
+    }
     pub(in crate::node) fn revision(&self) -> u64 {
-        self.revision
+        self.changes.revision()
+    }
+    pub(super) fn changes(&self) -> &super::privacy_routes::RouteChanges {
+        &self.changes
     }
     pub(crate) fn record(&mut self, announce: &Announce) -> io::Result<()> {
         self.record_bound(announce, false, false)
@@ -458,7 +473,7 @@ impl PeerDirectory {
                 Err(invalid())
             };
         }
-        self.revision = self.revision.wrapping_add(1);
+        self.invalidate_bindings();
         self.linked_bindings.push(device);
         Ok(())
     }
@@ -583,7 +598,9 @@ impl PeerDirectory {
                 // An office lease advertises its own port. Keep the signed
                 // mailbox identity when the same browser renews presence.
                 // Explicit rehomes and linked-device changes still win.
-                if existing == announce
+                // record_bound verified the new signature and the live binding
+                // above. A second valid encoding of the same claims adds no fact.
+                if crate::discovery::announce::same_verified_contents(existing, announce)
                     || (!accept_account_change
                         && !browser
                         && existing.tcp_port == 0
@@ -622,7 +639,38 @@ impl PeerDirectory {
         }
         self.save_snapshot(&next, &heads, &ambiguous_accounts)
             .map_err(io::Error::other)?;
-        self.revision = self.revision.wrapping_add(1);
+        // A role or account transition affects shared routing dependencies.
+        // Keep a gap even if the same device changes back before observation.
+        let previous = self.by_id(&announce.user_id);
+        if browser
+            || previous.is_some_and(|old| {
+                old.post_office != announce.post_office
+                    || old.tcp_port == 0
+                    || old.account_cert != announce.account_cert
+            })
+            || (announce.post_office && (previous.is_none() || accept_account_change))
+        {
+            self.invalidate_bindings();
+        } else {
+            // Both keys are pinned. Expose a known office refresh to the
+            // scheduler without relaxing its selection or completion checks.
+            let ordinary_refresh =
+                !announce.post_office && previous.is_some() && !accept_account_change;
+            use super::privacy_routes::RouteChange;
+            let ordinary_proof =
+                !accept_account_change && announce.account_cert.is_some() && announce.tcp_port != 0;
+            let change = match previous {
+                Some(old) if ordinary_proof && old.tcp_port == announce.tcp_port => {
+                    RouteChange::Display
+                }
+                Some(_) if ordinary_proof => RouteChange::Port,
+                _ => RouteChange::NewRoute,
+            };
+            self.changes.record(&announce.public(), change);
+            if !ordinary_refresh {
+                self.selection_revision = self.changes.revision();
+            }
+        }
         self.records = next;
         self.heads = heads;
         self.ambiguous_accounts = ambiguous_accounts;
@@ -747,6 +795,7 @@ mod tests {
         let mut forged = first.clone();
         forged.name.push('!');
         assert!(directory.record(&forged).is_err());
+        assert_eq!(directory.changes().revision(), revision);
         let second_account = Account::generate();
         directory
             .authorize_linked_device(
@@ -757,6 +806,7 @@ mod tests {
                 &second_account.account_id(),
             )
             .unwrap();
+        assert!(directory.changes().since(revision).is_none());
         let error = directory.record(&first).unwrap_err();
         assert_eq!(
             rejection_code(&error),
@@ -1152,8 +1202,18 @@ mod tests {
             directory.by_author(&original.ed25519_pub),
             Some(update.clone())
         );
+        let revisions = |d: &PeerDirectory| (d.revision(), d.selection_revision());
+        let before = revisions(&directory);
+        assert_ne!(before.0, before.1);
+        let office = Announce::new_post_office_with_account(&device, &account, "Office", 4321);
+        let mut forged = office.clone();
+        forged.sig[0] ^= 1;
+        assert!(directory.record(&forged).is_err());
+        assert_eq!(revisions(&directory), before);
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
+        assert!(directory.record(&office).is_err());
+        assert_eq!(revisions(&directory), before);
         assert!(directory.record(&original).is_err());
         assert_eq!(directory.by_author(&original.ed25519_pub), Some(update));
     }

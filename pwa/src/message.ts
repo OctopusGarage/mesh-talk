@@ -1,4 +1,5 @@
 // Native MTDE1 direct messages use bincode fixint framing.
+import { newMessageId } from "./mailbox.js";
 import { utf8, join, unhex, hex, fingerprint } from "./wire.js";
 import { openRatchet, sealRatchet, startRatchet } from "./ratchet.ts";
 import type { Ratchet } from "./ratchet.ts";
@@ -48,7 +49,7 @@ export async function prepareText(
     throw Error("Message must contain 1–8192 UTF-8 bytes");
   const id = retry
     ? unhex(retry.logicalId, 32)
-    : crypto.getRandomValues(new Uint8Array(32));
+    : newMessageId();
   const body = join(utf8("MTB1"), vec(content), Uint8Array.of(0));
   const envelope = join(
     utf8("MTDE1"),

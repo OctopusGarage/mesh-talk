@@ -10,6 +10,7 @@ import {
 } from "../appearancePersistence";
 import { errorMessage } from "../error";
 import { startRecoveryRefresh } from "../recoveryRefresh";
+import { readLinkedSyncPolicy, type LinkedPolicyTrigger } from "./syncPolicy";
 import {
   startLinkedCustomizationPacks,
   publishCustomizationPacksBeforeLink,
@@ -307,7 +308,7 @@ export function startLinkedAppearance(owner: string): () => void {
       useTheme.setState({ restoredScope: installedPackScope });
     }
   };
-  const reconcile = async () => {
+  const reconcile = async (trigger?: LinkedPolicyTrigger) => {
     if (!current()) return;
     if (polling) {
       dirty = true;
@@ -319,10 +320,13 @@ export function startLinkedAppearance(owner: string): () => void {
       if (native && !restored) {
         await restore();
         if (!current()) return;
+        trigger = undefined;
       }
-      const [policy, records, settings] = await Promise.all([
-        readWithDeadline(() => chat.getDeviceSyncPolicy(owner)),
-        readWithDeadline(() => chat.getAccountPreferences("appearance", owner)),
+      // A failed policy refresh must not leave the last opt-in in effect.
+      // Native settings still reconcile local runtime state while sync is off.
+      publisher.setEnabled(false);
+      const [policy, settings] = await Promise.all([
+        readLinkedSyncPolicy(owner, accountId!, trigger),
         readWithDeadline(() => reconcileAccountSettings(owner, accountId!)),
       ]);
       if (!current()) return;
@@ -333,8 +337,12 @@ export function startLinkedAppearance(owner: string): () => void {
         store.setRingtone(asRingtoneId(settings.ringtone));
         store.setPrivacy(privacyFromSettings(settings));
       }
-      publisher.setEnabled(policy.appearance);
       if (policy.appearance) {
+        publisher.setEnabled(true);
+        const records = await readWithDeadline(() =>
+          chat.getAccountPreferences("appearance", owner),
+        );
+        if (!current()) return;
         for (const record of records) {
           if (
             !publisher.shouldApply(
@@ -403,11 +411,11 @@ export function startLinkedAppearance(owner: string): () => void {
       }
     }
   };
-  const unlisten = subscribeDocumentInvalidation(owner, () => {
-    void reconcile();
+  const unlisten = subscribeDocumentInvalidation(owner, (change) => {
+    void reconcile(change);
   });
   void reconcile();
-  const stopRecovery = startRecoveryRefresh(() => void reconcile());
+  const stopRecovery = startRecoveryRefresh(() => void reconcile("recovery"));
   return () => {
     active = false;
     for (const key of ["theme", "language"] as const) {

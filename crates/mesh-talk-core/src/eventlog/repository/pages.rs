@@ -229,9 +229,20 @@ impl EventRepository {
         budget: PageBudget,
     ) -> Result<Page<Event>, LogError> {
         self.database.read(|c| {
+            // The page builder checks visibility even for an empty scope.
+            // Check again inside the first admitted MAIN row. Every following
+            // row shares this cursor's conversation and snapshot.
+            let mut checked = false;
             self.clock_page(c, conv, cursor, budget, PageOrder::Bodies, |c, header| {
-                self.get_on(c, &header.id)?
-                    .ok_or_else(|| corrupt("selected event disappeared"))
+                if header.conversation != *conv {
+                    return Err(corrupt("page event conversation differs"));
+                }
+                if !checked {
+                    self.require_active_on(c, conv)?;
+                    checked = true;
+                }
+                let bytes = self.copy_body_on(c, &header.id)?;
+                self.decode_body_on(c, &header.id, header, bytes)
             })
         })
     }
@@ -262,11 +273,7 @@ impl EventRepository {
             let header = read_header(row)?;
             let cost = match order {
                 PageOrder::Headers => std::mem::size_of::<EventHeader>(),
-                PageOrder::Bodies => header
-                    .stored_bytes
-                    .checked_mul(3)
-                    .and_then(|n| n.checked_add(std::mem::size_of::<Event>()))
-                    .ok_or(LogError::RepositoryCounterExhausted)?,
+                PageOrder::Bodies => header.body_allocation()?,
                 _ => unreachable!("clock page only accepts header/body orders"),
             };
             // SQLite length(BLOB) reads the stored length, not the content.

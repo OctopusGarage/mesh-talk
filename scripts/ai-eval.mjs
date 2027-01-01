@@ -57,6 +57,15 @@ function readText(path) {
 }
 
 function supportingSource(testCase, file) {
+  if (testCase.context_skip_test_modules?.includes(file)) {
+    if (!file.endsWith(".rs")) throw new Error(`Expected Rust context in ${file}`);
+    // Accept only complete, conventionally indented test modules at EOF.
+    // Preserve the full text when production code follows a test module.
+    const parts = readText(file).split(/(?=^#\[cfg\(test\)\]\r?$)/m);
+    const testModule = /^#\[cfg\(test\)\]\r?\nmod (?:tests|\w+_tests) \{\r?\n(?:[ \t][^\r\n]*\r?\n|\r?\n)*\}\s*$/;
+    while (parts.length > 1 && testModule.test(parts.at(-1))) parts.pop();
+    return parts.join("");
+  }
   const sections = testCase.context_json_sections?.[file];
   if (!sections) return readText(file);
   const source = readJson(file);
@@ -69,7 +78,7 @@ function supportingSource(testCase, file) {
   return JSON.stringify(Object.fromEntries(entries), null, 2);
 }
 
-function buildPrompt(suite, testCase) {
+export function buildPrompt(suite, testCase) {
   const evaluatorPrompt = readText(suite.evaluator_prompt);
   const subject = readText(testCase.subject_file);
   const context = (testCase.context_files ?? []).map((file) =>
@@ -273,6 +282,9 @@ function main() {
       name: testCase.name,
       subject_file: testCase.subject_file,
       context_files: testCase.context_files ?? [],
+      ...(testCase.context_skip_test_modules && {
+        context_skip_test_modules: testCase.context_skip_test_modules,
+      }),
       ...(testCase.context_json_sections && {
         context_json_sections: testCase.context_json_sections,
       }),

@@ -82,18 +82,49 @@ impl Node {
             .subscribe_own_changes(self.account_id())
     }
 
-    pub(in crate::node) fn profile_display_name(
-        &self,
-        account_id: &str,
-    ) -> Result<Option<String>, LogError> {
+    fn profiles_for_name_lookup(&self) -> std::sync::MutexGuard<'_, IndexedAccountProfileStore> {
         #[cfg(test)]
         if let Some(hook) = self.profile_read_hook.lock().unwrap().take() {
             hook();
         }
+        self.profiles.lock().expect("profiles mutex not poisoned")
+    }
+
+    pub(in crate::node) fn profile_display_name(
+        &self,
+        account_id: &str,
+    ) -> Result<Option<String>, LogError> {
+        self.profiles_for_name_lookup().display_name(account_id)
+    }
+
+    /// One inventory selects at most 256 devices. Do not retain a profile
+    /// guard while consulting the directory or verifying discovery fallbacks.
+    pub(in crate::node) fn profile_display_names<'a>(
+        &self,
+        accounts: impl Iterator<Item = &'a str>,
+    ) -> Result<std::collections::BTreeMap<String, String>, LogError> {
+        let mut ids: Vec<_> = accounts.collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut names = std::collections::BTreeMap::new();
+        for page in ids.chunks(super::account_profile_data::indexed::NAME_PAGE) {
+            let rows = self.profiles_for_name_lookup().display_names_page(page)?;
+            names.extend(rows);
+        }
+        Ok(names)
+    }
+
+    /// Return the signed nickname for the current account. During periodic
+    /// repair, pass the name only if both local projections already agree.
+    /// None means the card is missing or no projection change is needed.
+    pub fn own_profile_name_for_projection(
+        &self,
+        projected: Option<&str>,
+    ) -> Result<Option<String>, LogError> {
         self.profiles
             .lock()
             .expect("profiles mutex not poisoned")
-            .display_name(account_id)
+            .name_for_projection(&self.account_id(), projected)
     }
 
     pub fn account_profile(&self, account_id: &str) -> Result<Option<AccountProfile>, LogError> {
@@ -132,11 +163,33 @@ impl Node {
         peer: &PeerRecord,
         profile: &AccountProfile,
     ) -> Option<crate::eventlog::event::ConversationId> {
+        self.prepare_profile_pair(peer, profile)
+            .map(|ready| ready.conversation)
+    }
+
+    fn prepare_profile_pair(
+        &self,
+        peer: &PeerRecord,
+        profile: &AccountProfile,
+    ) -> Option<super::profile_io::PreparedProfile> {
         let legacy = self.publication_avatar(profile);
         let (conversation, parent) =
             self.prepare_profile_delivery_with_parent(peer, &profile.encode(), None)?;
-        self.prepare_profile_delivery_with_parent(peer, &legacy.encode(), Some(parent))?;
-        Some(conversation)
+        let (_, avatar) =
+            self.prepare_profile_delivery_with_parent(peer, &legacy.encode(), Some(parent))?;
+        let contact = !peer.post_office
+            && peer
+                .account_id
+                .as_deref()
+                .is_some_and(|account| account != self.account_id())
+            && legacy.updated_at == profile.revision;
+        Some(super::profile_io::PreparedProfile {
+            conversation,
+            contact: contact.then_some(super::profile_io::ContactProfileIds {
+                pair: [parent, avatar],
+                status: None,
+            }),
+        })
     }
 
     pub fn personal_status(&self, id: &str) -> Result<Option<(StatusText, u64)>, LogError> {
@@ -186,10 +239,20 @@ impl Node {
         self.notify_personal_status(self.account_id())
     }
 
+    #[cfg(test)]
     pub(super) fn prepare_current_profile_delivery(
         &self,
         peer: &PeerRecord,
     ) -> Result<Option<crate::eventlog::event::ConversationId>, NodeError> {
+        Ok(self
+            .prepare_current_profile(peer)?
+            .map(|ready| ready.conversation))
+    }
+
+    pub(super) fn prepare_current_profile(
+        &self,
+        peer: &PeerRecord,
+    ) -> Result<Option<super::profile_io::PreparedProfile>, NodeError> {
         if let Some(profile) = self.account_profile(&self.account_id())? {
             let status = self
                 .profiles
@@ -199,16 +262,26 @@ impl Node {
             if let Some(s) = status.filter(|s| {
                 self.feature_enabled(super::OptionalFeature::Status)
                     && s.publishable(super::node::now_millis())
-            }) && self.prepare_profile_delivery(peer, &s.wire()).is_none()
-            {
-                return Ok(None);
+            }) {
+                let Some((_, id)) =
+                    self.prepare_profile_delivery_with_parent(peer, &s.wire(), None)
+                else {
+                    return Ok(None);
+                };
+                let mut ready = self.prepare_profile_pair(peer, &profile);
+                if let Some(contact) = ready.as_mut().and_then(|ready| ready.contact.as_mut()) {
+                    contact.status = Some(id);
+                }
+                return Ok(ready);
             }
-            return Ok(self.prepare_account_profile_delivery(peer, &profile));
+            return Ok(self.prepare_profile_pair(peer, &profile));
         }
         let Some(profile) = self.account_profiles.current() else {
             return Ok(None);
         };
-        Ok(self.prepare_profile_delivery(peer, &profile.encode()))
+        Ok(self
+            .prepare_profile_delivery(peer, &profile.encode())
+            .map(super::profile_io::PreparedProfile::history))
     }
     /// A pending current row survives failed projection and unrelated successful
     /// updates. The exact source change revision is acknowledged only afterwards.

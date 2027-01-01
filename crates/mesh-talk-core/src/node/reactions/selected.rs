@@ -405,12 +405,11 @@ impl Node {
             .repository()?
             .receiving_owner()?;
         let store = store::Store::open(self.storage.clone(), owner)?;
-        let mut targets = targets.to_vec();
-        if scope.peer.is_some() {
-            for target in &mut targets {
-                *target = self.file_message_logical_id(scope.conversation, *target)?;
-            }
-        }
+        let mut targets = if scope.peer.is_some() {
+            self.file_message_logical_ids(scope.conversation, targets)?
+        } else {
+            targets.to_vec()
+        };
         targets.sort_unstable();
         targets.dedup();
         // A preparation cursor binds parameters and the raw source before a

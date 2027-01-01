@@ -1,10 +1,22 @@
 import type { Announcement } from "./recipient.js";
+import { ConnectionProblem } from "./http.js";
 // The browser-facing portion of the shared JS request adapter.
+export const pushInbox: string;
+export class OfficeUnavailable extends ConnectionProblem {}
+export function officeRetryDelay(office: Office | undefined): number;
 export interface Office {
+  probe?: true;
+  pushMail?: boolean;
   key: string;
   url: string;
   presence?: boolean;
+  recipient?: import("./message.js").Peer;
+  availabilityOnly?: true;
+  participantOnly?: true;
+  notesOnly?: true;
+  transitOnly?: true;
   signal?: AbortSignal;
+  lifetimeSignal?: AbortSignal;
   beforeRequest?: () => void;
   capability?: (kind?: "events" | "watch") => void;
   live?: (enabled: boolean) => void;
@@ -26,8 +38,18 @@ export interface Subscription {
   signature: string;
   packet: string;
   watchFrame?: Uint8Array<ArrayBuffer>;
+  watched?: ReadonlySet<string>;
   also?: Subscription[];
 }
+
+export function observeOffice<T extends { update(page: unknown): void }>(
+  office: Office,
+  account: string,
+  device: string,
+  mailbox: string,
+  scope: string,
+  create: (current: () => boolean) => T,
+): T | undefined;
 
 export function attachOfficeSession(
   office: Office,
@@ -36,6 +58,7 @@ export function attachOfficeSession(
   signal: AbortSignal,
   fail: () => void,
   supersede: () => void,
+  wake?: (mailbox: string) => void,
 ): (data: string) => void;
 
 /** One WSS-only visit. The caller supplies ciphertext or a one-use receiver. */
@@ -69,6 +92,7 @@ export function mailRequest(
   after: number,
 ): Promise<{ items: unknown[] }>;
 export interface MobileReply {
+  inbox?: { version: number; revision: string | null; count: number; legacy: boolean };
   id?: string;
   challenge?: string;
   enabled?: boolean;
@@ -94,7 +118,9 @@ export function mailRequest(
   packet: string,
 ): Promise<{
   expires: number;
+  observation?: import("./availability.js").Observation;
   peer?: { announce: Announcement; expires_at_secs: number };
+  peers?: { announce: Announcement; expires_at_secs: number }[];
 }>;
 export function mailRequest(
   office: Office,
@@ -103,7 +129,7 @@ export function mailRequest(
   mailbox: string,
   action: "directory",
   packet: string,
-): Promise<{ revision: number; data?: string }>;
+): Promise<{ revision: number; data?: string; network?: string; enabled?: boolean; connected?: boolean; accountEnabled?: boolean; accountRevision?: number; followsAccount?: boolean }>;
 export interface CustodyReceipt {
   id: string;
   cursor: number;

@@ -193,12 +193,50 @@ it("adopts a linked theme without publishing a new device's default", async () =
   expect(mocks.listeners.size).toBe(0);
 });
 
-it("keeps remote appearance local until this device enables its choice", async () => {
+it("recovers native settings without requesting paused appearance records", async () => {
   mocks.getPolicy.mockResolvedValue({ appearance: false });
+  mocks.reconcileSettings.mockResolvedValue({
+    ringtone: "marimba",
+    notifications: false,
+  });
   const stop = startLinkedAppearance("owner");
-  await vi.waitFor(() => expect(mocks.getPreferences).toHaveBeenCalled());
-  expect(mocks.apply).not.toHaveBeenCalled();
-  stop();
+  try {
+    await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS);
+    expect(mocks.reconcileSettings).toHaveBeenCalledTimes(2);
+    expect(useSettings.getState().ringtone).toBe("marimba");
+    expect(mocks.getPreferences).not.toHaveBeenCalled();
+    expect(mocks.apply).not.toHaveBeenCalled();
+    mocks.getPolicy.mockResolvedValue({ appearance: true });
+    await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS);
+    expect(mocks.getPreferences).toHaveBeenCalledOnce();
+    expect(mocks.apply).toHaveBeenCalledWith("theme", "light");
+  } finally {
+    stop();
+  }
+});
+
+it("holds edits when policy is unavailable and publishes the latest on recovery", async () => {
+  const stop = startLinkedAppearance("owner");
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    mocks.getPolicy.mockRejectedValueOnce(new Error("offline"));
+    await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS);
+    mocks.values.theme = "oled";
+    for (const listener of mocks.listeners) listener();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.setPreference).not.toHaveBeenCalled();
+    expect(mocks.getPreferences).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS);
+    expect(mocks.setPreference).toHaveBeenCalledExactlyOnceWith(
+      "appearance",
+      "theme",
+      "oled",
+      "owner",
+      scope.account,
+    );
+  } finally {
+    stop();
+  }
 });
 
 it("publishes a later local theme edit once", async () => {
@@ -620,7 +658,7 @@ it("recovers an offline private edit after restart and publishes it when sync re
   try {
     mocks.getPolicy.mockResolvedValue({ appearance: false });
     const stop = startLinkedAppearance("owner");
-    await vi.waitFor(() => expect(mocks.getPreferences).toHaveBeenCalled());
+    await vi.waitFor(() => expect(mocks.reconcileSettings).toHaveBeenCalled());
     mocks.values.theme = "offline.private";
     for (const listener of mocks.listeners) listener();
     await vi.waitFor(() => expect(snapshot.pending).toEqual(["theme"]));
@@ -663,7 +701,7 @@ it("keeps an edit made during private native hydration ahead of the stale snapsh
     mocks.values.theme = "oled";
     for (const listener of mocks.listeners) listener();
     finish();
-    await vi.waitFor(() => expect(mocks.getPreferences).toHaveBeenCalled());
+    await vi.waitFor(() => expect(mocks.reconcileSettings).toHaveBeenCalled());
     expect(mocks.values.theme).toBe("oled");
     expect(mocks.prepareTheme).not.toHaveBeenCalledWith("old.private");
     stop();
@@ -769,7 +807,7 @@ it("revokes the previous private theme and ignores values superseded during nati
   const stop = startLinkedAppearance("owner");
   try {
     expect(mocks.values.theme).toBe("dark");
-    await vi.waitFor(() => expect(mocks.getPreferences).toHaveBeenCalled());
+    await vi.waitFor(() => expect(mocks.reconcileSettings).toHaveBeenCalled());
     expect(mocks.prepareTheme).toHaveBeenCalledWith("new.private");
     expect(mocks.values.theme).toBe("dark");
     expect(mocks.setPreference).not.toHaveBeenCalled();
@@ -830,7 +868,7 @@ it("reports local failures independently and retires retry after a newer write o
   mocks.getPolicy.mockResolvedValue({ appearance: false });
   const stop = startLinkedAppearance("owner");
   try {
-    await vi.waitFor(() => expect(mocks.getPreferences).toHaveBeenCalled());
+    await vi.waitFor(() => expect(mocks.reconcileSettings).toHaveBeenCalled());
     mocks.values.theme = "oled";
     for (const notify of mocks.listeners) notify();
     await vi.waitFor(() => expect(reject).toBeDefined());

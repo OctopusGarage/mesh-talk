@@ -274,6 +274,8 @@ export async function importOfficeSnapshot(
         scoped.has(device + box), flag(account_access),
       );
       if (!accountKey(device) || !accountKey(box) || !box.startsWith("4d544633") ||
+          (push?.inbox !== undefined && (!["control", "chat"].includes(push.inbox) ||
+            writer !== "AccountPhone" || !flag(account_access))) ||
           !checks.restoreAlertAllowed(flag(settings), denied.has(device), writer,
             granted.has(device + box), paired.has(box)) ||
           typeof subscription !== "string" || !origins.includes(push?.origin) ||

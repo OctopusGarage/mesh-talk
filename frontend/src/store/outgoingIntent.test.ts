@@ -590,6 +590,81 @@ it("settles a channel File only from committed canonical metadata before network
   ]);
 });
 
+it("skips hidden group custody even on repeated invalidations without delaying private delivery", async () => {
+  const store = session();
+  const messages = Array.from({ length: 257 }, (_, i) => row(String(i)));
+  store.setState({
+    active: groupConversation,
+    messages: {
+      "channel:group": messages,
+      [key]: [{ ...row("private"), delivery: "awaiting" }],
+    },
+  });
+  vi.stubGlobal("document", { visibilityState: "hidden" });
+  try {
+    for (let i = 0; i < 10; i++)
+      await refreshDeliveryStatuses(
+        store.setState,
+        store.getState,
+        undefined,
+        true,
+      );
+    expect(invoke).not.toHaveBeenCalled();
+    expect(store.getState().messages["channel:group"]).toBe(messages);
+    invoke.mockResolvedValue([{ id: "private", status: "delivered" }]);
+    await refreshDeliveryStatuses(store.setState, store.getState, conversation);
+    expect(store.getState().messages[key][0].delivery).toBe("delivered");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["hidden", "switched", "restored"])(
+  "discards obsolete group custody before requesting a second page (%s)",
+  async (transition) => {
+    const page = Object.assign(new EventTarget(), {
+      visibilityState: "visible",
+    });
+    vi.stubGlobal("document", page);
+    const store = session();
+    const messages = Array.from({ length: 257 }, (_, i) => row(String(i)));
+    store.setState({
+      active: groupConversation,
+      messages: { "channel:group": messages },
+    });
+    let release!: (rows: unknown[]) => void;
+    invoke.mockImplementationOnce(
+      () => new Promise((resolve) => (release = resolve)),
+    );
+    try {
+      const read = refreshDeliveryStatuses(store.setState, store.getState);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      if (transition === "switched") store.setState({ active: conversation });
+      else {
+        page.visibilityState = "hidden";
+        page.dispatchEvent(new Event("visibilitychange"));
+        if (transition === "restored") {
+          page.visibilityState = "visible";
+          page.dispatchEvent(new Event("visibilitychange"));
+          // Focus and visibility can both request the restored view before
+          // the stale first page releases the shared delivery reader.
+          await refreshDeliveryStatuses(store.setState, store.getState);
+          await refreshDeliveryStatuses(store.setState, store.getState);
+        }
+      }
+      release([{ id: "0", replicas: 5 }]);
+      await read;
+      expect(invoke.mock.calls.map(([, args]) => args.ids.length)).toEqual(
+        transition === "restored" ? [256, 256, 1] : [256],
+      );
+      expect(store.getState().messages["channel:group"]).toBe(messages);
+      expect(store.getState().statusBusy).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
 it("projects member and post-office custody separately for exact channel IDs", async () => {
   const store = session();
   const channel: Conversation = { kind: "channel", id: "group", name: "Group" };

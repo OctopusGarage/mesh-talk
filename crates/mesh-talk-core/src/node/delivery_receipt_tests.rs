@@ -105,10 +105,41 @@ fn control_ciphertext_is_not_legacy_chat_ciphertext() {
 }
 
 #[test]
+fn receipt_wire_length_prefilter_covers_every_strict_envelope_size() {
+    for (length, possible) in [(95, false), (96, true), (608, true), (609, false)] {
+        assert_eq!(possible_sealed_wire_length(length), possible);
+    }
+    // Use the actual codec and parser as the oracle for every ciphertext
+    // size within the original wire budget, including invalid tag sizes.
+    for size in 0..=MAX_RECEIPT_WIRE {
+        let envelope = crate::dm::SealedEnvelope {
+            ephemeral_pub: [1; 32],
+            ciphertext: vec![2; size],
+        };
+        let wire = frame_receipt(bincode::serialize(&envelope).unwrap());
+        assert_eq!(
+            possible_sealed_wire(wire.len(), &wire[..RECEIPT_FRAME.len()]),
+            valid_sealed_wire(&wire),
+            "ciphertext size {size}"
+        );
+    }
+}
+
+#[test]
 fn receipt_only_frame_is_exact_and_rejects_missing_wrong_nonzero_or_truncated_marker() {
     let f = Fixture::new(true);
     let valid = f.event_for(&f.payload());
     assert!(valid.ciphertext.starts_with(&RECEIPT_FRAME));
+    let mut trailing = valid.ciphertext.clone();
+    trailing.push(0);
+    for wire in [&valid.ciphertext, &trailing] {
+        assert!(possible_sealed_wire(
+            wire.len(),
+            &wire[..RECEIPT_FRAME.len()]
+        ));
+    }
+    assert!(valid_sealed_wire(&valid.ciphertext));
+    assert!(!valid_sealed_wire(&trailing));
     assert_eq!(&valid.ciphertext[32..40], &[0; 8]);
     for case in 0..5 {
         let mut wire = valid.ciphertext.clone();
@@ -168,6 +199,10 @@ impl Fixture {
     }
 
     fn with_accounts(account_addressed: bool, own_copy: bool) -> Self {
+        Self::with_id(account_addressed, own_copy, [7; 32])
+    }
+
+    fn with_id(account_addressed: bool, own_copy: bool, logical: [u8; 32]) -> Self {
         let alice = DeviceIdentity::generate();
         let bob = DeviceIdentity::generate();
         let alice_account = Account::generate();
@@ -179,7 +214,7 @@ impl Fixture {
         let alice_proof = Announce::new_with_account(&alice, &alice_account, "a", 1);
         let bob_proof = Announce::new_with_account(&bob, &bob_account, "b", 2);
         let dm_conv = dm_conversation_id(&alice.public(), &bob.public());
-        let logical_id = EventId::new([7; 32]);
+        let logical_id = EventId::new(logical);
         let plaintext = if account_addressed {
             DmEnvelope::new(
                 alice_account.account_id(),
@@ -281,6 +316,50 @@ impl Fixture {
             &self.message,
             event,
         )
+    }
+}
+
+#[test]
+fn pwa_requested_quiet_receipt_authenticates_after_federation_and_preserves_legacy_mail() {
+    use mesh_talk_protocol::mailbox::{
+        RelayMailbox,
+        browser::{EnvelopeClass, classify_envelope},
+    };
+    let mut legacy_grant = [7; 32];
+    legacy_grant[16..20].copy_from_slice(b"MTG0");
+    for (logical, quiet) in [
+        ([7; 32], false),
+        (legacy_grant, false),
+        (new_text_id(None), true),
+        (new_text_id(Some([7; 16])), true),
+    ] {
+        let f = Fixture::with_id(true, false, logical);
+        let receipt = f.event_for(&f.payload());
+        assert_eq!(receipt.ciphertext.starts_with(&QUIET_DELIVERY_FRAME), quiet);
+        assert!(possible_sealed_wire(
+            receipt.ciphertext.len(),
+            &receipt.ciphertext[..40]
+        ));
+        let outbound = RelayMailbox::federated(&f.bob, &f.alice.public()).unwrap();
+        let inbound = RelayMailbox::federated(&f.alice, &f.bob.public()).unwrap();
+        let wrapped = outbound.wrap(&receipt).unwrap();
+        assert_eq!(wrapped, outbound.wrap(&receipt).unwrap());
+        assert_eq!(
+            classify_envelope(
+                &bincode::serialize(&wrapped).unwrap(),
+                inbound.id().as_bytes()
+            ),
+            if quiet {
+                EnvelopeClass::Quiet
+            } else {
+                EnvelopeClass::Normal
+            }
+        );
+        let opened = inbound.open(&wrapped).unwrap();
+        assert_eq!(
+            f.authenticate(&opened).unwrap().logical_id().as_bytes(),
+            &logical
+        );
     }
 }
 
@@ -934,6 +1013,39 @@ async fn authenticated_receipt_retirement_irrelevance_preserves_status_and_remai
             case == "unknown_original",
             "{case}: only known-completed irrelevant controls may retire scheduling"
         );
+        if case != "unknown_original" {
+            let reads = || {
+                f.sender
+                    .log
+                    .lock()
+                    .unwrap()
+                    .repository()
+                    .unwrap()
+                    .body_read_counts()
+                    .0
+            };
+            if case == "wrong_time" {
+                f.sender
+                    .log
+                    .lock()
+                    .unwrap()
+                    .fail_read_for(Some(before.remaining[0].event_id));
+                f.sender.emit_new_messages(control.conversation_id);
+                f.sender.log.lock().unwrap().fail_read_for(None);
+            }
+            let before_retry = reads();
+            f.sender.emit_new_messages(control.conversation_id);
+            assert!(
+                reads() > before_retry,
+                "{case}: an incomplete lookup must retry"
+            );
+            let baseline = reads();
+            for _ in 0..3 {
+                f.sender.emit_new_messages(control.conversation_id);
+            }
+            assert_eq!(reads() - baseline, 0, "{case}: unchanged receipt inputs");
+            assert_eq!(f.pending(), pending, "{case}: keep the retry eligible");
+        }
         assert_eq!(
             f.sender.delivery_status(f.logical),
             Some(crate::node::DeliveryStatus::Delivered)
@@ -948,4 +1060,193 @@ async fn authenticated_receipt_retirement_irrelevance_preserves_status_and_remai
             "{case}: terminal scheduling must not grant status or retire remaining fanout"
         );
     }
+}
+
+#[tokio::test]
+async fn retained_receipt_rechecks_rebound_account_and_expires_without_sliding() {
+    use crate::node::delivery_runtime_tests::ReceiptRetirementFixture;
+    let f = ReceiptRetirementFixture::new(false).await;
+    let wrong = crate::discovery::Announce::new_with_account(
+        &f.recipient.identity,
+        &crate::identity::account::Account::generate(),
+        "Rebound",
+        9,
+    );
+    let replace = |proof: &crate::discovery::Announce| {
+        let mut roster = f.sender.roster.lock().unwrap();
+        *roster = Default::default();
+        roster.update(proof, "127.0.0.1".parse().unwrap(), &f.sender.user_id());
+    };
+    replace(&wrong);
+    f.sender
+        .log
+        .lock()
+        .unwrap()
+        .append_durable(f.receipt.clone())
+        .unwrap();
+    let reads = || {
+        f.sender
+            .log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .body_read_counts()
+            .0
+    };
+    let retry = || f.sender.emit_new_messages(f.receipt.conversation_id);
+    tokio::time::pause();
+    let before = reads();
+    retry();
+    assert_eq!(reads() - before, 1);
+    assert_eq!(f.pending(), vec![f.receipt.id]);
+    tokio::time::advance(std::time::Duration::from_secs(1799)).await;
+    retry();
+    assert_eq!(
+        reads() - before,
+        1,
+        "the same proof cannot open this receipt"
+    );
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    retry();
+    assert_eq!(
+        reads() - before,
+        2,
+        "a hit must not extend the repair interval"
+    );
+    assert_eq!(
+        f.sender.delivery_status(f.logical),
+        Some(crate::node::DeliveryStatus::Awaiting)
+    );
+    replace(&f.recipient_proof);
+    retry();
+    assert!(f.pending().is_empty());
+    assert_eq!(
+        f.sender.delivery_status(f.logical),
+        Some(crate::node::DeliveryStatus::Delivered)
+    );
+}
+
+#[tokio::test]
+async fn retained_receipt_wait_keeps_fresh_evidence_eligible() {
+    use crate::node::delivery_runtime_tests::ReceiptRetirementFixture;
+    let f = ReceiptRetirementFixture::new(false).await;
+    let mut payload = open_receipt(
+        &f.sender.identity,
+        &f.sender.account_id(),
+        &f.recipient_proof,
+        &f.receipt,
+    )
+    .unwrap()
+    .payload;
+    payload.original_wall_clock += 1;
+    let mismatch = Event::new(
+        &f.recipient.identity,
+        f.receipt.conversation_id,
+        2,
+        vec![],
+        2,
+        payload.confirmed_at,
+        EventKind::Message,
+        payload.seal(&f.recipient.identity).unwrap(),
+    );
+    f.sender
+        .log
+        .lock()
+        .unwrap()
+        .append_durable(mismatch.clone())
+        .unwrap();
+    let retry = || f.sender.emit_new_messages(f.receipt.conversation_id);
+    let reads = || {
+        f.sender
+            .log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .body_read_counts()
+            .0
+    };
+    retry();
+    let before = reads();
+    retry();
+    assert_eq!(reads(), before);
+    assert_eq!(
+        f.sender.delivery_status(f.logical),
+        Some(crate::node::DeliveryStatus::Awaiting)
+    );
+    f.sender
+        .log
+        .lock()
+        .unwrap()
+        .append_durable(f.receipt.clone())
+        .unwrap();
+    retry();
+    assert_eq!(reads() - before, 1, "a new receipt must run immediately");
+    assert_eq!(
+        f.sender.delivery_status(f.logical),
+        Some(crate::node::DeliveryStatus::Delivered)
+    );
+    assert_eq!(f.pending(), vec![mismatch.id]);
+    retry();
+    assert_eq!(
+        reads() - before,
+        2,
+        "the original changed from pending to completed"
+    );
+    retry();
+    assert_eq!(reads() - before, 2);
+    assert_eq!(f.pending(), vec![mismatch.id]);
+}
+
+#[tokio::test]
+async fn retained_receipt_without_announcement_rechecks_when_proof_arrives() {
+    use crate::node::delivery_runtime_tests::ReceiptRetirementFixture;
+    let f = ReceiptRetirementFixture::new(false).await;
+    let peer = f.recipient_proof.public();
+    f.sender
+        .account_devices
+        .lock()
+        .unwrap()
+        .insert(crate::node::account_devices::AccountDevice {
+            certificate: f.sender.account.certify(&peer.ed25519_pub),
+            public: peer.clone(),
+        })
+        .unwrap();
+    *f.sender.roster.lock().unwrap() = Default::default();
+    assert!(f.sender.historical_author(&peer.ed25519_pub).is_none());
+    assert!(f.sender.certified_sibling(&peer));
+    f.sender
+        .log
+        .lock()
+        .unwrap()
+        .append_durable(f.receipt.clone())
+        .unwrap();
+    let retry = || f.sender.emit_new_messages(f.receipt.conversation_id);
+    let reads = || {
+        f.sender
+            .log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .body_read_counts()
+            .0
+    };
+    let before = reads();
+    retry();
+    retry();
+    assert_eq!(reads() - before, 1);
+    assert_eq!(f.pending(), vec![f.receipt.id]);
+    f.sender.roster.lock().unwrap().update(
+        &f.recipient_proof,
+        "127.0.0.1".parse().unwrap(),
+        &f.sender.user_id(),
+    );
+    retry();
+    assert!(f.pending().is_empty());
+    assert_eq!(
+        f.sender.delivery_status(f.logical),
+        Some(crate::node::DeliveryStatus::Delivered)
+    );
 }

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { Resvg } from "@resvg/resvg-js";
 import test from "node:test";
 import { parse } from "parse5";
 import assert from "node:assert/strict";
@@ -412,7 +413,32 @@ test("public site builds share the manual and honor a custom project subpath", a
   await assert.rejects(access(join(out, "market")));
 });
 
-test("prerelease and public origins serve byte-identical PWA assets and trust the same office", async (t) => {
+function assertCornerOnly(base, stamped, size, leg) {
+  // Compare rendered RGBA, including transparent edges, at the launcher size.
+  function pixels(bytes) {
+    const art = bytes[0] === 137
+      ? `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${size}" height="${size}">
+          <image width="${size}" height="${size}" xlink:href="data:image/png;base64,${bytes.toString("base64")}"/>
+        </svg>`
+      : bytes;
+    return new Resvg(art, { fitTo: { mode: "width", value: size } }).render().pixels;
+  }
+  const before = pixels(base);
+  const after = pixels(stamped);
+  let amber = 0;
+  for (let y = 0; y < size; ++y) {
+    for (let x = 0; x < size; ++x) {
+      const i = 4 * (y * size + x);
+      if (before.readUInt32LE(i) === after.readUInt32LE(i)) continue;
+      assert.ok(x + y < size * leg, "Change outside the top-left triangle");
+      assert.ok(before[i + 1] < 60 && before[i + 2] < 60, "Badge covers the Classic mark");
+      if (after[i] > 240 && after[i + 1] > 160 && after[i + 2] < 70) amber++;
+    }
+  }
+  assert.ok(amber > size * size * 0.04, "Missing high-contrast amber development corner");
+}
+
+test("PWA channels differ only in installation artwork, labels, build metadata and their digests", async (t) => {
   const { buildPublicSite } = await import("./build-site.mjs");
   const out = await mkdtemp(join(tmpdir(), "mesh-pwa-channel-"));
   t.after(() => rm(out, { recursive: true, force: true }));
@@ -423,9 +449,11 @@ test("prerelease and public origins serve byte-identical PWA assets and trust th
   const worker = await asset("sw.js");
   const precache = JSON.parse(worker.match(/^const files = (.+);$/m)[1]);
   for (const file of [
-    "shell.js", "scanner.js", "install.js", "scan-worker.js", "jsqr.js", "jsqr-license.txt",
-    "office.js", "live-call.js", "voice-session.js", "connection.js", "routes.js", "alerts.js", "root-setup.js", "device.js", "enroll.js",
+    "shell.js", "scanner.js", "install.js", "share-card.js", "install.svg", "install-dev.svg", "desktop.svg", "scan-worker.js", "jsqr.js", "jsqr-license.txt",
+    "office.js", "office-access.js", "live-call.js", "voice-session.js", "connection.js", "routes.js", "alerts.js", "notifications.js", "root-setup.js", "device.js", "enroll.js",
     "ratchet.js", "message.js", "receipt.js", "privacy.js", "offline.js", "recipient.js", "chat-tools.js",
+    "notification-preview.js",
+    "message-actions.js", "chat-navigation.js",
     "history-reader.js", "storage-worker.js", "storage-jobs.js", "storage-codec.js",
     "message-storage.js", "directory.js", "outbox.js", "app.js",
   ]) {
@@ -456,20 +484,81 @@ test("prerelease and public origins serve byte-identical PWA assets and trust th
   const manifest = JSON.parse(await asset("manifest.webmanifest"));
   assert.equal(manifest.name, "Mesh Talk");
   assert.equal(manifest.short_name, manifest.name);
-  assert.match(await asset("index.html"), /<title>Mesh Talk<\/title>/);
+  const html = await asset("index.html");
+  assert.match(html, /<title>Mesh Talk<\/title>/);
+  const publicIcon = '<link rel="apple-touch-icon" href="./icon-192.png" />';
+  assert.ok(html.includes(publicIcon));
+  assert.doesNotMatch(html, /touch-dev-|Mesh Talk Dev/);
+  const splash = [...html.matchAll(/rel="apple-touch-startup-image" media="([^"]+)" href="\.\/(launch-(\d+)x(\d+)-([a-f0-9]+)\.png)"/g)];
+  assert.ok(splash.length && new Set(splash.map(([, media]) => media)).size === splash.length);
+  for (const [, media, file, width, height, digest] of splash) {
+    assert.ok(!Object.hasOwn(precache, file), "Do not install other phones' startup images");
+    const png = await readFile(join(out, "pwa", file));
+    assert.equal(png.readUInt32BE(16), Number(width));
+    assert.equal(png.readUInt32BE(20), Number(height));
+    assert.equal(createHash("sha256").update(png).digest("hex").slice(0, 12), digest);
+    assert.ok(media.includes(Number(width) < Number(height) ? "orientation: portrait" : "orientation: landscape"));
+  }
+  assert.equal(splash.filter(([, , , w, h]) => w === "1179" && h === "2556").length, 2);
   const preview = "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/";
   const staged = join(out, "preview");
-  await buildPublicSite({ out: staged, url: preview, bindings });
+  await buildPublicSite({ out: staged, url: preview, bindings, developmentPwa: true });
+  const dev = (file) => readFile(join(staged, "pwa", file));
+  const devHtml = (await dev("index.html")).toString();
+  const touch = devHtml.match(/<link rel="apple-touch-icon" sizes="180x180" href="\.\/(touch-dev-([a-f0-9]{12})\.png)" \/>\s*<meta name="apple-mobile-web-app-title" content="Mesh Talk Dev" \/>/);
+  assert.ok(touch);
+  assert.match(html, /name="mesh-talk-build" content="stable\/\d+\.\d+\.\d+/);
+  assert.match(devHtml, /name="mesh-talk-build" content="dev\/\d+\.\d+\.\d+/);
+  assert.equal(devHtml.replace(touch[0], publicIcon).replace('content="dev/', 'content="stable/'), html);
+  assert.deepEqual(JSON.parse(await dev("manifest.webmanifest")), {
+    ...manifest, name: "Mesh Talk Dev", short_name: "Mesh Talk Dev",
+  });
+  const original = (file) => readFile(join(out, "pwa", file));
+  assertCornerOnly(await original("maskable.svg"), await dev("maskable.svg"), 512, 0.51);
+  const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  for (const [file, size] of [[touch[1], 180], ["icon-192.png", 192], ["icon-512.png", 512]]) {
+    const png = await dev(file);
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+    const base = size === 180
+      ? await readFile(new URL("../../src-tauri/icons-src", import.meta.url))
+      : await original(file);
+    assertCornerOnly(base, png, size, 0.42);
+    if (size === 180) assert.equal(digest(png).slice(0, 12), touch[2]);
+  }
+  const devWorker = (await dev("sw.js")).toString();
+  const devCache = JSON.parse(devWorker.match(/^const files = (.+);$/m)[1]);
+  assert.deepEqual(Object.keys(devCache).sort(), [...Object.keys(precache), touch[1]].sort());
+  const logic = (script) => script.replace(/^const (cacheName|files) = .+;$/gm, "");
+  assert.equal(logic(devWorker), logic(worker));
+  assert.notEqual(devWorker.match(/^const cacheName = .+;$/m)[0], worker.match(/^const cacheName = .+;$/m)[0]);
+  const artwork = ["index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png", "maskable.svg"];
+  for (const file of [touch[1], ...artwork]) {
+    const key = file === "index.html" ? "./" : file;
+    assert.equal(devCache[key], digest(await dev(file)), file);
+    assert.notEqual(devCache[key], precache[key]);
+  }
   const entries = await readdir(join(out, "pwa"));
-  assert.deepEqual((await readdir(join(staged, "pwa"))).sort(), entries.sort());
+  assert.deepEqual((await readdir(join(staged, "pwa"))).sort(), [...entries, touch[1]].sort());
   for (const file of entries) {
+    if (artwork.includes(file) || file === "sw.js") continue;
+    assert.equal(devCache[file], precache[file], file);
     assert.deepEqual(
-      await readFile(join(staged, "pwa", file)),
+      await dev(file),
       await readFile(join(out, "pwa", file)),
       file,
     );
   }
-  const { hostedOffice } = await import(join(out, "pwa", "install.js"));
+  const { hostedOffice, installationReport } = await import(join(out, "pwa", "install.js"));
+  const report = (ua, build) => JSON.parse(installationReport(ua, build));
+  assert.deepEqual(report("iPhone; CPU iPhone OS 18_3 like Mac OS X", "dev/1.2.3"), {
+    platform: "iphone", client: "pwa", systemVersion: null, channel: "dev", version: "1.2.3",
+  });
+  assert.equal(report("Mozilla/5.0 (iPad; CPU OS 17_1)", "stable/1.2.3").platform, "ipad");
+  assert.equal(report("Linux; Android 13", "stable/1.2.3").platform, "android");
+  assert.deepEqual(report("Macintosh; Intel Mac OS X 10_15_7", "dev.example"), {
+    platform: "unknown", client: "pwa", systemVersion: null, channel: "unknown", version: null,
+  });
   const office = hostedOffice(preview + "pwa/");
   assert.equal(office.url, "https://mesh-talk-public-post-office.kingson4wu.workers.dev");
   assert.match(office.key, /^[a-f0-9]{64}$/);
