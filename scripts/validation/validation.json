@@ -597,7 +597,7 @@
         "guide": "docs/ci-maintenance.md",
         "invariants": [
           {
-            "name": "Defer draft matrices without producing protected results. Exclude only expired untouched first-attempt CI branch pushes from queued capacity. Keep protected work and incomplete snapshots conservative. Change concurrency without changing the inventory, coverage or runner trust.",
+            "name": "Defer draft matrices without producing protected results. Exclude only expired untouched first-attempt CI branch pushes from queued capacity. Keep protected work and incomplete snapshots conservative. Report only fixed failure categories and numeric HTTP status codes. Change concurrency without changing the inventory, coverage or runner trust.",
             "reference": "docs/ci-maintenance.md#pull-request-admission-and-capacity"
           },
           {
@@ -811,6 +811,7 @@
       "escalation": [
         "Compare disjoint windows and matching PR lifetimes for one declared matrix width change. Reject mixed policies, ambiguous ownership and missing observations as proof of a cost or latency improvement. Preserve separate main and merge-group costs.",
         "Audit scheduled and dispatched checks separately on pinned main history. Distinguish prior, exact, descendant and missing observations, provider retries, skipped product or publication steps, drift and truncated jobs. Never use the report as acceptance or release evidence.",
+        "Check the full serial fuzz inventory at the default per-target duration against the job limit, allowing for a cold build and setup. Require all targets to finish on Ubuntu before claiming hosted success.",
         "Keep capacity windows read-only and bounded. Validate same-source attempts, app bindings, dispatch, copied jobs, unknowns and half-open peaks. For merged PR costs bind the complete source and run inventory. Require a single intact first-pass ASan matrix for overlap timing. Only collapse a known sole collector guard with an unsuccessful same-attempt prerequisite. Keep all costs and exclude incomplete candidates from platform means. Rehearse supersession and current main, policy and group identity changes offline. A real queue still requires hosted proof and administrator authorization.",
         "For partial Linux and macOS archive reruns, validate the shared paginated job lookup and reject incomplete history even when the available pages contain all required shard names.",
         "Standalone Backend E2E uses the same test-only core override for all four CLI suites and the exact large-folder case. Validate matching arguments and all nine scenarios on Ubuntu and Windows, retaining serial execution and original deadlines.",

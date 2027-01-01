@@ -6350,6 +6350,12 @@ without extending the measured deadline or warming away the required cold work.
 
 ### Test deadlines and workload size
 
+For a serial sweep with a fixed duration per target, check the full manifest
+against the outer job limit. Reserve cold compilation, setup and cleanup
+time separately. The [CI inventory test](../scripts/diagnostics/ci-inventory.test.mjs)
+uses the real target count and workflow default. Verify completion on a
+hosted runner before claiming the budget fits.
+
 When a fixture imitates production package names, identify expensive work by
 its actual build inputs before taking a shared compiler slot. Verify a small
 fixture can finish with all slots occupied while another production package
