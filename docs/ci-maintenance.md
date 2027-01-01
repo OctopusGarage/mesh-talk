@@ -42,8 +42,16 @@ summary. They can never emit a recovery output or start the write job.
 Same-repository runner allocation failures remain eligible under
 the existing platform rules. The step links carry the same advisory operation
 labels as [PR feedback](testing-feedback-loop.md#continue-independent-work-during-pr-checks).
-These use existing step metadata without reading logs or artifacts.
-They never authorize retries. For an unallocated macOS native Host require
+For failed Linux default tests and ASan shards, the inspector can also read
+up to eight original job logs, each capped at 8 MiB and 15 seconds. It accepts
+only failed Nextest records up to 256 KiB strictly inside the execution step.
+The summary distinguishes transport assertions, panics, sanitizer findings
+and the intentional smoke control. It emits fixed labels only. A missing or
+ambiguous record leaves the cause unknown. Alongside an independent failure,
+up to four provider annotation lookups can confirm an unassigned runner.
+Neither source grants a retry on a mixed failure.
+
+For an unallocated macOS native Host require
 successful scope and only the macOS collector failing at the applicable guard.
 Require either successful archive and all four shards, or a successful frontend
 and Linux producer with both archive jobs skipped and no runner or steps. For an unallocated macOS archive require
@@ -972,6 +980,13 @@ post-login chat-shell visibility on Linux. Keep the 90-second journey limit,
 zero retries and the original unread badge assertions. For a focused check,
 hold the ChatApp module request for 16 seconds during the foreground delivery
 scenario and verify both workers complete the real badge transitions.
+For portable Firefox, supply the empty marketplace catalog inside the
+isolated page. A global Playwright route disables the HTTP cache even for
+unrelated modules across a restart. Keep the fetch origin and cancellation
+checks, the real Vite imports and explicit module failure routes. Other
+suites retain the default catalog route and marketplace overrides. Compare
+transferred bytes in traces separately from journey time.
+
 Before Firefox screenshot cases, prepare the Vite encoder transform with an
 isolated API request. The browser still requests and executes the real worker.
 Keep the five-second staging assertion and clipboard checks intact.

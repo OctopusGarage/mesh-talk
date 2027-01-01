@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 import {
   fixtureFrame,
+  foregroundPaintMs,
   initialCases,
   registryDigest,
   runtimeRegistry,
@@ -202,5 +203,59 @@ test("cancellation or unverified cleanup stops later fixtures", async (t) => {
     assert.equal(summary.passed, false);
     assert.equal(summary.browsers.webkit.outcome, "not_run");
     assert.equal(summary.native.outcome, "not_run");
+  }
+});
+
+test("foreground paint keeps both frames, the layout check and the strict budget", async () => {
+  const { verifyForegroundPaint } = await import("../validation/pwa-shell.mjs");
+  async function sample(total, { hidden = false, missing = false, refresh = true } = {}) {
+    const events = [];
+    const ticks = [100, 105, 122, 139, 100 + total];
+    const document = Object.create({ hidden });
+    document.dispatchEvent = (event) => events.push([event.type, document.hidden]);
+    document.getElementById = (id) => id === "refresh"
+      ? { disabled: refresh }
+      : { getClientRects: () => missing ? [] : [{}] };
+    const page = {
+      evaluate: (probe) => probe({
+        document, Event,
+        performance: { now: () => ticks.shift() },
+        requestAnimationFrame: (callback) => queueMicrotask(callback),
+      }),
+    };
+    const timing = await verifyForegroundPaint(page);
+    assert.deepEqual(events, [["visibilitychange", true], ["visibilitychange", false]]);
+    assert.equal(Object.hasOwn(document, "hidden"), false);
+    assert.deepEqual(ticks, []);
+    return timing;
+  }
+  assert.deepEqual(await sample(299.5), [5, 22, 39, 299.5]);
+  assert.throws(() => foregroundPaintMs(Array(4)), /measurement/);
+  await assert.rejects(sample(300), /300 ms/);
+  await assert.rejects(sample(51, { hidden: true }), /foreground/);
+  await assert.rejects(sample(51, { missing: true }), /Composer/);
+  await assert.rejects(sample(51, { refresh: false }), /refresh/);
+});
+
+test("a slow foreground paint survives failure without exporting fixture text", async (t) => {
+  const f = fixture(t, (row) => {
+    if (row.engine === "chromium") return {};
+    row.outcome = "failed";
+    row.foregroundPaintMs = [4, 305, 320, 320.5];
+    row.failure = { phase: "enrollment", frame: "scripts/validation/pwa-shell.mjs:8:2" };
+    return { code: 1, stdout: "sensitive-canary" };
+  });
+  const result = await f.execute();
+  assert.equal(result.passed, false);
+  const summary = readFileSync(join(f.out, "summary.md"), "utf8");
+  assert.match(summary, /webkit foreground.*4.*305.*320.*320\.5 ms/);
+  assert.doesNotMatch(summary, /sensitive-canary/);
+  for (const value of [[0, 1, 2, 300], [0, 8, 3, 4], [0, 1, "sensitive-canary", 3], [1, 2, 3], null]) {
+    const invalid = fixture(t, (row) => {
+      row.foregroundPaintMs = value;
+      return {};
+    });
+    assert.equal((await invalid.execute()).passed, false);
+    assert.doesNotMatch(readFileSync(join(invalid.out, "summary.json"), "utf8"), /sensitive-canary/);
   }
 });

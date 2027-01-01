@@ -79,8 +79,8 @@ and published to Codecov for the main commit. With verified Linux coverage, main
 Security analysis, deployment and release authorization retain their main workflows.
 
 Site deployment is path-triggered and publishes the main site. Dependency
-Review and AI Eval have their own PR or manual triggers; they add no ordinary
-main push repeat. The main failure responder only allocates diagnostic work
+Review runs on PRs and merge groups. AI Eval runs scheduled or manual
+product checks separately from its PR contracts. Neither repeats on a main push. The main failure responder only allocates diagnostic work
 for an unsuccessful upstream run.
 
 `MAIN_CI_REUSE` defaults to enabled for the new result paths. Set it to
@@ -93,8 +93,9 @@ release builds and tag authorization remain under their existing owners.
 
 With a main push trigger restored, the ASan verifier could accept first-pass results for frontend, site, desktop Host source and resources, prose and explicitly isolated workflow changes. The verifier checks every actual instrumentation control, partition and report plus the union. Scheduled and manual runs execute the complete cohort.
 
-The weekly sanitizer workflow samples the five most recent main push sanitizer
-runs; supply explicit merge SHAs to inspect other runs locally:
+Weekly runs exercise the real archive, all eight shards and the union.
+The local comparison reads historical push runs only. With no arguments it
+inspects the last five. To select an older merge, supply its full SHA.
 
 ```sh
 node scripts/ci/asan-reuse-audit.mjs MAIN_MERGE_SHA

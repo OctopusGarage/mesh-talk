@@ -48,18 +48,46 @@ export interface FavoriteAttachmentMock {
  * The real backend is covered separately by the Rust multi-process suite (`make e2e`); this
  * suite guards the UI rendering + wiring (the layer that black-screened v0.1.0).
  */
-export const test = base.extend<{ mockCallsEnabled: boolean }>({
+export const test = base.extend<{
+  mockCallsEnabled: boolean;
+  catalogFixture: "route" | "fetch";
+}>({
   mockCallsEnabled: [true, { option: true }],
-  page: async ({ page, mockCallsEnabled }, provide) => {
-    // Keep UI scenarios independent of the public catalog. Marketplace tests
-    // register their own routes later and override this empty default.
-    await page.route("**/marketplace/catalog.json", (route) =>
-      route.fulfill({
-        contentType: "application/json",
-        headers: { "access-control-allow-origin": "*" },
-        body: JSON.stringify({ schemaVersion: 1, packs: [] }),
-      }),
-    );
+  catalogFixture: ["route", { option: true }],
+  page: async ({ page, mockCallsEnabled, catalogFixture }, provide) => {
+    const emptyCatalog = JSON.stringify({ schemaVersion: 1, packs: [] });
+    if (catalogFixture === "fetch") {
+      // Playwright routing disables browser HTTP caching for every module.
+      // Portable Firefox needs the empty catalog across real navigations.
+      await page.addInitScript((body) => {
+        const fetch = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+          const url =
+            input instanceof Request
+              ? input.url
+              : new URL(input, document.baseURI).href;
+          if (!url.endsWith("/marketplace/catalog.json"))
+            return fetch(input, init);
+          const signal =
+            init?.signal ?? (input instanceof Request ? input.signal : null);
+          signal?.throwIfAborted();
+          const response = new Response(body, {
+            headers: { "content-type": "application/json" },
+          });
+          // The real marketplace reader checks the response origin.
+          return Object.defineProperty(response, "url", { value: url });
+        };
+      }, emptyCatalog);
+    } else {
+      // Marketplace scenarios override this route with their own catalog.
+      await page.route("**/marketplace/catalog.json", (route) =>
+        route.fulfill({
+          contentType: "application/json",
+          headers: { "access-control-allow-origin": "*" },
+          body: emptyCatalog,
+        }),
+      );
+    }
     await page.addInitScript((callsEnabled: boolean) => {
       // E2E-only fixture switch. The URL keeps each adversarial state reloadable without
       // adding test controls to the product UI: ?data=worst|huge|peers-huge|members-huge|empty|offline.

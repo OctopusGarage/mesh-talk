@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { rustExecutionSteps } from "./pr-feedback.mjs";
 import { archiveProfile } from "./windows-coverage.mjs";
 import {
-  allocationMessage, confirmedRunnerError, failedOnlyAt, isolatedMacArchiveLoss, macArchive, unallocated,
+  allocationMessage, confirmedRunnerError, failedNextestCases, failedOnlyAt, isolatedMacArchiveLoss, macArchive, readJobLog, unallocated,
 } from "./runner-recovery.mjs";
 
 const macShards = archiveProfile("macos-remaining").partitions;
@@ -33,28 +33,8 @@ const label = (value) =>
     .replace(/[\\[\]<>&`*_]/g, (char) => `&#${char.charCodeAt(0)};`);
 
 export function nextestFailures(log, failedSteps) {
-  // GitHub rounds step boundaries to seconds. Adjacent steps can emit output
-  // in either boundary second, so only attribute records strictly inside.
-  const windows = failedSteps.map((step) => [Date.parse(step.started_at) + 1000, Date.parse(step.completed_at)]);
   const names = new Set();
-  for (const match of log.matchAll(/^(\d{4}-\d{2}-\d{2}T[\d:.]+Z) (\{[^\r\n]*\})\r?$/gm)) {
-    if (match[2].length > 256 * 1024 || !match[2].includes('"failed"')) continue;
-    const time = Date.parse(match[1]);
-    if (!windows.some(([start, end]) => time >= start && time < end)) continue;
-    let record;
-    try {
-      record = JSON.parse(match[2]);
-    } catch {
-      continue;
-    }
-    if (
-      record?.type !== "test" ||
-      record.event !== "failed" ||
-      typeof record.name !== "string" ||
-      record.name.length > 512 ||
-      !/^[A-Za-z0-9_-]+::[A-Za-z0-9_-]+\$[A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*$/.test(record.name)
-    )
-      continue;
+  for (const record of failedNextestCases(log, failedSteps)) {
     names.add(record.name);
     if (names.size === 20) break;
   }
@@ -198,13 +178,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       run,
       repository: process.env.GITHUB_REPOSITORY,
       server: process.env.GITHUB_SERVER_URL,
-      readLog: (id) =>
-        execFileSync("gh", ["api", `repos/${process.env.GITHUB_REPOSITORY}/actions/jobs/${id}/logs`], {
-          encoding: "utf8",
-          maxBuffer: 8 * 1024 * 1024,
-          timeout: 15_000,
-          stdio: ["ignore", "pipe", "ignore"],
-        }),
+      readLog: readJobLog,
       pages: (route) =>
         JSON.parse(
           execFileSync("gh", ["api", "--paginate", "--slurp", route + "?per_page=100"], {
