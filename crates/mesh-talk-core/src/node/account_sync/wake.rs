@@ -505,16 +505,10 @@ impl Node {
     }
 }
 
-fn wake_routes(peer: &PeerRecord) -> Vec<std::net::SocketAddr> {
-    let mut routes = peer
-        .routes
-        .iter()
-        .map(|route| route.addr)
-        .chain(std::iter::once(peer.addr))
-        .collect::<Vec<_>>();
-    routes.sort();
-    routes.dedup();
-    routes
+// Shared by sibling history, documents, attachment retries and Wake.
+// A directory introduction never changes the sibling's dialable sockets.
+pub(super) fn wake_routes(peer: &PeerRecord) -> Vec<std::net::SocketAddr> {
+    crate::discovery::roster::participant_addresses(&peer.scheduling_endpoints())
 }
 
 #[cfg(test)]
@@ -561,6 +555,40 @@ mod tests {
             received.pending.is_empty(),
             "consume is based on the authenticated token only"
         );
+    }
+
+    #[test]
+    fn sibling_wake_retry_only_reopens_for_a_changed_participant_listener() {
+        use crate::discovery::{Announce, Roster};
+        use crate::identity::{account::Account, device::DeviceIdentity};
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let mut roster = Roster::default();
+        let proof = Announce::new_with_account(&device, &account, "sibling", 21214);
+        let ip = "127.0.0.1".parse().unwrap();
+        assert!(roster.update(&proof, ip, "self").accepted());
+        let routes = |roster: &Roster| wake_routes(roster.get(&proof.user_id).unwrap());
+        let now = Instant::now();
+        let retry = WakeRetry::after_failure(
+            routes(&roster),
+            7,
+            &NodeError::Channel("sibling unavailable".into()),
+            now,
+        );
+        for port in 22000..22006 {
+            assert!(
+                roster
+                    .update_relayed(&proof, std::net::SocketAddr::new(ip, port), "self")
+                    .accepted()
+            );
+            assert!(
+                retry.blocks(&routes(&roster), 7, now),
+                "an office bypassed sibling backoff"
+            );
+        }
+        let moved = Announce::new_with_account(&device, &account, "sibling", 21215);
+        assert!(roster.update(&moved, ip, "self").accepted());
+        assert!(!retry.blocks(&routes(&roster), 7, now));
     }
 
     #[test]

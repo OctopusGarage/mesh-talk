@@ -2105,6 +2105,11 @@ those introductions. With no receive work, watch office changes for
 pending withdrawals and keep demand, policy, and recovery signals live.
 See [attachment scheduling](architecture/scheduled-work.md).
 
+Apply the same distinction to account sync. Keep introducing offices
+visible to group control fanout without admitting a local maintenance
+turn or cancelling an in-flight sibling Wake solely for a directory
+change. See [account scheduling](architecture/scheduled-work.md).
+
 A saved media copy and its verified original-author completion can end local
 recovery without retaining another ciphertext copy. Recheck the current offer
 and managed copy on replay and preserve explicit dependency repair. Keep the

@@ -478,6 +478,11 @@ senders that rank offices sensitive to introductions. Exercise
 `file_producer_ignores_directory_churn_until_a_listener_changes`,
 `file_producer_empty_queue_watches_offices_and_retains_fresh_demand`
 and `empty_signed_window_paces_only_the_unchanged_background_source`.
+When one observation feeds several workers, test their decisions
+independently. Exercise the account owner through a settled turn,
+change only the introducing office, then move the listener. Check both
+`unchanged_roster_heartbeat_does_not_admit_local_maintenance` and
+`sibling_wake_retry_only_reopens_for_a_changed_participant_listener`.
 A bounded page can only claim coverage after checking its lookahead and
 source limits. Keep a prompt retry for incomplete scans and preserve an
 earlier deadline across interruptions. Advance only the next deadline when

@@ -2967,33 +2967,10 @@ impl Node {
         let mut fanout_routes = fanout::FanoutRoutes::default();
         // Subscribe before snapshotting so a concurrent semantic change remains
         // observable, but an unchanged first heartbeat grants no retry credit.
-        let observe_fanout_routes = |tracker: &mut fanout::FanoutRoutes| {
-            let peers = self.roster.lock().expect("roster lock").peers();
-            let now = std::time::Instant::now();
-            tracker.observe(
-                peers.into_iter().map(|peer| {
-                    let deadline = peer.scheduling_deadline(now);
-                    let routes = peer
-                        .routes
-                        .iter()
-                        .map(|route| route.addr)
-                        .chain([peer.addr]);
-                    (
-                        wake::wake_identity(&peer.public),
-                        (
-                            (routes.collect(), peer.account_id, peer.post_office),
-                            deadline,
-                        ),
-                    )
-                }),
-                now,
-            )
-        };
-        observe_fanout_routes(&mut fanout_routes);
-        // Hash only roster-owned semantic inputs. Local publication can change
-        // document/source revisions and must not make the next heartbeat dirty.
-        // This is work admission, never an authorization or delivery proof.
-        let observe_roster_work = || {
+        // Capture both decisions under one roster observation. Fanout ranks
+        // introducing offices. Local work needs signed metadata, reachability
+        // and actual endpoints, never a retry for a different introducer alone.
+        let observe_roster_work = |tracker: &mut fanout::FanoutRoutes| {
             let (mut proofs, mut live, peers) = {
                 let roster = self.roster.lock().expect("roster lock");
                 (
@@ -3005,6 +2982,23 @@ impl Node {
             proofs.sort_by_key(|proof| proof.user_id.clone());
             live.sort_by_key(|proof| proof.user_id.clone());
             let now = std::time::Instant::now();
+            let changes = tracker.observe(
+                peers.iter().map(|peer| {
+                    let routes = peer
+                        .routes
+                        .iter()
+                        .map(|route| route.addr)
+                        .chain([peer.addr]);
+                    (
+                        wake::wake_identity(&peer.public),
+                        (
+                            (routes.collect(), peer.account_id.clone(), peer.post_office),
+                            peer.scheduling_deadline(now),
+                        ),
+                    )
+                }),
+                now,
+            );
             let mut peers: Vec<_> = peers
                 .into_iter()
                 .map(|peer| {
@@ -3012,7 +3006,13 @@ impl Node {
                     // its shorter public sync lease has expired.
                     let online = peer.scheduling_deadline(now).is_some_and(|at| at > now);
                     let fresh = peer.presence_deadline(now).is_some();
-                    let routes = peer.scheduling_endpoints();
+                    let mut routes = peer.scheduling_endpoints();
+                    if !peer.post_office {
+                        // Preserve source provenance for direct attachment paths.
+                        routes.0.retain(|&(_, source)| {
+                            source != crate::discovery::roster::RouteSource::PostOffice as u8
+                        });
+                    }
                     (
                         peer.public,
                         peer.account_id,
@@ -3025,11 +3025,12 @@ impl Node {
                 })
                 .collect();
             peers.sort_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
-            bincode::serialize(&(proofs, live, peers))
+            let projection = bincode::serialize(&(proofs, live, peers))
                 .ok()
-                .map(|bytes| <[u8; 32]>::from(Sha256::digest(bytes)))
+                .map(|bytes| <[u8; 32]>::from(Sha256::digest(bytes)));
+            (changes, projection)
         };
-        let mut roster_projection = observe_roster_work();
+        let (_, mut roster_projection) = observe_roster_work(&mut fanout_routes);
         let mut online_routes: HashMap<
             wake::WakeIdentity,
             (
@@ -3935,17 +3936,16 @@ impl Node {
                     reconcile_all = true;
                 }
                 _ = roster_changes.changed() => {
-                    let changed = observe_fanout_routes(&mut fanout_routes);
+                    let (changes, projection) = observe_roster_work(&mut fanout_routes);
                     #[cfg(test)]
                     self.trace_account_client(&self.identity.public(), ||
                         "account_owner_roster_observed".into());
-                    if !changed.is_empty() {
+                    if !changes.affected.is_empty() {
                         fanout.wake_pending_for(|group| self.channel_members(group).iter().any(
-                            |member| changed.contains(&wake::wake_identity(member)),
+                            |member| changes.affected.contains(&wake::wake_identity(member)),
                         ));
                     }
-                    let projection = observe_roster_work();
-                    let semantic_change = !changed.is_empty()
+                    let semantic_change = changes.recovered
                         || projection.is_none()
                         || projection != roster_projection;
                     if !semantic_change {
@@ -4478,14 +4478,8 @@ impl Node {
                     let identity = wake::wake_identity(&device.public);
                     let routes = self
                         .routing_peer(&id)
-                        .map(|peer| {
-                            let mut routes: Vec<_> =
-                                peer.routes.iter().map(|route| route.addr).collect();
-                            routes.push(peer.addr);
-                            routes.sort_unstable();
-                            routes.dedup();
-                            routes
-                        })
+                        .as_ref()
+                        .map(wake::wake_routes)
                         .unwrap_or_default();
                     let changed = online_routes.get(&identity).is_none_or(
                         |(known_routes, previous, scope)| {

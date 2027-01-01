@@ -204,36 +204,37 @@ type RouteObservation = (RouteValue, Option<std::time::Instant>);
 pub(super) struct FanoutRoutes {
     known: HashMap<RouteIdentity, RouteObservation>,
 }
+#[derive(Default)]
+pub(super) struct FanoutChanges {
+    pub(super) affected: HashSet<RouteIdentity>,
+    // A lease can lapse and recover between two apparently online snapshots.
+    pub(super) recovered: bool,
+}
+
 impl FanoutRoutes {
     pub(super) fn observe(
         &mut self,
         peers: impl Iterator<Item = (RouteIdentity, RouteObservation)>,
         now: std::time::Instant,
-    ) -> HashSet<RouteIdentity> {
-        let current: HashMap<_, _> = peers
-            .map(
-                |(identity, ((mut routes, account, post_office), deadline))| {
-                    routes.sort_unstable();
-                    routes.dedup();
-                    (identity, ((routes, account, post_office), deadline))
-                },
-            )
-            .collect();
-        let changed = current
-            .iter()
-            .filter_map(|(identity, value)| {
-                self.known
-                    .get(identity)
-                    .is_none_or(|old| {
-                        old.0 != value.0
-                            || (old.1.is_none_or(|at| at <= now)
-                                && value.1.is_some_and(|at| at > now))
-                    })
-                    .then_some(*identity)
-            })
-            .collect();
+    ) -> FanoutChanges {
+        let mut current = HashMap::with_capacity(self.known.len());
+        let mut changes = FanoutChanges::default();
+        for (identity, ((mut routes, account, post_office), deadline)) in peers {
+            routes.sort_unstable();
+            routes.dedup();
+            let value = (routes, account, post_office);
+            let prior = self.known.get(&identity);
+            let recovered = prior.is_some_and(|old| {
+                old.1.is_none_or(|at| at <= now) && deadline.is_some_and(|at| at > now)
+            });
+            changes.recovered |= recovered;
+            if recovered || prior.is_none_or(|old| old.0 != value) {
+                changes.affected.insert(identity);
+            }
+            current.insert(identity, (value, deadline));
+        }
         self.known = current;
-        changed
+        changes
     }
 }
 
@@ -1293,28 +1294,33 @@ mod tests {
             ((vec!["127.0.0.1:1".parse().unwrap()], None, false), None),
         );
         assert_eq!(
-            routes.observe([peer.clone()].into_iter(), now),
+            routes.observe([peer.clone()].into_iter(), now).affected,
             HashSet::from([identity])
         );
-        assert!(routes.observe([peer.clone()].into_iter(), now).is_empty());
-        assert!(routes.observe(std::iter::empty(), now).is_empty());
+        assert!(
+            routes
+                .observe([peer.clone()].into_iter(), now)
+                .affected
+                .is_empty()
+        );
+        assert!(routes.observe(std::iter::empty(), now).affected.is_empty());
         assert_eq!(
-            routes.observe([peer.clone()].into_iter(), now),
+            routes.observe([peer.clone()].into_iter(), now).affected,
             HashSet::from([identity])
         );
         peer.1.0.1 = Some("new account".into());
         assert_eq!(
-            routes.observe([peer.clone()].into_iter(), now),
+            routes.observe([peer.clone()].into_iter(), now).affected,
             HashSet::from([identity])
         );
         peer.1.0.2 = true;
         assert_eq!(
-            routes.observe([peer.clone()].into_iter(), now),
+            routes.observe([peer.clone()].into_iter(), now).affected,
             HashSet::from([identity])
         );
         peer.0.1 = [3; 32];
         assert_eq!(
-            routes.observe([peer.clone()].into_iter(), now),
+            routes.observe([peer.clone()].into_iter(), now).affected,
             HashSet::from([peer.0])
         );
     }
@@ -1331,35 +1337,28 @@ mod tests {
                 Some(now + std::time::Duration::from_secs(15)),
             ),
         );
-        assert!(
-            routes
-                .observe([peer.clone()].into_iter(), now)
-                .contains(&identity)
-        );
+        let first = routes.observe([peer.clone()].into_iter(), now);
+        assert!(first.affected.contains(&identity));
+        assert!(!first.recovered);
         peer.1.1 = Some(now + std::time::Duration::from_secs(20));
-        assert!(
-            routes
-                .observe(
-                    [peer.clone()].into_iter(),
-                    now + std::time::Duration::from_secs(5)
-                )
-                .is_empty()
+        let renewal = routes.observe(
+            [peer.clone()].into_iter(),
+            now + std::time::Duration::from_secs(5),
         );
+        assert!(renewal.affected.is_empty());
+        assert!(!renewal.recovered);
         peer.1.1 = Some(now + std::time::Duration::from_secs(40));
-        assert!(
-            routes
-                .observe(
-                    [peer.clone()].into_iter(),
-                    now + std::time::Duration::from_secs(25)
-                )
-                .contains(&identity)
+        let restored = routes.observe(
+            [peer.clone()].into_iter(),
+            now + std::time::Duration::from_secs(25),
         );
+        assert!(restored.affected.contains(&identity));
+        assert!(restored.recovered);
         peer.1.1 = Some(now + std::time::Duration::from_secs(45));
-        assert!(
-            routes
-                .observe([peer].into_iter(), now + std::time::Duration::from_secs(30))
-                .is_empty()
-        );
+        peer.1.0.0.push("127.0.0.1:2".parse().unwrap());
+        let route = routes.observe([peer].into_iter(), now + std::time::Duration::from_secs(30));
+        assert!(route.affected.contains(&identity));
+        assert!(!route.recovered);
     }
 
     #[tokio::test(start_paused = true)]

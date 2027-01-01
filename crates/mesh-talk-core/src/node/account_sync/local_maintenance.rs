@@ -648,7 +648,7 @@ mod tests {
             let idle = idle.clone();
             let observed = observed.clone();
             move |_, phase| {
-                if phase.starts_with("operation_owner phase=legacy_publication_end ") {
+                if phase == "account_local_work_begin" {
                     turns.fetch_add(1, Ordering::AcqRel);
                 }
                 if let Some(state) = phase.strip_prefix("account_owner_local_state idle=") {
@@ -720,6 +720,39 @@ mod tests {
             );
         }
 
+        // A relay can introduce an already reachable device. The office
+        // address cannot be used to pull a document or an operation asset.
+        let introduced = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&introduced, &Account::generate(), "member", 21214);
+        let next_observation = observed.load(Ordering::Acquire) + 1;
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&proof, address, &node.user_id());
+        drive_to_idle(&mut owner, &idle, &observed, next_observation).await;
+        let prior = turns.load(Ordering::Acquire);
+        assert!(prior > before);
+        for port in 22000..22006 {
+            let next_observation = observed.load(Ordering::Acquire) + 1;
+            assert!(
+                node.roster
+                    .lock()
+                    .unwrap()
+                    .update_relayed(
+                        &proof,
+                        std::net::SocketAddr::new(address, port),
+                        &node.user_id()
+                    )
+                    .accepted()
+            );
+            drive_to_idle(&mut owner, &idle, &observed, next_observation).await;
+        }
+        assert_eq!(
+            turns.load(Ordering::Acquire) - prior,
+            0,
+            "introducing offices restarted local account maintenance"
+        );
+
         let moved = Announce::new(&peer, "Unrelated online peer", 21213);
         let next_observation = observed.load(Ordering::Acquire) + 1;
         node.roster
@@ -729,7 +762,7 @@ mod tests {
         drive_to_idle(&mut owner, &idle, &observed, next_observation).await;
         let moved_turns = turns.load(Ordering::Acquire);
         assert!(
-            moved_turns > before,
+            moved_turns > prior,
             "an authenticated endpoint change must still admit local recovery"
         );
         let renamed = Announce::new(&peer, "Changed signed name", 21213);

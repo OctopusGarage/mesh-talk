@@ -4949,6 +4949,16 @@ must produce zero new migration pages. Keep gap and periodic repair pages
 separate. The four sparse counters add at most 176 bytes per summary.
 Exercise `custody_work_separates_live_changes_from_nonempty_pages_and_resets`.
 
+For account roster changes use one peer snapshot per observation.
+After settling the account owner, six new introductions of an existing
+device must admit zero extra local maintenance turns. Keep the sibling
+retry deadline stable and allow a new listening port immediately. No
+additional retained snapshot, timer, or storage lookup is needed. Verify
+`unchanged_roster_heartbeat_does_not_admit_local_maintenance`,
+`sibling_wake_retry_only_reopens_for_a_changed_participant_listener`
+and `presence_return_wakes_without_an_intermediate_offline_observation`.
+Measure live guard counts separately from admitted turns.
+
 During account custody migration, select scopes for at most 32 journal rows
 under one read guard. Preserve missing IDs and repeated holders in position.
 Check retirement once per distinct scope under that guard. A failed selection

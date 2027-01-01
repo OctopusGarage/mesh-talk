@@ -441,6 +441,16 @@ route changes cannot start a pass. Actual office changes remain relevant
 for pending custody withdrawals. Refresh the observed roster even on a
 skip, and keep the original deadline and demand subscriptions.
 
+Use one roster snapshot for account maintenance and group control
+fanout. Fanout observes all member routes, including the offices that
+introduce them. For local account work, compare signed proofs, bindings,
+presence, direct route provenance and actual office endpoints. A new
+introducer alone does not require a document or operation scan. Compare
+distinct participant listeners when deciding whether to cancel a sibling
+Wake or reopen a history, document or attachment retry. Preserve lease
+recovery between observations and the independent network, publication,
+availability and periodic repair signals.
+
 One authenticated endpoint change can notify both the direct repair and
 roster subscriptions. When repair wins, acknowledge the roster version
 before capturing the routes for that pull. Preserve new observations that
