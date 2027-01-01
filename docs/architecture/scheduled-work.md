@@ -365,7 +365,10 @@ channel book and releasing the book before queue admission. Coalesce matching
 members with protocol continuations. A route hint still requires local repair
 and control reconciliation. A fresh group wake in either order retains the
 whole group. Recheck current authority and routes before dialing. Leave the
-independent sibling invitation check eligible when the device is new.
+independent sibling invitation and acceptance checks eligible on both
+arrival and withdrawal. Removal of a live peer can expose a cached route.
+A roster wake alone leaves settled plaintext, metadata and join history
+scans parked and preserves any pending local retry deadline.
 Network changes, lagged metadata, failed selection or queue overflow retain
 broad repair. A newly started full sweep consumes older roster hints.
 
