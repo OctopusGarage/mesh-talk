@@ -3578,7 +3578,8 @@ to the existing work window when selection ends, including failed attempts.
 nonempty batches and requested keys, including retries. `phone_lookups`
 counts exact statement attempts, `phone_deferred` counts batches skipping
 a separate guard, and `phone_samples` and `phone_capped` count bounded
-prefix reads and saturated results. `phone_changed` and `phone_expired`
+index reads (including final comparisons) and saturated results.
+`phone_changed` and `phone_expired`
 count memo replacements on source change or age, with change taking
 precedence. `phone_retries` counts rejected provisional pages. These
 counts cannot establish successful disclosure or physical I/O. Omit

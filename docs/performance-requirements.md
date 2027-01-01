@@ -481,8 +481,10 @@ one offer query each. Ordinary file scope queries always read the live row.
 For a signed availability window, share the preflight connection with one
 indexed existence probe for the exact domain, file, author and sequence range.
 If no row exists and the committed source stays fixed through cutoff capture,
-the fresh-store loopback takes five connection reads, three live checks and
-zero selection writes. A fresh empty cut has no reusable export stamp.
+the fresh-store loopback takes four connection reads and zero selection
+writes. Check the cut and live offer during authority capture, then check
+the view separately before and after sending. A fresh empty cut has no
+reusable export stamp.
 Only the repository's existing history binding can skip the retirement
 query. In `chunk_window_reads_sparse_outgoing_headers_once_and_rechecks_retirement`,
 opening and validating three empty ranges in the same unchanged file costs
@@ -1884,7 +1886,8 @@ change, or when the listener drops. No startup scan, timer or durable state.
 A synchronous signed page can defer fully cached negative batches from
 one observation. Verify the writer epoch, MAIN version and original expiry
 once under the leased connection guard before returning the page. A known
-writer change takes the ordinary path immediately. On a racing change or
+writer change invalidates the listener memo. Only the complete page-local
+index below can requalify exclusions across a change. On uncertainty or
 expiry discard the page and retry once with per-batch verification. If
 source evidence is unavailable or the memo is busy, run the index query.
 Propagate storage errors. Keep checking live call history, account bindings,
@@ -1895,14 +1898,20 @@ repeat across those separate pages.
 
 Within one page, after exact batches have missed at least 256 uncached
 keys, the next batch of at least 64 pending keys may read up to 128
-four-byte prefixes from the conversation index once. Include all three
+full IDs from the conversation index once. Include all three
 history kinds and cleared conversations. Stop at the cap and use exact
 lookups for the rest of the page if reached. Only a complete set can
 exclude keys, and any possible match still requires an exact lookup.
-Keep at most 512 bytes of prefix data until selection ends, with no
-prefetch on startup, retry or idle. Check the original source and expiry
-even when the batch that builds the set is the last one. Retain only
-requested absent keys in the listener memo.
+Keep at most 4 KiB of IDs for this pass, with no prefetch on startup,
+retry or idle. Check the source on both sides of the sample and validate
+the original source and expiry even when this batch is the last one.
+If the source changed, allow one additional bounded read under the final
+guard (up to 4 KiB of temporary IDs for comparison). Require equal full IDs
+from a stable committed source before the original expiry. Never refresh
+the listener memo from this comparison. In
+`phone_history_sparse_page_survives_unrelated_writes_without_replaying_batches`,
+12,544 candidate keys and two unrelated updates require one pass and four
+read guards. A new transcript must still invalidate provisional answers.
 
 In `signed_contacts_verify_warm_offline_misses_once_per_page`, 4,096
 distinct absent accounts against empty history take five read guards
