@@ -1290,6 +1290,14 @@ access. Replace the member list to withdraw a key. Reload affected connectors
 after changing membership. Offices already holding ciphertext can retain it
 until their own expiry.
 
+The office combines `ACCOUNT_KEYS` and valid `DIRECT_ACCOUNTS` entries,
+counting a shared key once. Keep the union at eight or fewer. If the direct
+extension would exceed eight, the legacy partitions retain forwarding and
+direct-only accounts retain direct delivery but cannot configure forwarding.
+The office never advertises a forwarding policy for a partition the member
+cannot query. Admission alone grants no device or member access. A valid
+account grant, device proof and current forwarding consent are still required.
+
 On each member, add one upstream with `network` instead of `account`, the
 same pinned `url`, `key`, CA and optional loopback proxy as the service, and
 both `discover` and `publish` set to true. Omit `mailbox`, `start_on_phone`
@@ -1302,8 +1310,10 @@ On a certified PWA device, open **Connection settings → Automatic forwarding**
 The default starts off. A certified device with current account access can
 sign an account default at this office for the named network. Existing and
 future certified devices inherit it unless they have an explicit choice.
-Earlier device settings remain explicit, including off. Use **Use account
-default** to resume inheritance. A scoped grant or bridge cannot set the
+Earlier device settings remain explicit, including off. A device can keep
+its current choice independently without switching it first. Choose **Follow
+account** to resume inheritance. The action shows the resulting state before
+you confirm. A scoped grant or bridge cannot set the
 default. Independent office authorities keep independent choices.
 
 The account partition resolves the effective scope at admission. Opening

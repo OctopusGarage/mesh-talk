@@ -123,6 +123,15 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           account_id: CAROL.account_id,
         },
       ];
+      if (dataMode === "phone-pairing") {
+        for (const digit of ["a", "b"])
+          peers.push({
+            ...peers[0],
+            name: "Alexandra · Singapore Product Design Team 合作项目设计联系人",
+            account_id: digit.repeat(32),
+            user_id: digit.repeat(32),
+          });
+      }
       if (dataMode === "pairing-routes") {
         peers[0].directly_reachable = true;
         peers[1].directly_reachable = false;

@@ -1066,25 +1066,22 @@
           <summary data-zh="自动转运">Automatic forwarding</summary>
           <p id="transit-host" dir="auto"></p>
           <p
-            data-zh="当前和以后加入这个网络的受信邮局可以转运新信件和回执。内容已加密，邮局能看到信箱标识、时间和大小。账号默认设置适用于现有和新加入的认证设备，单独设置的设备除外。关闭后保留原有邮局授权。"
+            data-zh="开启后，这个网络现在和以后加入的受信邮局能转运新信件和回执。内容已加密，邮局能看到信箱标识、时间和大小。关闭不会撤销单独授予邮局的权限。"
           >
-            Current and future trusted offices in this network can forward new
-            encrypted mail and receipts. They can see mailbox IDs, times and
-            sizes. The account default applies to current and new certified
-            devices unless set separately. Turning this off keeps existing
-            office permissions.
+            When enabled, current and future trusted offices in this network
+            can forward new encrypted mail and receipts. They can see mailbox
+            IDs, times and sizes. Turning this off keeps separate office grants.
           </p>
           <p id="transit-status" role="status"></p>
-          <button type="button" id="transit-account" hidden></button>
-          <button
-            type="button"
-            id="transit-follow"
-            data-zh="本机跟随账号"
-            hidden
-          >
-            Use account default
-          </button>
           <button type="button" id="transit-change" hidden></button>
+          <button type="button" id="transit-follow" hidden></button>
+          <div id="transit-shared" hidden>
+            <p data-zh="账号设置对现有和以后加入的认证设备生效。单独设置过的设备保持自己的选择。">
+              The account setting applies to current and future verified
+              devices. Devices with their own setting keep it.
+            </p>
+            <button type="button" id="transit-account" hidden></button>
+          </div>
         </details>
         <button
           id="setup-offices"

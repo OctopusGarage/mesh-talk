@@ -2136,7 +2136,7 @@
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           },
           {
-            "name": "Phone and browser enrollment stays separate from computer account adoption and sync status. Focus the title on entry, keep the contact selector above a fully visible square QR at minimum desktop size and retry failed cancellation within the original deadline. Block gateway writes during issuance. Both panes distinguish pending and unconfirmed cancellation, using the latest possible host expiry for a failed stop even after a delayed visible code. Replacing a launcher cancels its visible invitation only on the issuing runtime.",
+            "name": "Phone and browser enrollment stays separate from computer account adoption and sync status. Focus the title on entry, keep the contact selector above a fully visible square QR at minimum desktop size and retry failed cancellation within the original deadline. Block gateway writes during issuance. Both panes distinguish pending and unconfirmed cancellation, using the latest possible host expiry for a failed stop even after a delayed visible code. Replacing a launcher cancels its visible invitation only on the issuing runtime. Keep an expired public fingerprint until successful replacement or configuration change. Reveal Retry for a stopped gateway. Report late rotation only within the originating login and return focus to recovery after capture failure.",
             "reference": "docs/decisions.md#keep-phone-pairing-scannable-at-minimum-desktop-size"
           },
           {

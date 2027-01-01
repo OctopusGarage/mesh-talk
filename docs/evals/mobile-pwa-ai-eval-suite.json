@@ -727,7 +727,11 @@
       "context_files": [
         "pwa/src/notifications.ts",
         "pwa/src/notification-preview.ts",
+        "pwa/src/message-storage.ts",
         "pwa/src/office.ts",
+        "packages/web-protocol/office-request.js",
+        "packages/web-protocol/http.js",
+        "packages/web-protocol/wire.js",
         "services/public-post-office/mobile.mjs",
         "site/pwa/index.html",
         "pwa/worker/sw.ts",

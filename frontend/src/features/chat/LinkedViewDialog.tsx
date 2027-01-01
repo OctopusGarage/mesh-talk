@@ -39,6 +39,7 @@ export function LinkedViewDialog({
   const [recovering, setRecovering] = useState(false);
   const revoked = useRef(false);
   const video = useRef<HTMLVideoElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
   // Replacement visits can only reuse the permission actually active on the previous screen.
   const lastControl = useRef<boolean | undefined>(undefined);
   const [changing, setChanging] = useState(false);
@@ -54,6 +55,7 @@ export function LinkedViewDialog({
       route,
       control,
       controlPending,
+      choosingDisplay,
       requested,
       canChangeDisplay,
       endReason,
@@ -222,6 +224,9 @@ export function LinkedViewDialog({
           {peer}
         </DialogDescription>
         <p role="status" className="[overflow-wrap:anywhere]">
+          {choosingDisplay && (
+            <span className="block">{t("linkedView.choose")}</span>
+          )}
           {controlPending && !recovering
             ? t("linkedView.control") + " · " + t("call.connecting")
             : t(
@@ -303,13 +308,15 @@ export function LinkedViewDialog({
               {t(actualSize ? "call.fitView" : "call.actualSize")}
             </Button>
           )}
-          <Button variant="outline" onClick={stop}>
+          <Button ref={stopButton} variant="outline" onClick={stop}>
             {t(
-              phase === "sharing"
-                ? "call.stopWindowShare"
-                : phase === "approve"
-                  ? "call.decline"
-                  : "common.close",
+              choosingDisplay
+                ? "common.cancel"
+                : phase === "sharing"
+                  ? "call.stopWindowShare"
+                  : phase === "approve"
+                    ? "call.decline"
+                    : "common.close",
             )}
           </Button>
           {phase === "failed" &&
@@ -374,7 +381,11 @@ export function LinkedViewDialog({
           {(control || controlPending) && host && (
             <Button
               variant="outline"
-              onClick={() => session.current?.pauseInput()}
+              onClick={(event) => {
+                const focused = document.activeElement === event.currentTarget;
+                session.current?.pauseInput();
+                if (focused) stopButton.current?.focus();
+              }}
             >
               {t("linkedView.pauseInput")}
             </Button>

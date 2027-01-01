@@ -420,6 +420,8 @@ for (const theme of [null, "oled"] as const) {
     await page.getByTestId("sidebar-overflow").click();
     await page.getByTestId("sidebar-action-link").click();
     await page.locator("#link-view-computer").click();
+    await expect(page.locator("#link-sync-all")).not.toBeChecked();
+    await page.locator("#link-sync-all").check();
     await page.getByTestId("link-show-code").click();
     await expect(page.getByTestId("pairing-code")).toBeVisible();
     const writes = await page.evaluate(
@@ -648,7 +650,8 @@ test("pairing preference seeds preserve existing values and reject retired accou
 test("sidebar phone pairing keeps the entire LAN QR scannable and cancels on close", async ({
   page,
 }) => {
-  await enterChat(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await enterChat(page, "tester", "/?data=phone-pairing");
   await page.evaluate(() => {
     const tauri = (
       window as unknown as {
@@ -670,6 +673,7 @@ test("sidebar phone pairing keeps the entire LAN QR scannable and cancels on clo
         const change = args.change as string[] | undefined;
         return Promise.resolve({
           host: "desktop.local",
+          phones: [],
           origin: change?.[1] ?? origins.join(","),
           enabled: true,
           running: true,
@@ -679,7 +683,10 @@ test("sidebar phone pairing keeps the entire LAN QR scannable and cancels on clo
       if (name === "start_phone_linking") {
         const url =
           origins[0] +
-          "/mesh-talk/pwa/#link=synthetic&tls=1.u.1.2." +
+          "/mesh-talk/pwa/#link=" +
+          "ab".repeat(16) +
+          ("." + "ef".repeat(32)).repeat(3) +
+          ".https://desktop.local:8877&tls=1.u.1.2." +
           "ab".repeat(32) +
           "&ca=" +
           "cd".repeat(32) +
@@ -706,6 +713,9 @@ test("sidebar phone pairing keeps the entire LAN QR scannable and cancels on clo
   });
   await help.click();
   await expect(page.getByText(/root fingerprint.*QR code/)).toBeVisible();
+  await expect(
+    page.getByText("https://desktop.local:8877", { exact: true }),
+  ).toBeVisible();
   await help.click();
   await page.getByTestId("link-phone").click();
   const dialog = page.getByTestId("link-device-dialog");
@@ -725,6 +735,11 @@ test("sidebar phone pairing keeps the entire LAN QR scannable and cancels on clo
   await expect(dialog.locator("bdi")).toHaveText(
     "mesh-talk-preview-12345678.example.workers.test",
   );
+  await page.keyboard.press("Tab");
+  const target = dialog.getByRole("combobox").nth(1);
+  await expect(target).toBeFocused();
+  await target.selectOption("b".repeat(32));
+  await expect(dialog).toContainText("b".repeat(32));
   for (const [width, height] of [
     [760, 520],
     [390, 720],
@@ -749,6 +764,27 @@ test("sidebar phone pairing keeps the entire LAN QR scannable and cancels on clo
   }
   await expect(dialog.getByTestId("phone-root")).toContainText("CDCDCDCD");
   await expect(dialog).not.toContainText("#link=");
+  const qrBefore = await qr.innerHTML();
+  const instructions = dialog.locator("[data-qr-help] summary");
+  await instructions.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    dialog.getByText("https://desktop.local:8877", { exact: true }),
+  ).toBeVisible();
+  await expect(dialog.getByText(/Win \+ Shift \+ S/)).toBeVisible();
+  await expect(dialog.getByText(/root fingerprint.*QR code/)).toBeVisible();
+  await page.keyboard.press("Enter");
+  expect(await qr.innerHTML()).toBe(qrBefore);
+  await expect(page.locator("body")).not.toHaveAttribute(
+    "data-link-stopped",
+    "true",
+  );
+  await page.setViewportSize({ width: 760, height: 520 });
+  const review = dialog.locator("[data-review-certificate] summary");
+  await review.focus();
+  await page.keyboard.press("Enter");
+  await expect(dialog.locator("[data-review-certificate] code")).toBeVisible();
+  await expect(dialog.locator("[data-cancel-phone]")).toBeInViewport();
   await page.keyboard.press("Escape");
   await expect(qr).toHaveCount(0);
   await expect(page.locator("body")).toHaveAttribute(

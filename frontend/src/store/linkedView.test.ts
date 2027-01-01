@@ -147,7 +147,12 @@ it("treats an aborted display picker as cancellation without offering permission
   frame();
   picker.mockRejectedValueOnce(new DOMException("closed", "AbortError"));
   await view.approve();
-  expect(update).toHaveBeenLastCalledWith({ phase: "ended" });
+  expect(update).toHaveBeenLastCalledWith({
+    phase: "ended",
+    endReason: "pickerCancelled",
+  });
+  await view.approve();
+  expect(picker).toHaveBeenCalledOnce();
   expect(calls.iceServers).not.toHaveBeenCalled();
 });
 it("stops a late picker result after runtime replacement without disturbing the new host", async () => {
@@ -156,6 +161,10 @@ it("stops a late picker result after runtime replacement without disturbing the 
   frame();
   picker.mockResolvedValueOnce(capture);
   const pending = view.approve();
+  expect(update.mock.lastCall![0]).toMatchObject({
+    phase: "connecting",
+    choosingDisplay: true,
+  });
   stopLinkedView();
   const next = host();
   expect(next.start()).toBe(true);
@@ -322,6 +331,18 @@ function prepareCapture() {
   });
   return { source, cloneStop };
 }
+
+it("does not treat an aborted native observer after capture as picker dismissal", async () => {
+  mockInputHost();
+  prepareCapture();
+  vi.mocked(linkedInput.watch).mockRejectedValueOnce(
+    new DOMException("observer", "AbortError"),
+  );
+  expect(await prepareView("owner", "viewer")).toBe("prepareFailed");
+  expect(stop).toHaveBeenCalledOnce();
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(calls.iceServers).not.toHaveBeenCalled();
+});
 
 it("allows repeat viewing by the selected PC only, without reopening the picker", async () => {
   const { video } = mockConnection();
@@ -1652,6 +1673,11 @@ it.each(["ready", "connecting", "sharing"])(
       });
     }
     expect(status()).toMatchObject({ control: true, phase });
+    if (phase === "connecting")
+      expect(status()).toMatchObject({
+        controlPending: true,
+        activeInput: false,
+      });
     const until = status()!.until;
     pausePreparedInput();
     pausePreparedInput();

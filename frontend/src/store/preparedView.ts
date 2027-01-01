@@ -20,6 +20,7 @@ import {
   LinkedView,
   LINKED_PREFIX,
   chooseDisplay,
+  DisplayPickerCancelled,
   confirmPreparedStop,
   authorizeDisplay,
   releaseDisplay,
@@ -159,11 +160,7 @@ class Preparation {
       return "ready";
     } catch (error) {
       return this.end(
-        !this.source &&
-          error instanceof DOMException &&
-          error.name === "AbortError"
-          ? "cancelled"
-          : "prepareFailed",
+        error instanceof DisplayPickerCancelled ? "cancelled" : "prepareFailed",
       );
     }
   }

@@ -1,8 +1,15 @@
 # Use your identity on another device
 
-Link devices through Your devices so they share one account, login name and
-password. The kept account also supplies the nickname, avatar
-and bio. Update Mesh-Talk on both computers before linking.
+Open **More → Link a device** on the signed-in computer. Choose the device
+you want to add.
+
+- **Mobile & web** grants messaging access to a phone, tablet or browser.
+  Each has its own device keys. Your desktop login and password stay on the
+  computer. [Follow the QR steps](#connect-a-phone).
+- **Computers** switches the joining computer to the account you keep.
+  Both computers share that account’s login name and password. It also
+  supplies the nickname, avatar and bio. Update Mesh Talk on both computers
+  before linking. [Follow the computer steps](#open-device-linking).
 
 ## Name this device
 
@@ -35,13 +42,16 @@ computer, linking fails without replacing that user. Resolve the name conflict
 before trying again; Mesh-Talk does not merge local users or invent a new login.
 Login credentials are shared regardless of the optional synchronization choices.
 
-**Sync messages, profile and preferences** is selected for this linking flow. Before issuing a code,
-the source durably prepares its saved contact and appearance preferences; the
-joining computer does not publish blank local defaults over the source’s data.
-Both sides enable the five supported sync categories when using this option.
+Pairing keeps each computer’s current sync choices by default. Select
+**Enable all sync categories** on a computer to turn on history, available
+attachments, profile, appearance and contacts there, including any categories
+you previously turned off. This change persists even after the code expires.
+Before issuing a code, the source prepares saved preferences for the selected
+categories. The joining computer does not publish blank local defaults over
+the source’s data.
 That explicit source choice is signed with the account login record, so an older
 linked installation can apply it once after updating. Later manual category
-changes remain respected. Turn the option off to retain explicit category choices.
+changes remain respected. Leave the option unchecked to keep your choices.
 Device-specific permissions, paths and settings remain local; this option does
 not promise synchronization of every installation setting or draft.
 

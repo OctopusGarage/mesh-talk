@@ -91,8 +91,20 @@ function RecentVisits({ owner }: { owner: string }) {
   );
 }
 
+function focusAfterRevocation(button: HTMLButtonElement) {
+  if (document.activeElement !== button) return;
+  (
+    button
+      .closest("section")
+      ?.querySelector<HTMLElement>("#setting-remote-view") ??
+    document.querySelector<HTMLElement>('[data-testid="sidebar-overflow"]')
+  )?.focus();
+}
+
 function AccessStatus() {
   const { t } = useTranslation();
+  const disconnect = useRef<HTMLButtonElement>(null);
+  const revoke = useRef<HTMLButtonElement>(null);
   const status = usePreparedView((s) => s.status);
   if (!status) return null;
   const policy = useDesktopPolicy.getState();
@@ -156,23 +168,42 @@ function AccessStatus() {
       <div className="flex flex-wrap items-center gap-2">
         {status.activeInput && <LinkedClipboard />}
         {status.control && !status.saved && status.phase !== "choosing" && (
-          <Button size="sm" variant="outline" onClick={pausePreparedInput}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={(event) => {
+              const focused = document.activeElement === event.currentTarget;
+              pausePreparedInput();
+              if (focused) (disconnect.current ?? revoke.current)?.focus();
+            }}
+          >
             {t("linkedView.pauseInput")}
           </Button>
         )}
         {status.disconnect && (
-          <Button size="sm" variant="outline" onClick={status.disconnect}>
+          <Button
+            size="sm"
+            variant="outline"
+            ref={disconnect}
+            onClick={(event) => {
+              const focused = document.activeElement === event.currentTarget;
+              status.disconnect?.();
+              if (focused) revoke.current?.focus();
+            }}
+          >
             {t("linkedView.disconnect")}
           </Button>
         )}
         <Button
+          ref={revoke}
           size="sm"
           variant="outline"
-          onClick={() =>
-            status.saved && policy.owner
-              ? void desktopPolicy(policy.owner, "forget")
-              : revokePreparedView()
-          }
+          onClick={(event) => {
+            focusAfterRevocation(event.currentTarget);
+            if (status.saved && policy.owner)
+              void desktopPolicy(policy.owner, "forget");
+            else revokePreparedView();
+          }}
         >
           {t("linkedView.revoke")}
         </Button>
@@ -189,8 +220,16 @@ function RevocationNotice({
   pending: boolean;
 }) {
   const { t } = useTranslation();
+  const peer = useDesktopPolicy((s) =>
+    s.owner === owner ? s.saved?.peer : undefined,
+  );
   return (
     <div className="shrink-0 border-b bg-accent px-4 py-2">
+      {peer && (
+        <p className="break-all text-sm">
+          {t("linkedView.remembered")} · <bdi>{peer}</bdi>
+        </p>
+      )}
       {pending ? (
         <p role="status">{t("linkedView.revoking")}</p>
       ) : (
@@ -199,7 +238,10 @@ function RevocationNotice({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void desktopPolicy(owner, "forget")}
+            onClick={(event) => {
+              focusAfterRevocation(event.currentTarget);
+              void desktopPolicy(owner, "forget");
+            }}
           >
             {t("linkedView.revoke")}
           </Button>
@@ -353,8 +395,8 @@ function AccessSetup({
   const [cancelled, setCancelled] = useState(false);
   const loadButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    if (cancelled && !active) loadButton.current?.focus();
-  }, [cancelled, active]);
+    if ((cancelled || failure) && !active) loadButton.current?.focus();
+  }, [cancelled, failure, active]);
   const [busy, setBusy] = useState(false);
   const controls: Pick<SettingsController, "settings" | "saving" | "update"> =
     controller ?? {
@@ -518,7 +560,10 @@ function AccessSetup({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void desktopPolicy(owner, "forget")}
+            onClick={(event) => {
+              focusAfterRevocation(event.currentTarget);
+              void desktopPolicy(owner, "forget");
+            }}
           >
             {t("linkedView.revoke")}
           </Button>

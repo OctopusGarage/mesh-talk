@@ -38,9 +38,10 @@ const Account = accountClass(
 const accounts = new Map();
 const network = transitNetwork(env);
 if (env.TRANSIT_NETWORK && !network) throw Error("Invalid transit network");
-const configured = env.ACCOUNT_KEYS.split(",");
+const configured = env.ACCOUNT_KEYS ? env.ACCOUNT_KEYS.split(",") : [];
 const direct = directAccounts(env);
 if (env.DIRECT_ACCOUNTS && !direct.length) throw Error("Invalid direct accounts");
+if (!configured.length && !direct.length) throw Error("Invalid account list");
 for (const id of [...configured,...direct.filter(id => !configured.includes(id)),...(network ? [network.id] : [])]) {
   if (!/^[a-f0-9]{64}$/.test(id) || accounts.has(id))
     throw Error("Invalid account list");

@@ -23,6 +23,7 @@ import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import { openOfficeStorage } from "./node-office-storage.mjs";
 import { OfficeUsage } from "./usage.mjs";
+import { transitNetwork } from "./transit.mjs";
 import { Availability, DirectoryInterests, PublicAnnouncements } from "./availability.mjs";
 import { accountClass, office } from "./office-core.mjs";
 import { checkBrowserOrigin } from "./live-check.mjs";
@@ -5269,6 +5270,22 @@ test("public announcements merge by device, expire at origin and survive loss of
   assert.deepEqual(read(), []);
 });
 
+test("transit resolves both admission lists once without admitting relay principals or exceeding eight accounts", () => {
+  const keys = Array.from({length: 10}, (_, n) => n.toString(16).repeat(64));
+  const id = "4d544e31" + "10".repeat(28);
+  const config = {
+    ACCOUNT_KEYS: keys.slice(0, 2).join(","),
+    DIRECT_ACCOUNTS: keys.slice(1, 8).join(","),
+    TRANSIT_NETWORK: [id, keys[9]].join(","),
+  };
+  assert.deepEqual(transitNetwork(config).accounts, keys.slice(0, 8));
+  const extra = DIRECT_ACCOUNTS => transitNetwork({...config, DIRECT_ACCOUNTS}).accounts;
+  // Neither a malformed extension nor one that cannot fit may displace a legacy owner.
+  for (const entries of [keys.slice(1, 9), [keys[4], keys[9]], [keys[4], id], [keys[4], keys[4]]])
+    assert.deepEqual(extra(entries.join(",")), keys.slice(0, 2));
+  assert.deepEqual(transitNetwork({...config, ACCOUNT_KEYS: ""}).accounts, keys.slice(1, 8));
+});
+
 test("federated custody survives restart and fences prior policy and membership", async (t) => {
   const dir = await mkdtemp(pathJoin(tmpdir(), "mesh-transit-"));
   const scope = "4d544e31" + "10".repeat(28);
@@ -5341,7 +5358,9 @@ test("federated custody survives restart and fences prior policy and membership"
     VAPID_SUBJECT: "https://phone.test",
     VAPID_PUBLIC_KEY: pushKey,
     VAPID_PRIVATE_KEY: (await crypto.subtle.exportKey("jwk", vapid.privateKey)).d,
-    ACCOUNT_KEYS: [account, recipient.account].join(","),
+    // The phone is admitted only for direct delivery. The recipient is on
+    // both lists. Exercise the same asymmetric topology across restarts.
+    ACCOUNT_KEYS: recipient.account,
     DIRECT_ACCOUNTS: [account, recipient.account].join(","),
     ADMIN_TOKEN_HASH: hex(await digest(text(secret))),
     NODE_SIGNING_PKCS8: hex(
@@ -5870,6 +5889,8 @@ test("federated custody survives restart and fences prior policy and membership"
     assert.equal((await request(recipient, "read")).items.length, 2);
     assert.equal(pushes.length, 2, "no redirects or alerts after unsubscribe");
     const old = await envelope();
+    assert.equal((await post("challenge", context(phone, mailbox))).transit, 1);
+    assert.equal((await request(phone, "directory", { transit: 1 })).enabled, false);
     await request(phone, "deposit", old, 201);
     assert.deepEqual((await inventory(relay)).mailboxes, []);
     assert.equal((await consent(true, 0)).connected, false);
@@ -5905,6 +5926,7 @@ test("federated custody survives restart and fences prior policy and membership"
     await request(other,"deposit",reverse,410,{expires:Date.now()-1});
     const receipt = await request(other,"deposit",reverse,201,{expires:end});
     assert.equal(receipt.expires,end);
+    assert.equal((await request(phone,"read")).items.filter(row => row.id === receipt.id).length, 1);
     assert.deepEqual(await request(other,"deposit",reverse,200,{expires:end+1}),receipt);
     assert.equal((await request(other,"deposit",reverse,200,{expires:end-1})).expires,end-1);
     await consent(false, 1);
@@ -6020,6 +6042,22 @@ test("federated custody survives restart and fences prior policy and membership"
     assert.equal((await state(sibling)).enabled,false);
     assert.deepEqual((await inventory(other)).mailboxes, []);
     await request(other, "read", null, 403);
+
+    await t.test("an over-budget direct extension cannot advertise or change an unrouteable policy", async () => {
+      await worker.dispose();
+      bindings.ACCOUNT_KEYS = [account, ...Array.from({length: 7}, (_, i) =>
+        (i + 1).toString().repeat(64))].join(",");
+      worker = start(other);
+      const directOnly = await post("challenge", context(recipient, mailbox));
+      assert.equal(directOnly.direct, 1);
+      assert.equal(directOnly.transit, undefined);
+      await request(recipient, "directory", {transit: 1}, 403);
+      await request(recipient, "directory", {
+        transit: 1, enabled: true, revision: 0, network: scope,
+      }, 403);
+      assert.equal((await post("challenge", context(sibling, mailbox))).transit, 1);
+      assert.deepEqual((await inventory(other)).mailboxes, []);
+    });
   } finally {
     await worker.dispose();
     await rm(dir, { recursive: true, force: true });

@@ -26,12 +26,17 @@ export async function directTarget(env, sender, to) {
 // Account objects remain the sole owners of consent, custody and expiry.
 export function transitNetwork(env) {
   const [id, ...members] = (env.TRANSIT_NETWORK ?? "").split(",");
-  const accounts = (env.ACCOUNT_KEYS ?? "").split(",");
+  const accounts = env.ACCOUNT_KEYS ? env.ACCOUNT_KEYS.split(",") : [];
   if (!/^4d544e31[a-f0-9]{56}$/.test(id) || !members.length || members.length > 4 ||
       accounts.length > 8 || ![...members, ...accounts].every(k => /^[a-f0-9]{64}$/.test(k)) ||
       new Set([id, ...members, ...accounts]).size !== 1 + members.length + accounts.length)
     return;
-  return { id, members, accounts };
+  // Direct admission and legacy admission name the same account objects.
+  // Resolve this once for negotiation, inventory, quota, reads and returns.
+  // An oversized extension cannot displace owners or widen the eight-way fanout.
+  const combined = [...new Set([...accounts, ...directAccounts(env)])];
+  if (!combined.length) return;
+  return { id, members, accounts: combined.length <= 8 ? combined : accounts };
 }
 
 export function admittedPartition(env, id) {

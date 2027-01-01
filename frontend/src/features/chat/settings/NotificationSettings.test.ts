@@ -1045,6 +1045,19 @@ it("keeps a selected screen available after leaving settings and explicitly revo
     expect(host.textContent).toContain("Window sharing didn’t start");
     expect(host.querySelector("select")).toBeNull();
     expect(document.activeElement).toBe(host.querySelector("button"));
+    await act(async () => host.querySelector("button")!.click());
+    const retry = host.querySelector("select")!;
+    await act(async () => {
+      retry.value = "other";
+      retry.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    picker.mockRejectedValueOnce(
+      new DOMException("not allowed", "NotAllowedError"),
+    );
+    await act(async () => host.querySelector("button")!.click());
+    expect(host.querySelector("select")).toBeNull();
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(document.activeElement).toBe(host.querySelector("button"));
   } finally {
     await act(async () => root.render(null));
     signal.mockRestore();
@@ -1254,6 +1267,86 @@ it("never forwards a pending clipboard read into a replacement visit or copies a
   }
 });
 
+it.each(["ready", "connecting", "sharing"] as const)(
+  "keeps keyboard focus after switching to view only during %s",
+  async (phase) => {
+    const prepared = await import("@/store/preparedView");
+    const { PreparedViewBanner } = await import("./PreparedViewSettings");
+    const { useSettings } = await import("@/store/settings");
+    const { useChat } = await import("@/store/chat");
+    const old = prepared.useDesktopPolicy.getState(),
+      previous = useSettings.getState(),
+      before = useChat.getState();
+    const disconnect = phase === "ready" ? undefined : vi.fn();
+    const status = {
+      activeInput: phase === "sharing",
+      controlPending: phase === "connecting",
+      phase,
+      control: true,
+      peer: "viewer",
+      until: Date.now() + 60000,
+      disconnect,
+    };
+    const pause = vi
+      .spyOn(prepared, "pausePreparedInput")
+      .mockImplementation(() =>
+        prepared.usePreparedView.setState({
+          status: {
+            ...status,
+            activeInput: false,
+            controlPending: false,
+            control: false,
+          },
+        }),
+      );
+    try {
+      useSettings.setState({ owner: "alice", callsEnabled: true });
+      useChat.setState({ myId: "here", myAccountId: "account", ready: true });
+      prepared.useDesktopPolicy.setState({ owner: "alice" });
+      prepared.usePreparedView.setState({ status });
+      await act(async () =>
+        root.render(createElement(PreparedViewBanner, { owner: "alice" })),
+      );
+      const button = [...host.querySelectorAll("button")].find(
+        (b) => b.textContent === i18n.t("linkedView.pauseInput"),
+      )!;
+      button.focus();
+      await act(async () => button.click());
+      expect(pause).toHaveBeenCalledOnce();
+      expect(document.activeElement?.textContent).toBe(
+        i18n.t(disconnect ? "linkedView.disconnect" : "linkedView.revoke"),
+      );
+      if (disconnect) {
+        expect(disconnect).not.toHaveBeenCalled();
+        await act(async () => {
+          (document.activeElement as HTMLButtonElement).click();
+          prepared.usePreparedView.setState({
+            status: {
+              ...status,
+              activeInput: false,
+              controlPending: false,
+              control: false,
+              phase: "ready",
+              disconnect: undefined,
+            },
+          });
+        });
+        expect(disconnect).toHaveBeenCalledOnce();
+        expect(document.activeElement?.textContent).toBe(
+          i18n.t("linkedView.revoke"),
+        );
+      }
+    } finally {
+      await act(async () => root.render(null));
+      pause.mockRestore();
+      prepared.usePreparedView.setState({ status: null });
+      prepared.useDesktopPolicy.setState(old, true);
+      useSettings.setState(previous);
+      useChat.setState(before);
+    }
+  },
+);
+
 it("offers retry and revocation only for the owner's remembered desktop", async () => {
   const prepared = await import("@/store/preparedView");
   const { PreparedViewSettings, PreparedViewBanner } =
@@ -1297,11 +1390,13 @@ it("offers retry and revocation only for the owner's remembered desktop", async 
       }),
     );
     expect(host.textContent).toContain(i18n.t("linkedView.revoking"));
+    expect(host.textContent).toContain("saved-device");
     expect(host.querySelector("button")).toBeNull();
     await act(async () =>
       prepared.useDesktopPolicy.setState({ revocation: "failed" }),
     );
     expect(host.textContent).toContain(i18n.t("linkedView.revokeFailed"));
+    expect(host.textContent).toContain("saved-device");
     await click(i18n.t("linkedView.revoke"));
     expect(policy).toHaveBeenLastCalledWith("alice", "forget");
     await act(async () => prepared.useDesktopPolicy.setState({ owner: "bob" }));

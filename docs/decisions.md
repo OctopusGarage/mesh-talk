@@ -260,6 +260,10 @@ or change a grant. Share one signed default per account at that authority
 and preserve explicit device choices. Carry the [earliest expiry](network/post-office-federation.md#retain-the-earliest-custody-deadline)
 across upgraded connectors using the existing receipt and v3 retention
 origin. Legacy account connectors remain independently scoped.
+Resolve the same bounded set of admitted account partitions for advertising
+forwarding, signing policy, charging route capacity and finding eligible
+mail. Direct delivery can admit an account without a legacy connector.
+Neither admission path creates consent or gives a member account access.
 
 ## Consume group metadata in the current recovery turn
 
@@ -2257,8 +2261,16 @@ On a failed cancellation, hide the code and offer a retry until the original
 display deadline. Block issuance during a pending cancellation. If the host
 cannot confirm cancellation, wait until two minutes after its issuance reply,
 even when the code appeared late or the display deadline has passed.
-Request cancellation when display ends before that bound. Reveal the
-retry control if a background gateway recheck fails on returning to the pane.
+Request cancellation when display ends before that bound. Show the latest
+possible host expiry while the code is concealed. Keep existing computer
+sync preferences on each visit. Enabling all categories is a durable change
+that requires an explicit choice. Only clear LAN edits when the host confirms
+the requested settings, including the ordered list of trusted sites. Reveal the
+retry control if a background gateway recheck fails on returning to the pane,
+including a response reporting a stopped gateway. Keep the public root
+fingerprint after expiry during a failed replacement. Discard it on a
+gateway change, successful replacement or dismissal. Report a late identity
+rotation only to the login that requested it, without including command data.
 Focus the QR title on entry so optional controls cannot change the starting
 point or put the site shortcut under an immediate Enter keypress.
 Only open the public installation URL from the site shortcut. Count from before

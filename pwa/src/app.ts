@@ -6025,6 +6025,7 @@ $("transit").ontoggle = () => {
   const deviceButton = $("transit-change"), accountButton = $("transit-account");
   const followButton = $("transit-follow"), status = $("transit-status");
   const hideActions = () => {
+    $("transit-shared").hidden = true;
     for (const button of [deviceButton, accountButton, followButton]) {
       button.hidden = true;
       button.onclick = null;
@@ -6069,31 +6070,35 @@ $("transit").ontoggle = () => {
             (change.accountRevision !== undefined && (!shared ||
               (change.scope !== "account" && followsAccount !== (change.scope === "follow")))))))
         throw Error("Invalid transit policy");
-      const deviceState = followsAccount
-        ? t("This device follows the account", "本机跟随账号")
-        : enabled ? t("On for this device", "本机已单独开启") : t("Off for this device", "本机已单独关闭");
-      const accountState = accountEnabled ? t("Account default on", "账号默认开启") : t("Account default off", "账号默认关闭");
+      const deviceState = enabled ? t("On for this device", "本机已开启") : t("Off for this device", "本机已关闭");
+      const accountState = followsAccount ? t("Follows account", "跟随账号")
+        : accountEnabled ? t("Account on", "账号已开启") : t("Account off", "账号已关闭");
       status.textContent = [
-        shared ? accountState : "",
         deviceState,
-        enabled && result.connected === false ? t("Waiting for an office", "等待转运邮局连接") : "",
+        shared ? accountState : "",
+        enabled && result.connected !== true ? t("Office connection unconfirmed", "尚未确认转运邮局已连接") : "",
       ].filter(Boolean).join(" · ");
       const edit = (scope: Change["scope"], value: boolean) =>
         void refresh({network,revision,enabled:value,scope,accountRevision: shared ? accountRevision : undefined});
       if (shared) {
-        accountButton.textContent = accountEnabled ? t("Turn off for the account", "关闭账号默认转运") : t("Turn on for the account", "开启账号默认转运");
+        $("transit-shared").hidden = false;
+        accountButton.textContent = accountEnabled ? t("Turn off for the account", "关闭账号转运") : t("Turn on for the account", "开启账号转运");
         accountButton.onclick = () => edit("account", !accountEnabled);
         accountButton.hidden = false;
-        if (!followsAccount) {
-          followButton.onclick = () => edit("follow", accountEnabled);
-          followButton.hidden = false;
-        }
+        // Pinning the current state must never require enabling forwarding first.
+        followButton.textContent = followsAccount
+          ? enabled ? t("Always keep this device on", "本机保持开启，不再跟随账号") : t("Always keep this device off", "本机保持关闭，不再跟随账号")
+          : accountEnabled ? t("Follow account and turn on", "跟随账号，开启本机转运") : t("Follow account and turn off", "跟随账号，关闭本机转运");
+        followButton.onclick = () => edit(followsAccount ? "device" : "follow", accountEnabled);
+        followButton.hidden = false;
       }
       deviceButton.textContent = enabled ? t("Turn off on this device", "仅关闭本机") : t("Turn on on this device", "仅开启本机");
       deviceButton.onclick = () => edit("device", !enabled);
-    } catch {
+    } catch (error) {
       if (!current()) return;
-      status.textContent = t("Could not confirm the current setting.", "暂时无法确认当前设置");
+      status.textContent = error instanceof Error && error.message === "Transit unavailable"
+        ? t("This office does not offer automatic forwarding for this account.", "这家邮局当前未向此账号提供自动转运。")
+        : t("Could not confirm the current setting.", "暂时无法确认当前设置");
       deviceButton.textContent = t("Check again", "重新确认");
       deviceButton.onclick = () => void refresh();
     }

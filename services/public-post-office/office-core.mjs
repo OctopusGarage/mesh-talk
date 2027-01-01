@@ -894,6 +894,7 @@ export function accountClass(Base, checks) {
       const sql = this.sql;
       const network = transitNetwork(this.config);
       const member = network && b.account === network.id;
+      const listedForTransit = network?.accounts.includes(b.account);
       // Only an internal call can supply delivery. Never derive it from an
       // HTTP body or socket frame. The first partition owns the nonce.
       if (delivery && (action !== "deposit" || forwarded || member ||
@@ -1109,7 +1110,7 @@ export function accountClass(Base, checks) {
             directory: 1,
             ...(permitted && accountAccess() && writer === "AccountPhone" &&
               directAccounts(this.config).includes(b.account) ? { direct: 1 } : {}),
-            ...(network && permitted && writer === "AccountPhone" ? {transit:1} : {}),
+            ...(listedForTransit && permitted && writer === "AccountPhone" ? {transit:1} : {}),
             ...(writer === "AccountPhone" ? { availability: 1, participant: 1, contactNotes: 1 } : {}),
             phoneSocket: Number(checks.publicPhoneWriter(writer)),
             events: 1,
@@ -1263,7 +1264,7 @@ export function accountClass(Base, checks) {
       // Arm reclamation before admitting new mail, including process replacement
       // immediately after the SQLite commit.
       // Arm before custody. A lost wake retries from a single durable flag.
-      const eligible = network && !delivery && !member && permitted && this.writer(b) === "AccountPhone" &&
+      const eligible = listedForTransit && !delivery && permitted && this.writer(b) === "AccountPhone" &&
         (action === "deposit" || action === "presence" || action === "directory");
       const policyRequest = eligible && [1,2].includes(directoryItem?.transit);
       const subscribed = eligible && action !== "directory" && transitState(sql,b.device,network.id).enabled;

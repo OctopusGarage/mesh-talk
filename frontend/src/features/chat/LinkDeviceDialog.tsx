@@ -119,7 +119,15 @@ const INVITATION_LIFETIME_MS = 120_000;
 // Issuance and cancellation both target one native desktop runtime. A
 // second launcher must wait for a late reply and its cleanup before issuing.
 function usePairingOperations(scope: string) {
-  type Issue = { scope: string; kind: "computer" | "phone" };
+  // Both entry points edit the same LAN settings. Scope edits to the live
+  // identity and keep a native write fenced across a launcher replacement.
+  const epoch = useChat((s) => `${s.runEpoch}:${s.identityEpoch}`);
+  const editor = scope + ":" + epoch;
+  const [draft, setDraft] = useState<{ editor: string; value: GatewayDraft }>();
+  const gatewayWrite = useRef<Promise<unknown> | null>(null);
+  const [writingGateway, setWritingGateway] = useState(false);
+  const [unverifiedEditor, setUnverifiedEditor] = useState<string>();
+  type Issue = { scope: string; kind: "computer" | "phone" | "rotation" };
   const issuance = useRef<Issue | null>(null);
   const [issuing, setIssuing] = useState<Issue | null>(null);
   const isIssuing = () => issuance.current?.scope === scope;
@@ -156,13 +164,32 @@ function usePairingOperations(scope: string) {
     setIssuance,
     stopping,
     trackStop,
+    gatewayDraft: draft?.editor === editor ? draft.value : {},
+    setGatewayDraft: (value: GatewayDraft) => setDraft({ editor, value }),
+    clearGatewayDraft: (saved: GatewayDraft) =>
+      setDraft((current) =>
+        current?.editor === editor && current.value === saved
+          ? undefined
+          : current,
+      ),
+    gatewayWrite,
+    writingGateway,
+    setWritingGateway,
+    gatewayUnverified: unverifiedEditor === editor,
+    invalidateGateway: () => setUnverifiedEditor(editor),
+    confirmGateway: () =>
+      setUnverifiedEditor((current) =>
+        current === editor ? undefined : current,
+      ),
     setUnconfirmedUntil,
-    unconfirmed: unconfirmedUntil > 0,
+    // A retry owns the progress UI while the previous deadline still
+    // protects against reissuance if the retry also fails.
+    unconfirmed: !waitingForStop && unconfirmedUntil > 0,
     waitingForStop: waitingForStop || unconfirmedUntil > 0,
   };
 }
 type PairingScope = ReturnType<typeof usePairingOperations> & {
-  onLinkResult: (success: boolean) => void;
+  onLinkResult: (success: boolean, operation?: "pairing" | "rotation") => void;
 };
 const PairingFeedback = createContext<PairingScope | null>(null);
 
@@ -178,6 +205,7 @@ export function PairingFeedbackProvider({ children }: { children: ReactNode }) {
   const [linkedScope, setLinkedScope] = useState<{
     scope: string;
     success: boolean;
+    operation: "pairing" | "rotation";
   } | null>(null);
   useEffect(() => {
     if (!linkedScope) return;
@@ -188,14 +216,14 @@ export function PairingFeedbackProvider({ children }: { children: ReactNode }) {
     <PairingFeedback.Provider
       value={{
         ...operations,
-        onLinkResult: (success) => {
+        onLinkResult: (success, operation = "pairing") => {
           const current = useAuth.getState();
           if (
             owner &&
             current.user?.id === owner &&
             current.generation === generation
           ) {
-            setLinkedScope({ scope, success });
+            setLinkedScope({ scope, success, operation });
             playActionSound(success ? "linked" : "retry");
           }
         },
@@ -207,9 +235,11 @@ export function PairingFeedbackProvider({ children }: { children: ReactNode }) {
           <div
             role={linkedScope.success ? "status" : "alert"}
             data-testid={
-              linkedScope.success
-                ? "pairing-success-notice"
-                : "pairing-failure-notice"
+              linkedScope.operation === "rotation"
+                ? "rotation-notice"
+                : linkedScope.success
+                  ? "pairing-success-notice"
+                  : "pairing-failure-notice"
             }
             className="pairing-success fixed bottom-6 left-1/2 z-[70] flex w-[calc(100vw-3rem)] max-w-md -translate-x-1/2 items-start gap-3 rounded-lg border bg-popover p-4 text-sm text-foreground shadow-elevation"
           >
@@ -221,9 +251,13 @@ export function PairingFeedbackProvider({ children }: { children: ReactNode }) {
             )}
             <span className="min-w-0 flex-1">
               {t(
-                linkedScope.success
-                  ? "linkDevice.linked"
-                  : "linkDevice.couldNotLink",
+                linkedScope.operation === "rotation"
+                  ? linkedScope.success
+                    ? "linkDevice.rotationDone"
+                    : "linkDevice.rotationFailed"
+                  : linkedScope.success
+                    ? "linkDevice.linked"
+                    : "linkDevice.couldNotLink",
               )}
             </span>
             <button
@@ -278,6 +312,15 @@ function OwnedLinkDeviceDialog({
     creatingPhone,
     setIssuance,
     onLinkResult,
+    gatewayDraft,
+    setGatewayDraft,
+    clearGatewayDraft,
+    gatewayWrite,
+    writingGateway,
+    setWritingGateway,
+    gatewayUnverified,
+    invalidateGateway,
+    confirmGateway,
     stopping,
     trackStop,
     waitingForStop,
@@ -307,14 +350,14 @@ function OwnedLinkDeviceDialog({
 
   const [open, setOpen] = useState(false);
   const [pane, setPane] = useState<"web" | "computer" | "sync">("web");
-  const [gatewayDraft, setGatewayDraft] = useState<GatewayDraft>({});
   const [gateway, setGateway] = useState<GatewaySettings>();
+  const gatewayEdited =
+    Object.keys(gatewayChanges(gatewayDraft, gateway)).length > 0;
   const [gatewayBusy, setGatewayBusy] = useState(false);
   // A native save or revocation outlives a dismissed panel. New inventory
   // reads wait for that write, while earlier read results remain visit-scoped.
   const gatewayVisit = useRef(0);
-  const gatewayWrite = useRef<Promise<unknown> | null>(null);
-  const [writingGateway, setWritingGateway] = useState(false);
+  const protectGateway = gatewayEdited || writingGateway;
   const [phoneOrigins, setPhoneOrigins] = useState<string[]>([]);
   const [phoneOrigin, setPhoneOrigin] = useState("");
   const refreshGateway = useRef<() => Promise<void>>(null);
@@ -331,13 +374,24 @@ function OwnedLinkDeviceDialog({
   const latestHostExpiry = useRef(0);
   const releaseInvitation = useRef<(() => void) | null>(null);
   const timeLeft = useRef<HTMLTimeElement>(null);
+  const cancelling = !!cancellation;
   // The dialog portal can mount after the deadline effect's first tick.
-  const mountTimer = useCallback((element: HTMLTimeElement | null) => {
-    timeLeft.current = element;
-    displayTimeLeft(element, invitationDeadline.current - Date.now());
-  }, []);
+  const mountTimer = useCallback(
+    (element: HTMLTimeElement | null) => {
+      timeLeft.current = element;
+      displayTimeLeft(
+        element,
+        (cancelling ? latestHostExpiry.current : invitationDeadline.current) -
+          Date.now(),
+      );
+    },
+    [cancelling],
+  );
   const returnToPhone = useRef(false);
-  const expiryNotice = useRef<HTMLParagraphElement>(null);
+  const latePhoneFocus = useRef<Element | null>(null);
+  const phoneExpiry = useRef<HTMLParagraphElement>(null);
+  const computerExpiry = useRef<HTMLParagraphElement>(null);
+  const expiryNotice = pane === "web" ? phoneExpiry : computerExpiry;
   const focusExpiry = useRef(false);
   const [failedSite, setFailedSite] = useState("");
   const [qrFailed, setQrFailed] = useState(false);
@@ -355,11 +409,18 @@ function OwnedLinkDeviceDialog({
   const returnToGenerate = useRef(false);
   const generate = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!code && !busy && returnToGenerate.current && generate.current) {
+    if (
+      !code &&
+      !busy &&
+      pane === "computer" &&
+      returnToGenerate.current &&
+      generate.current
+    ) {
       returnToGenerate.current = false;
-      generate.current.focus();
+      if (generate.current.disabled) computerExpiry.current?.focus();
+      else generate.current.focus();
     }
-  }, [code, busy]);
+  }, [code, busy, pane]);
   useEffect(() => {
     if (code && !creatingCode)
       activeInvitation.current?.querySelector("button")?.focus();
@@ -370,7 +431,7 @@ function OwnedLinkDeviceDialog({
       codeExpired &&
       pane === "computer" &&
       !waitingForStop &&
-      expiryNotice.current === document.activeElement
+      computerExpiry.current === document.activeElement
     ) {
       generate.current?.focus();
     }
@@ -411,7 +472,9 @@ function OwnedLinkDeviceDialog({
   const openRef = useRef(false);
   const dialogSession = useRef(0);
   const { status: copyStatus, copy, reset: resetCopy } = useCopyFeedback();
-  const [syncAll, setSyncAll] = useState(true);
+  // Passing true to the host durably enables even categories the owner
+  // turned off. Only a new opt-in may expand the saved policy.
+  const [syncAll, setSyncAll] = useState(false);
   const [syncPolicy, setSyncPolicy] = useState<DeviceSyncPolicy | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const [policyRevision, refreshPolicy] = useState(0);
@@ -581,11 +644,23 @@ function OwnedLinkDeviceDialog({
     );
   };
   const onOpenChange = (v: boolean) => {
+    // After rejection, only Retry sends another stop. The session keeps
+    // the original deadline and warning even if both launchers close.
+    if (!v && cancellation) {
+      if (!cancellation.stopping) changeOpen(false);
+      return;
+    }
     if (!v && (phoneUrl || code)) return cancelInvitation(true);
     changeOpen(v);
   };
   function changeOpen(v: boolean) {
     if (v !== openRef.current) dialogSession.current++;
+    if (!v) {
+      returnToPhone.current = false;
+      latePhoneFocus.current = null;
+      returnToGenerate.current = false;
+      focusExpiry.current = false;
+    }
     openRef.current = v;
     setOpen(v);
     if (v) {
@@ -595,7 +670,7 @@ function OwnedLinkDeviceDialog({
       setGateway(undefined);
       setGatewayBusy(false);
       setPane("web");
-      setSyncAll(true);
+      setSyncAll(false);
       setLoginStatus(null);
       setLoginStatusFailed(false);
     }
@@ -635,7 +710,10 @@ function OwnedLinkDeviceDialog({
   const rootHash = phoneUrl?.match(/&ca=([a-f0-9]{64})\./)?.[1];
   useEffect(() => {
     if (!phoneUrl && !invitation) return;
+    // Retire the QR and restore the launcher at the original deadline.
+    // A hidden code may remain valid on the host beyond that point.
     const deadline = invitation?.until ?? invitationDeadline.current;
+    const shownUntil = cancelling ? latestHostExpiry.current : deadline;
     // The deadline owns one timer. Only the visible timer text changes,
     // so a countdown tick cannot redraw the QR or restart its lifetime.
     let timer: number;
@@ -662,7 +740,7 @@ function OwnedLinkDeviceDialog({
         focusExpiry.current =
           (!release && stopping()) ||
           !!document.activeElement?.closest(
-            "select, [data-review-certificate]",
+            "select, [data-review-certificate], [data-qr-help]",
           );
         returnToPhone.current = !focusExpiry.current;
         setExpiredRoot(rootHash ?? "");
@@ -670,10 +748,11 @@ function OwnedLinkDeviceDialog({
         setPhoneUrl(null);
         return;
       }
-      displayTimeLeft(timeLeft.current, ms);
+      const remaining = ms + (shownUntil - deadline);
+      displayTimeLeft(timeLeft.current, remaining);
       timer = window.setTimeout(
         tick,
-        document.hidden ? ms : ((ms - 1) % 1000) + 1,
+        document.hidden ? ms : Math.min(ms, ((remaining - 1) % 1000) + 1),
       );
     };
     tick();
@@ -682,7 +761,7 @@ function OwnedLinkDeviceDialog({
       document.removeEventListener("visibilitychange", tick);
       window.clearTimeout(timer);
     };
-  }, [phoneUrl, rootHash, invitation, stopping]);
+  }, [phoneUrl, rootHash, invitation, stopping, cancelling]);
 
   useEffect(() => {
     if (
@@ -690,15 +769,23 @@ function OwnedLinkDeviceDialog({
       !waitingForStop &&
       expiredRoot !== undefined &&
       returnToPhone.current &&
-      phoneButton.current
+      phoneButton.current &&
+      !phoneButton.current.disabled
     ) {
       returnToPhone.current = false;
-      phoneButton.current.focus();
+      const unchanged = latePhoneFocus.current === document.activeElement;
+      latePhoneFocus.current = null;
+      if (
+        pane === "web" &&
+        openRef.current &&
+        (unchanged || document.activeElement === phoneExpiry.current)
+      )
+        phoneButton.current.focus();
     }
-  }, [creatingCode, expiredRoot, waitingForStop]);
+  }, [creatingCode, expiredRoot, waitingForStop, pane, gatewayBusy]);
   const showCode = async (phone = false) => {
     if (
-      (phone && gatewayWrite.current) ||
+      (phone && (gatewayWrite.current || gatewayUnverified)) ||
       stopping() ||
       waitingForStop ||
       isIssuing() ||
@@ -710,6 +797,8 @@ function OwnedLinkDeviceDialog({
       return;
     const session = dialogSession.current;
     const sourceAccount = myAccountId;
+    const initialFocus = document.activeElement;
+    latePhoneFocus.current = null;
     const { runEpoch, identityEpoch } = useChat.getState();
     // An unscoped native stop must never reach a replacement runtime.
     const ownsSourceAccount = () => {
@@ -724,7 +813,8 @@ function OwnedLinkDeviceDialog({
     setIssuance(phone ? "phone" : "computer");
     setQrFailed(false);
     setCancellation(undefined);
-    setExpiredRoot(undefined);
+    // Keep the expired code's public fingerprint until a valid replacement
+    // is ready. Native verification and QR loading can both be cancelled.
     setCodeExpired(false);
     setMsg(null);
     setMsgIsError(false);
@@ -754,8 +844,13 @@ function OwnedLinkDeviceDialog({
           session === dialogSession.current
         ) {
           if (Date.now() >= deadline) {
-            returnToPhone.current = true;
-            setExpiredRoot("");
+            // No QR was displayed, so there is no remount to restore focus.
+            // Respect a selection the user made while verification was open.
+            const now = document.activeElement;
+            returnToPhone.current =
+              now === initialFocus || now === document.body;
+            latePhoneFocus.current = returnToPhone.current ? now : null;
+            setExpiredRoot((previous) => previous ?? "");
             return;
           }
           const url = typeof issued === "string" ? issued : issued.url;
@@ -909,6 +1004,7 @@ function OwnedLinkDeviceDialog({
       !selectedPeer ||
       !pairingCode ||
       !accountChangeConfirmed ||
+      protectGateway ||
       isIssuing() ||
       !!invitation ||
       !!phoneUrl ||
@@ -1001,23 +1097,35 @@ function OwnedLinkDeviceDialog({
 
   const [confirmIdentity, setConfirmIdentity] = useState(false);
   const rekey = async () => {
-    if (!confirmIdentity || busy || !ownsSession()) return;
+    if (
+      !confirmIdentity ||
+      protectGateway ||
+      busy ||
+      isIssuing() ||
+      !ownsSession()
+    )
+      return;
     setConfirmIdentity(false);
     setRotating(true);
     const session = dialogSession.current;
+    setIssuance("rotation");
     setBusy(true);
     setMsg(null);
     setMsgIsError(false);
     try {
       const id = await chat.rekeyAccount();
+      if (!ownsSession()) return;
       if (openRef.current && session === dialogSession.current)
         setMsg(t("linkDevice.rekeyed", { id: shortId(id, 12) }));
+      else onLinkResult(true, "rotation");
     } catch (e) {
+      if (!ownsSession() || isVerificationCanceled(e)) return;
       if (openRef.current && session === dialogSession.current) {
         setMsgIsError(true);
         setMsg(t("linkDevice.rekeyFailed", { error: errorMessage(e) }));
-      }
+      } else onLinkResult(false, "rotation");
     } finally {
+      setIssuance(null);
       setRotating(false);
       setBusy(false);
     }
@@ -1047,9 +1155,51 @@ function OwnedLinkDeviceDialog({
   // actual issued URL, and the public installation path is fixed.
   const site = selectedUrl && trustedOrigin(new URL(selectedUrl).origin);
   const installation = site ? site + "/mesh-talk/pwa/" : "";
+  // Only the origin from the native invitation belongs to this code. Do
+  // not reuse draft settings, the device inventory or a link fragment.
+  const issuedGateway = phoneUrl?.match(
+    /#link=[0-9a-f]{32}(?:\.[0-9a-f]{64}){3}\.(https:\/\/[^/?#&]+)(?:&|$)/,
+  )?.[1];
+  const gatewayAddress = phoneUrl
+    ? trustedOrigin(issuedGateway ?? "")
+    : gateway?.running &&
+        !gateway.managed &&
+        !needsGatewayRestart(gateway) &&
+        /^[a-z0-9][a-z0-9-]{0,62}\.local$/i.test(gateway.host)
+      ? `https://${gateway.host}:8877`
+      : "";
+  const connectionHelp = (
+    <details
+      data-qr-help=""
+      className="text-sm"
+      onToggle={(event) => {
+        if (
+          event.currentTarget.open &&
+          !phoneUrl &&
+          !gatewayBusy &&
+          !gateway &&
+          !creatingCode
+        )
+          void refreshGateway.current?.();
+      }}
+    >
+      <DisclosureSummary className="cursor-pointer py-1">
+        {t("redesign.connectionHelp")}
+      </DisclosureSummary>
+      <p className="mb-2 leading-relaxed">{t("linkDevice.qrOnComputer")}</p>
+      {gatewayAddress && (
+        <code className="block select-text py-1 [overflow-wrap:anywhere]">
+          {gatewayAddress}
+        </code>
+      )}
+      <p className="leading-relaxed text-muted-foreground">
+        {t("linkDevice.webRecovery")}
+      </p>
+    </details>
+  );
   const countdown = (
     <span className="text-muted-foreground">
-      {t("linkDevice.timeLeft")}{" "}
+      {t(cancelling ? "linkDevice.latestExpiry" : "linkDevice.timeLeft")}{" "}
       <time
         ref={mountTimer}
         role="timer"
@@ -1097,6 +1247,13 @@ function OwnedLinkDeviceDialog({
               </Button>
             </>
           )}
+          <Button
+            data-dismiss-pending={cancellation.stopping ? "" : undefined}
+            variant="outline"
+            onClick={() => changeOpen(false)}
+          >
+            {t("common.dismiss")}
+          </Button>
         </DialogContent>
       </Dialog>
     );
@@ -1200,6 +1357,13 @@ function OwnedLinkDeviceDialog({
             </div>
             <p className="text-sm">{t("linkDevice.scanPhone")}</p>
             {rootHash && rootInfo(rootHash)}
+            <Button
+              variant="outline"
+              data-cancel-phone=""
+              onClick={() => cancelInvitation(false)}
+            >
+              {t("linkDevice.cancelCode")}
+            </Button>
             {fingerprint && (
               <details data-review-certificate="" className="text-xs">
                 <DisclosureSummary className="cursor-pointer">
@@ -1210,13 +1374,7 @@ function OwnedLinkDeviceDialog({
                 </code>
               </details>
             )}
-            <Button
-              variant="outline"
-              data-cancel-phone=""
-              onClick={() => cancelInvitation(false)}
-            >
-              {t("linkDevice.cancelCode")}
-            </Button>
+            {connectionHelp}
             {selectedContact && (
               <p
                 data-phone-contact=""
@@ -1321,6 +1479,10 @@ function OwnedLinkDeviceDialog({
               className="flex min-h-11 flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 motion-reduce:transition-none"
               onClick={() => {
                 if (id === pane) return;
+                returnToPhone.current = false;
+                latePhoneFocus.current = null;
+                returnToGenerate.current = false;
+                focusExpiry.current = false;
                 if (gatewayPanel.current) gatewayPanel.current.open = false;
                 if (pane === "web") {
                   recheckGateway.current = !!gateway;
@@ -1345,6 +1507,44 @@ function OwnedLinkDeviceDialog({
             </button>
           ))}
         </div>
+        {pane !== "web" && protectGateway && (
+          <div className="space-y-2 rounded-lg bg-muted p-3 text-sm">
+            <p role="status">
+              {t(
+                writingGateway ? "common.loading" : "linkDevice.resolveGateway",
+              )}
+            </p>
+            {!writingGateway && (
+              <Button
+                variant="outline"
+                size="sm"
+                data-discard-gateway=""
+                onClick={() => setGatewayDraft({})}
+              >
+                {t("linkDevice.discardGateway")}
+              </Button>
+            )}
+          </div>
+        )}
+        {waitingForStop && !unconfirmed && (
+          <details className="text-sm" data-stop-recovery="">
+            <DisclosureSummary className="cursor-pointer py-1">
+              {t("linkDevice.stopRecovery")}
+            </DisclosureSummary>
+            <p className="mb-2">{t("linkDevice.recoverSession")}</p>
+            <Button
+              variant="outline"
+              onClick={() => {
+                // A delayed, unscoped stop could cancel a new code. Only
+                // explicit retirement of this login can start another host.
+                if (ownsSession() && stopping())
+                  void useAuth.getState().logout();
+              }}
+            >
+              {t("sidebar.signOut")}
+            </Button>
+          </details>
+        )}
         {stopNotice &&
           (expiredRoot === undefined || pane !== "web") &&
           (!codeExpired || pane !== "computer") && (
@@ -1370,13 +1570,18 @@ function OwnedLinkDeviceDialog({
                 <p
                   role="status"
                   tabIndex={-1}
-                  ref={expiryNotice}
+                  ref={phoneExpiry}
                   className="text-sm"
                 >
                   {stopNotice ?? t("linkDevice.phoneExpired")}
                 </p>
                 {expiredRoot && rootInfo(expiredRoot)}
               </>
+            )}
+            {!code && gatewayEdited && (
+              <p id="link-gateway-draft" role="status" className="text-sm">
+                {t("linkDevice.gatewayDraft")}
+              </p>
             )}
             {!code && (
               <Button
@@ -1386,11 +1591,15 @@ function OwnedLinkDeviceDialog({
                   syncBusy ||
                   gatewayBusy ||
                   writingGateway ||
+                  gatewayUnverified ||
                   waitingForStop ||
                   needsGatewayRestart(gateway) ||
                   (!!gateway && !gateway.running)
                 }
                 aria-busy={creatingPhone}
+                aria-describedby={
+                  gatewayEdited ? "link-gateway-draft" : undefined
+                }
                 ref={phoneButton}
                 data-testid="link-phone"
                 onClick={() => void showCode(true)}
@@ -1407,14 +1616,7 @@ function OwnedLinkDeviceDialog({
               </Button>
             )}
           </section>
-          <details className="text-sm">
-            <DisclosureSummary className="cursor-pointer py-1">
-              {t("redesign.connectionHelp")}
-            </DisclosureSummary>
-            <p className="leading-relaxed text-muted-foreground">
-              {t("linkDevice.webRecovery")}
-            </p>
-          </details>
+          {connectionHelp}
           {!code && (
             <PhoneGateway
               owner={owner}
@@ -1424,8 +1626,11 @@ function OwnedLinkDeviceDialog({
               setWriting={setWritingGateway}
               phoneGrant={phoneGrant}
               snapshot={gateway}
+              onMismatch={invalidateGateway}
               setValue={(next) => {
-                if (ownsPanel()) setGateway(next);
+                if (!ownsPanel()) return;
+                setGateway(next);
+                if (next) confirmGateway();
               }}
               busy={gatewayBusy}
               issuing={creatingPhone}
@@ -1433,11 +1638,13 @@ function OwnedLinkDeviceDialog({
                 if (ownsPanel()) setGatewayBusy(next);
               }}
               draft={gatewayDraft}
-              setDraft={setGatewayDraft}
-              clearSaved={(saved) =>
-                ownsPanel() &&
-                setGatewayDraft((current) => (current === saved ? {} : current))
+              setDraft={(next) =>
+                setGatewayDraft(gatewayChanges(next, gateway))
               }
+              clearSaved={(saved) => {
+                if (ownsPanel()) setExpiredRoot(undefined);
+                clearGatewayDraft(saved);
+              }}
             />
           )}
         </div>
@@ -1449,7 +1656,7 @@ function OwnedLinkDeviceDialog({
           {codeExpired && (
             <p
               role="status"
-              ref={expiryNotice}
+              ref={computerExpiry}
               tabIndex={-1}
               className="text-sm"
             >
@@ -1710,6 +1917,7 @@ function OwnedLinkDeviceDialog({
                     : "link-device-code-hint"
                 }
                 onChange={(e) => {
+                  if (e.target.value.trim()) setCodeExpired(false);
                   setJoinCode(e.target.value);
                   setLinkError(null);
                 }}
@@ -1737,9 +1945,20 @@ function OwnedLinkDeviceDialog({
                   </span>
                 </label>
               )}
+              {(accountChangeConfirmed || (busy && !rotating)) && (
+                <p id="link-commit" className="text-sm">
+                  {t("linkDevice.linkCommit")}
+                </p>
+              )}
               <Button
                 data-testid="link-adopt-account"
+                aria-describedby={
+                  accountChangeConfirmed || (busy && !rotating)
+                    ? "link-commit"
+                    : undefined
+                }
                 disabled={
+                  protectGateway ||
                   !selectedPeer ||
                   !joinCode.trim() ||
                   !accountChangeConfirmed ||
@@ -1980,7 +2199,7 @@ function OwnedLinkDeviceDialog({
                   data-testid="review-rekey"
                   aria-busy={rotating}
                   aria-live="polite"
-                  disabled={busy || creatingCode || !!code}
+                  disabled={protectGateway || busy || creatingCode || !!code}
                   className="shrink-0"
                 >
                   <KeyRound className="h-4 w-4" />
@@ -2045,6 +2264,26 @@ const previewOrigin =
 type GatewayDraft = { host?: string; sites?: string[] };
 type GatewaySettings = Awaited<ReturnType<typeof chat.phoneGatewaySettings>>;
 
+// A collapsed or reopened editor discards the host snapshot. Only real
+// edits should survive that boundary and override a newly read value.
+function gatewayChanges(
+  draft: GatewayDraft,
+  saved?: GatewaySettings,
+): GatewayDraft {
+  if (!saved) return draft;
+  const changes: GatewayDraft = {};
+  if (draft.host !== undefined && draft.host !== saved.host)
+    changes.host = draft.host;
+  const sites = (saved.origin || productionOrigin).split(",");
+  if (
+    draft.sites &&
+    (draft.sites.length !== sites.length ||
+      draft.sites.some((site, i) => site !== sites[i]))
+  )
+    changes.sites = draft.sites;
+  return changes;
+}
+
 // Only accept the origin or the installation URL. Avoid silently granting
 // a whole site when an unrelated path, credentials or an invitation was pasted.
 function trustedOrigin(value: string) {
@@ -2058,6 +2297,20 @@ function trustedOrigin(value: string) {
     return "";
   }
 }
+function gatewayMatches(
+  saved: GatewaySettings,
+  [host, sites]: [string, string],
+) {
+  if (saved.managed) return false;
+  // A disabled listener can still suggest a hostname for the next setup.
+  if (!host) return !saved.enabled && !saved.origin;
+  return (
+    saved.enabled &&
+    saved.host.trim().toLowerCase() === host &&
+    saved.origin.split(",").map(trustedOrigin).join(",") === sites
+  );
+}
+
 function needsGatewayRestart(snapshot?: GatewaySettings) {
   return (
     snapshot?.restartRequired ??
@@ -2065,7 +2318,16 @@ function needsGatewayRestart(snapshot?: GatewaySettings) {
   );
 }
 
+function canRetryGateway(snapshot?: GatewaySettings) {
+  if (!snapshot) return true;
+  return (
+    !needsGatewayRestart(snapshot) &&
+    (snapshot.running ? !snapshot.phones : snapshot.enabled || snapshot.managed)
+  );
+}
+
 function PhoneGateway({
+  onMismatch,
   writing,
   setWriting,
   refresh,
@@ -2088,6 +2350,7 @@ function PhoneGateway({
   panel: React.RefObject<HTMLDetailsElement | null>;
   phoneGrant?: string;
   snapshot: GatewaySettings | undefined;
+  onMismatch: () => void;
   setValue: (next: GatewaySettings | undefined) => void;
   busy: boolean;
   issuing: boolean;
@@ -2137,6 +2400,7 @@ function PhoneGateway({
           ? t("linkDevice.gatewaySetup")
           : "";
   const [notice, setNotice] = useState("");
+  const [mismatch, setMismatch] = useState(false);
   const [selected, select] = useState("");
   const previousDevice = useRef("");
   useEffect(() => {
@@ -2206,15 +2470,32 @@ function PhoneGateway({
   async function update(change?: [string, string]) {
     if (busy || (change && issuing)) return;
     const collapsed = !change && !panel.current?.open ? panel.current : null;
+    const revealRetry = () => {
+      if (!collapsed || collapsed !== panel.current) return;
+      // Consume the disclosure's toggle so a second read cannot race the first.
+      expanded.current = true;
+      collapsed.open = true;
+    };
     if (!change) setValue(undefined);
     select("");
     setBusy(true);
     setNotice("");
+    setMismatch(false);
     try {
       const saved = change
         ? await write(() => chat.phoneGatewaySettings(owner, change))
         : await read();
+      if (change && !gatewayMatches(saved, change)) {
+        // Invalidate both the grant list and readiness immediately. Keep
+        // issuance fenced across launchers until a fresh read succeeds.
+        onMismatch();
+        setValue(undefined);
+        setValue(await read());
+        setMismatch(true);
+        return;
+      }
       setValue(saved);
+      if (canRetryGateway(saved)) revealRetry();
       if (!change && phoneGrant && saved.phones?.includes(phoneGrant))
         select(phoneGrant);
       if (change) {
@@ -2229,12 +2510,7 @@ function PhoneGateway({
       if (!change) setValue(undefined);
       if (!isVerificationCanceled(error)) {
         setNotice(errorMessage(error));
-        if (collapsed && collapsed === panel.current) {
-          // Reveal Retry on a failed pane recheck. Consume the resulting
-          // toggle so it cannot issue another read and erase the error.
-          expanded.current = true;
-          collapsed.open = true;
-        }
+        revealRetry();
       }
     } finally {
       setBusy(false);
@@ -2242,7 +2518,7 @@ function PhoneGateway({
   }
   return (
     <>
-      {status && (
+      {status && !(restart && mismatch) && (
         <p
           data-gateway-status=""
           role="status"
@@ -2430,19 +2706,18 @@ function PhoneGateway({
         <p role="status" className="[overflow-wrap:anywhere]">
           {busy
             ? t("common.loading")
-            : notice ||
-              (value?.running && !value.phones && !restart
-                ? t("linkDevice.gatewayUnknown")
-                : "")}
+            : mismatch
+              ? t("linkDevice.gatewayMismatch")
+              : notice ||
+                (value?.running && !value.phones && !restart
+                  ? t("linkDevice.gatewayUnknown")
+                  : "")}
         </p>
-        {!busy &&
-          (!value ||
-            (!value.running && (value.enabled || value.managed) && !restart) ||
-            (value.running && !value.phones && !restart)) && (
-            <Button variant="outline" onClick={() => void update()}>
-              {t("contactVisibility.retry")}
-            </Button>
-          )}
+        {!busy && canRetryGateway(snapshot) && (
+          <Button variant="outline" onClick={() => void update()}>
+            {t("contactVisibility.retry")}
+          </Button>
+        )}
       </details>
     </>
   );

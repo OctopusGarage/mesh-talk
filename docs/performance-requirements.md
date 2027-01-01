@@ -2199,6 +2199,9 @@ a renewal without an identity change must use one signed operation and
 must not fan out deadline-only pushes. Test the first snapshot, changed
 announcement, deadline-only delta, missing version, expiry and withdrawal
 in the [public custody tests](../services/public-post-office/custody.test.mjs).
+Resolve the union of legacy and direct account admissions once per policy
+decision, without a database scan or a new timer. Count overlapping keys
+once. Reject over-budget extensions without displacing legacy owners.
 The network reader merges at most eight partition pages, each at most eight
 records and 64 KiB. Only newly indexed positions write ordering state.
 Recheck two owners across restart, a 13-event continuation and withdrawal

@@ -3150,6 +3150,10 @@ unconfirmed warning until the host deadline. Also delay a visible code,
 fail cancellation on user request and automatic expiry and check that
 crossing the earlier display deadline cannot release the host guard.
 Fail a collapsed gateway recheck and expose Retry without another read.
+Also resolve the read with a stopped service or incomplete inventory.
+Test recovery from the returned state as well as a thrown error. Cancel
+replacement after expiry and verify that the public certificate fingerprint
+remains available while the one-time credential stays absent.
 During issuance, allow gateway reads and
 verify that saving and disabling LAN access stay unavailable.
 Test QR entry with and without
