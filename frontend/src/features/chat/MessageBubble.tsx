@@ -1554,10 +1554,11 @@ export function MessageBubble({
 
       <div
         className={cn(
-          // min-w-0 lets this column shrink below its content's intrinsic width so
-          // max-w-[72%] is respected and long/preformatted lines wrap instead of
-          // forcing the bubble to full width (and overflowing off-screen).
-          "flex min-w-0 max-w-[72%] flex-col",
+          // Keep the original text and actions at 72% when follow-ups load.
+          // Only a rendered flag needs the extra size-7 button and gap-1.
+          "flex min-w-0 flex-col",
+          flagButton ? "max-w-[calc(72%+2rem)]" : "max-w-[72%]",
+          flagButton && !flag.flagged && "[@media(hover:none)]:max-w-[72%]",
           onRight ? "items-end" : "items-start",
         )}
       >

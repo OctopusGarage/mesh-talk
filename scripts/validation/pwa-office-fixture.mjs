@@ -672,8 +672,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
         throw Error("Backup order changed");
     });
     await verifyOfficeControls(page, office);
-    await page.locator("#close").click();
-    await page.locator("#details").waitFor({ state: "hidden" });
+    await returnToOfficeChat(page);
     console.log(
       "Passed paired office setup without entering an office address or signing key.",
     );
@@ -789,6 +788,17 @@ export async function verifyOffice(page, origin, tls, listen, native) {
   }
 }
 
+// Closing a dialog schedules a separate history traversal. A hidden sheet
+// alone doesn't mean reload will restore the conversation underneath it.
+async function returnToOfficeChat(page) {
+  await page.locator("#close").click();
+  await page.locator("#details").waitFor({ state: "hidden" });
+  await page.waitForFunction(
+    () => history.state?.view === "chat" && !history.state.sheet,
+  );
+  await page.locator("#compose:visible").waitFor();
+}
+
 // Use the paired installation and an isolated, never-contacted second route.
 // A refresh must not let discovery, another chat or an old preference bypass
 // a device choice. The approved live office is restored before the send rig.
@@ -799,12 +809,37 @@ async function verifyOfficeControls(page, office) {
   const manage = (node) => node.locator("[data-manage-office]").click();
   const settled = async () => {
     await page.locator("#office-manager").waitFor({ state: "hidden" });
-    await page.waitForFunction(() => !history.state?.sheet);
+    await page.waitForFunction(
+      () => history.state?.view === "details" && !history.state.sheet,
+    );
     await page.locator("#connections").waitFor();
   };
+  const recipient = () => page.evaluate(async () => {
+    const { localPreference } = await import("./message-storage.js");
+    const peer = await localPreference("last-recipient");
+    if (!peer?.account || !peer.device) throw Error("No saved chat for office restart");
+    return peer.account + "/" + peer.device;
+  });
+  const original = await recipient();
   const reload = async () => {
+    assert.ok((await recipient()) === original, "Office setup changed the saved chat");
     await page.reload();
-    await page.locator("#compose:visible").waitFor();
+    try {
+      await page.locator("#compose:visible").waitFor();
+    } catch (cause) {
+      const stage = await page.evaluate(() => {
+        const visible = ["launch", "link", "choose", "chat", "details", "office-manager"]
+          .filter(id => document.getElementById(id)?.getClientRects().length);
+        return JSON.stringify({
+          visible,
+          ready: performance.getEntriesByName("chat-ready").length > 0,
+          chat: history.state?.view === "chat",
+          sheet: !!history.state?.sheet,
+        });
+      }).catch(() => "document unavailable");
+      throw Error("Office restart did not restore the composer " + stage, { cause });
+    }
+    assert.ok((await recipient()) === original, "Office restart changed the saved chat");
     await openChatConnections(page);
   };
   await manage(live);
@@ -812,6 +847,7 @@ async function verifyOfficeControls(page, office) {
   await page.locator("#managed-toggle").click();
   await settled();
   await live.locator('[data-state="disabled"]').waitFor();
+  await returnToOfficeChat(page);
   const legacy = await page.evaluate(async () => {
     const {localPreference} = await import("./message-storage.js");
     const {savedBinding} = await import("./device.js");
@@ -868,6 +904,7 @@ async function verifyOfficeControls(page, office) {
   await manage(live);
   await page.locator("#managed-toggle").click();
   await settled();
+  await returnToOfficeChat(page);
   await reload();
   await live.locator("[data-manage-office]").waitFor();
   assert.equal(await live.locator('[data-state="disabled"]').count(),0);

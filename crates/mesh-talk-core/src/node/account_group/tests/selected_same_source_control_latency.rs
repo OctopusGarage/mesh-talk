@@ -1599,6 +1599,7 @@ async fn hold_original_pair_resume(
     *executor.account_client_test_hook.lock().unwrap() = Some(Arc::new({
         let exact = source.identity.public();
         let requester = requester.identity.public();
+        let original = gates.original.clone();
         let evidence = gates.evidence.clone();
         let aborted = aborted.clone();
         let pages = pages.clone();
@@ -1643,6 +1644,18 @@ async fn hold_original_pair_resume(
             }
             if peer == exact {
                 pages.lock().unwrap().observe(&event);
+                // Cancellation is announced before abort(). The replacement
+                // child starts after the join, before it opens a socket. Stop
+                // holding the old responder here so it cannot block that dial.
+                if event.starts_with("control_task paired=true protected=true ")
+                    && aborted.load(Ordering::Acquire)
+                    && !original.is_closed()
+                {
+                    let tail = evidence.lock().unwrap().natural_page.unwrap();
+                    let lifetime = pages.lock().unwrap().lifetime(tail).unwrap();
+                    assert_eq!(lifetime.strong_count(), 0, "the natural tail is still live");
+                    original.close();
+                }
                 // A paid live pair is also unprotected. Seed the new row only
                 // at a genuinely unpaired dispatch, before its request snapshot.
                 if event.starts_with("control_task paired=false protected=false ")
@@ -1817,7 +1830,10 @@ async fn hold_original_pair_resume(
                         {
                             let mut data = evidence.lock().unwrap();
                             data.prefix_page = Some(page.task);
-                            data.record(clock, "protected_prefix_held");
+                            data.record(
+                                clock,
+                                format!("protected_prefix_held version={}", stamp.0),
+                            );
                         }
                         phase.store(2, Ordering::Release);
                         record_b_trace(
@@ -1958,9 +1974,10 @@ async fn hold_original_pair_resume(
     })
     .unwrap()
     .forget();
-    // The original socket is now cancelled. Close its obsolete responder gate
-    // so it cannot consume an endpoint permit while the real resume is served.
-    gates.original.close();
+    assert!(
+        gates.original.is_closed(),
+        "the cancelled tail must release its responder before the protected prefix arrives"
+    );
     gates.prefix.close();
     super::cold_account_setup(resume_arrived.acquire())
         .await

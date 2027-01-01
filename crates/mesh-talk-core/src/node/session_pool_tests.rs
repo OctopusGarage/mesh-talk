@@ -618,18 +618,26 @@ async fn sync_pool_does_not_reuse_for_one_shot_or_wrong_identity_and_drops_cance
         "call/link/history first frames require a fresh session"
     );
     drop(one_shot);
+    let proof = alice.fixture_sync_dial(addr, &expected).await.unwrap();
+    assert_eq!(proof.peer_identity(), &expected);
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        3,
+        "a one-shot fixture must authenticate independently of the idle sync channel"
+    );
+    drop(proof);
     let wrong = DeviceIdentity::generate().public();
     assert!(alice.privacy_sync_dial(addr, &wrong).await.is_err());
     assert_eq!(
         count.load(Ordering::SeqCst),
-        3,
+        4,
         "cached channels must pin both identity keys"
     );
     let reused = alice.privacy_sync_dial(addr, &expected).await.unwrap();
-    assert_eq!(count.load(Ordering::SeqCst), 3);
+    assert_eq!(count.load(Ordering::SeqCst), 4);
     drop(reused); // cancellation/default drop is never an implicit return
     drop(alice.privacy_sync_dial(addr, &expected).await.unwrap());
-    assert_eq!(count.load(Ordering::SeqCst), 4);
+    assert_eq!(count.load(Ordering::SeqCst), 5);
     server.abort();
 }
 

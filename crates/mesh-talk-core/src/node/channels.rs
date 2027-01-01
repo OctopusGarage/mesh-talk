@@ -3107,7 +3107,11 @@ impl Node {
                     .lock()
                     .expect("recovery queue not poisoned");
                 pending.enqueue(channel, None);
-                discovered |= !pending.groups.contains(&channel);
+                // A full queue can drop the targeted wake. Keep the full sweep
+                // requested even if a later channel fits in the same turn.
+                if !pending.groups.contains(&channel) {
+                    discovered = true;
+                }
             }
             if roster_wake && self.channel_recovery_periodic_enabled(periodic) {
                 let peers = self
@@ -3137,7 +3141,9 @@ impl Node {
             let fallback_due = self.channel_recovery_periodic_enabled(periodic)
                 && (discovered || now >= fallback_at);
             let full_due = discovered || now >= full_repair_at;
-            input |= discovered || local_retry_at.is_some_and(|at| at <= now.into_std());
+            if discovered || local_retry_at.is_some_and(|at| at <= now.into_std()) {
+                input = true;
+            }
             if !input && fallback_due && fallback_remaining == 0 {
                 // A Group failure can include local repair errors. A members-only
                 // sweep still reconciles each failed group before dialing.

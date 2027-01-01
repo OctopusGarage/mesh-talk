@@ -3319,6 +3319,10 @@ For a right-click on a message, locate the original row and target its
 `[data-context-menu]` bubble. The row center can land in the gutter on wide
 windows. The [follow-up journey](../frontend/e2e/chat.spec.ts) checks that
 Undo restores the flag and the open menu offers completion before using it.
+When an optional action appears after a message commits, keep its width and
+gap outside the text budget. The [compact row test](../frontend/e2e/ui-audit-message-log.spec.ts)
+measures the space available to text and existing actions before checking
+the new control. Keep the theme snapshots as a separate check for wrapping.
 
 When adding a new message body, check every projection that copies selected
 history. Reject an unsupported body before projecting it into empty fields.
@@ -3690,8 +3694,12 @@ flushes queued behind that commit for the same edit. Verify a clean
 relaunch and a competing edit. Treat a paused submission separately from
 inbox eligibility. Test a new inbound message before tapping Retry and
 check the original outbox ID and recipient count. For reload tests, wait for the exact committed value
-or anchor and offset. A prior record may already exist. Check the restored
-UI and a second writer in `scripts/e2e/pwa-enrollment.mjs`. When a preview
+or anchor and offset. A prior record may already exist. For a restart after
+closing nested dialogs, wait for each underlying history entry as well as
+the visible controls. The [office fixture](../scripts/validation/pwa-office-fixture.mjs)
+checks the saved recipient across restart and requires the composer to return
+without navigating back into a conversation. Check the restored UI and a
+second writer in `scripts/e2e/pwa-enrollment.mjs`. When a preview
 changes under an active search, verify both row visibility and the empty
 state after an external create, edit and deletion. Reconstruct
 retry eligibility from the durable queue including any explicit pause.
@@ -6157,6 +6165,11 @@ For manually driven recovery without discovery, renew signed presence on the
 original live edges before each bounded recovery window. Exclude stopped bridges
 and outsiders. The three-LAN group chain tests check exact message arrival, a
 sharing barrier and partition recovery without creating extra routes.
+For a one-shot proof of public sync, use a fresh authenticated channel.
+An idle channel from an autonomous pull may close before the first reply.
+The [session pool test](../crates/mesh-talk-core/src/node/session_pool_tests.rs)
+counts the independent connection and verifies that ordinary sync can still
+reuse the retained one. Propagate any failure after the request starts.
 In `selected_same_source_control_latency`, renew the same signed endpoints
 before A admission, B preparation and held-page release. The 15-second
 presence lease can expire within the 30-second setup budget. Keep the
@@ -6239,7 +6252,11 @@ In that control only, start the source publisher after the initial passes
 and verify its first Wake reached the executor before role bootstrap.
 Let the normal Wake publisher advertise the source's changed tail once.
 Match the executor's receipt with that publisher's acknowledgement before
-releasing the protected prefix.
+releasing the protected prefix. In the paid-pair fixture, release the obsolete
+responder once the replacement starts and the original child's lifetime has
+ended. A cancellation announcement precedes the abort. Holding that responder
+until the new request arrives makes the replacement depend on a socket the
+fixture itself can still occupy.
 In the [held cold message test](../crates/mesh-talk-core/src/node/account_group/tests/messages.rs),
 start the requester Wake worker after cold Control setup. Keep the ordinary
 and private-copy retry variants on the full simultaneous host startup path.
