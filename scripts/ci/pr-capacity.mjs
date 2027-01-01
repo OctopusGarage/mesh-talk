@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 const quiet = { windows: 5, asan: 5, macos: 3, chromium: 4 };
 const shared = { windows: 3, asan: 3, macos: 2, chromium: 2 };
 const reserved = { windows: 2, asan: 2, macos: 1, chromium: 2 };
+const pageSize = 100;
 const sha = value => typeof value === "string" && /^[0-9a-f]{40}$/u.test(value);
 
 // GitHub's workflow execution limit includes time spent waiting for a runner.
@@ -23,13 +24,18 @@ function expiredPush(run, now) {
     now - created > 35 * 86_400_000;
 }
 
+const incomplete = reason => ({ limits: reserved, reason: "incomplete snapshot (" + reason + ")" });
+
 function budget(pages, head, now) {
-  if (!sha(head) || !Array.isArray(pages) || pages.length !== 2) return { limits: reserved, reason: "incomplete snapshot" };
+  if (!sha(head) || !Array.isArray(pages) || pages.length !== 2) return incomplete("invalid input");
   let limits = quiet, expired = 0;
   const otherHeads = new Set();
   for (const [index, page] of pages.entries()) {
     const runs = page?.workflow_runs;
-    if (!Array.isArray(runs) || page.total_count !== runs.length) return { limits: reserved, reason: "incomplete snapshot" };
+    if (!Array.isArray(runs) || !Number.isSafeInteger(page.total_count) || page.total_count < 0)
+      return incomplete("invalid inventory");
+    if (page.total_count > pageSize) return incomplete("page limit exceeded");
+    if (page.total_count !== runs.length) return incomplete("inventory count mismatch");
     for (const run of runs) {
       if (!run?.event || run.event === "merge_group" ||
           (run.event === "push" && (typeof run.head_branch !== "string" || !run.head_branch || run.head_branch === "main" ||
@@ -40,7 +46,7 @@ function budget(pages, head, now) {
         expired++;
         continue;
       }
-      if (run.event === "pull_request" && !sha(run.head_sha)) return { limits: reserved, reason: "incomplete snapshot" };
+      if (run.event === "pull_request" && !sha(run.head_sha)) return incomplete("missing PR identity");
       // The same PR starts several independent suites for one head.
       if (run.event === "pull_request" && run.head_sha !== head) otherHeads.add(run.head_sha);
       if (otherHeads.size > 1) return { limits: reserved, reason: "multiple other PR heads" };
@@ -51,35 +57,48 @@ function budget(pages, head, now) {
     (expired ? " (expired queued pushes excluded: " + expired + ")" : "") };
 }
 
-export function capacity(pages, head, uiLimit, now = Date.now(), report = () => {}) {
-  const { limits, reason } = budget(pages, head, now);
-  report(reason);
+function applyLimits({ limits, reason }, uiLimit, report) {
+  report?.(reason);
   const ceiling = !uiLimit ? limits.chromium : /^[1-9]\d*$/u.test(uiLimit) ? Number(uiLimit) : 1;
   return { ...limits, chromium: Math.min(limits.chromium, ceiling) };
 }
+
+export function capacity(pages, head, uiLimit, now = Date.now(), report) {
+  return applyLimits(budget(pages, head, now), uiLimit, report);
+}
+
+// Only a fixed inventory state and a numeric status may reach the job log.
+class InventoryHttpError extends Error {}
 
 export async function snapshot(env, read = fetch, report) {
   const { GITHUB_REPOSITORY: repo, GH_TOKEN: token, PR_HEAD_SHA: head, UI_LINUX_MAX_PARALLEL: ui } = env;
   const anonymous = env.PUBLIC_FORK === "true";
   if ((!token && !anonymous) || !sha(head) || !/^[\w.-]+\/[\w.-]+$/u.test(repo) || repo.includes(".."))
-    return capacity([], head, ui, Date.now(), report);
+    return applyLimits(incomplete("missing access or invalid input"), ui, report);
+  let pages;
   try {
     const signal = AbortSignal.timeout(5000);
     const headers = { Accept: "application/vnd.github+json" };
     if (!anonymous) headers.Authorization = "Bearer " + token;
-    const pages = await Promise.all(["in_progress", "queued"].map(async status => {
+    pages = await Promise.all(["in_progress", "queued"].map(async status => {
       const response = await read(
-        "https://api.github.com/repos/" + repo + "/actions/runs?status=" + status + "&per_page=100",
+        "https://api.github.com/repos/" + repo + "/actions/runs?status=" + status + "&per_page=" + pageSize,
         { signal, redirect: "error", headers },
       );
-      if (!response.ok) throw Error("Actions snapshot unavailable");
+      if (!response.ok) {
+        const code = response.status;
+        const safeCode = Number.isInteger(code) && code >= 100 && code <= 599 ? code : "error";
+        throw new InventoryHttpError(status + " HTTP " + safeCode);
+      }
       return response.json();
     }));
-    return capacity(pages, head, ui, Date.now(), report);
-  } catch {
-    // A missing or partial inventory cannot justify the highest concurrency.
-    return capacity([], head, ui, Date.now(), report);
+  } catch (error) {
+    const reason = error instanceof InventoryHttpError ? error.message :
+      error?.name === "TimeoutError" ? "deadline exceeded" :
+      error instanceof SyntaxError ? "invalid JSON" : "request failed";
+    return applyLimits(incomplete(reason), ui, report);
   }
+  return capacity(pages, head, ui, Date.now(), report);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -101,7 +101,9 @@ protection when qualifying a group.
 
 [Source policy](ci-maintenance.md#reject-incomplete-discovery-and-generated-policy-drift)
 resolves the detached lock on Ubuntu. The [version owner](updates.md#version-ownership-and-lifecycle)
-keeps its local packages current. Mutation workers select the planner's exact
+keeps its local packages current. Check the weekly job budget against the
+complete serial inventory and a cold build before accepting more targets.
+Mutation workers select the planner's exact
 compiler and verify its identity. [Nightly preflight](updates.md#publish-nightly-builds)
 preserves active recovery without starting another four-hour wait for a stale
 failed push. Each gate still requires its original evidence.
