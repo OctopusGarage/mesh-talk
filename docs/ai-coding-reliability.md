@@ -6168,11 +6168,12 @@ For manually driven recovery without discovery, renew signed presence on the
 original live edges before each bounded recovery window. Exclude stopped bridges
 and outsiders. The three-LAN group chain tests check exact message arrival, a
 sharing barrier and partition recovery without creating extra routes.
-For a one-shot proof of public sync, use a fresh authenticated channel.
-An idle channel from an autonomous pull may close before the first reply.
-The [session pool test](../crates/mesh-talk-core/src/node/session_pool_tests.rs)
-counts the independent connection and verifies that ordinary sync can still
-reuse the retained one. Propagate any failure after the request starts.
+When live hosts already own delivery, observe the signed effect on the
+intended member. An extra fixture request competes for peer sockets and
+can close independently of delivery, even on a fresh connection. The
+[owner rename regression](../crates/mesh-talk-core/src/node/account_group/tests.rs)
+gives the external member only the original owner as a route and matches
+the single public event to the private receipt within the same deadline.
 In `selected_same_source_control_latency`, renew the same signed endpoints
 before A admission, B preparation and held-page release. The 15-second
 presence lease can expire within the 30-second setup budget. Keep the

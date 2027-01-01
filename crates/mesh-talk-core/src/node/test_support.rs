@@ -12,9 +12,8 @@ use std::{
 use tokio::{net::TcpListener, sync::mpsc};
 
 impl Node {
-    /// One-shot proof requests need a fresh authenticated stream. An autonomous
-    /// pull can leave an idle channel whose remote end is already closing.
-    /// Wait once for a busy peer before sending. Never replay a failed request.
+    /// An autonomous pull may own the final peer slot. Wait once before the
+    /// fixture sends any request. Authentication and transfer failures propagate.
     pub(super) async fn fixture_sync_dial(
         &self,
         addr: std::net::SocketAddr,
@@ -23,13 +22,13 @@ impl Node {
         crate::transport::SecureChannel<tokio::net::TcpStream>,
         crate::transport::TransportError,
     > {
-        let opened = self.privacy_dial(addr, peer).await;
+        let opened = self.privacy_sync_dial(addr, peer).await;
         if opened
             .as_ref()
             .is_err_and(super::session_pool::DialFailure::peer_busy)
             && self.sessions.wait_for_peer_socket(peer).await
         {
-            return self.privacy_dial(addr, peer).await;
+            return self.privacy_sync_dial(addr, peer).await;
         }
         opened
     }

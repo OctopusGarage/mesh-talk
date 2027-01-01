@@ -1271,6 +1271,10 @@ the startup Wake acknowledgements separately for each sibling and the owner
 before either explicit pull. Both three-second proofs retain their signed
 revision floors. Keep the original owner's single public effect, the private
 receipt and the reference device's lack of public membership as separate checks.
+Keep all sibling routes and advertise the external member only to the original
+owner, with the reciprocal route. Observe the hosts' authenticated delivery
+without injecting another sync request. Require the external member's one
+signed rename to match the committed event ID within the same functional turn.
 
 `cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack`
 checks proof stability and rejects another peer's acknowledgement, a send

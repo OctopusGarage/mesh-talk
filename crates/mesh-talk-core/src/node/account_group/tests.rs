@@ -1725,12 +1725,23 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
             .into_iter()
             .zip(&addresses)
         {
-            if left.user_id() != right.user_id() {
-                advertise_configured_peer(left, right, *address);
+            if left.user_id() == right.user_id() {
+                continue;
             }
+            // Keep all sibling routes. The outside member has exactly one
+            // public path, through the original owner, in either direction.
+            if (Arc::ptr_eq(left, &external) || Arc::ptr_eq(right, &external))
+                && !(Arc::ptr_eq(left, &owner) || Arc::ptr_eq(right, &owner))
+            {
+                continue;
+            }
+            advertise_configured_peer(left, right, *address);
         }
         left.cached_peer_snapshot_async().await.unwrap();
     }
+    let owner_peer = external.routing_peer(&owner.user_id()).unwrap();
+    assert_eq!(owner_peer.public, owner.identity.public());
+    assert_eq!(owner_peer.addr, addresses[0]);
     let source_proof = configured_announcement(&owner, addresses[0].port()).unwrap();
     for requester in [&reference, &member] {
         let cached = requester.historical_author(&source_proof.ed25519_pub);
@@ -1755,7 +1766,6 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
     assert!(member.account_document_meta(&role).is_none());
 
     let mut peer_runtimes = Vec::new();
-    let mut external_runtime = None;
     for (target, listener) in [&owner, &member, &reference, &external]
         .into_iter()
         .zip(listeners)
@@ -1765,13 +1775,8 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
             listener,
         )
         .await;
-        if target.user_id() == external.user_id() {
-            external_runtime = Some(runtime.runtime_handle());
-        }
         peer_runtimes.push(runtime);
     }
-    let external_runtime =
-        external_runtime.expect("the external owner-rename peer owns its runtime");
     {
         // Both role pulls use the owner. Let each pair finish its startup
         // Wake exchanges before an explicit pull can occupy a peer socket.
@@ -2019,29 +2024,10 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
         "owner rename private receipt elapsed_ms={}",
         private_started.elapsed().as_millis()
     );
-    // Observe public receipt through its authenticated owner within the same
-    // functional convergence bound as durable private commitment.
-    {
-        let observing = external.clone();
-        let owner_public = owner.identity.public();
-        let public_receipt = async move {
-            let peer = observing.routing_peer(&owner_public.user_id()).unwrap();
-            assert_eq!(peer.public, owner_public);
-            let mut connection = observing
-                .fixture_sync_dial(peer.addr, &peer.public)
-                .await
-                .expect("the real external member must authenticate the original owner");
-            let store = observing.pull_sync_store(connection.peer_identity());
-            crate::node::session::request_round(&mut connection, &store, group)
-                .await
-                .expect("authorized public sync must retain the original owner rename");
-            drop(store);
-            observing.recycle_sync_channel(connection);
-            observing.emit_new_messages(group);
-        };
-        external_runtime.spawn(public_receipt).await.unwrap();
-        loop {
-            if reference
+        // Observe live fanout and recovery inside the original deadline. A
+        // second manual sync would race the hosts' own public exchange.
+        observe_account_fixture_condition(|| {
+            reference
                 .channel_shared_reference(group)
                 .is_some_and(|view| {
                     view.name == "After account rename" && !view.directory_reconciling
@@ -2052,12 +2038,8 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
                     .unwrap()
                     .state(&group)
                     .is_some_and(|state| state.name() == "After account rename")
-            {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    }
+        })
+        .await;
         committed
     })
     .await
