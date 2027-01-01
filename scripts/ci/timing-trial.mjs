@@ -62,6 +62,7 @@ function summarizeArm(repo, arm, change, limit, seen, gaps) {
 
   // Bind the final head to this window. Charge earlier draft, superseded and
   // retried work only through the lifetime collector's complete value.
+  // An absent merge SHA gets a distinct, unmatchable key for that PR.
   const merges = new Set();
   const lifetimeRunnerMinutes = distribution(prCosts.map(report => {
     if (report === null) return null;
@@ -76,9 +77,14 @@ function summarizeArm(repo, arm, change, limit, seen, gaps) {
         report.jobs?.ambiguousCopies !== 0 || !measured(runnerMinutes) || runnerMinutes !== report.jobs.runnerMinutes ||
         report.candidates.some(row => row.event !== "pull_request" || row.pr !== number || row.incomplete ||
           (row.runnerMinutes > 0 && !matches(row)))) return null;
-    if (sha(mergeCommit)) merges.add(mergeCommit);
+    merges.add(sha(mergeCommit) ? mergeCommit : number);
     return runnerMinutes;
   }));
+  // A busy main window may include unrelated pushes. Account for each
+  // merged source once, keeping a missing push distinct from zero cost.
+  const mainByHead = new Map(main.filter(row => !row.incomplete && matches(row)).map(row => [row.head, row]));
+  const matchedMainRunnerMinutes = distribution([...merges].map(head => mainByHead.get(head)?.runnerMinutes));
+  if (matchedMainRunnerMinutes.missing) gaps.add("missing matched main push cost");
   const overhead = rows => distribution(rows.map(row => row.incomplete ? null : row.runnerMinutes));
   return { from: window.from, observedAt: window.observedAt, sampled: window.sampled, gaps: window.gaps.length,
     scope, cacheLayer, cacheState, observedCache, ordinaryCandidates: ordinary.length, matrix, lifetimeRunnerMinutes,
@@ -86,7 +92,7 @@ function summarizeArm(repo, arm, change, limit, seen, gaps) {
     requiredTerminal: feedback("requiredTerminal"),
     mainDispatchSeconds: distribution(main.map(row => !row.incomplete && matches(row) && positive(row.dispatch?.n) &&
       row.dispatch.missing === 0 ? row.dispatch.max : null)),
-    mainRunnerMinutes: overhead(main), matchedMainPushes: main.filter(row => !row.incomplete && merges.has(row.head)).length,
+    mainRunnerMinutes: overhead(main), matchedMainPushes: matchedMainRunnerMinutes.n, matchedMainRunnerMinutes,
     mergeGroupRunnerMinutes: overhead(groups) };
 }
 

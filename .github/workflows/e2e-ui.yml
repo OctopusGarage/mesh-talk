@@ -619,6 +619,7 @@ jobs:
           node ../scripts/evals/browser-report.mjs eval-results/portable/chromium/extended/results.json
         env:
           EVAL_BROWSER: chromium
+          EVAL_CHROMIUM_PARALLEL: "1"
           EVAL_TIER: extended
           EVAL_SOURCE_SHA: ${{ github.sha }}
       - name: Diagnose Windows browser connection failures

@@ -324,8 +324,10 @@ contracts and is not a qualified optimization.
 
 Full PR and merge-group candidates run dedicated WebKit and Firefox core
 checks. Scheduled and extended manual runs also exercise extended Chromium
-and Firefox inventories. Firefox uses the same evidence validator and job
-budget in both modes. Ordinary main pushes follow the
+and Firefox inventories. The extended Chromium job uses two workers on
+one Ubuntu runner. Verify its [worker and isolation policy](ci-maintenance.md#bound-parallelism-and-preserve-isolation)
+with Playwright discovery and the full extended evidence validator.
+Firefox uses the same evidence validator and job budget in both modes. Ordinary main pushes follow the
 [coverage publication rules](development/pr-merge-flow.md#desktop-chromium-reuse).
 Windows derives sequential process count from the actual inventory, retaining at
 least four processes and at most 20 scenarios per process; other platforms use one.
@@ -333,9 +335,9 @@ Browser/dev-server lifetimes remain separate. Each shard writes a unique nested 
 root and must exit successfully. The runner merges every outcome and validates
 the unchanged full scenario inventory before the existing screenshot/trace
 validator runs. Missing, duplicate, skipped, flaky or failed cases remain failures.
-The current 81-case core and 82-case extended inventories each use five Windows
-processes; discovery regressions verify the per-process bound and exact
-once-only union. The full Chromium workflow retains its separate four-shard contract. Two 38-case processes exceeded the 20-minute hosted job
+Discovery regressions derive the Windows batches from the live inventory and
+verify the per-process bound and exact once-only union. Full Chromium keeps
+its separate Linux partitions. Two 38-case processes exceeded the 20-minute hosted job
 deadline after 75 of 76 scenarios passed, with later page loads slowing down.
 Separate processes reduce that accumulation without increasing the job deadline,
 retrying failed scenarios or establishing a product latency guarantee.
@@ -2339,6 +2341,17 @@ runner and group identities, no steps, creation equal to start and completion
 in the same second or one second earlier. These have no execution interval.
 They cannot prove allocation failure or authorize a retry. Keep inconsistent
 records unknown. The waste ranking counts an interrupted retry once.
+
+For assigned cancellations with a known duration, `jobs.cancellations`
+groups time by provider evidence. A job deadline requires a matching
+execution-limit annotation and enough elapsed time. A confirmed timeout
+or hosted disconnect contributes to actionable failure and rerun rankings,
+without claiming a test failed. `firstCancelled` retains the raw workflow
+conclusion and can overlap `firstFailures`. Supersession and explicit actor
+cancellation remain separate. Generic or conflicting messages stay unknown.
+An actor may be an automation account. Missing annotations do not erase
+execution cost. None of these labels authorize a retry.
+
 For a recognized downstream guard, require an unsuccessful prerequisite in
 the same attempt and no other failed step before suppressing the duplicate
 failure. Keep the collector's runner minutes. Platform
@@ -2381,7 +2394,10 @@ cache conditions. Inspect omitted samples. Limits are declared by the
 operator, while overlap is observed from complete first-attempt matrices.
 Check the actual configurations, toolchain and workload separately. The
 main latency sample is the longest job dispatch per main push, including
-dependency wait. The comparison checks the current app bindings and leaves
+dependency wait. `matchedMainRunnerMinutes` measures each distinct merge
+commit for the accepted PR lifetimes once. A missing merge identity or
+incomplete, absent or cache-incompatible push leaves the trial open.
+`mainRunnerMinutes` still describes the entire main window. The comparison checks the current app bindings and leaves
 targets open for missing parameters or inadequate evidence. It cannot
 reconstruct historical policy or attribute a change to one variable.
 

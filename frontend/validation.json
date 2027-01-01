@@ -3907,6 +3907,7 @@
         ]
       },
       "escalation": [
+        "Keep exact timer tick checks in VoiceCaptureDialog.test.ts. Exercise late observations in the live browser, require elapsed recording time and compare both saved durations before restoring the original.",
         "Run e2e/voice-message.spec.ts and verify capture, audition and offline attachment playback with a microphone on target native desktop engines."
       ]
     },

@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { attemptExecutions, collectAttempts, jobTiming, percentile, readPages } from "./timing-report.mjs";
 import { stepArea } from "./pr-feedback.mjs";
 import { releaseSourceChecks, uiPrerequisites } from "./required-checks.mjs";
-import { allocationMessage, confirmedRunnerError, failedOnlyAt, macNativeGuard, unallocated } from "./runner-recovery.mjs";
+import { allocationMessage, confirmedRunnerError, disconnectMessage, failedOnlyAt, macNativeGuard } from "./runner-recovery.mjs";
 
 const positive = n => Number.isSafeInteger(n) && n > 0;
 const time = s => typeof s === "string" && Number.isFinite(Date.parse(s)) ? Date.parse(s) / 1000 : null;
@@ -74,19 +74,41 @@ function downstreamRejection(job, run) {
     default: return false;
   }
 }
-function measure(job, run, allocations) {
+// Advisory labels only. A generic cancellation may accompany either a job
+// deadline or a superseded candidate. Never export the raw concurrency key.
+function cancellationReason(notes, elapsed) {
+  const errors = notes.filter(note => note.annotation_level === "failure" &&
+    !(note.path === ".github" && note.message === "The operation was canceled."));
+  if (errors.length !== 1 || errors[0].path !== ".github") return "unknown";
+  const { message } = errors[0];
+  if (typeof message !== "string") return "unknown";
+  if (message === disconnectMessage) return "disconnected";
+  if (/^The run was canceled by [a-zA-Z0-9-]+(?:\[bot\])?\.?$/u.test(message)) return "actor";
+  if (/^Canceling since a higher priority waiting request for .+ exists$/u.test(message)) return "superseded";
+  const limit = /^The job has exceeded the maximum execution time of (?:(\d{1,2})h)?(\d{1,3})m([0-5]?\d)s$/u.exec(message);
+  if (limit) {
+    const seconds = Number(limit[1] ?? 0) * 3600 + Number(limit[2]) * 60 + Number(limit[3]);
+    if (seconds > 0 && elapsed >= seconds) return "timeout";
+  }
+  return "unknown";
+}
+
+function measure(job, run, allocations, cancellations) {
   const begin = time(job.started_at), end = time(job.completed_at);
   const skipped = job.conclusion === "skipped";
   const { unallocated: missing, cancelledBeforeStart: notStarted, executionSeconds: duration, dispatchSeconds: dispatch } = jobTiming(job);
   const steps = job.steps ?? [];
   const failed = steps.find(step => ["failure", "timed_out"].includes(step.conclusion));
+  const cancellation = job.conclusion === "cancelled" && duration !== null ? cancellations.get(job.id) ?? "unknown" : null;
+  const interrupted = cancellation === "timeout" || cancellation === "disconnected";
   const guard = job.conclusion === "failure" && downstreamRejection(job, run);
   return { id: job.id, name: job.name, attempt: run.run_attempt, run: run.id, event: run.event,
     head: run.head_sha, path: run.path, platform: platform(job.labels ?? []), conclusion: job.conclusion,
     begin, end, duration, skipped, missing, notStarted, allocation: missing && allocations.has(job.id),
-    dispatch,
-    failure: !guard && !missing && ["failure", "timed_out"].includes(job.conclusion),
-    failureAt: time(failed?.completed_at) ?? end, area: stepArea(failed?.name ?? ""),
+    dispatch, cancellation,
+    failure: interrupted || (!guard && !missing && ["failure", "timed_out"].includes(job.conclusion)),
+    failureAt: interrupted ? end : time(failed?.completed_at) ?? end,
+    area: interrupted ? "infrastructure" : stepArea(failed?.name ?? ""),
     steps: duration === null ? [] : steps.filter(step => step.conclusion !== "skipped").map(step =>
       ({ phase: phase(step.name), seconds: delta(time(step.started_at), time(step.completed_at)) })) };
 }
@@ -231,9 +253,10 @@ function ranking(rows, amount) {
   return [...Map.groupBy(rows, row => row.name)].map(([name, items]) => ({ name, value: total(items.map(amount)) }))
     .filter(item => item.value > 0).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name)).slice(0, 12);
 }
-function reliability(runs) {
+function reliability(runs, interruptions) {
   const first = runs.map(run => run.previousAttempts?.[0] ?? run);
-  const failed = row => ["failure", "timed_out", "startup_failure", "action_required"].includes(row.conclusion);
+  const failed = row => ["failure", "timed_out", "startup_failure", "action_required"].includes(row.conclusion) ||
+    (row.conclusion === "cancelled" && row.jobs.some(job => interruptions.has(job.id)));
   const retries = runs.filter(run => run.run_attempt > 1);
   const firstFailures = first.filter(failed).length;
   const retriedFailures = retries.filter(run => failed(run.previousAttempts[0])).length;
@@ -275,10 +298,11 @@ function workload(candidates) {
     platformMinutesPerCandidate: Object.fromEntries([...platforms].map(platform => [platform,
       summarize(item => item.platformMinutes[platform] ?? 0)])) };
 }
-export function summarizeWindow({ runs, checks = {}, policy, allocations = new Set(), cache = [] }) {
+export function summarizeWindow({ runs, checks = {}, policy, allocations = new Set(), cancellations = new Map(), cache = [] }) {
   const attempts = runs.flatMap(attemptExecutions);
   const uncertainRuns = new Set(attempts.filter(row => row.unknownJobs > 0).map(row => row.id));
-  const jobs = attempts.flatMap(run => run.jobs.map(job => measure(job, run, allocations)));
+  const jobs = attempts.flatMap(run => run.jobs.map(job => measure(job, run, allocations, cancellations)));
+  const interruptions = new Set(jobs.filter(row => row.cancellation && row.failure).map(row => row.id));
   const cacheUsage = cacheGroups(jobs, cache);
   const candidates = [...Map.groupBy(runs, candidateKey).values()].map(items => {
     const ids = new Set(items.map(item => item.id));
@@ -289,17 +313,18 @@ export function summarizeWindow({ runs, checks = {}, policy, allocations = new S
   const observed = candidates.filter(row => row.pr !== null);
   const finalAttempts = new Map(runs.map(run => [run.id, run.run_attempt]));
   const bindings = strictBindings(policy)?.map(item => JSON.stringify([item.context, item.app_id])).sort();
-  return { runs: runs.length, attempts: attempts.length, peak: peak(jobs), reliability: reliability(runs),
+  return { runs: runs.length, attempts: attempts.length, peak: peak(jobs), reliability: reliability(runs, interruptions),
     from: runs.map(run => run.created_at).sort()[0] ?? null, policyBindings: policy?.checks?.length ?? null,
     policyFingerprint: bindings
       ? createHash("sha256").update(JSON.stringify(bindings)).digest("hex") : null,
     jobs: { ...usage(jobs), copies: total(attempts.map(run => run.copiedJobs)),
+      cancellations: group(jobs.filter(row => row.cancellation), row => row.cancellation, usage),
       ambiguousCopies: total(attempts.map(run => run.unknownJobs)),
       steps: group(jobs.flatMap(row => row.steps), step => step.phase, items => stats(items.map(item => item.seconds))) },
     platforms: group(jobs, job => job.platform, usage), cache: cacheUsage,
     events: group(runs, run => run.event, items => {
       const groups = candidates.filter(row => row.event === items[0].event);
-      return { ...usage(jobs.filter(row => row.event === items[0].event)), candidates: groups.length, ...workload(groups), reliability: reliability(items),
+      return { ...usage(jobs.filter(row => row.event === items[0].event)), candidates: groups.length, ...workload(groups), reliability: reliability(items, interruptions),
         feedback: Object.fromEntries(keys.map(key => [key, stats(groups.map(item => item[key]))])) };
     }),
     prScopes: group(candidates.filter(row => row.event === "pull_request"), item => item.scope, items => ({
@@ -392,7 +417,7 @@ async function observe(repo, get, cache, loadIndex) {
     return items;
   };
   const stamp = rows => rows.map(row => [row.id, row.head_sha, row.run_attempt]);
-  const source = await index(), runs = [], checks = {}, allocations = new Set(), gaps = [];
+  const source = await index(), runs = [], checks = {}, allocations = new Set(), cancellations = new Map(), gaps = [];
   const inspect = async (reason, readEvidence) => {
     try { return await readEvidence(); }
     catch { gaps.push(reason); return null; }
@@ -406,14 +431,17 @@ async function observe(repo, get, cache, loadIndex) {
       for (const job of row.jobs) {
         assert.ok(positive(job.id) && job.run_id === run.id && job.run_attempt === row.run_attempt &&
           job.head_sha === row.head_sha, "Unbound job inventory");
-        if (!unallocated(job)) continue;
+        const { unallocated: missing, executionSeconds } = jobTiming(job);
+        if (!missing && !(job.conclusion === "cancelled" && executionSeconds !== null)) continue;
         const suffix = base + "/check-runs/" + job.id;
         if (job.check_run_url !== "https://api.github.com/" + suffix) {
           gaps.push("unbound check " + job.id);
           continue;
         }
         const notes = await inspect("annotations " + job.id, () => readPages(read, suffix + "/annotations"));
-        if (notes && confirmedRunnerError(notes, allocationMessage, job)) allocations.add(job.id);
+        if (!notes) continue;
+        if (!missing) cancellations.set(job.id, cancellationReason(notes, executionSeconds));
+        else if (confirmedRunnerError(notes, allocationMessage, job)) allocations.add(job.id);
       }
     }
     const head = run.head_sha;
@@ -455,5 +483,5 @@ async function observe(repo, get, cache, loadIndex) {
     return false;
   });
   return { repo, observedAt: new Date().toISOString(), sampled: runs.length, gaps,
-    ...summarizeWindow({ runs: stable, checks, policy, allocations, cache }) };
+    ...summarizeWindow({ runs: stable, checks, policy, allocations, cancellations, cache }) };
 }

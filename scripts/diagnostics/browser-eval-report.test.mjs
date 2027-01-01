@@ -151,12 +151,14 @@ for (const browser of ["chromium", "webkit", "firefox"]) for (const tier of ["co
     const cli = fileURLToPath(new URL("../../frontend/node_modules/@playwright/test/cli.js", import.meta.url));
     const listed = spawnSync(process.execPath, [cli, "test", "--config", "playwright.portable.config.ts", "--list", "--reporter=json"], {
       cwd: frontend,
-      env: { ...process.env, EVAL_BROWSER: browser, EVAL_TIER: tier, EVAL_FIREFOX_PARALLEL: "1" },
+      env: { ...process.env, EVAL_BROWSER: browser, EVAL_TIER: tier, EVAL_FIREFOX_PARALLEL: "1", EVAL_CHROMIUM_PARALLEL: "1" },
       encoding: "utf8", maxBuffer: 8 * 1024 * 1024, timeout: 120_000,
     });
     assert.equal(listed.status, 0, listed.stderr || listed.stdout);
     const report = JSON.parse(listed.stdout);
-    assert.equal(report.config.workers, browser === "firefox" ? 2 : 1);
+    const parallel = browser === "firefox" || (browser === "chromium" && tier === "extended");
+    assert.equal(report.config.workers, parallel ? 2 : 1);
+    assert.equal(report.config.projects[0].retries, 0);
     assert.deepEqual(report.errors, []);
     const paths = [];
     function visit(suite, parents = []) {
