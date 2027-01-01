@@ -26,9 +26,9 @@ filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::selected_
 priority = 100
 threads-required = 4
 
-# Isolate the cold reference send and interrupted preparation exchanges too.
+# Let the three hosts establish cold readiness within the same 30-second budget.
 [[profile.default.overrides]]
-platform = 'cfg(target_os = "linux")'
+platform = 'cfg(any(target_os = "linux", target_os = "macos"))'
 filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::messages::reference_member_sends_over_noise_without_public_membership_or_optional_history)'
 priority = 100
 threads-required = 4

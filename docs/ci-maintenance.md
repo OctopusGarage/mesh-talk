@@ -1413,9 +1413,10 @@ keeps the live read, both partial comparisons, public status polling and
 the eight-second operation budget. Keep the legacy leave's
 15-second commit window and signed departure proof with history off.
 On macOS reserve all four slots for the held inventory wake, legacy reference
-owner control, failed private send copy and custody during held History.
-The latter two keep their peers running together inside each test while
-unrelated inventory and file transfers wait. The private copy must still
+owner control, cold reference member send, failed private send copy and
+custody during held History. Keep the three live hosts in the cold send
+and require readiness and bilateral capabilities within 30 seconds before
+role-page bootstrap. The private copy must still
 retry the same signed frame within the original completion budget. Custody
 must still reach the sibling during the live History hold and survive release.
 Keep operation, checkpoint recovery and Inventory recovery deadlines intact.

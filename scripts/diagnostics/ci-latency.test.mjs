@@ -806,7 +806,7 @@ const reservationPlatforms = {
 
 for (const [pkg, name, hosts = "Linux"] of [
   ["mesh-talk-core", "node::account_group::tests::selected_source_control_latency::selected_source_receipt_overtakes_another_siblings_held_control_over_noise"],
-  ["mesh-talk-core", "node::account_group::tests::messages::reference_member_sends_over_noise_without_public_membership_or_optional_history"],
+  ["mesh-talk-core", "node::account_group::tests::messages::reference_member_sends_over_noise_without_public_membership_or_optional_history", "Linux and macOS"],
   ["mesh-talk-core", "node::account_group::tests::messages::failed_private_send_copy_retries_the_same_source_frame_before_terminal_adoption", "macOS"],
   ["mesh-talk-core", "node::account_group::tests::optional_custody_latency::external_custody_reaches_sibling_while_authenticated_history_is_held", "macOS"],
   ["mesh-talk-core", "node::account_group::tests::selected_same_source_control_latency::same_source_cold_preparation_replaces_a_retired_partial_candidate"],
