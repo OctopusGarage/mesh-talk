@@ -59,7 +59,7 @@ vi.mock("react-i18next", async (importOriginal) => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 import { useFileObjectUrl } from "./mediaFile";
-import { MediaSticker } from "./MediaSticker";
+import { MediaSticker } from "./stickers/MediaSticker";
 import { VoiceMessage } from "./VoiceMessage";
 import { withVoiceCaption } from "@/lib/voiceCaption";
 let root: Root;

@@ -1097,6 +1097,41 @@ it("does not restore a stale anchor on an insertion while a user scroll event is
   expect(scroller.scrollTop).toBe(100);
 });
 
+it("anchors the first visible row mounted after a user scroll", async () => {
+  await render("account:alice");
+  const scroller = container.firstElementChild as HTMLElement;
+  Object.defineProperties(scroller, {
+    scrollHeight: { value: 1500 },
+    clientHeight: { value: 300 },
+  });
+  scroller.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
+  await nextAnimationFrame();
+  await act(async () => {
+    viewport.stopRestoring();
+    scroller.scrollTop = 100;
+    viewport.onScroll({
+      currentTarget: scroller,
+    } as React.UIEvent<HTMLElement>);
+  });
+
+  // The virtualizer fills an empty window without another scroll event.
+  const row = document.createElement("div");
+  row.dataset.messageId = "target";
+  let rowTop = 80;
+  row.getBoundingClientRect = () =>
+    ({
+      top: rowTop - scroller.scrollTop,
+      bottom: rowTop + 100 - scroller.scrollTop,
+    }) as DOMRect;
+  await act(async () => scroller.append(row));
+  await nextAnimationFrame();
+  expect(row.getBoundingClientRect().top).toBe(-20);
+
+  rowTop += 60;
+  await act(async () => viewport.onScrollingChange(false));
+  expect(row.getBoundingClientRect().top).toBe(-20);
+});
+
 it("keeps the reading position when a wheel step and a row correction move in opposite directions", async () => {
   await render("account:alice");
   const scroller = container.firstElementChild as HTMLElement;
@@ -1488,8 +1523,26 @@ it("restores the reader anchor after list-only resize settles beyond the gesture
       );
     });
     expect(scroller.scrollTop).toBe(182);
-    const requestedFrames = nextFrame;
     const readBounds = vi.spyOn(row, "getBoundingClientRect");
+    // Before the new height is published, the window can replace the
+    // decoded predecessor with its old padding estimate and mount it again.
+    await act(async () => {
+      rowDocumentTop -= 80;
+      predecessor.remove();
+    });
+    expect(scroller.scrollTop).toBe(102);
+    expect(readBounds).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      rowDocumentTop += 80;
+      list.prepend(predecessor);
+    });
+    expect(scroller.scrollTop).toBe(182);
+    expect(readBounds).toHaveBeenCalledTimes(2);
+    readBounds.mockClear();
+    await act(async () => row.firstElementChild!.append("caption"));
+    expect(readBounds).not.toHaveBeenCalled();
+
+    const requestedFrames = nextFrame;
     await act(async () => {
       scroller.scrollTop += 80;
       predecessor.dataset.knownSize = "355";
@@ -1505,6 +1558,7 @@ it("restores the reader anchor after list-only resize settles beyond the gesture
     await act(async () => {
       viewport.stopRestoring();
       scroller.scrollTop -= 60;
+      list.prepend(document.createElement("div"));
       predecessor.dataset.knownSize = "355";
     });
     expect(readBounds).not.toHaveBeenCalled();
@@ -1885,6 +1939,66 @@ it.each(["decode", "scroll stop"])(
     }
   },
 );
+
+it("keeps fractional media measurements from accumulating at a stationary reading anchor", async () => {
+  await render("account:images");
+  const scroller = container.firstElementChild as HTMLElement;
+  let scrollTop = 100;
+  Object.defineProperties(scroller, {
+    scrollHeight: { value: 1500 },
+    clientHeight: { value: 300 },
+    // WebKit can truncate a fractional scroll request to a whole CSS pixel.
+    scrollTop: {
+      get: () => scrollTop,
+      set: (top: number) => (scrollTop = Math.trunc(top)),
+    },
+  });
+  scroller.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
+  const row = document.createElement("div");
+  row.dataset.messageId = "reader";
+  let rowTop = 69;
+  row.getBoundingClientRect = () =>
+    ({ top: rowTop - scrollTop, bottom: rowTop + 80 - scrollTop }) as DOMRect;
+  const image = document.createElement("img");
+  row.append(image);
+  scroller.append(row);
+  await act(async () => {
+    viewport.stopRestoring();
+    viewport.onScroll({
+      currentTarget: scroller,
+    } as React.UIEvent<HTMLElement>);
+    viewport.onScrollingChange(false);
+  });
+  const original = row.getBoundingClientRect().top;
+  // A decoded predecessor grows just under 80px. Other loads and scroll
+  // stops interleave with half-pixel changes as virtual rows are replaced.
+  rowTop += 79 + 63 / 64;
+  await act(async () => image.dispatchEvent(new Event("load")));
+  expect(scrollTop).toBe(180);
+  for (let step = 0; step < 4; step++) {
+    rowTop += 0.5;
+    await act(async () => {
+      if (step % 2) viewport.onScrollingChange(false);
+      else image.dispatchEvent(new Event("load"));
+    });
+    expect(
+      Math.abs(row.getBoundingClientRect().top - original),
+    ).toBeLessThanOrEqual(1);
+  }
+  expect(scrollTop).toBe(182);
+
+  // A new gesture can move the same first visible message.
+  await act(async () => {
+    viewport.stopRestoring();
+    scroller.scrollTop -= 20;
+    viewport.onScroll({
+      currentTarget: scroller,
+    } as React.UIEvent<HTMLElement>);
+    viewport.onScrollingChange(false);
+    image.dispatchEvent(new Event("load"));
+  });
+  expect(scrollTop).toBe(162);
+});
 
 it("anchors decode to a newly mounted earlier visible row after scrolling stops", async () => {
   const clock = vi.spyOn(performance, "now").mockReturnValue(1000);

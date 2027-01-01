@@ -5,47 +5,74 @@ development, run affected unit or integration tests using the examples in
 [`docs/testing-feedback-loop.md`](../docs/testing-feedback-loop.md). The entries
 below are explicit gates or environment-specific tools.
 
-| Purpose                      | Entry point                                                          | When to run                                                                                                                       |
-| ---------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| PR preparation               | [`prepare-pr.sh`](prepare-pr.sh)                                     | Optional comprehensive local check: platform preflight followed by full health                                                               |
-| Focused PR review            | [`pr-preflight.sh`](pr-preflight.sh)                                 | After committing, with the relevant Playwright specs                                                                              |
-| PR publication         | [`create-pr.sh`](create-pr.sh)                                       | Check the committed candidate and publish; add `--full-preflight` for comprehensive local validation                                                        |
-| Native build evidence        | [`validation/native-build.mjs`](validation/native-build.mjs)         | Build source-pinned desktop acceptance binaries before producing native reports                                                   |
-| Native sticker acceptance    | [`diagnostics/native-sticker-acceptance.mjs`](diagnostics/native-sticker-acceptance.mjs) | After a clean source-pinned native build: two disposable desktop profiles verify installed, missing and replaced artwork, retained media and intentional repeated sends |
-| Linux / Windows preflight    | [`pr-platform/run.mjs`](pr-platform/run.mjs)                         | Automatic in PR preflight; `--plan` previews selections without running environments                                              |
-| Comprehensive health         | [`check-health.sh`](check-health.sh)                                 | For comprehensive local validation or in CI; `--fast` is an optional partial check                                                          |
-| Delivery and agent contracts | [`ai-eval-smoke.sh`](ai-eval-smoke.sh), [`ai-eval.mjs`](ai-eval.mjs) | When changing their contracts or in CI; the model-backed runner needs a provider                                                  |
-| Complete real smoke          | [`run-real-smoke.sh`](run-real-smoke.sh)                             | Explicit release validation; includes backend and browser E2E                                                                     |
-| Git hooks                    | [`setup-hooks.sh`](setup-hooks.sh), [`../hooks/`](../hooks/)         | On initial checkout; commit hooks run cheap source/structure/syntax checks, with no suites                                                                |
-| Build retention              | [`build-retention.py`](build-retention.py)                           | After managed builds/tests; five successful build sets and a 40 GiB cache budget; see [configuration](../docs/development/build-retention.md) |
-| Release                      | [`release/`](release/)                                               | CI release workflow and signed artifact validation                                                                                |
-| Owned full Chromium          | [`ci/ui-runner.mjs`](ci/ui-runner.mjs) | CI full shards; preserves progress and joined cleanup inside the workflow budget |
-| Cheap PR checks             | `make pr-check` | Static feedback and verified frontend patch precheck before publication; no implicit suites |
-| Changed syntax              | [`validation/syntax.mjs`](validation/syntax.mjs) | Pre-commit, affected validation and clean PR publication; no runtime suites |
-| Native coverage             | [`ci/workspace-coverage.sh`](ci/workspace-coverage.sh) | CI native partitions or their pinned-tool fixtures, from the declared workspace directory |
-| CI diagnostics               | [`diagnostics/`](diagnostics/) and [`evals/`](evals/)                | Their `.test.mjs` files are selected by CI globs, even when no script names them individually                                     |
+## Where scripts live
+
+The top level holds commands used directly by contributors, Git hooks and the
+build. Run examples from the repository root.
+
+| Directory | Responsibility |
+| --- | --- |
+| [validation/](validation/) | Select affected checks, validate ownership and collect local evidence |
+| [ci/](ci/) | Run hosted jobs, collect coverage and check workflow policy |
+| [pr-platform/](pr-platform/) | Prepare and run cross-platform checks before publication |
+| [diagnostics/](diagnostics/) | Diagnose failures and test tooling contracts |
+| [evals/](evals/) | Run the [evaluation suites](../docs/evals/README.md) |
+| [e2e/](e2e/) | Run opt-in network, channel and phone scenarios |
+| [release/](release/) | Prepare versions, package binaries and verify assets |
+| [maintenance/](maintenance/) | Prune integrated Git branches |
+| [flags/](flags/) | Build the flag webfont from its SVG source |
+
+For service installation, start with the [native post office](../services/native-post-office/)
+and its [deployment guide](../docs/operations/deployment-guide.md).
+
+## Common commands
+
+| Purpose | Entry point | When to run |
+| --- | --- | --- |
+| PR preparation | [`prepare-pr.sh`](prepare-pr.sh) | Optional comprehensive local check: platform preflight followed by full health |
+| Focused PR review | [`pr-preflight.sh`](pr-preflight.sh) | After committing, with the relevant Playwright specs |
+| PR publication | [`create-pr.sh`](create-pr.sh) | Check the committed candidate and publish; add `--full-preflight` for comprehensive local validation |
+| Native build evidence | [`validation/native-build.mjs`](validation/native-build.mjs) | Build source-pinned desktop acceptance binaries before producing native reports |
+| Native sticker acceptance | [`diagnostics/native-sticker-acceptance.mjs`](diagnostics/native-sticker-acceptance.mjs) | After a clean source-pinned native build: two disposable desktop profiles verify installed, missing and replaced artwork, retained media and intentional repeated sends |
+| Linux / Windows preflight | [`pr-platform/run.mjs`](pr-platform/run.mjs) | Automatic in PR preflight; `--plan` previews selections without running environments |
+| Comprehensive health | [`check-health.sh`](check-health.sh) | For comprehensive local validation or in CI; `--fast` is an optional partial check |
+| Delivery and agent contracts | [`ai-eval-smoke.sh`](ai-eval-smoke.sh), [`ai-eval.mjs`](ai-eval.mjs) | When changing their contracts or in CI; the model-backed runner needs a provider |
+| Complete real smoke | [`run-real-smoke.sh`](run-real-smoke.sh) | Explicit release validation; includes backend and browser E2E |
+| Git hooks | [`setup-hooks.sh`](setup-hooks.sh), [`../hooks/`](../hooks/) | On initial checkout; commit hooks run cheap source/structure/syntax checks, with no suites |
+| Build retention | [`build-retention.py`](build-retention.py) | After managed builds/tests; five successful build sets and a 40 GiB cache budget; see [configuration](../docs/development/build-retention.md) |
+| Release | [`release/`](release/) | CI release workflow and signed artifact validation |
+| Owned full Chromium | [`ci/ui-runner.mjs`](ci/ui-runner.mjs) | CI full shards; preserves progress and joined cleanup inside the workflow budget |
+| Cheap PR checks | `make pr-check` | Static feedback and verified frontend patch precheck before publication; no implicit suites |
+| Changed syntax | [`validation/syntax.mjs`](validation/syntax.mjs) | Pre-commit, affected validation and clean PR publication; no runtime suites |
+| Native coverage | [`ci/workspace-coverage.sh`](ci/workspace-coverage.sh) | CI native partitions or their pinned-tool fixtures, from the declared workspace directory |
+| CI diagnostics | [`diagnostics/`](diagnostics/) and [`evals/`](evals/) | Their `.test.mjs` files are selected by CI globs, even when no script names them individually |
 
 ## Opt-in network acceptance
 
-These scripts use disposable profiles and test-only binaries. The script header
-owns exact builds/hosts/flags; [network evidence](../docs/network-design-reference.md#implementation-and-evidence-tracker)
-owns what each observed result establishes. Windows test data, profiles, working
+The [phone enrollment scenario](e2e/pwa-enrollment.mjs) exercises the browser
+client. For group compatibility and scale, follow the
+[channel rehearsal guide](../docs/development/channel-release-rehearsal.md).
+
+The network tests below use disposable profiles and test-only binaries. Check
+each script header for builds, hosts and flags. The
+[network evidence tracker](../docs/network-design-reference.md#implementation-and-evidence-tracker)
+explains what each result establishes. Windows test data, profiles, working
 directories and temporary files belong on drive D.
 
-| Rig                                        | Distinct boundary                                                                                                        |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `e2e-tailnet-macos.py`                     | Direct routed discovery, bidirectional DMs and consented file integrity on two Macs.                                     |
-| `e2e-easytier-macos.py`                    | EasyTier automatic desktop inventory/discovery, bidirectional DMs/group events and consented file integrity on two Macs. |
-| `e2e-tailnet-bridge.py`                    | One bridge introduces clients across isolated discovery scopes.                                                          |
-| `e2e-four-machine-tailnet.py`              | Four-host federation with temporary or installed relays, group delivery and consented files.                                       |
-| `e2e-network-handoff.py`                   | Real Linux interface/IP handoff, queued/new DM receipts and relocated post-office custody; separate from Wi-Fi hardware. |
-| `e2e-post-office-lan.py`                   | Directly consented offline custody/restart and optional mailbox-only local alternative.                                  |
-| `e2e-federation-recovery.py`               | Preferred outage, surviving three-relay chain, file completion after sender restart and partition/rejoin.                |
-| `e2e-routed-sibling.py`                    | Actual SDK pairing/restarts, controlled history sharing and ongoing sibling replay over Tailscale.                       |
-| `frontend/e2e/call-media-physical.spec.ts` | Opt-in real Noise signaling and Tailscale ICE/DTLS browser media; separate from native WebView/hardware quality.         |
+| Rig | Distinct boundary |
+| --- | --- |
+| [`e2e/tailnet-macos.py`](e2e/tailnet-macos.py) | Direct routed discovery, bidirectional DMs and consented file integrity on two Macs. |
+| [`e2e/easytier-macos.py`](e2e/easytier-macos.py) | EasyTier automatic desktop inventory/discovery, bidirectional DMs/group events and consented file integrity on two Macs. |
+| [`e2e/tailnet-bridge.py`](e2e/tailnet-bridge.py) | One bridge introduces clients across isolated discovery scopes. |
+| [`e2e/four-machine-tailnet.py`](e2e/four-machine-tailnet.py) | Four-host federation with temporary or installed relays, group delivery and consented files. |
+| [`e2e/network-handoff.py`](e2e/network-handoff.py) | Real Linux interface/IP handoff, queued/new DM receipts and relocated post-office custody; separate from Wi-Fi hardware. |
+| [`e2e/post-office-lan.py`](e2e/post-office-lan.py) | Directly consented offline custody/restart and optional mailbox-only local alternative. |
+| [`e2e/federation-recovery.py`](e2e/federation-recovery.py) | Preferred outage, surviving three-relay chain, file completion after sender restart and partition/rejoin. |
+| [`e2e/routed-sibling.py`](e2e/routed-sibling.py) | Actual SDK pairing/restarts, controlled history sharing and ongoing sibling replay over Tailscale. |
+| [`frontend/e2e/call-media-physical.spec.ts`](../frontend/e2e/call-media-physical.spec.ts) | Opt-in real Noise signaling and Tailscale ICE/DTLS browser media; separate from native WebView/hardware quality. |
 
-The legacy rigs remain because they test distinct compatibility contracts. They
-are not routine local tests and do not authorize changes to installed services.
+Run these tests only on prepared hosts. Changing installed services needs
+separate authorization.
 The [testing workflow](../docs/testing-feedback-loop.md#explicit-physical-network-acceptance)
 explains selection and the public SDK acceptance host.
 

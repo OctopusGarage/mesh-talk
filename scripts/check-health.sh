@@ -116,6 +116,11 @@ if ! command_exists cargo; then
     exit 1
 fi
 
+if [ "$FAST" != "1" ]; then
+    print_status "success" "Checking the detached fuzz dependency lock..."
+    python3 -B scripts/ci/fuzz-targets.py --check-lock
+fi
+
 # Check code formatting (Rust)
 print_status "success" "Checking Rust code formatting..."
 # Run from the workspace root: `cargo fmt --all` invoked inside a member crate does NOT
@@ -256,7 +261,7 @@ fi
 # Secret scan (gitleaks) — mirrors CI. Warn-skip if not installed.
 print_status "success" "Scanning for secrets (gitleaks)..."
 if command_exists gitleaks; then
-    if ! bash scripts/ci-gitleaks.sh --local >/dev/null 2>&1; then
+    if ! bash scripts/ci/gitleaks.sh --local >/dev/null 2>&1; then
         print_status "error" "Secret scan failed. Inspect redacted findings and revoke confirmed credentials."
         exit 1
     fi
@@ -267,7 +272,7 @@ fi
 # Shellcheck scripts — mirrors CI.
 print_status "success" "Linting shell scripts (shellcheck)..."
 if command_exists shellcheck; then
-    if ! shellcheck --severity=warning scripts/*.sh scripts/release/*.sh .claude/hooks/*.sh hooks/* 2>/dev/null; then
+    if ! bash scripts/ci/shellcheck.sh 2>/dev/null; then
         print_status "error" "shellcheck found warnings."
         exit 1
     fi

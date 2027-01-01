@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { execute } from "../validation/stage.mjs";
 import { removeCliFixture } from "./test-fixtures/cli.mjs";
 
-const owner = fileURLToPath(new URL("../ci-gitleaks.sh", import.meta.url));
+const owner = fileURLToPath(new URL("../ci/gitleaks.sh", import.meta.url));
 const posixFixture = { skip: process.platform === "win32" ? "Linux scanner uses POSIX executable and archive fixtures; workflow policy is checked on every platform" : false };
 const canonical = "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb";
 

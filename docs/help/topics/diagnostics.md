@@ -33,4 +33,4 @@ Read [Find people](find-people.md) for missing peers, [Connect across networks](
 
 ## Further reference
 
-[Troubleshooting reference](https://github.com/OctopusGarage/mesh-talk/blob/main/specifications/troubleshooting_guide.md)
+[Troubleshooting reference](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/operations/troubleshooting-guide.md)

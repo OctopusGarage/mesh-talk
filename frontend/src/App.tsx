@@ -27,7 +27,7 @@ import { usePacks, installedTheme } from "@/store/packs";
 import { useTheme, selectedPackWallpaper, ALL_THEMES } from "@/lib/theme";
 import { prepareInitialPresentation } from "@/lib/initialPresentation";
 import { initialPresentationReady } from "@/lib/api/window";
-import { startLinkedAppearance } from "@/lib/linkedAppearance";
+import { startLinkedAppearance } from "@/lib/linkedDevices/appearance";
 import { useAvatars } from "@/store/avatars";
 import { useAppLock } from "@/store/appLock";
 import { useSettings } from "@/store/settings";

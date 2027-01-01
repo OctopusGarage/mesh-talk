@@ -134,7 +134,7 @@
     {
       "id": "MT-VALIDATION-006",
       "name": "patch coverage distinguishes inapplicable diffs from missing production evidence",
-      "subject_file": "scripts/patch-coverage.mjs",
+      "subject_file": "scripts/validation/patch-coverage.mjs",
       "context_files": [
         "scripts/diagnostics/patch-coverage.test.mjs",
         "frontend/vite.config.ts",

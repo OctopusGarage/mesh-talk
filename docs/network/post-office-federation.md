@@ -159,8 +159,8 @@ manifest means **no trusted federation peers**.
 
 ## Boot services
 
-The [macOS installer](post-office-macos-service.md) accepts
-`--federation-config PATH`; the [Windows installer](post-office-windows-service.md)
+The [macOS installer](../operations/post-office-macos-service.md) accepts
+`--federation-config PATH`; the [Windows installer](../operations/post-office-windows-service.md)
 accepts `-FederationConfig PATH`. Both validate the file with the supplied current
 binary before installation changes, copy it into persistent service data as
 `federation.conf`, and pass its absolute path to the boot service. This permits
@@ -996,7 +996,7 @@ They exclude the LAN bridge, recipient processing and display time.
 
 To also exercise the real bridge, supply `PWA_LIVE_OFFICE_URL` and
 `PWA_LIVE_OFFICE_OPERATOR` (file path) to the existing
-`PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e-pwa-enrollment.mjs`
+`PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e/pwa-enrollment.mjs`
 fixture. Its isolated native office grants one extra random mailbox. Only
 synthetic envelopes for this mailbox cross the public boundary. Browser chat
 and enrollment credentials remain inside the local test topology.

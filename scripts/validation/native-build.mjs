@@ -45,12 +45,19 @@ function requireSource(root, expected) {
   return current.sourceSha;
 }
 
-async function requireCargoExecutables(output, required, paths, root) {
+async function requireCargoExecutables(output, required, paths, root, ciDriver) {
   const records = [];
+  const coreFeatures = [];
+  let reused = 0, compiled = 0;
   for (const line of output.split("\n")) {
     try {
       const record = JSON.parse(line);
-      if (record.reason === "compiler-artifact" && record.executable) records.push(record);
+      if (record.reason !== "compiler-artifact") continue;
+      if (record.executable) records.push(record);
+      if (record.fresh === true) reused++;
+      if (record.fresh === false) compiled++;
+      if (record.target?.name === "mesh_talk_core" && record.target.kind?.includes("lib"))
+        coreFeatures.push(record.features);
     } catch { /* Cargo may interleave plain diagnostics with its JSON messages. */ }
   }
   const suffix = process.platform === "win32" ? ".exe" : "";
@@ -65,9 +72,13 @@ async function requireCargoExecutables(output, required, paths, root) {
       }
     }
   }
+  if (ciDriver && (!coreFeatures.length || coreFeatures.some(features =>
+    !Array.isArray(features) || features.includes("fast-test-kdf") !== Boolean(required.app))))
+    throw Error("Unexpected or missing core features in native CI build");
+  return { reused, compiled };
 }
 
-export async function buildNative({ root = process.cwd(), env = process.env, run = runCommand, log = console.log, ciDriver = false } = {}) {
+export async function buildNative({ root = process.cwd(), env = process.env, run = runCommand, log = console.log, ciDriver = false, ciFrontend = false } = {}) {
   root = path.resolve(root);
   const manifestFile = nativeBuildManifest(root);
   // Failed attempts supersede earlier proof, even when source stayed at the same SHA.
@@ -75,8 +86,13 @@ export async function buildNative({ root = process.cwd(), env = process.env, run
   const sourceSha = requireSource(root);
   if (env.EVAL_SOURCE_SHA && env.EVAL_SOURCE_SHA !== sourceSha) throw Error("Requested native build source SHA differs from HEAD");
   const paths = artifactPaths(root);
+  if (ciFrontend && (env.GITHUB_ACTIONS !== "true" || env.GITHUB_SHA !== sourceSha ||
+      !/^[a-f0-9]{64}$/u.test(env.NATIVE_FRONTEND_SHA256) ||
+      !(await lstat(paths.frontend)).isDirectory() || !(await lstat(path.join(paths.frontend, "index.html"))).isFile() ||
+      await nativeArtifactDigest(paths.frontend) !== env.NATIVE_FRONTEND_SHA256))
+    throw Error("Missing or mismatched native frontend proof");
   const commands = [
-    { program: "npm", args: ["run", "build"], cwd: path.join(root, "frontend") },
+    ...(ciFrontend ? [] : [{ program: "npm", args: ["run", "build"], cwd: path.join(root, "frontend") }]),
     { program: "cargo", args: ["build", "--release", "--locked", "--message-format=json", "--target-dir", "target", "-p", "mesh-talk", "--bin", "mesh-talk", "-p", "mesh-talk-core", "--bin", "mesh-talk-node"], cwd: root, executables: { productionApp: "bin", node: "bin" } },
     // Only the example may use dev features. Keep the production invocation
     // separate. The driver rebuilds both local crates with test features.
@@ -88,6 +104,9 @@ export async function buildNative({ root = process.cwd(), env = process.env, run
         ...(ciDriver ? [
           "--config", "profile.release.package.mesh-talk-core.opt-level=1",
           "--config", "profile.release.package.mesh-talk.opt-level=1",
+          // Split the large test-only core on Windows. The app and CLI above
+          // keep the workspace release profile and never see example features.
+          ...(env.RUNNER_OS === "Windows" ? ["--config", "profile.release.package.mesh-talk-core.codegen-units=4"] : []),
         ] : []),
       ],
     },
@@ -97,13 +116,21 @@ export async function buildNative({ root = process.cwd(), env = process.env, run
     // Windows builds the production binaries cold before compiling the driver.
     const coldWindowsRelease = ciDriver && env.RUNNER_OS === "Windows" && command.executables?.productionApp;
     const timeoutMs = coldWindowsRelease ? 2_400_000 : 1_800_000;
+    const start = performance.now();
     const result = await run(command.program, command.args, { cwd: command.cwd, env, timeoutMs });
+    const elapsed = Math.round(performance.now() - start);
     if (result.output) log(result.output);
     if (result.code !== 0 || result.timedOut || result.error || result.cancelled || result.cleanupUnverified) throw Error(`Native build failed: ${result.error || result.output || (result.timedOut ? "command timed out" : `exit ${result.code}`)}`);
-    if (command.executables) await requireCargoExecutables(requireCommandStdout(result), command.executables, paths, root);
+    if (command.executables) {
+      const { reused, compiled } = await requireCargoExecutables(requireCommandStdout(result), command.executables, paths, root, ciDriver);
+      const phase = command.executables.productionApp ? "production" : "driver";
+      log(`[native-build] ${phase} elapsedMs=${elapsed} reused=${reused} compiled=${compiled}`);
+    }
     requireSource(root, sourceSha);
   }
   const artifacts = await artifactsAt(paths);
+  if (ciFrontend && artifacts.frontend.sha256 !== env.NATIVE_FRONTEND_SHA256)
+    throw Error("Native frontend changed during compilation");
   requireSource(root, sourceSha);
   const manifest = { schema: 1, sourceSha, platform: process.platform, architecture: process.arch, builtAt: new Date().toISOString(), artifacts };
   await mkdir(path.dirname(manifestFile), { recursive: true });
@@ -169,7 +196,10 @@ export async function restoreNativeBuild({ root = process.cwd(), stage, sourceSh
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.length === 2) await buildNative();
   else if (process.argv.length === 3 && process.argv[2] === "--ci-driver") await buildNative({ ciDriver: true });
-  else if (process.argv.length === 4 && process.argv[2] === "--restore") {
+  else if (process.argv[2] === "--ci-frontend" && (process.argv.length === 3 ||
+      (process.argv.length === 4 && process.argv[3] === "--ci-driver"))) {
+    await buildNative({ ciFrontend: true, ciDriver: process.argv[3] === "--ci-driver" });
+  } else if (process.argv.length === 4 && process.argv[2] === "--restore") {
     await restoreNativeBuild({ stage: process.argv[3], sourceSha: process.env.EVAL_SOURCE_SHA, expectedManifestDigest: process.env.NATIVE_MANIFEST_SHA256 });
-  } else throw Error("Usage: node scripts/validation/native-build.mjs [--ci-driver | --restore DIR]");
+  } else throw Error("Usage: node scripts/validation/native-build.mjs [[--ci-frontend] [--ci-driver] | --restore DIR]");
 }

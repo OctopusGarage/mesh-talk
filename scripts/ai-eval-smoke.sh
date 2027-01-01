@@ -11,9 +11,9 @@ if [[ "${1:-}" == "--changed" ]]; then
     "$ROOT_DIR"/*) changed="${changed#"$ROOT_DIR"/}" ;;
   esac
   case "$changed" in
-    AGENTS.md | Makefile | hooks/* | scripts/* | .claude/* | .agents/skills/mesh-talk-evals/SKILL.md | \
+    AGENTS.md | Makefile | hooks/* | scripts/* | services/native-post-office/* | .claude/* | .agents/skills/mesh-talk-evals/SKILL.md | \
       .github/* | docs/evals/* | docs/ARCHITECTURE.md | docs/README.md | \
-      specifications/testing_guidelines.md | specifications/task_completion_criteria.md | \
+      docs/development/testing-guidelines.md | docs/development/completion-criteria.md | \
       crates/mesh-talk-core/src/node/* | crates/mesh-talk-core/src/transport/* | \
       crates/mesh-talk-core/src/discovery/* | crates/mesh-talk-core/src/eventlog/* | \
       crates/mesh-talk-core/src/ratchet/* | crates/mesh-talk-core/src/channel/* | \
@@ -139,8 +139,8 @@ require_contains "hooks/pre-commit" "git diff --cached --check" "pre-commit sour
 require_contains ".github/workflows/check-health.yml" "make eval-smoke" "Health eval-smoke trigger"
 require_contains ".github/workflows/ai-eval.yml" "make ai-eval" "CI/manual real AI eval trigger"
 require_contains ".github/pull_request_template.md" "AI eval / smoke" "PR validation checklist"
-require_contains "specifications/task_completion_criteria.md" "make eval-smoke" "definition-of-done eval entry"
-require_regex "specifications/testing_guidelines.md" "AI eval|eval-smoke" "testing guideline eval entry"
+require_contains "docs/development/completion-criteria.md" "make eval-smoke" "definition-of-done eval entry"
+require_regex "docs/development/testing-guidelines.md" "AI eval|eval-smoke" "testing guideline eval entry"
 
 if [[ "$failures" -gt 0 ]]; then
   printf 'ai-eval-smoke: failed with %s issue(s).\n' "$failures" >&2

@@ -119,7 +119,7 @@ The drawing shows ownership and dependencies, not a requirement that every messa
 
 ### Glossary
 
-The [canonical domain glossary](../GLOSSARY.md) defines identity, conversations,
+The [canonical domain glossary](glossary.md) defines identity, conversations,
 network availability, acceptance and delivery. Use its terms here rather than
 maintaining a second set of definitions. [DDD conventions](architecture/domain-design.md)
 explain overloaded code identifiers and translation rules.
@@ -464,14 +464,23 @@ their exact retry deadline, even without a remote continuation. Control, Directo
 and Optional pages retry once after 250 ms when a local reservation prevents any
 exchange. This covers the entire Optional sweep because a deferred Draft page
 also delays later channel custody observations. The existing scheduler retains
-the cursor and digest. Further consecutive admission failures use the ordinary
-five-second delay. Repeated wakes
-cannot bypass that deadline; releasing capacity resumes the saved page without
-requiring another discovery or user action.
-During an Optional sweep, a transport close before a v2 control or v3 custody
-reply retains the page for one retry after 250 ms. A second close uses the
-existing domain cooldown. A successful exchange restores the retry allowance.
-The existing lane owns the deadline and no additional worker or timer runs.
+the cursor and digest. Group inventory gets one further local admission turn
+after 500 ms. Subsequent admission failures use the ordinary five-second delay.
+Repeated wakes cannot bypass that deadline. Releasing capacity resumes the saved
+page without requiring another discovery or user action.
+
+If the transport closes before the first reply on a Directory v4 inventory
+page or an Optional v2 control or v3 custody page, the worker preserves the
+same page and digest for one retry after 250 ms. The first close still counts
+toward exchange backoff. A second close uses the existing domain cooldown.
+Two v2 DM control closes also defer v3 channel custody for a peer that has
+never completed authenticated GroupControl. If that exact device has already
+completed GroupControl, keep the DM cooldown and upgrade hint but leave
+custody on its own schedule. A previous GroupControl reply cannot clear
+a subsequent custody failure or authorize a custody read. The History
+policy and the authenticated v3 exchange still govern that read.
+A successful exchange restores the retry allowance. The lane retains its
+existing worker and deadline timer.
 The full identity, effective route set and network/privacy generation qualify
 each hint. Changed routes or a new network bypass old pacing; local capacity
 pressure is not negative peer evidence. Deferred prefixes cannot hide later peers,
@@ -970,7 +979,7 @@ Alternatively, `--relay-network` plus `--relay-membership` enables automatic dis
 
 The versioned public manifest provides enrollment, listing and whole-identity revocation, with serialized edits. Changes take effect after restarting each affected relay. Identity rotation requires verified replacement enrollment and removal of the old identity. Revocation cannot erase copies a previously trusted operator already obtained.
 
-See [federation operations](network/post-office-federation.md), [deployment](../specifications/deployment_guide.md), [macOS service](network/post-office-macos-service.md), [Windows service](network/post-office-windows-service.md) and [release artifacts](post-office-release.md). The root-owned macOS boot service requires administrator authorization; configuring a user login item is a different startup guarantee.
+See [federation operations](network/post-office-federation.md), [deployment](operations/deployment-guide.md), [macOS service](operations/post-office-macos-service.md), [Windows service](operations/post-office-windows-service.md) and [release artifacts](post-office-release.md). The root-owned macOS boot service requires administrator authorization; configuring a user login item is a different startup guarantee.
 
 ### Tailscale link shapes and application participation
 
@@ -1143,7 +1152,18 @@ Custody retains its own next-work deadlines, one serial retry/recheck turn and
 existing rotating cursors. A held history or fallback
 exchange cannot prevent a healthy peer's exact durable-have report. Custody
 uses the existing transport admission and peer deadlines; it adds no task,
-queue or connection allowance. During an ordinary recovery network turn, the
+queue or connection allowance.
+
+When a missing sibling report encounters the local per-device socket limit
+before sending its exact query, wait once for that device to release or return
+a socket. The session pool bounds this wait to two seconds inside the existing
+15-second peer deadline. Release all dial permits first. Repeat ordinary
+authenticated admission only if the report is still missing and the same
+certified sibling and endpoint are current. A second denial or a failed query
+leaves recovery to the existing group backoff. Confirmed-holder rechecks and
+replication keep their original admission rules.
+
+During an ordinary recovery network turn, the
 same parent polls its
 existing local-work notification alongside the pinned network future. Each local
 wake advances one bounded checkpoint/presentation turn and yields. The network
@@ -1900,7 +1920,7 @@ requiring an upgrade, even while the older supported domains continue.
 
 ### Device-local reception source
 
-[Reception source](../GLOSSARY.md#acceptance-and-delivery) names the authenticated
+[Reception source](glossary.md#acceptance-and-delivery) names the authenticated
 application peer at the first retained ingress, independently of live versus
 catch-up timing. The message footer distinguishes the sender account, another
 member, a post office and a linked device. A routed connection pinned to a member
@@ -2412,6 +2432,14 @@ domain. Old unscoped preference journals are preserved rather than guessed to
 belong to an adopted account. Explicit source preparation republishes its saved
 portable choices; a joining device cannot seed unrelated local defaults.
 
+On a first history page with no known digest, send mutually enabled Appearance
+and Contacts preferences after the device certificates and before selecting
+the archive. Recheck the exact sibling, policy revision and recall state on
+every frame. The receiver still checks the author and local policy at commit.
+If the archive changes, retain accepted preferences and fail the page without
+advancing history. A known digest still requires comparison before sending
+preferences. Continuations never repeat them.
+
 The device dialog names the enrollment direction before either action: the code
 issuer keeps its account, and the code submitter adopts it. The submitter sees the
 selected device, current/target account IDs, and explicit consent to replace this
@@ -2460,9 +2488,15 @@ transport verification. Older hosts without route provenance retain dial-time
 validation.
 
 Each pairing dial, including permit/admission waiting and staggered candidates,
-has a 25-second ceiling; individual route authentication retains the transport
-owner's adaptive deadline. The authenticated request/response shares one
-adaptive control budget (15–60 seconds) for both send and receive. Timeout drops
+has a 25-second ceiling. The shared dialer also caps the entire route race at
+20 seconds. Before sending a pairing proof, the joining device can wait
+behind an active handshake for the same identity, endpoint and privacy
+generation. It uses the existing RouteProgress wait within both deadlines,
+holds no TCP permit while queued and keeps Ordinary priority. After admission
+it must still authenticate the pinned peer on a fresh connection. Individual
+route authentication retains the transport owner's adaptive deadline.
+Sending the request and receiving the authenticated response share one
+adaptive control budget (15–60 seconds). Timeout drops
 the attempt and its socket/permits. It never retries a possibly consumed code.
 The host preserves typed route, connection, response-timeout, clean-close,
 history-capability and protocol failures for localized inline recovery guidance;
@@ -2523,17 +2557,31 @@ Authenticated sibling Wake hints carry invalidation metadata only. Their bounded
 existing worker remains active when optional history, attachment, appearance and
 contact synchronization are disabled, so mandatory account control requests and
 results can progress promptly. Every subsequent content exchange independently
-enforces its category permissions. Before the first V2 Wake write, a full
-per-device socket budget permits one wait of up to two seconds inside the
-existing five-second exchange. The failed dial releases its permits first.
-On a matching release or idle return, recheck the certified sibling and repeat
-normal checkout and authenticated admission for the same revision. This adds
-no retry after transmission. A remaining local TCP or authentication rejection
+enforces its category permissions. The publisher admits the initial snapshot
+of eligible siblings on its first poll, sharing the same two senders with
+later publications. The first periodic repair is due five minutes after
+startup. Admission does not imply a connection or an acknowledgement.
+The V2 Wake negotiation has one peer socket wait of up to two seconds
+within its five-second deadline. A failed dial releases its permits first.
+Only local peer saturation before a write qualifies. If an authenticated
+peer closes a fresh session probe before acknowledgement, the permitted
+one-shot Wake dial can use the same wait if it remains available. A stale
+stream replacement grants no wait. On release or idle return, recheck
+certification and repeat normal admission for the same revision. The
+one-shot dial still requires a fresh authenticated socket. Waiting never
+authorizes another frame. A remaining local TCP or authentication rejection
 leaves the Wake revision unacknowledged for sparse reconciliation while the peer
 remains eligible. A newer durable local publication may bypass
 only that local-admission cooldown through the existing notification/debounce;
 remote exchange or capability failures retain their sixty-second cooldown even
 when another local publication occurs. Neither path adds a sender or TCP slot.
+
+An authenticated Wake can arrive between document pages, including during
+local admission backoff. When a directed pull reaches a queued comparison,
+the receiver keeps the checkpoint and its retry deadline. One pending
+refresh per peer and lane revisits earlier domains after that comparison
+finishes. Repeated requests share the same queue entry. An unrelated
+maintenance notification cannot grant this follow-up to a queued page.
 
 The two existing mandatory account-document workers reserve one slot for
 GroupControl and one for GroupInventory/DeviceHostname. Their independent
@@ -2582,6 +2630,14 @@ neither retires protocol support nor reports a network failure. An active select
 executor is not restarted by repeated status polling. Terminal operations retire
 that priority, allowing unrelated sibling metadata to resume. Accepted mutations
 are never cancelled by this scheduling rule, and worker/TCP limits do not increase.
+
+A Control reply can restore an operation capability without changing any
+document. Compare the authenticated kinds with the same device's unexpired
+60-second observation. When the reply adds support and a local request selects
+that executor, the sync owner schedules one coalesced local maintenance turn.
+The publisher rechecks current support before including a request body.
+Renewals with unchanged live kinds, deferred pages and unselected devices
+do not request this work. Only a changed publication needs a new sibling Wake.
 
 An initial Control dial timeout owns no response bytes or continuation. If the
 original operation still selects that full device identity, a strictly newer
@@ -2649,6 +2705,16 @@ original resume page and an active locally selected executor remain protected.
 The replacement page is followed by the owed interrupted page before more sender
 hints; a hint storm cannot repeatedly cancel either turn. Completed initial
 credits do not protect every later page of an unfinished pair.
+If an authenticated Wake from B interrupts A, consuming the hint at dispatch
+does not spend B's replacement turn. The Control owner retains one entry per
+replacement sender, keyed by full device identity. When local admission
+defers B, only A's saved resume waits for B's first 250 ms retry. Both use
+the existing cursor deadline. Explicit local selection still wins and other
+ready peers can run. Repeated contention keeps B protected when eligible
+without extending A's wait into the five-second backoff. An admitted attempt,
+including remote failure, consumes that protection. Losing either identity
+or changing policy clears the entry. No socket or worker waits on the entry.
+
 For an unpaired interrupted read, local admission deferral preserves its
 resume priority until the next eligible attempt. Local pressure before
 exchange also preserves the negotiated Control version, the exact role or
@@ -2671,6 +2737,12 @@ parent scheduler or delay otherwise ready document workers. On completion, the
 parent still checks the captured policy revision and certified sibling before
 scheduling selected files; cancellation retains the blocking worker's admission
 until it exits.
+
+For a V2 Appearance read with History, Attachments and Contacts off, the
+first dial may use the same bounded peer socket wait before writing. It
+stays inside the five-second negotiation. A stale stream replacement and
+a legacy history dial cannot wait for a slot. The existing preference
+cursor still owns the single 500 ms retry after local admission failure.
 
 Local history admission backpressure retains the peer, history/favorites cursors
 and pending refresh through the existing five-second backoff. The queued retry
@@ -5058,16 +5130,18 @@ The gate registry retains at most 256 live keys, prunes only expired weak entrie
 and never evicts an active owner into a duplicate gate. Ordinary callers retain
 two-second local-backpressure admission, so account negotiation can observe local
 contention before its own deadline and preserve verified progress. Bounded
-delivery exchanges explicitly select RouteProgress admission: at most the exact
-route's adaptive authentication deadline plus the two-second outbound TCP
-capacity wait, while their enclosing dial/control deadlines remain authoritative.
+delivery exchanges and device pairing explicitly select RouteProgress
+admission. They wait at most the exact route's adaptive authentication
+deadline plus the two-second outbound TCP capacity wait. The enclosing
+dial and control deadlines still apply.
 Immediate direct channel fanout uses this budget inside its 15-second peer
 turn. An ordinary dial can own the same endpoint for the entire TCP capacity
 wait before the live sender can request its reserved slot. Background channel
 repair retains ordinary backpressure. Both paths still check for reuse first.
-This policy is separate from priority and does not apply to unrelated account,
-background or interactive consumers. Generic TCP capacity admission retains its
-two-second wait; the actual handshake retains its adaptive route deadline.
+Calls, background repair and ordinary account negotiation keep the
+two-second local wait. The wait policy is independent of queue priority.
+Generic TCP capacity admission retains its two-second wait. The actual
+handshake retains its adaptive route deadline.
 Dropping a waiter, race loser or caller releases its owned state.
 Network/session clearing cannot discard an active gate; old work must retire or
 cancel before another request for that same key begins. These hints authorize

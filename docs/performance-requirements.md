@@ -24,15 +24,41 @@ limit and four member readers. Session retirement and personal invalidation
 supersede the recheck. Never schedule it for deletion of a known row or idle
 full refresh. See `channelRefresh.test.ts`.
 
-For preference-only history admission, keep one short retry per peer cursor
-after local pressure. A second denial waits five seconds. A successful page,
-route replacement or policy change restores the allowance. No new task,
-startup read or idle timer is needed.
+For an Appearance read with History, Attachments and Contacts off, a full
+peer socket budget may delay the first V2 dial by up to two seconds within
+the existing five-second negotiation. Release all dial permits before
+waiting. Use the same admission owner as Wake. The scheduler retains one
+500 ms retry per preference-only cursor after local pressure. A second
+denial waits five seconds. A successful page, route replacement or policy
+change restores the allowance. Bulk history keeps immediate peer denial.
+The `preference_only_history_` tests cover release and saturation without
+an extra worker, socket or idle timer.
+
+For a mixed first page with no known digest, use the existing connection
+to send each enabled preference once before archive selection. Keep one
+snapshot for the combined digest. Preserve the unchanged-digest shortcut,
+continuation rules, page deadline and history backoff. A failed archive
+must not schedule an additional preference pull.
 
 For the dedicated Directory cursor, a v4 transport close before the first
 header permits one more page turn after 250 ms on the existing worker deadline.
 A second close retains the five-minute compatibility cooldown. A successful
 page restores the allowance. No extra idle work, worker or timer is needed.
+
+For a directed sibling refresh during a queued document comparison, resume
+the saved page no earlier than its existing deadline and coalesce
+demand into at most one follow-up pass. Keep the same worker and queue entry.
+Completion, policy replacement or loss of certification retires the
+pending refresh.
+The [queued Wake regression](../crates/mesh-talk-core/src/node/account_sync/document_comparison_tests.rs)
+checks three requests during one deferral, two completed passes and an
+empty queue without periodic repair.
+
+On the Optional cursor, a DM control cooldown still suppresses the custody
+probe for an unproven peer. For a device with authenticated GroupControl
+support, retain the ordinary custody page in that sweep. Keep the existing
+single 250 ms retry and five-minute backoff for custody itself. See the
+[document retry contract](network-design-reference.md#person-presence-contract).
 
 ## Preserve interactive send and receive capacity
 
@@ -70,8 +96,21 @@ lock, loss of visibility or disconnection. No startup probe, idle timer or
 persistent result is needed. Exercise an unavailable office alongside a
 verified desktop in the enrollment fixture.
 
-For a sibling Wake, hold all four peer sockets and release one after the
-first local rejection. Require the original revision's authenticated reply
+For explicit device pairing, hold authentication admission for the exact
+endpoint past two seconds. The queued request must consume no TCP capacity
+or code attempt. Require one authenticated exchange after release. Under
+sustained contention the wait is bounded by the route's authentication
+budget plus two seconds, inside the existing 20-second dial and 25-second
+pairing limits. General calls and account negotiation keep their original
+wait. No work starts at launch or idle. Cancellation and timeout drop the
+waiter without scheduling a retry.
+
+For a sibling Wake, start the publisher between timer ticks with a reachable
+certified sibling. Require sender admission on the first poll and retirement
+on cancellation. Use the existing two senders and a single five-minute
+repair interval without a duplicate startup tick.
+Hold all four peer sockets and release one after the first local rejection.
+Require the original revision's authenticated reply
 without a second publication. Under sustained pressure, the single wait ends
 at two seconds within the five-second exchange. The two existing senders
 hold no global TCP or authentication permits while waiting. Cancellation
@@ -97,6 +136,12 @@ For a deferred Control page, occupy all four peer sockets after negotiating
 v7. On the next eligible turn, verify that the first admitted request uses
 v7 with the saved cursor and both digests. Local pressure requires no extra
 capability round trip, worker or idle timer. Keep the original retry schedule.
+
+For a cross-peer [Control replacement](network-design-reference.md#g-linking-and-ongoing-account-synchronization),
+verify that only the interrupted background resume shares the first 250 ms
+deadline. A second refusal must leave that peer eligible during the longer
+backoff. Check that explicit selection can still proceed and that the
+replacement state retires on admission, remote failure or identity loss.
 
 Exercise new account-group operations through their journal executor as
 well as the ordinary channel send entry. A retry or reopened journal must
@@ -1816,7 +1861,7 @@ These are in-memory candidate budgets. Measure process I/O separately.
 
 Linked receipt recovery reads at most eight pages per turn. Keep only the
 current and last completed scan digests for this owner. In the
-[24-page regression](../frontend/src/lib/linkedReadReceipts.test.ts), a
+[24-page regression](../frontend/src/lib/linkedDevices/readReceipts.test.ts), a
 repeat recovery wake with unchanged content needs at most one metadata
 item. On a digest miss apply that item and resume at its cursor with the
 usual 64-item limit. Startup and live notifications retain full pages.
@@ -1831,12 +1876,12 @@ immutable ledger during the bounded domain scan. Release it on completion,
 failure, opt-out or owner retirement. On a page failure, retry pending local
 work only under valid consent. A new local read during a pending page starts
 publication without also submitting the original entries. See
-[linked read receipts](../frontend/src/lib/linkedReadReceipts.test.ts).
+[linked read receipts](../frontend/src/lib/linkedDevices/readReceipts.test.ts).
 Measure physical reads independently on the installed app.
 
-After the initial local baseline, [paused contact recovery](../frontend/src/lib/linkedContacts.test.ts)
+After the initial local baseline, [paused contact recovery](../frontend/src/lib/linkedDevices/contacts.test.ts)
 checks policy without rereading favorites, hidden contacts or account
-preferences. [Paused appearance recovery](../frontend/src/lib/linkedAppearance.test.ts)
+preferences. [Paused appearance recovery](../frontend/src/lib/linkedDevices/appearance.test.ts)
 skips account records and retains the local settings check. On resumption,
 test a changed value, an equal projection and a prior partial commit.
 
@@ -2700,7 +2745,7 @@ Keep each mandatory offline shell, including development icons, within its
 1 MiB regression budget. Check the worker file list with real protocol
 bindings before deployment in `scripts/validation/pwa-wasm.mjs` and
 measure uncontrolled and controlled navigation separately (under 2 s and
-500 ms in the [enrollment fixture](../scripts/e2e-pwa-enrollment.mjs)).
+500 ms in the [enrollment fixture](../scripts/e2e/pwa-enrollment.mjs)).
 Report the OS-selected startup image separately. It must not be required
 for offline readiness. Recheck these budgets against measured startup and
 repair cost when adding capabilities. Do not count all screen variants as
@@ -2750,11 +2795,16 @@ deadline through the next attempt so repeated contention cannot renew the
 first 500 ms retry. Check the [retry owner](architecture/scheduled-work.md#choose-an-existing-owner)
 with optional history disabled and no unrelated activity.
 
-Gate optional reuse on both supply and demand. For [sticker delivery](features/CUSTOMIZATION_PACKS.md#sticker-message-delivery),
+Gate optional reuse on both supply and demand. For [sticker delivery](features/customization-packs.md#sticker-message-delivery),
 no local sources means zero pending-file pages, even on repair. Use the existing
 account-scoped personal metadata load (up to 2,048 rows, 2 MiB) when there is no
 pack. Never load artwork to decide whether to query demand. With sources, keep
 32-row turns, serial registration and a bounded retry from the first page.
+
+For [Control capability recovery](network-design-reference.md#g-linking-and-ongoing-account-synchronization),
+use the current page result and selected peer set. A capability gain may set
+the existing local maintenance bit once. Repeated positive probes must leave
+it clear. Do not add journal scans on every reply or periodic refresh work.
 
 Do not classify a permanently retrying historical queue as an unlimited active
 workload. Distinguish actionable progress from blocked work, record its outcome

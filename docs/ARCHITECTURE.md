@@ -16,7 +16,7 @@ for cross-module design contracts, illustrated scenarios and development guardra
 
 ---
 
-Use the [canonical domain glossary](../GLOSSARY.md) and
+Use the [canonical domain glossary](glossary.md) and
 [DDD conventions](architecture/domain-design.md) for terminology and identifier translations.
 This reference owns technical mechanisms and invariants.
 
@@ -1112,7 +1112,7 @@ the bytes. Raster images sent as media are automatic up to 16 MiB. SVG and
 larger images require approval. The recipient checks
 the first decrypted chunk against the claimed raster signature before durably ingesting it,
 while text and legacy ID-only stickers remain ordinary message events. New
-[sticker media](features/CUSTOMIZATION_PACKS.md#sticker-message-delivery) uses the same
+[sticker media](features/customization-packs.md#sticker-message-delivery) uses the same
 encrypted media manifest and chunk path, with bounded presentation metadata in
 the filename so deployed media-capable clients still show the image. Same-host,
 same-deadline verified transfer reuse does not share keys between conversations.
@@ -2682,7 +2682,7 @@ owners, lets admitted synchronous database work return, then releases profile
 ownership. Unix SIGINT/SIGTERM use this path. Windows hard service termination
 requires separate crash/reopen evidence. See the
 [relay resource bounds](network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds)
-and [data-directory ownership](../specifications/deployment_guide.md#data-directory-ownership).
+and [data-directory ownership](operations/deployment-guide.md#data-directory-ownership).
 
 Profile maintenance records pending conversations on disk and examines candidates
 in bounded steps. A background indexed scan charges at most 32 work units

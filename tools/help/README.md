@@ -97,6 +97,6 @@ The public reader shares [the project theme](../../site/theme.css) and its licen
 self-hosted heading font with the landing page. [Reader layout](style.css) adds
 article typography and grouped topic navigation. The build copies these assets
 into current and versioned output; generated HTML/CSS is not maintained by hand.
-See [documentation ownership](../../docs/DOCUMENTATION_GUIDELINES.md) for content
+See [documentation ownership](../../docs/development/documentation-guidelines.md) for content
 and styling conventions. Offline application help uses the same manual sources
 inside the desktop app's own visual system.

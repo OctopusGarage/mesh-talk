@@ -86,6 +86,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 80
     env:
+      # The repository's stable channel can override rustup default on a different runner.
+      RUSTUP_TOOLCHAIN: ${{ needs.plan.outputs.rust }}
       CARGO_INCREMENTAL: '1'
       MUTATION_PLAN_DIGEST: ${{ needs.plan.outputs.digest }}
       MUTATION_PLAN_ATTEMPT: ${{ needs.plan.outputs.producer_attempt }}
@@ -175,6 +177,7 @@ jobs:
       max-parallel: 8
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
+      RUSTUP_TOOLCHAIN: ${{ needs.plan.outputs.rust }}
       CARGO_INCREMENTAL: '1'
       MUTATION_PLAN_DIGEST: ${{ needs.plan.outputs.digest }}
       MUTATION_PLAN_ATTEMPT: ${{ needs.plan.outputs.producer_attempt }}

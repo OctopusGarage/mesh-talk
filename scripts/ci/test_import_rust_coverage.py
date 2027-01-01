@@ -7,7 +7,8 @@ import unittest
 import warnings
 import zipfile
 
-verify = runpy.run_path(str(Path(__file__).with_name("import-rust-coverage.py")))["verify_report"]
+helpers = runpy.run_path(str(Path(__file__).with_name("import-rust-coverage.py")))
+verify = helpers["verify_report"]
 
 
 class RustCoverageImport(unittest.TestCase):
@@ -35,13 +36,29 @@ class RustCoverageImport(unittest.TestCase):
         with zipfile.ZipFile(blob) as archive:
             return b"".join(verify(archive, self.evidence, self.report, {self.path}))
 
+    def test_requires_the_exact_default_inventory_from_the_receipt(self):
+        original = b'[{"id":"pkg::test"}]'
+        for data in (original, b"[]", None):
+            blob = io.BytesIO()
+            with zipfile.ZipFile(blob, "w") as archive:
+                receipt = {"inventoryFiles": {"inventory-0.json": hashlib.sha256(original).hexdigest()}}
+                archive.writestr("receipt.json", json.dumps(receipt))
+                if data is not None:
+                    archive.writestr("inventory-0.json", data)
+            with self.subTest(data=data), zipfile.ZipFile(blob) as archive:
+                if data == original:
+                    self.assertEqual(helpers["verified_inventory"](archive), original)
+                else:
+                    with self.assertRaises(ValueError):
+                        helpers["verified_inventory"](archive)
+
     def test_imports_only_checked_lcov_with_repo_relative_paths(self):
         self.assertEqual(self.imported(path=r"D:\a\app\app\crates\core\src\lib.rs"),
                          b"SF:crates/core/src/lib.rs\nDA:1,3\nend_of_record\n")
 
     def test_rejects_mismatched_coverage_identity_digest_and_paths(self):
         for update in [{"sourceSha": "b" * 40}, {"runId": "4321"}, {"runAttempt": "2"},
-                       {"coverageSha256": "0" * 64}, {"shard": 2}]:
+                       {"coverageSha256": "0" * 64}, {"shard": 2}, {"scope": "native"}]:
             with self.subTest(update=update), self.assertRaises(ValueError):
                 self.imported(update=update)
         for args in [{"path": "D:/a/app/app/../lib.rs"}, {"path": "D:/a/app/app/missing.rs"},

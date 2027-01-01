@@ -4,10 +4,20 @@ import assert from "node:assert/strict";
 const failures = new Set(["failure", "timed_out", "startup_failure", "action_required", "stale"]);
 const finished = new Set(["success", "skipped", "neutral"]);
 
+export const rustExecutionSteps = new Set([
+  "Execute the exact archive cohort",
+  "Test + coverage (macOS)",
+  "Run native remaining cases alongside Host",
+  "Execute validated four-worker partition",
+  "Test serial ASan partition",
+  "Run validated serial shard and export partial coverage",
+]);
+
 export function stepArea(step) {
+  if (rustExecutionSteps.has(step)) return "tests";
   if (/clippy|eslint|lint|format|prettier|typecheck/i.test(step)) return "static";
   if (/coverage/i.test(step)) return "coverage";
-  if (/playwright|browser|e2e|native scenario/i.test(step)) return "scenario";
+  if (/playwright|browser|e2e|native scenario|Run real React portable workflows/i.test(step)) return "scenario";
   if (/checkout|install|setup|download|upload|restore|cache/i.test(step)) return "environment";
   if (/build|compile|archive/i.test(step)) return "build";
   if (/test|validated .*partition/i.test(step)) return "tests";

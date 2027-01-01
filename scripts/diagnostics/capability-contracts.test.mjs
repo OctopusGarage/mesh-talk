@@ -79,7 +79,7 @@ test("capability pilots link maintained domain and architecture rules", () => {
       assertDocumentReference(invariant.reference);
   }
   assert.match(
-    read("GLOSSARY.md"),
+    read("docs/glossary.md"),
     /core's successful admission of outgoing content/u,
   );
   assert.match(

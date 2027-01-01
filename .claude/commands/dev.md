@@ -19,7 +19,7 @@ nice -n 10 cargo run -p mesh-talk-core --bin mesh-talk-node -- \
 ```
 
 A second node needs another directory/identity. Production service setup and
-password files are documented in `specifications/deployment_guide.md`; this is a
+password files are documented in `docs/operations/deployment-guide.md`; this is a
 local development example. Do not deploy test-only cheap-KDF binaries.
 
 Report the mode, listener/port, owned PID and stop command. Claim discovery only

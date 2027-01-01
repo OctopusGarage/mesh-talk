@@ -3,9 +3,12 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { rustExecutionSteps } from "./pr-feedback.mjs";
 import { archiveProfile } from "./windows-coverage.mjs";
+import {
+  allocationMessage, confirmedRunnerError, failedOnlyAt, isolatedMacArchiveLoss, macArchive, unallocated,
+} from "./runner-recovery.mjs";
 
-const allocationMessage = "The job was not acquired by Runner of type hosted even after multiple attempts";
 const macShards = archiveProfile("macos-remaining").partitions;
 const macShardPattern = macShards.join("|");
 const responsePaths = new Set(
@@ -13,7 +16,7 @@ const responsePaths = new Set(
     (name) => `.github/workflows/${name}.yml`,
   ),
 );
-// Restrict recovery to known independent jobs or consumers with qualified partial-rerun contracts.
+// Only these consumers qualify without the separate archive producer checks.
 const recoverableJobs = new Map([
   [
     ".github/workflows/ci.yml",
@@ -28,13 +31,6 @@ const label = (value) =>
   String(value)
     .replace(/[\r\n]/g, " ")
     .replace(/[\\[\]<>&`*_]/g, (char) => `&#${char.charCodeAt(0)};`);
-
-const rustExecutionSteps = new Set([
-  "Execute the exact archive cohort",
-  "Execute validated four-worker partition",
-  "Test serial ASan partition",
-  "Run validated serial shard and export partial coverage",
-]);
 
 export function nextestFailures(log, failedSteps) {
   // GitHub rounds step boundaries to seconds. Adjacent steps can emit output
@@ -71,14 +67,7 @@ function isDependentGuard(run, lost, collector, jobs) {
   const platform = mac ? "macOS" : "Linux";
   const expectedCollector = mac ? "checks (macos-latest)" : "checks (ubuntu-latest)";
   const guard = `Require every actual ${platform} lane before collection`;
-  if (collector.name !== expectedCollector || !Array.isArray(collector.steps)) return false;
-  const unsuccessfulSteps = collector.steps.filter((step) => !["success", "skipped"].includes(step.conclusion));
-  if (
-    unsuccessfulSteps.length !== 1 ||
-    unsuccessfulSteps[0].name !== guard ||
-    unsuccessfulSteps[0].conclusion !== "failure"
-  )
-    return false;
+  if (collector.name !== expectedCollector || !failedOnlyAt(collector, guard)) return false;
 
   // The guard checks the sibling outcomes; Linux also checks the immutable producer metadata ID.
   // Successful Linux consumers explicitly validate that same ID before reading their archives.
@@ -168,32 +157,22 @@ export function inspectFailure({ run, repository, server = "https://github.com",
     }
   }
 
-  const candidates = failed.filter(
-    (job) =>
-      recoverableJobs.get(run.path)?.test(job.name) &&
-      ["failure", "cancelled"].includes(job.conclusion) &&
-      job.runner_id === 0 &&
-      job.runner_name === "" &&
-      Array.isArray(job.steps) &&
-      job.steps.length === 0,
-  );
-  const job = candidates.length === 1 ? candidates[0] : undefined;
-  const other = failed.filter((item) => item !== job);
+  const candidates = failed.filter((job) => {
+    const other = failed.filter(item => item !== job);
+    if (job.name === macArchive) return isolatedMacArchiveLoss(run, job, jobs, other);
+    return recoverableJobs.get(run.path)?.test(job.name) && unallocated(job) &&
+      (!other.length || (other.length === 1 && isDependentGuard(run, job, other[0], jobs)));
+  });
   let rerunJob;
-  if (job && (other.length === 0 || (other.length === 1 && isDependentGuard(run, job, other[0], jobs)))) {
+  if (candidates.length === 1) {
+    const [job] = candidates;
     let notes = [];
     try {
       notes = pages(`repos/${repository}/check-runs/${job.id}/annotations`).flat();
     } catch {
       lines.push("", "GitHub annotations were unavailable. Inspect the original job.");
     }
-    const errors = notes.filter((note) => note.annotation_level === "failure");
-    if (
-      errors.length === 1 &&
-      errors[0].message === allocationMessage &&
-      notes.every((note) => ["failure", "notice"].includes(note.annotation_level))
-    )
-      rerunJob = job.id;
+    if (confirmedRunnerError(notes, allocationMessage, job)) rerunJob = job.id;
   }
   lines.push(
     "",

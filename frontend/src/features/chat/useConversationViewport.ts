@@ -208,7 +208,9 @@ export function useConversationViewport(
         // This movement belongs to layout restoration, not the previous gesture.
         // Its delayed scroll event must not replace the retained reader anchor.
         if (!wheelStep) userInteractionUntil.current = 0;
-        scroller.scrollTop += delta;
+        // WebKit can truncate fractional scrollTop writes. Round the target
+        // so the residual stays within the half-pixel correction threshold.
+        scroller.scrollTop = Math.round(scroller.scrollTop + delta);
       }
       anchor.viewportTop = bounds.top;
       anchor.viewportHeight = bounds.bottom - bounds.top;
@@ -219,7 +221,7 @@ export function useConversationViewport(
   const viewedRef = useRef(onViewed);
   viewedRef.current = onViewed;
   const measureRows = useCallback(
-    (captureAnchor = true) => {
+    (mode: "observe" | "input" | "settled") => {
       const scroller = scrollerRef.current;
       if (!scroller || !isRefreshVisible()) return;
       // A late scroll-stop, image load or gesture deadline can run before
@@ -239,17 +241,24 @@ export function useConversationViewport(
         const rect = row.getBoundingClientRect();
         return rect.bottom > bounds.top && rect.top < bounds.bottom;
       });
-      if (captureAnchor && visible[0] && !isAtBottom(scroller)) {
+      if (mode !== "observe" && visible[0] && !isAtBottom(scroller)) {
         pendingUserAnchor.current = false;
+        const id = visible[0].dataset.messageId!;
+        // Keep the original offset across successive loads and stop events.
+        // Recapturing each rounding residual would let the same row drift.
+        const retained = mode === "settled" ? anchors.current.get(key) : null;
         const itemIndex =
           visible[0].closest<HTMLElement>("[data-index]")?.dataset.index;
         anchors.current.set(key, {
-          id: visible[0].dataset.messageId!,
+          id,
           index:
             itemIndex !== undefined && Number.isInteger(Number(itemIndex))
               ? Number(itemIndex)
               : null,
-          offset: visible[0].getBoundingClientRect().top - bounds.top,
+          offset:
+            retained?.id === id
+              ? retained.offset
+              : visible[0].getBoundingClientRect().top - bounds.top,
           viewportTop: bounds.top,
           viewportHeight: bounds.bottom - bounds.top,
         });
@@ -367,7 +376,11 @@ export function useConversationViewport(
         if (scroller.scrollTop !== top) scroller.scrollTop = top;
       }
       pinLiveEdge();
-      measureRows(pendingUserAnchor.current && !pendingScrollIntent.current);
+      measureRows(
+        pendingUserAnchor.current && !pendingScrollIntent.current
+          ? "input"
+          : "observe",
+      );
       // A deferred correction can move the viewport without a scroll event.
       const bottom = isAtBottom(scroller);
       if (saved !== undefined) atBottom.current.set(key, bottom);
@@ -427,22 +440,18 @@ export function useConversationViewport(
       )
         return;
 
-      // Virtuoso may compensate for a decoded predecessor after the resize
-      // observer already restored the reader. Its size commit can precede
-      // the next scroll event without changing the list height again.
-      const measured = records.some(
-        (record) =>
-          record.type === "attributes" &&
-          record.target.parentElement === observedList,
+      // After resize compensation, Virtuoso can swap a decoded predecessor
+      // for its old padding estimate before publishing the new size. Either
+      // change can move the reader before the next scroll or resize event.
+      const itemsChanged = records.some((record) =>
+        record.type === "childList"
+          ? record.target === observedList
+          : record.target.parentElement === observedList,
       );
-      const interacting = performance.now() < userInteractionUntil.current;
-      if (measured && !interacting) {
+      if (!itemsChanged) return;
+      if (performance.now() >= userInteractionUntil.current) {
         restoreVisibleAnchor();
-      } else if (
-        interacting &&
-        wheelDirection.current &&
-        (measured || records.some((record) => record.target === observedList))
-      ) {
+      } else if (wheelDirection.current) {
         // Preserve forward movement during a wheel gesture.
         restoreVisibleAnchor(wheelDirection.current);
       }
@@ -619,12 +628,12 @@ export function useConversationViewport(
           itemIndex !== undefined &&
           Number.isInteger(Number(itemIndex)) &&
           Number(itemIndex) !== anchor?.index;
-        restoreVisibleAnchor(
+        const wheelStep =
           anchorIndexChanged || !preserveWheelDirection
             ? 0
-            : wheelDirection.current,
-        );
-        measureRows();
+            : wheelDirection.current;
+        restoreVisibleAnchor(wheelStep);
+        measureRows(wheelStep ? "input" : "settled");
       }
       setIsScrolling(scrolling);
     },
@@ -649,7 +658,7 @@ export function useConversationViewport(
         if (anchors.current.has(key) && !pendingScrollIntent.current) {
           stationaryMediaAnchor.current = true;
           restoreVisibleAnchor();
-          latestMeasureRows.current();
+          latestMeasureRows.current("settled");
         }
         setUserGestureActive(false);
       }, 250);
@@ -670,7 +679,7 @@ export function useConversationViewport(
       ) {
         stationaryMediaAnchor.current = true;
         restoreVisibleAnchor();
-        measureRows();
+        measureRows("settled");
       }
     },
     onClickCapture(event: React.MouseEvent) {
@@ -795,7 +804,7 @@ export function useConversationViewport(
         anchors.current.delete(key);
         pendingUserAnchor.current = true;
       }
-      measureRows(userScrolling && !geometryChanged);
+      measureRows(userScrolling && !geometryChanged ? "input" : "observe");
       pendingScrollIntent.current = false;
       if (userScrolling) userInteractionUntil.current = performance.now() + 250;
       const bottom = isAtBottom(scroller);

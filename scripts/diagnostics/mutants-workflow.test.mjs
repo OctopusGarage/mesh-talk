@@ -29,6 +29,15 @@ test("deep selection precedes native work and dynamically admits every bounded c
   assert.doesNotMatch(workflow, /MUTATION_WORKERS: ['"]4['"]|worker: \[0, 1, 2, 3\]/u);
 });
 
+test("both mutation consumers select the plan compiler even with a stable workspace override", () => {
+  for (const job of ["baseline", "mutants"]) {
+    const [settings, steps] = workflow.split("  " + job + ":\n")[1].split(/\n  \S+:\n/u)[0].split("    steps:\n");
+    assert.match(settings, /^    env:\n(?:      .*\n)*      RUSTUP_TOOLCHAIN: \$\{\{ needs.plan.outputs.rust \}\}$/mu, job);
+    assert.match(steps, /rust-toolchain@stable\n        with:\n          toolchain: \$\{\{ needs.plan.outputs.rust \}\}/u, job);
+  }
+  assert.match(helper, /assert.deepEqual\(envelope.identity, identity,/u);
+});
+
 test("trusted immutable producer artifacts carry their actual attempts through reruns", () => {
   for (const value of ["MUTATION_PLAN_DIGEST", "MUTATION_PLAN_ATTEMPT", "MUTATION_BASELINE_DIGEST", "MUTATION_BASELINE_ATTEMPT"]) assert.match(workflow, new RegExp(`${value}:`));
   assert.match(workflow, /artifact-ids: \$\{\{ needs.plan.outputs.artifact_id \}\}/u);

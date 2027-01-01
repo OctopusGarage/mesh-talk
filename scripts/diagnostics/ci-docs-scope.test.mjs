@@ -159,7 +159,6 @@ test("rejects forged merge source metadata", async (t) => {
 });
 for (const name of [
   "push",
-  "merge_group",
   "schedule",
   "workflow_dispatch",
   "local",
@@ -177,7 +176,11 @@ for (const file of [
   "docs/quality-gates.md",
   "docs/testing-feedback-loop.md",
   "docs/ai-coding-reliability.md",
-  "docs/DOCUMENTATION_GUIDELINES.md",
+  "docs/implementation-status.md",
+  "docs/development/documentation-guidelines.md",
+  "docs/development/conventions.md",
+  "docs/development/completion-criteria.md",
+  "docs/development/testing-guidelines.md",
   "docs/.hidden.md",
   "docs/a\nb.md",
 ])
@@ -304,7 +307,14 @@ test("caller hints cannot manufacture docs success", async (t) => {
   assert.equal((await resolve({ ...f, expectedFull: "true" })).full, true);
   for (const expectedFull of ["", "invalid"])
     await assert.rejects(resolve({ ...f, expectedFull }));
-  await assert.rejects(resolve({ ...f, upstreamResult: "failure" }));
+  for (const upstreamResult of ["failure", "cancelled", "skipped", ""]) {
+    for (const expectedFull of ["auto", "true", "false", ""]) {
+      await assert.rejects(
+        resolve({ ...f, expectedFull, upstreamResult }),
+        /Upstream scope did not succeed/,
+      );
+    }
+  }
   f.env.GITHUB_EVENT_NAME = "push";
   await assert.rejects(resolve({ ...f, expectedFull: "false" }));
 });
@@ -333,14 +343,20 @@ test("CLI publishes only after a valid decision", async (t) => {
     /N\/A.*product tests not executed/i,
   );
   await rm(output);
-  result = spawnSync(
-    process.execPath,
-    [modulePath, "--upstream-result", "failure"],
-    { cwd: f.root, env, encoding: "utf8" },
-  );
-  assert.notEqual(result.status, 0);
-  await assert.rejects(readFile(output));
-  assert.equal(result.stdout, "");
+  for (const args of [
+    ["--upstream-result", "failure"],
+    ["--expected-full", "", "--upstream-result", "cancelled"],
+  ]) {
+    result = spawnSync(process.execPath, [modulePath, ...args], {
+      cwd: f.root,
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes("Upstream scope did not succeed: " + args.at(-1)));
+    await assert.rejects(readFile(output));
+    assert.equal(result.stdout, "");
+  }
 });
 test("raw parser rejects truncation, malformed and rename records", async () => {
   const { parseRawDiff, isProseChange } = await import("../ci/docs-scope.mjs");
@@ -393,11 +409,16 @@ test("invalid payload and failed Git execution reject", async (t) => {
   );
   await assert.rejects(resolve({ ...f, root: tmpdir() }));
 });
-for (const guide of ["docs/updates.md", "docs/post-office-release.md"]) {
-  test(`release input ${guide} selects full CI scope`, async (t) => {
-    const f = await fixture(t, async (root) =>
-      writeFile(path.join(root, guide), "changed"),
-    );
+for (const guide of [
+  "docs/updates.md",
+  "docs/post-office-release.md",
+  "docs/operations/troubleshooting-guide.md",
+]) {
+  test(`published input ${guide} selects full CI scope`, async (t) => {
+    const f = await fixture(t, async (root) => {
+      await mkdir(path.dirname(path.join(root, guide)), { recursive: true });
+      await writeFile(path.join(root, guide), "changed");
+    });
     for (const file of contractFiles)
       await copyFile(path.join(repository, file), path.join(f.root, file));
     assert.equal((await resolve(f)).full, true);
@@ -410,6 +431,15 @@ test("fork PR retains full provider verification", async (t) => {
   const d = await resolve(f);
   assert.equal(d.full, true);
   assert.match(d.reason, /provider/);
+  assert.deepEqual(d.macos, { native: true, remaining: true });
+  assert.equal(d.draftProse, undefined);
+  f.event.pull_request.draft = true;
+  const draft = await resolve(f);
+  assert.equal(draft.draftProse, true);
+  assert.equal(draft.full, true);
+  await assert.rejects(resolve({ ...f, expectedFull: "false" }));
+  f.event.pull_request.draft = false;
+  assert.deepEqual(await resolve(f), d);
 });
 test("missing head repository rejects", async (t) => {
   const f = await fixture(t);
@@ -578,7 +608,7 @@ async function versionFixture(t, mutate, increment = 1) {
     await mutate?.(root);
   }, async root => {
     for (const file of [
-      "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json",
+      "Cargo.toml", "Cargo.lock", "fuzz/Cargo.lock", "package.json", "package-lock.json",
       "frontend/package.json", "frontend/package-lock.json", "src-tauri/tauri.conf.json",
       ...rustPackages.map(pkg => `${pkg.directory}/Cargo.toml`),
     ]) {
@@ -613,6 +643,7 @@ test("version scope rejects mixed changes, lock drift, scripts, features and lar
   for (const mutate of [
     append("Cargo.toml", '\n[profile.test.package.example]\nopt-level = 1\n'),
     append("Cargo.lock", '\n[[package]]\nname = "extra"\nversion = "1.0.0"\n'),
+    append("fuzz/Cargo.lock", '\n[[package]]\nname = "extra"\nversion = "1.0.0"\n'),
     append("package-lock.json", " "),
     async root => {
       const file = path.join(root, "package.json");
@@ -622,6 +653,7 @@ test("version scope rejects mixed changes, lock drift, scripts, features and lar
     },
     root => writeFile(path.join(root, "docs/story.md"), "mixed"),
     root => git(root, "restore", "--source=HEAD", "Cargo.lock"),
+    root => git(root, "restore", "--source=HEAD", "fuzz/Cargo.lock"),
     root => {
       git(root, "config", "core.filemode", "false");
       git(root, "update-index", "--chmod=+x", "Cargo.toml");
@@ -647,4 +679,134 @@ test("main reuse requires an exact one-parent generated patch at the checkout", 
   git(root, "add", "extra.rs");
   git(root, "commit", "--amend", "--no-edit", "-q");
   assert.equal(await developmentPush(base, git(root, "rev-parse", "HEAD"), root), false);
+});
+
+test("initial classification rejects whitespace errors before admitting expensive work", async t => {
+  const f = await fixture(t, root => writeFile(path.join(root, "README.md"), "accidental whitespace  \n"));
+  const payload = path.join(f.root, "event.json");
+  const output = path.join(f.root, "output");
+  for (const repo of ["owner/repo", "outside/fork"]) {
+    f.event.pull_request.head.repo.full_name = repo;
+    await writeFile(payload, JSON.stringify(f.event));
+    const result = spawnSync(process.execPath, [modulePath, "--expected-full", "auto"], {
+      cwd: f.root, encoding: "utf8", env: { ...process.env, ...f.env, GITHUB_EVENT_PATH: payload, GITHUB_OUTPUT: output },
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /whitespace/u);
+    assert.doesNotMatch(result.stderr, /accidental/u);
+    await assert.rejects(readFile(output));
+  }
+});
+
+test("the merge queue binds the checked-out head and always requires complete verification", async t => {
+  const { root, source, event, env } = await fixture(t);
+  env.GITHUB_EVENT_NAME = "merge_group";
+  env.GITHUB_REF = "refs/heads/gh-readonly-queue/main/pr-1-example";
+  const group = { head_sha: source, head_ref: env.GITHUB_REF, base_sha: event.pull_request.base.sha, base_ref: "refs/heads/main" };
+  const options = { root, env, event: { repository: event.repository, merge_group: group } };
+  const decision = await resolve(options);
+  assert.equal(decision.full, true);
+  assert.equal(decision.source, source);
+  await assert.rejects(resolve({ ...options, expectedFull: "false" }));
+  for (const patch of [{ head_sha: group.base_sha }, { head_ref: "refs/heads/fake" }, { base_sha: "" }, { base_sha: source }, { base_ref: undefined }, { base_ref: group.head_ref }])
+    await assert.rejects(resolve({ ...options, event: { ...options.event, merge_group: { ...group, ...patch } } }));
+  await assert.rejects(resolve({ ...options, event: { ...options.event, repository: { full_name: "outside/fork" } } }));
+  await assert.rejects(resolve({ ...options, env: { ...env, GITHUB_SHA: group.base_sha },
+    event: { ...options.event, merge_group: { ...group, head_sha: group.base_sha, base_sha: event.pull_request.head.sha } } }));
+});
+
+test("macOS admission consumes the verified Git inventory and retains every required lane", async () => {
+  const { macosWork } = await import("../ci/docs-scope.mjs");
+  const all = { native: true, remaining: true };
+  for (const files of [[], ["unknown\npath"], ["crates/core/src/lib.rs"], ["Cargo.lock"], [".cargo/config.toml"],
+    [".github/workflows/ci.yml"], [".github/actions/ci-scope/action.yml"], ["scripts/ci/pr-capacity.mjs"],
+    ["scripts/ci/docs-scope.mjs"], ["scripts/ci/windows-coverage.mjs"], ["scripts/diagnostics/ci-latency.test.mjs"]]) {
+    assert.deepEqual(macosWork(files, true), all, files.join(", "));
+  }
+  for (const changed of ["src-tauri/src/lib.rs", ".github/workflows/e2e-ui.yml", "scripts/ci/verified-rust-coverage.mjs"])
+    assert.deepEqual(macosWork([changed], true), { native: true, remaining: false });
+  assert.deepEqual(macosWork(["frontend/src/main.tsx"], true), { native: false, remaining: false });
+  assert.deepEqual(macosWork(["frontend/src/main.tsx"], false), all);
+});
+
+test("switching a draft to ready cannot turn quick feedback into protected acceptance", async t => {
+  const f = await fixture(t, root => writeFile(path.join(root, "code.rs"), "fn main() {}\n"));
+  const payload = path.join(f.root, "event.json");
+  const summary = path.join(f.root, "summary");
+  const output = path.join(f.root, "output");
+  for (const draft of [true, false]) {
+    f.event.pull_request.draft = draft;
+    await writeFile(payload, JSON.stringify(f.event));
+    await writeFile(summary, "");
+    await writeFile(output, "");
+    const result = spawnSync(process.execPath, [modulePath, "--expected-full", "auto"], {
+      cwd: f.root, encoding: "utf8", env: { ...process.env, ...f.env,
+        GITHUB_EVENT_PATH: payload, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(await readFile(output, "utf8"), "full=true\nprofile=full\nmacos_required=false\nmacos_remaining_required=false\n" + (draft ? "" : "native_profile=native\nmacos_inline=false\n"));
+    assert.equal((await readFile(summary, "utf8")).includes("Draft feedback only"), draft);
+  }
+});
+
+test("only exact, same-repository UI source deltas can omit Windows workspace execution", async t => {
+  const f = await fixture(t, async root => {
+    await mkdir(path.join(root, "frontend/src"));
+    await writeFile(path.join(root, "frontend/src/App.tsx"), "export const value = 1;\n");
+  });
+  assert.equal((await resolve(f)).nativeProfile, "web");
+  assert.equal((await resolve(f)).full, true);
+  const scoped = () => resolve({ ...f, expectedFull: "windows-web" });
+  assert.equal((await scoped()).full, false);
+  f.event.pull_request.head.repo.full_name = "outside/fork";
+  assert.equal((await resolve(f)).nativeProfile, "native");
+  await assert.rejects(scoped(), /Windows web-only/);
+  f.event.pull_request.head.repo.full_name = "owner/repo";
+  f.event.pull_request.base.ref = "dev";
+  await assert.rejects(scoped(), /Windows web-only/);
+  f.event.pull_request.base.ref = "main";
+  f.event.pull_request.draft = true;
+  await assert.rejects(scoped(), /Windows web-only/);
+  for (const file of ["frontend/src/assets/default-icons/icon.png", "frontend/src/assets/default-icons/icons.ts", "src-tauri/src/tray.rs", "crates/core/src/lib.rs", "Cargo.lock"]) {
+    const other = await gitEntryFixture(t, file);
+    assert.equal((await resolve(other)).nativeProfile, "native");
+    assert.equal((await resolve(other)).macos.native, true);
+    await assert.rejects(resolve({ ...other, expectedFull: "windows-web" }), /Windows web-only/);
+  }
+  await assert.rejects(resolve({ env: { GITHUB_EVENT_NAME: "push" }, expectedFull: "windows-web" }), /Windows web-only/);
+});
+
+test("full workspace runs schedule one native Mac and independently recheck the execution obligation", async t => {
+  const f = await gitEntryFixture(t, "crates/mesh-talk-core/src/lib.rs");
+  const payload = path.join(f.root, "event.json");
+  const output = path.join(f.root, "output");
+  for (const repo of ["owner/repo", "outside/fork"]) {
+    f.event.pull_request.head.repo.full_name = repo;
+    await writeFile(payload, JSON.stringify(f.event));
+    for (const mode of ["auto", "true"]) {
+      await writeFile(output, "");
+      const result = spawnSync(process.execPath, [modulePath, "--expected-full", mode], { cwd: f.root,
+        encoding: "utf8", env: { ...process.env, ...f.env, GITHUB_EVENT_PATH: payload, GITHUB_OUTPUT: output } });
+      assert.equal(result.status, 0, result.stderr);
+      const receipt = await readFile(output, "utf8");
+      assert.equal(receipt.includes("native_profile=native\n"), true);
+      assert.equal(receipt.includes("macos_inline=true\n"), true);
+      if (mode === "auto") assert.ok(receipt.includes("macos_required=true\nmacos_remaining_required=false\n"));
+    }
+  }
+});
+
+test("main and scheduled jobs require both native cohorts on the same Mac", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "native-scope-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const event of ["push", "schedule", "workflow_dispatch"]) {
+    const output = path.join(dir, event);
+    const result = spawnSync(process.execPath, [modulePath, "--expected-full", "auto"], {
+      cwd: dir, encoding: "utf8", env: { ...process.env, GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: output },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const values = await readFile(output, "utf8");
+    for (const entry of ["native_profile=native", "macos_inline=true", "macos_required=true", "macos_remaining_required=false"])
+      assert.ok(values.split("\n").includes(entry), event + " " + values);
+  }
 });

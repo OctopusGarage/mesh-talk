@@ -1766,7 +1766,7 @@ impl Node {
     }
 
     /// Explicit caller policy, independent of queue priority. RouteProgress is
-    /// selected by bounded delivery exchanges; general callers keep backpressure.
+    /// selected by bounded delivery and pairing. General callers keep backpressure.
     pub(in crate::node) async fn privacy_dial_with_admission(
         &self,
         addr: std::net::SocketAddr,
@@ -1783,8 +1783,26 @@ impl Node {
         .await
     }
 
-    /// Explicit call/pairing actions bypass only speculative-route admission;
-    /// privacy, pinned authentication and the shared TCP limit remain mandatory.
+    /// Pairing has no safe automatic replay after sending its one-time proof.
+    /// Wait for the existing handshake before opening a socket. This changes
+    /// neither queue priority nor the enclosing dial deadline.
+    pub(in crate::node) async fn privacy_dial_pairing(
+        &self,
+        addr: std::net::SocketAddr,
+        expected: &PublicIdentity,
+    ) -> Result<SecureChannel<TcpStream>, TransportError> {
+        self.privacy_dial_budgeted(
+            addr,
+            expected,
+            super::session_pool::AuthenticationPriority::Ordinary,
+            DialPurpose::Interactive,
+            super::session_pool::AuthenticationAdmission::RouteProgress,
+        )
+        .await
+    }
+
+    /// Explicit calls bypass only speculative-route admission.
+    /// Privacy, pinned authentication and the shared TCP limit remain mandatory.
     pub(in crate::node) async fn privacy_dial_interactive(
         &self,
         addr: std::net::SocketAddr,

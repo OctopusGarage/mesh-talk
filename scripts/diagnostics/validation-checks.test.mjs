@@ -55,6 +55,11 @@ test("workflow and shell edits add their existing static checks but removed scri
   assert.deepEqual(checks[3].command, ["node", "--test", ciDocsPolicyTest]);
   assert.deepEqual(checks[4].command, ["shellcheck", "--severity=warning", "--", "scripts/changed.sh"]);
 });
+test("ShellCheck follows scripts across directories and includes extensionless hooks", () => {
+  const files = ["services/native-post-office/install-post-office-macos.sh", "scripts/e2e/channel-scale-rehearsal.sh", "hooks/pre-commit"];
+  const checks = buildStaticChecks(plan({ files: [...files, "removed.sh", "hooks/fixtures/example.txt"], deleted: ["removed.sh"] }));
+  assert.deepEqual(checks.find(check => check.name === "shell-lint")?.command, ["shellcheck", "--severity=warning", "--", ...files]);
+});
 test("cheap workflow policy failures reject publication without admitting application suites", async () => {
   const selected = plan({ files: [".github/workflows/ci.yml"], node: ["never-run.test.mjs"] });
   selected.checks = buildStaticChecks(selected);

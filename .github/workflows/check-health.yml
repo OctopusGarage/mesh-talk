@@ -16,7 +16,7 @@ on:
         type: string
         default: success
   schedule:
-    - cron: '0 6 * * 1'
+    - cron: '43 8 * * 1'
   workflow_dispatch:
 
 concurrency:
@@ -214,6 +214,9 @@ jobs:
       - name: Rust formatting
         if: steps.scope.outputs.full == 'true' || steps.scope.outputs.profile == 'docs' || steps.scope.outputs.profile == 'version-only'
         run: cargo fmt --all -- --check
+      - name: Verify detached fuzz dependency lock
+        if: steps.scope.outputs.full == 'true' || steps.scope.outputs.profile == 'version-only'
+        run: python3 -B scripts/ci/fuzz-targets.py --check-lock
       - name: Install source scanners
         if: steps.scope.outputs.full == 'true' || steps.scope.outputs.profile == 'docs' || steps.scope.outputs.profile == 'version-only'
         uses: taiki-e/install-action@v2.90.3
@@ -238,5 +241,6 @@ jobs:
           typos
           cargo deny check
           cargo machete
-          shellcheck --severity=warning scripts/*.sh scripts/release/*.sh .claude/hooks/*.sh hooks/*
+          bash scripts/ci/shellcheck.sh
           actionlint
+          node --test scripts/ci/pr-capacity.test.mjs scripts/diagnostics/{merge-queue,required-checks}.test.mjs

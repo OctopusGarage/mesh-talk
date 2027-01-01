@@ -898,10 +898,16 @@ async fn join_history_round_trip_over_noise_loopback_preserves_silent_provenance
     )
     .await;
     let outcome = std::panic::AssertUnwindSafe(async {
+        // Both full hosts run maintenance. Establish account authority at
+        // creation so a legacy upgrade cannot race the later invitation.
         let channel = alice
-            .create_channel_invited("history", vec![])
+            .create_account_channel_invited_if("history", vec![], |commit| commit())
             .await
             .unwrap();
+        assert!(
+            alice.channel_owner_account_id(channel) == Some(alice.account_id()),
+            "the owner account must be established before seeding join history"
+        );
         alice
             .send_channel_message(channel, b"earlier over loopback")
             .await
@@ -976,6 +982,10 @@ async fn join_history_round_trip_over_noise_loopback_preserves_silent_provenance
                     .all(|row| !protected_ids.contains(&row.id))
             );
         }
+        assert_eq!(
+            bob.account_group_access(channel).unwrap().role,
+            crate::node::AccountGroupRole::Invited
+        );
         assert!(bob.channel_history(channel, 10).unwrap().is_empty());
         let phases = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let phase_started = std::time::Instant::now();

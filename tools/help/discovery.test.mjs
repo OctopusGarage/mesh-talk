@@ -265,6 +265,17 @@ test("public site builds share the manual and honor a custom project subpath", a
   const locationSet = new Set(locations);
   assert.equal(locationSet.size, locations.length);
   assert.ok(locationSet.has(url));
+  // Published references keep their URLs when the source guides move.
+  for (const slug of [
+    "deployment-guide",
+    "platform-permissions",
+    "troubleshooting-guide",
+    "customization-packs",
+    "post-office-macos-service",
+    "post-office-windows-service",
+  ]) {
+    assert.ok(locationSet.has(url + "reference/" + slug + ".html"), slug);
+  }
   assert.ok(
     locationSet.has(url + "reference/post-office-metadata-privacy.html"),
   );
