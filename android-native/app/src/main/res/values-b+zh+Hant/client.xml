@@ -198,6 +198,10 @@
     <string name="routed_find">尋找裝置</string>
     <string name="routed_sent">已傳送查詢。通過驗證的裝置將顯示在「附近」。</string>
     <string name="routed_error">請檢查 IP 位址、可見性和網路連線。</string>
+    <string name="call_relay_detail">僅在本次連線生效。可選擇最多兩個信任的郵局，在撥打或接聽通話時要求中繼憑證。中繼可看到你的網路位址。</string>
+    <string name="call_relay_enable">用於建立通話</string>
+    <string name="call_signals">透過郵局收發通話邀請</string>
+    <string name="call_relay_clear">清除 TURN 選擇</string>
     <string name="office_enable">使用郵局中繼節點</string>
     <string name="office_send">透過郵局傳送</string>
     <string name="office_receive">透過郵局接收</string>

@@ -8,11 +8,13 @@ pub use chat::{
     CallCheckpoint, CallDetails, CallDispatch, CallLine, CallResult, DirectSignal, HistoryStorage,
     IncomingCallSignal,
 };
+mod call_ice;
 mod device_activity;
 mod devices;
 mod edit_profile;
 mod enrollment;
 mod login;
+pub use call_ice::{CallIceEndpoint, CallIceSetup};
 mod offices;
 pub use offices::{OfficePolicy, OfficeSummary};
 mod profile;

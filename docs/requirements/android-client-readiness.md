@@ -784,6 +784,35 @@ Verify audible two-way audio, remote video, cleared privacy indicators,
 bounded recovery and return to idle. Check that no candidate, SDP, media
 or account secret appears in application logs or exports.
 
+### Office call setup
+
+Run the mobile `tests::offices::`, shared `call_ice::tests::`, desktop
+`call_ice_config_scopes_` and Core
+`directory_only_devices_exchange_ephemeral_calls_through_pinned_office`
+cases. Check directory-only signaling with no authorized media issuer
+and a locally pinned issuer with no directory grant. Verify a missing
+office, invalid reply, one usable alternate, cancellation, disable and
+re-enable during setup, foreign session, duplicate consumption and
+disconnect. A ring alone cannot trigger a credential request.
+
+Repeat the isolated media check with `-e relayFixture emulator` only on
+an isolated Android emulator. Use a dedicated ephemeral UDP TURN listener
+on host loopback. Place three lines in the test app's private cache file
+`mt-ice-test` with `turn:10.0.2.2:PORT?transport=udp`, a short-lived
+username and its password. Do not use production credentials, command
+arguments or logs for these values. Remove the file on failure. Require
+a relay candidate in the outgoing offer after a fresh Wi-Fi connection,
+no service credentials in the
+offer or process log, and a subsequent incoming call without the issuer.
+For a stronger local test, permit forwarding only between the test
+listener's own authenticated loopback allocations and add
+`-e requireRelayedVideo true`. The receiving peer must advertise only
+relay candidates and decode a video frame. Never expose this fixture
+outside the isolated host. Restore permissions and stop the listener.
+On separate phone and desktop networks, deny direct media and verify a
+selected relay pair and bidirectional audio and video. Then deny the
+issuer and verify direct operation on a shared LAN.
+
 ### Private call history
 
 Run the Core `call_history_` tests, the desktop

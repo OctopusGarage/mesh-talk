@@ -36,6 +36,7 @@ pub(super) struct State {
     pub node: Arc<Node>,
     pub lan: Option<ParticipantRuntime>,
     pub offices: super::OfficePolicy,
+    pub call_ice: std::sync::Weak<super::CallIceSetup>,
     pub group_creation: std::sync::Weak<std::sync::atomic::AtomicBool>,
     pub transfer: std::sync::Weak<super::MobileTransfer>,
     visibility: Option<Arc<DiscoveryVisibility>>,
@@ -206,6 +207,7 @@ impl State {
             trust: None,
             lan: None,
             offices,
+            call_ice: std::sync::Weak::new(),
             group_creation: std::sync::Weak::new(),
             transfer: std::sync::Weak::new(),
             visibility: None,
@@ -243,7 +245,7 @@ impl State {
                 .is_some_and(ParticipantRuntime::discovery_available),
             invisible: self.node.privacy_snapshot().invisible,
             routed: self.lan.is_some() && !self.node.physical_lan_only(),
-            offices: self.offices,
+            offices: self.offices.clone(),
         }
     }
 
@@ -429,6 +431,7 @@ impl State {
         reconcile: bool,
     ) -> Result<(LocalProfile, Zeroizing<String>, Option<LocalLogin>)> {
         self.cancel_security_editor();
+        self.retire_ice();
         if let Some(transfer) = self.transfer.upgrade() {
             transfer.retire();
         }

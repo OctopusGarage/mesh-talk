@@ -10,6 +10,7 @@ import android.os.Looper
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.*
 import org.webrtc.*
+import uniffi.mesh_talk_mobile.CallIceEndpoint
 
 internal class CallVideo : VideoSink {
     private var output: VideoSink? = null
@@ -48,6 +49,8 @@ internal class CallMedia(
     private val description = LocalCallDescription()
     private var stage = CallFault.Connection
     private var grace: Job? = null
+    private var siteRelay = false
+    private var relayDeadline: Job? = null
     private var focus: AudioFocusRequest? = null
     private var previousMode: Int? = null
     private var routes: CommunicationRoutes? = null
@@ -79,7 +82,7 @@ internal class CallMedia(
         }
     }
 
-    fun start(offer: String?) = execute {
+    fun start(offer: String?, sites: List<CallIceEndpoint> = emptyList()) = execute {
         if (!initialized) {
             PeerConnectionFactory.initialize(
                 PeerConnectionFactory.InitializationOptions.builder(app)
@@ -106,12 +109,29 @@ internal class CallMedia(
         if (closed.get()) return@execute
         val owner = builder.createPeerConnectionFactory()
         factory = owner
-        // LAN host candidates only. No public ICE server or trickle messages.
-        val config = PeerConnection.RTCConfiguration(emptyList()).apply {
-            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
+        // Only a local, connection-scoped grant can provide these endpoints.
+        // ICE chooses the actual path. Do not log credentials or candidates.
+        siteRelay = sites.any { site -> site.urls.any { it.startsWith("turn:") || it.startsWith("turns:") } }
+        val servers = sites.map { site ->
+            PeerConnection.IceServer.builder(site.urls).apply {
+                site.username?.let { setUsername(it) }
+                site.credential?.let { setPassword(it) }
+            }.createIceServer()
         }
-        val peer = checkNotNull(owner.createPeerConnection(config, this))
+        fun create(choices: List<PeerConnection.IceServer>): PeerConnection? {
+            val config = PeerConnection.RTCConfiguration(choices).apply {
+                sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+                continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
+            }
+            return owner.createPeerConnection(config, this)
+        }
+        // A syntactically valid office reply can name a transport this SDK
+        // cannot use. Retry initialization once with direct candidates.
+        val selected = if (servers.isEmpty()) null else runCatching { create(servers) }.getOrNull()
+        val peer = selected ?: run {
+            siteRelay = false
+            checkNotNull(create(emptyList()))
+        }
         connection = peer
         val source = owner.createAudioSource(MediaConstraints())
         micSource = source
@@ -164,7 +184,12 @@ internal class CallMedia(
     private fun createLocal(peer: PeerConnection, offer: Boolean) {
         val made = Sdp(created = { description ->
             peer.setLocalDescription(Sdp(applied = {
-                publish(this@CallMedia.description.applied(::local))
+                val gate = this@CallMedia.description
+                publish(gate.applied(siteRelay, ::local))
+                if (siteRelay && !gate.published) relayDeadline = worker.launch {
+                    delay(4_000)
+                    if (!closed.get()) execute { publish(gate.relayDeadline(::local)) }
+                }
             }), description)
         })
         if (offer) peer.createOffer(made, MediaConstraints()) else peer.createAnswer(made, MediaConstraints())
@@ -174,6 +199,8 @@ internal class CallMedia(
 
     private fun publish(sdp: String?) {
         if (sdp == null) return
+        relayDeadline?.cancel()
+        relayDeadline = null
         post { onLocal(sdp) }
         if (connected) post(onConnected)
     }
@@ -274,6 +301,7 @@ internal class CallMedia(
         if (!closed.compareAndSet(false, true)) return
         worker.launch {
             grace?.cancel()
+            relayDeadline?.cancel()
             runCatching { mic?.setEnabled(false) }
             runCatching { capturer?.stopCapture() }
             runCatching { cameraTrack?.removeSink(outgoing) }

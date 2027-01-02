@@ -8,6 +8,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import uniffi.mesh_talk_mobile.CallDispatch
+import uniffi.mesh_talk_mobile.CallIceEndpoint
+import uniffi.mesh_talk_mobile.CallIceSetup
 import uniffi.mesh_talk_mobile.CallDetails
 import uniffi.mesh_talk_mobile.DirectSignal
 import uniffi.mesh_talk_mobile.IncomingCallSignal
@@ -39,6 +41,8 @@ internal class DirectCalls(
         val offer: DirectSignal.Offer? = null,
     ) {
         var media: CallMedia? = null
+        var setup: CallIceSetup? = null
+        var preparing: Job? = null
         var history: CallHistory? = null
         var deadline: Job? = null
         var retry: Job? = null
@@ -210,7 +214,39 @@ internal class DirectCalls(
         val attempt = current ?: return
         if (view !== request || request.phase != CallPhase.Permission || online() !== attempt.owner) return
         if (!granted) return end(attempt, R.string.call_permission, DirectSignal.Decline)
-        transition(attempt, CallPhase.Preparing, 20_000)
+        transition(attempt, CallPhase.Preparing, 25_000)
+        attempt.preparing = scope.launch {
+            val sites = callSites(attempt)
+            if (current !== attempt || online() !== attempt.owner || view?.phase != CallPhase.Preparing) return@launch
+            startMedia(attempt, request, sites)
+        }
+    }
+
+    private suspend fun callSites(attempt: Attempt): List<CallIceEndpoint> {
+        var opened: CallIceSetup? = null
+        return try {
+            val owner = attempt.owner
+            withContext(io) {
+                opened = owner.beginCallIce()
+            }
+            val setup = opened ?: return emptyList()
+            if (current !== attempt || online() !== owner) return emptyList()
+            attempt.setup = setup
+            withContext(Dispatchers.IO) { setup.waitForReply() }
+            if (current !== attempt || online() !== owner) return emptyList()
+            withContext(io) { owner.finishCallIce(setup) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            // Site credentials are optional. Keep direct candidates usable.
+            emptyList()
+        } finally {
+            attempt.setup = null
+            opened?.close()
+        }
+    }
+
+    private fun startMedia(attempt: Attempt, request: CallView, sites: List<CallIceEndpoint>) {
         val engine = CallMedia(app, request.video, onLocal = { sdp ->
             if (current === attempt) publish(attempt, sdp)
         }, onConnected = {
@@ -225,7 +261,7 @@ internal class DirectCalls(
             if (current === attempt) end(attempt, reason, DirectSignal.Failed)
         })
         attempt.media = engine
-        engine.start(attempt.offer?.sdp)
+        engine.start(attempt.offer?.sdp, sites)
     }
 
     private fun publish(attempt: Attempt, sdp: String) {
@@ -327,6 +363,8 @@ internal class DirectCalls(
         current = null
         attempt.deadline?.cancel()
         attempt.retry?.cancel()
+        attempt.preparing?.cancel()
+        attempt.setup?.cancel()
         attempt.media?.close()
         attempt.history?.end(
             interrupted = reset || outcome == R.string.call_failed || signal == DirectSignal.Failed,

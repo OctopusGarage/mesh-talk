@@ -1,5 +1,6 @@
 use super::{HistoryItem, NodeState, parse_channel_id, parse_event_id};
 use crate::{commands::CommandError, runtime_admission::RuntimeAdmission, state::AppState};
+use mesh_talk_app::call_ice::{CallIceServer, available_ice_servers};
 use serde::Serialize;
 use tauri::Manager;
 
@@ -181,15 +182,6 @@ pub async fn call_ice_servers(
         .await
 }
 
-fn available_ice_servers(replies: [Option<String>; 2]) -> Vec<CallIceServer> {
-    replies
-        .into_iter()
-        .flatten()
-        .filter_map(|raw| parse_call_ice_servers(&raw).ok())
-        .flat_map(|servers| servers.into_iter().take(2))
-        .collect()
-}
-
 fn preferred_call_office(config: &crate::settings::AppSettings) -> Option<(String, String)> {
     (config.calls_enabled
         && !config.physical_lan_only
@@ -202,16 +194,6 @@ fn preferred_call_office(config: &crate::settings::AppSettings) -> Option<(Strin
             config.alternate_turn_office.clone(),
         )
     })
-}
-
-#[derive(serde::Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct CallIceServer {
-    urls: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    username: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    credential: Option<String>,
 }
 
 pub(super) fn parse_turn_office(
@@ -246,34 +228,7 @@ fn invalid_ice_config() -> CommandError {
 }
 
 fn parse_call_ice_servers(raw: &str) -> Result<Vec<CallIceServer>, CommandError> {
-    if raw.len() > 8192 {
-        return Err(invalid_ice_config());
-    }
-    let servers: Vec<CallIceServer> =
-        serde_json::from_str(raw).map_err(|_| invalid_ice_config())?;
-    if servers.len() > 4 {
-        return Err(invalid_ice_config());
-    }
-    for server in &servers {
-        if !(1..=4).contains(&server.urls.len()) {
-            return Err(invalid_ice_config());
-        }
-        for url in &server.urls {
-            let (scheme, address) = url.split_once(':').ok_or_else(invalid_ice_config)?;
-            if !matches!(scheme, "stun" | "turn" | "turns")
-                || address.is_empty()
-                || address.contains(['/', '@', '#'])
-                || address.chars().any(char::is_whitespace)
-                || (scheme != "stun"
-                    && [server.username.as_deref(), server.credential.as_deref()]
-                        .iter()
-                        .any(|value| value.is_none_or(str::is_empty)))
-            {
-                return Err(invalid_ice_config());
-            }
-        }
-    }
-    Ok(servers)
+    mesh_talk_app::call_ice::parse_call_ice_servers(raw).ok_or_else(invalid_ice_config)
 }
 
 /// Send an opaque WebRTC call signal (SDP offer/answer / "bye") to a specific device

@@ -5,10 +5,13 @@ package org.octopusgarage.meshtalk
 internal class LocalCallDescription {
     private var localSet = false
     private var complete = false
+    private var relayDeadlineReached = false
+    private var expectRelay = false
     var published = false
         private set
 
-    fun applied(read: () -> String?): String? {
+    fun applied(expectRelay: Boolean = false, read: () -> String?): String? {
+        this.expectRelay = expectRelay
         localSet = true
         return candidate(read)
     }
@@ -18,10 +21,21 @@ internal class LocalCallDescription {
         return candidate(read)
     }
 
+    // Some UDP or TCP alternatives can remain blocked long after a
+    // successful TURN allocation. Only the local setup owner may arm this.
+    fun relayDeadline(read: () -> String?): String? {
+        relayDeadlineReached = true
+        return candidate(read)
+    }
+
     fun candidate(read: () -> String?): String? {
-        if (published || !complete || !localSet) return null
+        if (published || !localSet || !complete && !relayDeadlineReached) return null
         val text = read() ?: return null
-        if (text.lineSequence().none { it.startsWith("a=candidate:") }) return null
+        val candidates = text.lineSequence().filter { it.startsWith("a=candidate:") }
+        // Wi-Fi can report a completed host-only round while the selected
+        // office is answering the next interface. There is no second SDP.
+        val allowHost = complete && (!expectRelay || relayDeadlineReached)
+        if (candidates.none { allowHost || it.contains(" typ relay ") || it.endsWith(" typ relay") }) return null
         published = true
         return text
     }

@@ -16,7 +16,7 @@ import uniffi.mesh_talk_mobile.OfficePolicy
 import uniffi.mesh_talk_mobile.OfficeSummary
 import uniffi.mesh_talk_mobile.PhoneIdentity
 
-internal fun noOfficeAccess() = OfficePolicy(false, false, false, false)
+internal fun noOfficeAccess() = OfficePolicy(false, false, false, false, emptyList(), false)
 
 @Composable
 internal fun PostOffices(me: PhoneIdentity, phone: PhoneModel) {
@@ -45,10 +45,17 @@ internal fun PostOffices(me: PhoneIdentity, phone: PhoneModel) {
                     policy = noOfficeAccess().copy(enabled = it)
                 }
                 if (policy.enabled) {
-                    OfficeSwitch(R.string.office_send, policy.send, !busy) { policy = policy.copy(send = it) }
-                    OfficeSwitch(R.string.office_receive, policy.receive, !busy) { policy = policy.copy(receive = it) }
+                    OfficeSwitch(R.string.office_send, policy.send, !busy) {
+                        policy = policy.copy(send = it, callSignals = it && policy.callSignals, callIssuers = if (it) policy.callIssuers else emptyList())
+                    }
+                    OfficeSwitch(R.string.office_receive, policy.receive, !busy) { policy = policy.copy(receive = it, callSignals = it && policy.callSignals) }
                     OfficeSwitch(R.string.office_discover, policy.introductions, !busy) {
-                        policy = policy.copy(introductions = it)
+                        policy = policy.copy(introductions = it, callSignals = it && policy.callSignals)
+                    }
+                    if (me.routed && policy.send && policy.receive && policy.introductions) {
+                        OfficeSwitch(R.string.call_signals, policy.callSignals, !busy) {
+                            policy = policy.copy(callSignals = it)
+                        }
                     }
                 }
                 Text(stringResource(R.string.office_nearby), style = MaterialTheme.typography.titleSmall,
@@ -58,7 +65,32 @@ internal fun PostOffices(me: PhoneIdentity, phone: PhoneModel) {
                     loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     snapshot == null -> Text(stringResource(R.string.office_error))
                     snapshot.isEmpty() -> Text(stringResource(R.string.office_none))
-                    else -> snapshot.forEach { IdentityText(it.name, it.deviceId) }
+                    else -> {
+                        val canChoose = me.routed && policy.enabled && policy.send
+                        if (canChoose) Text(stringResource(R.string.call_relay_detail))
+                        snapshot.forEach { office ->
+                            IdentityText(office.name, office.deviceId)
+                            if (canChoose) {
+                                val selected = office.deviceId in policy.callIssuers
+                                OfficeSwitch(R.string.call_relay_enable, selected,
+                                    !busy && (selected || policy.callIssuers.size < 2)) { enabled ->
+                                    val pins = if (enabled) policy.callIssuers + office.deviceId
+                                        else policy.callIssuers - office.deviceId
+                                    policy = policy.copy(callIssuers = pins)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (policy.callIssuers.isNotEmpty()) {
+                    for (id in policy.callIssuers) {
+                        if (snapshot?.none { it.deviceId == id } != false) {
+                            IdentityText(stringResource(R.string.call_relay_enable), id)
+                        }
+                    }
+                    TextButton(enabled = !busy, onClick = { policy = policy.copy(callIssuers = emptyList()) }) {
+                        Text(stringResource(R.string.call_relay_clear))
+                    }
                 }
                 if (failed) Text(stringResource(R.string.office_error), color = MaterialTheme.colorScheme.error)
             }

@@ -198,6 +198,10 @@
     <string name="routed_find">Buscar dispositivo</string>
     <string name="routed_sent">Consulta enviada. Comprueba la respuesta verificada en Cerca.</string>
     <string name="routed_error">Revisa la dirección IP, la visibilidad y la conexión.</string>
+    <string name="call_relay_detail">Solo para esta conexión. Elige hasta dos oficinas de confianza para pedir credenciales de retransmisión al iniciar o aceptar una llamada. El retransmisor puede ver tu dirección de red.</string>
+    <string name="call_relay_enable">Usar para conectar llamadas</string>
+    <string name="call_signals">Enviar y recibir invitaciones a llamadas a través de las oficinas</string>
+    <string name="call_relay_clear">Borrar selección de TURN</string>
     <string name="office_enable">Usar nodos de retransmisión</string>
     <string name="office_send">Enviar mediante oficinas de correos</string>
     <string name="office_receive">Recibir mediante oficinas de correos</string>

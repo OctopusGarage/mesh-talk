@@ -1,6 +1,7 @@
 //! Shared native sign-in and enrollment. Hosts retain session authority,
 //! storage layout, cancellation and the atomic publication of a verified stage.
 mod call_history;
+pub mod call_ice;
 mod contact;
 mod mentions;
 mod profile;

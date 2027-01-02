@@ -198,6 +198,10 @@
     <string name="routed_find">Find device</string>
     <string name="routed_sent">Query sent. Look for the verified response in Nearby.</string>
     <string name="routed_error">Check the IP address, visibility and network connection.</string>
+    <string name="call_relay_detail">Optional for this connection. Choose up to two trusted offices to request call relay credentials when you start or accept a call. A relay can see your network address.</string>
+    <string name="call_relay_enable">Use for call setup</string>
+    <string name="call_signals">Send and receive call invitations through post offices</string>
+    <string name="call_relay_clear">Clear TURN selection</string>
     <string name="office_enable">Use post-office relays</string>
     <string name="office_send">Send through post offices</string>
     <string name="office_receive">Receive through post offices</string>

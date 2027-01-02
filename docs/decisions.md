@@ -4540,7 +4540,9 @@ A visible desktop viewer may retry one interrupted visit with a new
 identity and fresh checks. Never transfer input authority or queued actions
 across visits. See [remote recovery](requirements/remote-control-requirements.md#attended-viewing-prototype).
 
-Pin up to two call ICE issuers locally per account. Let WebRTC check actual
+Pin up to two call ICE issuers locally per account. On Android the pins
+last for one connection. [Office invitations and TURN](architecture/android-client-design.md#set-up-calls-through-a-post-office)
+require separate choices. Share server validation between the native hosts. Let WebRTC check actual
 candidate pairs instead of rating a relay by its credential response time. A synced message routing
 preference cannot authorize contacting a STUN or TURN provider. Fetch
 credentials only during setup and discard results after a policy change.

@@ -198,6 +198,10 @@
     <string name="routed_find">查找设备</string>
     <string name="routed_sent">已发送查询。验证通过的设备将显示在「附近」。</string>
     <string name="routed_error">请检查 IP 地址、可见性和网络连接。</string>
+    <string name="call_relay_detail">仅在本次连接中生效。可选择最多两个受信任的邮局，在发起或接听通话时请求中继凭据。中继可看到你的网络地址。</string>
+    <string name="call_relay_enable">用于建立通话</string>
+    <string name="call_signals">通过邮局收发通话邀请</string>
+    <string name="call_relay_clear">清除 TURN 选择</string>
     <string name="office_enable">使用邮局中继节点</string>
     <string name="office_send">通过邮局发送</string>
     <string name="office_receive">通过邮局接收</string>

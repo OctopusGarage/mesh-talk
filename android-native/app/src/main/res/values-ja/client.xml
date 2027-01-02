@@ -198,6 +198,10 @@
     <string name="routed_find">端末を探す</string>
     <string name="routed_sent">問い合わせを送信しました。確認できた端末は付近の一覧に表示されます。</string>
     <string name="routed_error">IP アドレス、公開設定、ネットワーク接続を確認してください。</string>
+    <string name="call_relay_detail">この接続でのみ有効です。信頼する郵便局を最大 2 つ選択し、発信・応答時に通話の中継用認証情報を要求できます。中継サーバーにはネットワークアドレスが伝わります。</string>
+    <string name="call_relay_enable">通話の接続に使用</string>
+    <string name="call_signals">郵便局を通じて通話の招待を送受信</string>
+    <string name="call_relay_clear">TURN の選択を解除</string>
     <string name="office_enable">ポストオフィスを使用</string>
     <string name="office_send">郵便局経由で送信</string>
     <string name="office_receive">郵便局経由で受信</string>

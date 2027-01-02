@@ -1573,9 +1573,9 @@ On a negotiated pickup, the answering phone waits for its grant before
 opening media. [CallMedia](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/CallMedia.kt)
 loads the [WebRTC binding](https://github.com/webrtc-sdk/android/releases/tag/v144.7559.15)
 on demand. Request 640 × 480 video at 24 fps. Gather host candidates
-without an external ICE service and exclude cellular, VPN and loopback
-adapters. An empty first gathering round waits for a network callback
-within the setup deadline. Exchange one complete description per side.
+by default and exclude cellular, VPN and loopback adapters even with
+[site-managed TURN](#set-up-calls-through-a-post-office). An empty first gathering round waits for a network callback
+within the setup deadline. Exchange one description per side.
 Do not store or log session descriptions, candidates, audio or video.
 
 The live screen supports microphone mute, camera pause and
@@ -1586,7 +1586,47 @@ routing and graphics on hangup, denial, failure, lock or a session change.
 Retire stale permission and media callbacks. No call timer, worker job or
 capture runs at idle. [Background messaging](#stay-online-in-the-background)
 may surface an incoming offer without starting media. Group conferences,
-screen sharing, whiteboard and TURN remain outside this direct path.
+screen sharing and whiteboard remain outside this direct path.
+
+### Set up calls through a post office
+
+Start with a direct connection. Under **Nearby**, enable routed discovery
+and open **Post offices**. Both choices below start off, apply to this
+connection only and use independently operated services.
+
+- To exchange **call invitations** without a direct route, enable sending,
+  receiving, directory discovery and the call invitation switch. Both
+  endpoints need an eligible live directory route. Core negotiates this
+  after its clock-skew window and carries transient, sealed device signals.
+  Turning off a prerequisite revokes the grant. No mailbox pickup or TURN
+  credential can authorize an invitation.
+- To use [site-managed TURN](../network/post-office-federation.md#one-to-one-call-deployment),
+  enable sending, verify the displayed device ID with the operator and
+  choose **Use for call setup** for up to two offices. A selected issuer
+  can direct WebRTC to its configured STUN and TURN services, which can
+  observe network addresses. Clear the selections to use host candidates
+  alone. This choice does not grant directory or message receive access.
+
+The [session](../../crates/mesh-talk-mobile-ffi/src/call_ice.rs) admits one
+lookup after a local dial or accepted pickup and media permission. Start
+no work on discovery, incoming ring or idle. A worker waits outside the
+profile dispatcher for two concurrent, authenticated Core requests, each
+limited to three seconds. Expire an unused reservation or abandoned wait
+after five seconds. Hangup cancels the attempt. Replacing a grant, disabling
+routed mode, locking or disconnecting retires the lookup. The same session
+must consume its result once, under uninterrupted permission.
+
+[Shared validation](../../crates/mesh-talk-app/src/call_ice.rs) bounds
+each response to 8 KiB and keeps up to two server entries per issuer,
+each with one to four URLs. Ignore unavailable or invalid responses
+independently. No hardcoded public service, peer-supplied configuration,
+credential cache, account sync or diagnostic export. WebRTC selects the
+media path. With TURN configured, wait up to four seconds for a relay
+candidate even if an early Wi-Fi round completes with only host candidates.
+After four seconds allow a relay candidate while other transports gather,
+or use a complete description without a relay. With no TURN configured,
+a complete host description can be sent immediately. No trickle messages or delayed second
+description. Limit media preparation including lookup to 25 seconds.
 
 ### Choose a call audio output
 
@@ -2129,7 +2169,8 @@ starts off. Directory discovery shares public presence with eligible
 offices and remains subject to visibility. Discovery alone never changes
 mailbox permissions. Loading this panel reads up to 24 recent signed
 office identities once. Reopen it for a new snapshot. An empty list leaves
-direct LAN chat available.
+direct LAN chat available. [Call setup](#set-up-calls-through-a-post-office)
+has separate permissions for live invitations and credentials.
 
 Use the existing delivery queue, opaque mailbox and participant-owned
 receive workers. Add no relay listener, timer, vendor endpoint or

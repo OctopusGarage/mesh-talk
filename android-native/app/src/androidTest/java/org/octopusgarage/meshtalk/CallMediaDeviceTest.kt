@@ -12,6 +12,7 @@ import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.webrtc.*
+import uniffi.mesh_talk_mobile.CallIceEndpoint
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -30,17 +31,37 @@ class CallMediaDeviceTest {
             Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
         try {
-            exercise(app, outgoingVideo = true)
+            val sites = readLocalFixture(app)
+            exercise(app, outgoingVideo = true, sites = sites)
             exercise(app, outgoingVideo = false)
-            checkDiagnostics()
+            checkDiagnostics(sites.flatMap { it.urls + listOfNotNull(it.username, it.credential) })
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
         }
     }
 
+    // Optional, short-lived allocation on an isolated emulator host. Never
+    // accept a remote service or credentials in instrumentation arguments.
+    private fun readLocalFixture(app: Application): List<CallIceEndpoint> {
+        if (InstrumentationRegistry.getArguments().getString("relayFixture") != "emulator") return emptyList()
+        val file = java.io.File(app.cacheDir, "mt-ice-test")
+        val rows = try {
+            check(file.length() in 1L..1024L)
+            file.readLines()
+        } finally {
+            check(file.delete())
+        }
+        check(rows.size == 3)
+        val (url, user, secret) = rows
+        val port = url.removePrefix("turn:10.0.2.2:").removeSuffix("?transport=udp").toIntOrNull()
+        check(port != null && port in 1024..65535 && url == "turn:10.0.2.2:$port?transport=udp")
+        check(user.length >= 8 && secret.length >= 16)
+        return listOf(CallIceEndpoint(listOf(url), user, secret))
+    }
+
     // Inspect this instrumented process only. Never put matching lines in
     // the assertion or persist a copy of the device log.
-    private fun checkDiagnostics() {
+    private fun checkDiagnostics(privateValues: List<String>) {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         val output = automation.executeShellCommand("logcat -d --pid=${Process.myPid()} -b main")
         val forbidden = Regex("Set ICE ufrag|a=ice-(ufrag|pwd):|a=candidate:|a=fingerprint:", RegexOption.IGNORE_CASE)
@@ -49,14 +70,14 @@ class CallMediaDeviceTest {
         ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().useLines { lines ->
             for (line in lines) {
                 if (line.contains("TestRunner")) observed = true
-                if (forbidden.containsMatchIn(line)) leaked = true
+                if (forbidden.containsMatchIn(line) || privateValues.any { it in line }) leaked = true
             }
         }
         assertTrue("Instrumentation log unavailable", observed)
         assertFalse("WebRTC emitted private signaling in system logs", leaked)
     }
 
-    private fun exercise(app: Application, outgoingVideo: Boolean) {
+    private fun exercise(app: Application, outgoingVideo: Boolean, sites: List<CallIceEndpoint> = emptyList()) {
         val audio = checkNotNull(app.getSystemService(AudioManager::class.java))
         val mode = audio.mode
         val events = ArrayBlockingQueue<String>(8)
@@ -70,15 +91,26 @@ class CallMediaDeviceTest {
             val status = text?.takeIf { it.startsWith("failed ") } ?: "timeout"
             assertTrue("Expected local ICE description ($status)", text?.startsWith("v=0") == true)
             assertTrue(text.contains("a=candidate:"))
+            if (sites.isNotEmpty()) {
+                assertTrue("Expected a TURN allocation", text.lineSequence().any {
+                    it.startsWith("a=candidate:") && it.contains(" typ relay")
+                })
+                for (site in sites) {
+                    assertFalse("Unexpected issuer material in SDP", text.contains(checkNotNull(site.credential)))
+                    assertFalse("Unexpected issuer identity in SDP", text.contains(checkNotNull(site.username)))
+                }
+            }
             return text
         }
         try {
             // The first outgoing call initializes the process-wide SDK.
             val offer = if (outgoingVideo) {
-                media.start(null)
+                media.start(null, sites)
                 waitDescription()
             } else null
-            Receiver().use { other ->
+            val onlyRelay = InstrumentationRegistry.getArguments().getString("requireRelayedVideo") == "true"
+            if (onlyRelay && outgoingVideo) check(sites.isNotEmpty())
+            Receiver(if (onlyRelay) sites else emptyList()).use { other ->
                 if (offer != null) {
                     other.remote(SessionDescription.Type.OFFER, offer)
                     media.answer(other.description(offer = false))
@@ -130,12 +162,18 @@ class CallMediaDeviceTest {
 
     // A second, receive-only endpoint on the same emulator uses a separate
     // connection and factory. No second microphone or Android focus owner.
-    private class Receiver : PeerConnection.Observer, AutoCloseable {
+    private class Receiver(private val relays: List<CallIceEndpoint>) : PeerConnection.Observer, AutoCloseable {
         private val factory = PeerConnectionFactory.builder()
             .setVideoDecoderFactory(SoftwareVideoDecoderFactory()).createPeerConnectionFactory()
         private val complete = CountDownLatch(1)
         private val peer = checkNotNull(factory.createPeerConnection(
-            PeerConnection.RTCConfiguration(emptyList()).apply { sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN },
+            PeerConnection.RTCConfiguration(relays.map { site ->
+                PeerConnection.IceServer.builder(site.urls)
+                    .setUsername(checkNotNull(site.username)).setPassword(checkNotNull(site.credential)).createIceServer()
+            }).apply {
+                sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+                if (relays.isNotEmpty()) iceTransportsType = PeerConnection.IceTransportsType.RELAY
+            },
             this,
         ))
         var hasAudio = false
@@ -165,7 +203,13 @@ class CallMediaDeviceTest {
             peer.setLocalDescription(applied, checkNotNull(created.description))
             applied.await()
             assertTrue("Peer ICE gathering", complete.await(30, TimeUnit.SECONDS))
-            return checkNotNull(peer.localDescription).description
+            val local = checkNotNull(peer.localDescription).description
+            if (relays.isNotEmpty()) {
+                val candidates = local.lineSequence().filter { it.startsWith("a=candidate:") }
+                assertTrue("Receiver needs exclusively relay candidates",
+                    candidates.any() && candidates.all { it.contains(" typ relay ") || it.endsWith(" typ relay") })
+            }
+            return local
         }
 
         override fun close() {

@@ -198,6 +198,10 @@
     <string name="routed_find">기기 찾기</string>
     <string name="routed_sent">요청을 보냈습니다. 확인된 기기는 주변 목록에 표시됩니다.</string>
     <string name="routed_error">IP 주소, 공개 설정, 네트워크 연결을 확인하세요.</string>
+    <string name="call_relay_detail">이번 연결에만 적용됩니다. 신뢰하는 우체국을 최대 2개 선택하면 전화를 걸거나 받을 때 중계 인증 정보를 요청합니다. 중계 서버에서 네트워크 주소를 볼 수 있습니다.</string>
+    <string name="call_relay_enable">통화 연결에 사용</string>
+    <string name="call_signals">우체국을 통해 통화 초대 주고받기</string>
+    <string name="call_relay_clear">TURN 선택 해제</string>
     <string name="office_enable">우체국 중계 사용</string>
     <string name="office_send">우체국을 통해 전송</string>
     <string name="office_receive">우체국을 통해 수신</string>

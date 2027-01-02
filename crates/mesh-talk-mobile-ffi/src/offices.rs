@@ -2,16 +2,23 @@
 use super::{MobileError, MobileSession, PhoneIdentity, Result};
 use mesh_talk_core::node::Node;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
 pub struct OfficePolicy {
     pub enabled: bool,
     pub send: bool,
     pub receive: bool,
     pub introductions: bool,
+    /// Local to this foreground connection. Always empty on reconnect.
+    pub call_issuers: Vec<String>,
+    /// Allow sealed signaling over an explicitly enabled office directory.
+    pub call_signals: bool,
 }
 
 impl OfficePolicy {
     pub(super) fn apply(&self, node: &Node) {
+        if !self.call_signals {
+            node.set_relay_calls_enabled(false);
+        }
         if !self.enabled {
             node.set_post_office_enabled(false);
         }
@@ -19,6 +26,9 @@ impl OfficePolicy {
         node.set_bridge_discovery_enabled(self.enabled && self.introductions);
         if self.enabled {
             node.set_post_office_enabled(true);
+            if self.call_signals {
+                node.set_relay_calls_enabled(true);
+            }
         }
     }
 }
@@ -41,6 +51,41 @@ impl MobileSession {
             } else {
                 OfficePolicy::default()
             };
+            if policy.call_signals
+                && (!policy.send
+                    || !policy.receive
+                    || !policy.introductions
+                    || s.node.physical_lan_only())
+            {
+                return Err(MobileError::InvalidInput);
+            }
+            if !policy.call_issuers.is_empty() {
+                if !policy.send
+                    || s.node.physical_lan_only()
+                    || policy.call_issuers.len() > 2
+                    || policy
+                        .call_issuers
+                        .windows(2)
+                        .any(|pair| pair[0] == pair[1])
+                {
+                    return Err(MobileError::InvalidInput);
+                }
+                let peers = s
+                    .node
+                    .cached_peer_snapshot()
+                    .map_err(|_| MobileError::Network)?;
+                if !policy.call_issuers.iter().all(|id| {
+                    s.offices.call_issuers.contains(id)
+                        || peers
+                            .iter()
+                            .any(|peer| peer.post_office && peer.public.user_id() == *id)
+                }) {
+                    return Err(MobileError::InvalidInput);
+                }
+            }
+            if s.offices != policy {
+                s.retire_ice();
+            }
             policy.apply(&s.node);
             s.offices = policy;
             Ok(s.identity())
