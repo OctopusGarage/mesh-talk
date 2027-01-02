@@ -34,6 +34,16 @@ function inventory(repo, report, cost = false) {
   return runs;
 }
 
+function completeLifetime(report, scope) {
+  const { number, head, runnerMinutes } = report.prCost;
+  const final = report.candidates.filter(row => row.head === head);
+  if (final.length !== 1 || final[0].scope !== scope || report.gaps.length ||
+      report.sampled !== report.runs || report.jobs?.ambiguousCopies !== 0 ||
+      !measured(runnerMinutes) || runnerMinutes !== report.jobs.runnerMinutes ||
+      report.candidates.some(row => row.event !== "pull_request" || row.pr !== number || row.incomplete)) return null;
+  return final[0];
+}
+
 function summarizeArm(repo, arm, change, limit, seen, gaps) {
   const { window, prCosts, scope, cacheLayer, cacheState } = arm;
   for (const id of inventory(repo, window)) unique(seen.runs, id, "window run");
@@ -70,13 +80,11 @@ function summarizeArm(repo, arm, change, limit, seen, gaps) {
     const { number, head, mergeCommit, runnerMinutes } = report.prCost;
     unique(seen.prs, number, "PR cost");
     const observed = prs.find(row => row?.pr === number && row.head === head);
-    const final = report.candidates.find(row => row.head === head);
-    if (!observed || final?.scope !== scope || observed.runs.length !== final.runs.length ||
+    const final = completeLifetime(report, scope);
+    if (!observed || !final || observed.runs.length !== final.runs.length ||
         observed.knownSeconds !== final.knownSeconds || report.policyFingerprint !== window.policyFingerprint ||
-        !final.runs.every(id => observed.runs.includes(id)) || report.gaps.length || report.sampled !== report.runs ||
-        report.jobs?.ambiguousCopies !== 0 || !measured(runnerMinutes) || runnerMinutes !== report.jobs.runnerMinutes ||
-        report.candidates.some(row => row.event !== "pull_request" || row.pr !== number || row.incomplete ||
-          (row.runnerMinutes > 0 && !matches(row)))) return null;
+        !final.runs.every(id => observed.runs.includes(id)) ||
+        report.candidates.some(row => row.runnerMinutes > 0 && !matches(row))) return null;
     merges.add(sha(mergeCommit) ? mergeCommit : number);
     return runnerMinutes;
   }));
@@ -94,6 +102,63 @@ function summarizeArm(repo, arm, change, limit, seen, gaps) {
       row.dispatch.missing === 0 ? row.dispatch.max : null)),
     mainRunnerMinutes: overhead(main), matchedMainPushes: matchedMainRunnerMinutes.n, matchedMainRunnerMinutes,
     mergeGroupRunnerMinutes: overhead(groups) };
+}
+
+function reductionPercent(baseline, trial) {
+  // Compare means in integer milliseconds to avoid rounding at the 20% boundary.
+  const before = Math.round(baseline.lifetimeRunnerMinutes.total * 60000) * trial.lifetimeRunnerMinutes.n;
+  const after = Math.round(trial.lifetimeRunnerMinutes.total * 60000) * baseline.lifetimeRunnerMinutes.n;
+  return positive(before) && Number.isSafeInteger(after) ? 100 * (before - after) / before : null;
+}
+
+// Multiple changes can span more than a hundred workflow runs. Use merged
+// lifetimes for PR observations and a separate window for main and queue work.
+// Never infer a controlled trial or issue a verdict from these observations.
+export function compareCohorts(repo, input) {
+  assert.match(repo, /^[\w.-]+\/[\w.-]+$/u);
+  const prs = new Set(), runs = new Set(), pushes = new Set();
+  function cohort({ window, prCosts }) {
+    inventory(repo, window);
+    assert.ok(Array.isArray(prCosts) && prCosts.length <= 100, "Expected at most 100 --pr-cost reports");
+    const main = new Map(), groups = [], heads = [], included = [], excluded = [], merges = new Set();
+    const stable = window.runs === window.sampled;
+    for (const row of window.candidates) {
+      if (row.event === "merge_group") groups.push(row);
+      else if (row.event === "push" && row.mainPush) {
+        unique(pushes, row.head, "main push");
+        if (stable && !row.incomplete) main.set(row.head, row);
+      } else continue;
+      for (const id of row.runs) unique(runs, id, "run");
+    }
+    const lifetimeRunnerMinutes = distribution(prCosts.map(report => {
+      if (report === null) return null;
+      for (const id of inventory(repo, report, true)) unique(runs, id, "run");
+      const { number, mergeCommit, runnerMinutes } = report.prCost;
+      unique(prs, number, "PR cost");
+      if (!completeLifetime(report, "cross-platform")) {
+        excluded.push(number);
+        return null;
+      }
+      included.push(number);
+      heads.push(...report.candidates.filter(row => row.scope === "cross-platform"));
+      merges.add(sha(mergeCommit) ? mergeCommit : number);
+      return runnerMinutes;
+    }));
+    const matched = [...merges].map(head => main.get(head));
+    const feedback = key => distribution(heads.map(row => row[key]));
+    return { included, excluded, ordinaryCandidates: heads.length, lifetimeRunnerMinutes,
+      unknownCacheCandidates: heads.filter(row => !row.cacheStates.length).length,
+      firstFailure: feedback("firstFailure"), firstTestFailure: feedback("firstTestFailure"),
+      firstAllocationFailure: feedback("firstAllocationFailure"), firstActionableFailure: feedback("firstActionableFailure"),
+      firstQuickGreen: feedback("firstQuickGreen"), requiredTerminal: feedback("requiredTerminal"), requiredGreen: feedback("requiredGreen"),
+      matchedMainRunnerMinutes: distribution(matched.map(row => row?.runnerMinutes)),
+      mainDispatchSeconds: distribution(matched.map(row => positive(row?.dispatch?.n) && row.dispatch.missing === 0 ? row.dispatch.max : null)),
+      mergeGroupRunnerMinutes: distribution(groups.map(row => !stable || row.incomplete ? null : row.runnerMinutes)),
+      windowFrom: window.from, windowGaps: window.gaps.length, omittedRuns: window.sampled - window.runs };
+  }
+  const baseline = cohort(input.baseline), trial = cohort(input.trial);
+  return { repo, baseline, trial, observedReductionPercent: reductionPercent(baseline, trial),
+    limits: "Descriptive only. PR costs include all attempts and scopes. Feedback uses cross-platform heads. Main dispatch includes dependencies. Approval delays, cache and historical policy may differ. Use --compare-trial for controlled comparisons." };
 }
 
 export function compareTrial(repo, input) {
@@ -124,11 +189,7 @@ export function compareTrial(repo, input) {
     if (gaps.size || baseline[key].n < minimumSamples || trial[key].n < minimumSamples) return "insufficient";
     return meets(trial[key], baseline[key]) ? "met" : "missed";
   };
-  // Compare means in integer milliseconds so a 20% reduction such as
-  // 535s to 428s remains exact after converting to fractional minutes.
-  const before = Math.round(baseline.lifetimeRunnerMinutes.total * 60000) * trial.lifetimeRunnerMinutes.n;
-  const after = Math.round(trial.lifetimeRunnerMinutes.total * 60000) * baseline.lifetimeRunnerMinutes.n;
-  const reduction = positive(before) && Number.isSafeInteger(after) ? 100 * (before - after) / before : null;
+  const reduction = reductionPercent(baseline, trial);
   const targets = {
     lifetimeRunnerMinutes: reduction === null ? "insufficient" : assess("lifetimeRunnerMinutes", () => reduction >= 20),
     firstActionableFailure: assess("firstActionableFailure", sample => sample.p50 <= 480),

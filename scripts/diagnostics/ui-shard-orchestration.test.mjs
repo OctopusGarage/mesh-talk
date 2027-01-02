@@ -5,6 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { chromiumShardCount } from "../evals/chromium-evidence.mjs";
 
 const root = () => readFileSync(new URL("../../.github/workflows/e2e-ui.yml", import.meta.url), "utf8");
 const job = name => root().split(`  ${name}:\n`)[1]?.split(/^  [a-z][\w-]*:\n/m)[0];
@@ -86,8 +87,8 @@ test("linux browser burst keeps bounded admission", () => {
   const reusable = readFileSync(new URL("../../.github/workflows/ui-shards.yml", import.meta.url), "utf8");
   assert.match(reusable, /max_parallel:\n        type: number\n        default: 4/);
   assert.match(reusable, /max-parallel: \$\{\{ inputs.max_parallel \}\}/);
-  assert.ok(job("linux").includes("vars.UI_LINUX_SHARDS || '[1,2,3,4,5]'"));
-  assert.ok(job("linux").includes("fromJSON(vars.UI_LINUX_SHARD_TOTAL) || 5"));
+  assert.ok(job("linux").includes("vars.UI_LINUX_SHARDS || '[1,2,3,4,5,6]'"));
+  assert.ok(job("linux").includes("fromJSON(vars.UI_LINUX_SHARD_TOTAL) || 6"));
   assert.match(job("linux"), /max_parallel: \$\{\{ fromJSON\(needs\.scope\.outputs\.limits \|\| '\{\}'\)\.chromium \|\| vars.UI_LINUX_MAX_PARALLEL != '' && fromJSON\(vars.UI_LINUX_MAX_PARALLEL\) \|\| 5 \}\}/, "linux shard admission is tunable via variable");
   assert.match(job("linux"), /needs: \[scope, health, unit-coverage\]/);
 });
@@ -97,7 +98,8 @@ test("HTML reports require all platform-specific same-run shards", () => {
   const complete = { desktop: "skipped", platforms };
   assert.equal(renderReports(complete).status, 0);
   for (const os of platforms) {
-    const partial = renderReports({ ...complete, missing: [`${os}-2`, `${os}-3`, `${os}-4`, `${os}-5`] });
+    const missing = Array.from({ length: chromiumShardCount(os) - 1 }, (_, i) => `${os}-${i + 2}`);
+    const partial = renderReports({ ...complete, missing });
     assert.notEqual(partial.status, 0, `${os} accepted only one shard`);
   }
   const discovery = renderReports({ ...complete, discoveryFailure: true });
@@ -192,7 +194,7 @@ function renderReports({ linux = "success", desktop = "skipped", platforms = ["u
     mkdirSync(path.join(directory, "scripts/evals"), { recursive: true });
     for (const file of ["chromium-evidence.mjs", "browser-report.mjs", "png-evidence.mjs", "trace-evidence.mjs"]) copyFileSync(new URL(`../evals/${file}`, import.meta.url), path.join(directory, "scripts/evals", file));
     if (discoveryFailure) writeFileSync(path.join(directory, "scripts/evals/chromium-evidence.mjs"), "process.exit(37);\n");
-    for (const os of platforms) for (const shard of os === "macos-26-intel" ? Array.from({ length: 8 }, (_, index) => index + 1) : os === "ubuntu-24.04" ? [1, 2, 3, 4, 5] : [1, 2, 3, 4]) {
+    for (const os of platforms) for (let shard = 1; shard <= chromiumShardCount(os); shard++) {
       if (`${os}-${shard}` === omit || missing.includes(`${os}-${shard}`)) continue;
       const blob = path.join(directory, "target", "ui-reports", `playwright-ui-${os}-${shard}-${attempt}`, "blob-report");
       mkdirSync(blob, { recursive: true });
@@ -235,7 +237,7 @@ test("HTML reports render admitted producers and distinguish skipped desktop fro
   assert.deepEqual(complete.rendered, platforms.map(os => `playwright-report/${os}`));
   for (const linux of ["success", "failure", "cancelled"]) {
     assert.equal(renderReports({ linux }).status, 0, `admitted ${linux} producer retains its report`);
-    assert.notEqual(renderReports({ linux, omit: "ubuntu-24.04-5" }).status, 0, `${linux} must retain all five raw blobs`);
+    assert.notEqual(renderReports({ linux, omit: "ubuntu-24.04-6" }).status, 0, `${linux} must retain all six raw blobs`);
   }
   assert.equal(renderReports({ desktop: "skipped", platforms }).status, 0, "skipped desktop retains every admitted platform report");
   for (const os of platforms) assert.notEqual(renderReports({ desktop: "skipped", platforms, omit: `${os}-3` }).status, 0, `${os} missing shard`);

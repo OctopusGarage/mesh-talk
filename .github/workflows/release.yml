@@ -59,9 +59,32 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/release/check-source-checks.mjs "$GITHUB_REPOSITORY" "$GITHUB_SHA" --wait
 
-  build-release:
+  # A later main push can change workflow files while the platform builds run.
+  # Pin only the checked main commit, before spending time on signed artifacts.
+  pin-nightly:
     needs: preflight
-    if: inputs.publish_release != true && needs.preflight.outputs.skip != 'true'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish_nightly && !inputs.publish_release)) && needs.preflight.outputs.nightly == 'true' && needs.preflight.outputs.skip == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Pin immutable Nightly tag to the verified main source
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_NIGHTLY: ${{ needs.preflight.outputs.nightly }}
+          ARTIFACT_TAG: ${{ needs.preflight.outputs.tag }}
+        run: node scripts/release/prepare-nightly.mjs
+
+  build-release:
+    needs: [preflight, pin-nightly]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && inputs.publish_release != true && needs.preflight.outputs.skip == 'false' &&
+      ((needs.preflight.outputs.nightly == 'true' && needs.pin-nightly.result == 'success') ||
+       (needs.preflight.outputs.nightly == 'false' && needs.pin-nightly.result == 'skipped')) }}
     permissions:
       contents: read
       id-token: write
@@ -345,7 +368,7 @@ jobs:
   # Re-download what was actually uploaded; a green build is not release evidence.
   verify-release:
     needs: [preflight, build-release]
-    if: inputs.publish_release != true && needs.preflight.outputs.skip != 'true'
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.build-release.result == 'success' && inputs.publish_release != true && needs.preflight.outputs.skip == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -389,9 +412,6 @@ jobs:
       - name: Recheck draft state immediately before the single upload
         if: startsWith(github.ref, 'refs/tags/') || needs.preflight.outputs.nightly == 'true'
         run: node scripts/release/release-state.mjs guard "$ARTIFACT_TAG"
-      - name: Pin immutable Nightly tag to the verified source
-        if: needs.preflight.outputs.nightly == 'true'
-        run: node scripts/release/prepare-nightly.mjs
       - name: Prepare release notes
         if: startsWith(github.ref, 'refs/tags/') || needs.preflight.outputs.nightly == 'true'
         run: node scripts/release/render-notes.mjs

@@ -34,6 +34,12 @@ Use the same exact remote tag lookup for post-publication maintenance.
 Reading a full commit to obtain its SHA can overflow a subprocess buffer on
 large merges. Exercise the maintenance command with a response larger than 1 MiB.
 
+For a release built from a moving branch, pin the verified commit before
+the long build. Recheck the exact ref even before the first draft upload.
+If a create request fails and readback finds no ref, preserve the original
+write error. Exercise branch movement, lost responses and ref replacement
+in the [release state tests](../scripts/diagnostics/release-state.test.mjs).
+
 ## Verify publication across filesystem and database commits
 
 An attachment card proves the reference was captured. Require independent

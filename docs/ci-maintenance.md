@@ -715,7 +715,7 @@ Inspect actual returned names and app IDs before narrowing protected work.
 Preserve complete main-commit verification required by release consumers even
 when a PR has a separately validated docs-only path.
 
-The UI HTML collector follows the mandatory five Linux Chromium shards and
+The UI HTML collector follows the mandatory six Linux Chromium shards and
 runs independently of the extended browser jobs. Render available diagnostics
 on failure and reject incomplete current-attempt evidence.
 
@@ -995,10 +995,12 @@ owner's explicit placement. Record old and selected paths; a different machine's
 faster result does not prove that disk placement caused a prior failure. Preserve
 durability, ordering and deadlines while qualifying the new hosted environment.
 
-Full Chromium uses five Linux partitions.
-Each job uses one worker. [PR admission](#scheduling-full-verification)
-limits concurrent jobs. Other events default to five. Include repeated setup
-and report upload when measuring the slowest shard.
+Full Chromium uses six Linux partitions with one worker each.
+[PR admission](#scheduling-full-verification) limits concurrent jobs.
+Other events default to at most five concurrent jobs, so a full run needs
+two waves. Measure setup, execution and report upload across both waves.
+Keep the matrix and coverage count aligned with `chromiumShardCount("linux")`
+when changing the partition count. The same inventory governs evidence reuse.
 The Ubuntu Firefox job and the scheduled or manually extended Chromium
 job each opt into two workers sharing one Vite server per process. Only extended
 Chromium accepts its parallel flag. Other portable invocations default to

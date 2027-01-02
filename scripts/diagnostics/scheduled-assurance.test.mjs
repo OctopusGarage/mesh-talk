@@ -75,13 +75,38 @@ test("scheduled attempts on main descendants, independent manual success and old
   assert.equal(observed.firstConclusion, "failure");
   assert.equal(observed.workflowConclusion, "success");
   assert.deepEqual(observed.jobs.skipped, ["Complete unmutated workspace baseline"]);
+  assert.equal(observed.mutationBaselineStep, "skipped");
+  assert.equal(observed.mutationPlanStep, null);
+  assert.deepEqual(observed.mutationWorkerSteps, []);
   assert.ok(calls.some(route => route.includes("/compare/" + later + "..." + main)));
   assert.equal(workflows["fuzz.yml"].schedule.source, "prior");
   assert.equal(workflows["fuzz.yml"].schedule.workflowConclusion, "failure");
   assert.equal(workflows["fuzz.yml"].workflow_dispatch.source, "exact");
   assert.equal(workflows["fuzz.yml"].workflow_dispatch.workflowConclusion, "success");
+  assert.equal(workflows["fuzz.yml"].workflow_dispatch.fuzzStep, null);
   assert.equal(workflows["ai-eval.yml"].schedule.source, "unrelated");
   assert.equal(workflows["ci.yml"].schedule.observation, "pending");
+});
+
+test("scheduled reporting separates actual fuzz, mutation and tag steps from a successful workflow", async () => {
+  const fuzz = run("fuzz.yml"), mutation = run("mutants.yml", { id: 42 }), release = run("release.yml", { id: 43 });
+  const step = (name, conclusion = "success") => ({ name, status: "completed", conclusion });
+  const { get } = fixture([fuzz, mutation, release], [
+    job(fuzz, "fuzz", "success", [step("Fuzz every target", "skipped")]),
+    job(mutation, "Plan complete rotating mutation sample", "success", [step("Select mutation sample")]),
+    job(mutation, "Complete unmutated workspace baseline", "success", [step("Execute and seal complete baseline")]),
+    { ...job(mutation, "Workspace mutation sample (2)", "success"), id: 200 },
+    job(mutation, "Workspace mutation sample (0)", "success", [step("Mutants (workspace sample)")]),
+    job(release, "pin-nightly", "success", [step("Pin immutable Nightly tag to the verified main source")]),
+  ]);
+  const { workflows } = await collectScheduledAssurance(repo, sha, get);
+  assert.equal(workflows["fuzz.yml"].schedule.fuzzStep, "skipped");
+  const report = workflows["mutants.yml"].schedule;
+  assert.equal(report.mutationPlanStep, "success");
+  assert.equal(report.mutationBaselineStep, "success");
+  assert.deepEqual(report.mutationWorkerSteps, [{ worker: 0, outcome: "success" }, { worker: 2, outcome: null }]);
+  assert.equal(workflows["release.yml"].schedule.nightlyPinStep, "success");
+  assert.equal(workflows["release.yml"].schedule.nightlyPublicationStep, null);
 });
 
 test("workflow success preserves skipped model, product and publication steps", async () => {

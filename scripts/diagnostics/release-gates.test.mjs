@@ -72,7 +72,7 @@ test("post-office images use verified Linux archives and publish before the rele
 test("release preflight prevents overwriting published versions before building", () => {
   assert.match(workflow, /^  preflight:\n/m);
   assert.match(workflow, /scripts\/release\/preflight\.mjs/);
-  assert.match(workflow.split("  build-release:\n")[1], /^    needs: preflight/m);
+  assert.match(workflow.split("  build-release:\n")[1], /^    needs: \[preflight, pin-nightly\]/m);
   assert.match(workflow, /concurrency:/);
 });
 

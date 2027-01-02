@@ -43,7 +43,7 @@ test("portable shard collection requires exact source, run attempt, OS and compl
   assert.throws(() => validateShardInventory(duplicate, identity));
 });
 
-for (const platform of ["win32", "darwin"]) test(`real ${platform} shard files survive relocation and reject changed evidence`, async t => {
+for (const platform of ["linux", "win32", "darwin"]) test(`real ${platform} shard files survive relocation and reject changed evidence`, async t => {
   const { mkdtemp, mkdir, writeFile, readFile, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join, resolve } = await import("node:path");
@@ -89,7 +89,7 @@ for (const platform of ["win32", "darwin"]) test(`real ${platform} shard files s
 
 test("platform shard layouts preserve exact partitions and reject invalid discovery", async () => {
   const { chromiumShardCount, validateShardLayout, validateShardInventory } = await import("../evals/chromium-evidence.mjs");
-  for (const [os, platform, total] of [["ubuntu-24.04", "linux", 5], ["windows-latest", "win32", 4], ["macos-26-intel", "darwin", 8]]) {
+  for (const [os, platform, total] of [["ubuntu-24.04", "linux", 6], ["windows-latest", "win32", 4], ["macos-26-intel", "darwin", 8]]) {
     const shards = Array.from({ length: total }, (_, index) => index + 1);
     assert.equal(chromiumShardCount(os), total);
     assert.equal(chromiumShardCount(platform), total);
@@ -99,6 +99,7 @@ test("platform shard layouts preserve exact partitions and reject invalid discov
     assert.throws(() => validateShardLayout(os, shards, total, total + 1, platform));
     assert.throws(() => validateShardLayout(os, shards, total, 1, "unknown"));
   }
+  assert.throws(() => validateShardLayout("ubuntu-24.04", [1, 2, 3, 4, 5], 5, 1, "linux"), /partition count/);
   assert.throws(() => chromiumShardCount("unknown"));
   const identity = { sourceSha: "a".repeat(40), runId: "17", runAttempt: "2", platform: "darwin" };
   const paths = requiredBrowserPaths("core");
@@ -139,11 +140,11 @@ test("downloaded collectors preserve attempt, OS partitions and diagnostic produ
     await collectDownloadedShards(join(root, "portable"), join(root, "collected"), identity, {
       collect: async (directory, actual) => collected.push({ files: await readdir(directory), actual }),
     });
-    assert.deepEqual(collected.map(row => row.files.length), [5, 8, 4]);
+    assert.deepEqual(collected.map(row => row.files.length), [6, 8, 4]);
     assert.deepEqual(
       collected.map(row => row.actual),
       [
-        { ...identity, os: "ubuntu-24.04", total: 5, platform: "linux" },
+        { ...identity, os: "ubuntu-24.04", total: 6, platform: "linux" },
         { ...identity, os: "macos-26-intel", total: 8, platform: "darwin" },
         { ...identity, os: "windows-latest", total: 4, platform: "win32" },
       ],
@@ -174,7 +175,7 @@ test("downloaded collectors preserve attempt, OS partitions and diagnostic produ
 
 test("balanced partitions preserve exact complete CLI identities and reject malformed discovery", async () => {
   const { balancedCasePartition, chromiumShardCount, fullCaseInventory } = await import("../evals/chromium-evidence.mjs");
-  const fixture = { suites: [{ specs: Array.from({ length: 24 }, (_, i) => ({ id: `case-${i}`, file: "sample.spec.ts", title: `journey ${i}`, tests: [{ projectName: "chromium" }] })) }] };
+  const fixture = { suites: [{ specs: Array.from({ length: 25 }, (_, i) => ({ id: `case-${i}`, file: "sample.spec.ts", title: `journey ${i}`, tests: [{ projectName: "chromium" }] })) }] };
   const complete = fullCaseInventory(fixture);
   for (const platform of ["linux", "darwin"]) {
     const total = chromiumShardCount(platform);
@@ -184,15 +185,15 @@ test("balanced partitions preserve exact complete CLI identities and reject malf
     }
     const union = partitions.flat();
     assert.deepEqual(union.map(value => value.id).sort(), complete.map(value => value.id).sort());
-    assert.equal(new Set(union.map(value => value.line)).size, 24);
+    assert.equal(new Set(union.map(value => value.line)).size, complete.length);
   }
   for (const report of [{ errors: [{}] }, { suites: [] }, { suites: [{ specs: [fixture.suites[0].specs[0], fixture.suites[0].specs[0]] }] }, { suites: [{ specs: [{ id: "a", file: "sample", title: "ambiguous › title", tests: [{ projectName: "chromium" }] }] }] }]) assert.throws(() => fullCaseInventory(report));
-  for (const shard of ["0/8", "9/8", "1/0", "1/25"]) assert.throws(() => balancedCasePartition(fixture, shard));
+  for (const shard of ["0/8", "9/8", "1/0", "1/26"]) assert.throws(() => balancedCasePartition(fixture, shard));
 });
 
 test("mixed producer attempts retain exact inventory and reject future attempts", async () => {
   const { validateShardInventory } = await import("../evals/chromium-evidence.mjs");
-  for (const [platform, total] of [["linux", 5], ["darwin", 8], ["win32", 4]]) {
+  for (const [platform, total] of [["linux", 6], ["darwin", 8], ["win32", 4]]) {
     const identity = { sourceSha: "a".repeat(40), runId: "17", runAttempt: "2", platform };
     const manifests = Array.from({ length: total }, (_, i) => ({ schema: 1, ...identity, runAttempt: platform === "darwin" && i === 2 ? "2" : "1", shard: i + 1, total, paths: requiredBrowserPaths("core").filter((_, n) => n % total === i) }));
     validateShardInventory(manifests, identity);

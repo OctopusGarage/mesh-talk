@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
+import { chromiumShardCount } from "../evals/chromium-evidence.mjs";
 import { coreEvidence, desktopReuseMode, firefoxEvidence, findEvidence, linuxEvidence, verifiedBrowserCoverage } from "../ci/verified-desktop-ui.mjs";
 
 const repo = "OctopusGarage/mesh-talk";
@@ -162,13 +163,13 @@ test("Firefox accepts intact first-pass producers across unrelated retries", asy
   await assert.rejects(firefoxEvidence(evidence, read));
 });
 
-function linuxFixture() {
+function linuxFixture(total = chromiumShardCount("linux")) {
   const { evidence } = coreFixture();
   evidence.run.head_sha = head;
   const complete = (name, ...steps) => ({ name, run_attempt: 1, conclusion: "success",
     steps: steps.map(name => ({ name, conclusion: "success" })) });
-  for (let shard = 1; shard <= 5; shard++) {
-    evidence.jobs.push(complete(`ui-lane-a / Full UI regression (shard ${shard}/5)`,
+  for (let shard = 1; shard <= total; shard++) {
+    evidence.jobs.push(complete(`ui-lane-a / Full UI regression (shard ${shard}/${total})`,
       "Run UI E2E", "Validate portable evidence from this full-suite shard", "Upload portable shard evidence",
       "Upload Linux coverage parts", "Upload UI evidence"));
   }
@@ -193,6 +194,7 @@ function linuxFixture() {
 }
 
 test("Linux reuse binds every successful shard and collector to attempt-one coverage and merged reports", async () => {
+  await assert.rejects(linuxFixture(5).run(), /Full UI regression/);
   const f = linuxFixture();
   assert.deepEqual(await f.run(), { coverage: f.artifacts[1], reportUrl: `https://github.com/${repo}/actions/runs/42/artifacts/17` });
   for (const job of f.evidence.jobs.filter(job => /ui-lane-a \/|Frontend unit|Full Linux|Merged UI|Chromium portable|Playwright UI/.test(job.name))) {
@@ -247,6 +249,6 @@ test("fresh main browser evidence requires all Linux tests and sealed coverage w
   f.evidence.run.event = "push";
   f.evidence.jobs = f.evidence.jobs.filter(j => /ui-lane-a|Full Linux|Frontend unit/.test(j.name));
   assert.equal((await f.run()).coverage.id, 18);
-  f.evidence.jobs.find(j => j.name.includes("shard 5")).conclusion = "failure";
+  f.evidence.jobs.find(j => j.name.includes("shard 6")).conclusion = "failure";
   await assert.rejects(f.run(), /unsuccessful job/);
 });

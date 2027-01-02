@@ -5,24 +5,26 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { chromiumShardCount } from "../evals/chromium-evidence.mjs";
 
 const collector = new URL("../ci/collect-ui-coverage.mjs", import.meta.url);
 const merger = new URL("../../frontend/scripts/merge-e2e-coverage.mjs", import.meta.url);
 const sha = "a".repeat(40);
+const total = chromiumShardCount("linux");
 
 async function fixture(t) {
   const root = await mkdtemp(path.join(tmpdir(), "mesh-ui-shards-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const input = path.join(root, "artifacts");
   const output = path.join(root, "coverage/e2e-parts");
-  for (let shard = 1; shard <= 5; shard++) {
+  for (let shard = 1; shard <= total; shard++) {
     const dir = path.join(input, `ui-coverage-${shard}-2`);
     await mkdir(path.join(dir, "e2e-parts"), { recursive: true });
-    await writeFile(path.join(dir, "shard.json"), JSON.stringify({ sourceSha: sha, shard, total: 5 }));
+    await writeFile(path.join(dir, "shard.json"), JSON.stringify({ sourceSha: sha, shard, total }));
     // Identical filenames across runners must not overwrite one another.
     await writeFile(path.join(dir, "e2e-parts/case.json"), JSON.stringify({ "http://localhost/src/app.tsx": [shard] }));
   }
-  const run = () => spawnSync(process.execPath, [fileURLToPath(collector), input, output, sha, "5"], { encoding: "utf8", env: { ...process.env, GITHUB_RUN_ATTEMPT: "2" } });
+  const run = () => spawnSync(process.execPath, [fileURLToPath(collector), input, output, sha, String(total)], { encoding: "utf8", env: { ...process.env, GITHUB_RUN_ATTEMPT: "2" } });
   return { root, input, output, run };
 }
 
@@ -34,10 +36,10 @@ test("all shard coverage survives collection and the real LCOV merge", async t =
   const script = step.match(/node --input-type=module -e\s+'([^']+)'/u)?.[1];
   assert.ok(script);
   await mkdir(f.output, { recursive: true });
-  for (let shard = 1; shard <= 5; shard++) {
+  for (let shard = 1; shard <= total; shard++) {
     const producer = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
       cwd: f.root, encoding: "utf8",
-      env: { ...process.env, SOURCE_SHA: sha, SHARD: String(shard), SHARD_TOTAL: "5" },
+      env: { ...process.env, SOURCE_SHA: sha, SHARD: String(shard), SHARD_TOTAL: String(total) },
     });
     assert.equal(producer.status, 0, producer.stderr);
     await writeFile(path.join(f.input, `ui-coverage-${shard}-2/shard.json`), await readFile(path.join(f.root, "coverage/shard.json")));
@@ -46,24 +48,26 @@ test("all shard coverage survives collection and the real LCOV merge", async t =
   await writeFile(path.join(f.output, "stale.json"), "{}");
   const result = f.run();
   assert.equal(result.status, 0, result.stderr);
-  assert.equal((await readdir(f.output)).length, 5);
-  await writeFile(path.join(f.root, "coverage/lcov.info"), "SF:src/app.tsx\nDA:1,0\nDA:2,0\nDA:3,0\nDA:4,0\nDA:5,0\nend_of_record\n");
+  assert.equal((await readdir(f.output)).length, total);
+  const lines = Array.from({ length: total }, (_, i) => `DA:${i + 1},0`).join("\n");
+  await writeFile(path.join(f.root, "coverage/lcov.info"), `SF:src/app.tsx\n${lines}\nend_of_record\n`);
   const merge = spawnSync(process.execPath, [fileURLToPath(merger)], { cwd: f.root, encoding: "utf8" });
   assert.equal(merge.status, 0, merge.stderr);
   const lcov = await readFile(path.join(f.root, "coverage/e2e.lcov"), "utf8");
-  for (let line = 1; line <= 5; line++) assert.ok(lcov.includes(`DA:${line},1\n`));
-  assert.match(lcov, /LH:5/);
+  for (let line = 1; line <= total; line++) assert.ok(lcov.includes(`DA:${line},1\n`));
+  assert.ok(lcov.includes(`LH:${total}\n`));
 });
 
+const lastShard = `ui-coverage-${total}-2`;
 for (const [name, message, change] of [
-  ["missing shard", /Missing browser coverage shards/, f => rm(path.join(f.input, "ui-coverage-5-2"), { recursive: true })],
-  ["duplicate shard", /Invalid or duplicate coverage shard/, f => writeFile(path.join(f.input, "ui-coverage-5-2/shard.json"), JSON.stringify({ sourceSha: sha, shard: 3, total: 5 }))],
-  ["stale revision", /Coverage belongs to another revision/, f => writeFile(path.join(f.input, "ui-coverage-5-2/shard.json"), JSON.stringify({ sourceSha: "b".repeat(40), shard: 5, total: 5 }))],
-  ["wrong total", /Coverage shard count changed/, f => writeFile(path.join(f.input, "ui-coverage-5-2/shard.json"), JSON.stringify({ sourceSha: sha, shard: 5, total: 3 }))],
-  ["empty coverage", /No browser coverage for shard/, f => rm(path.join(f.input, "ui-coverage-5-2/e2e-parts/case.json"))],
-  ["invalid coverage map", /Invalid browser coverage map/, f => writeFile(path.join(f.input, "ui-coverage-5-2/e2e-parts/case.json"), "null")],
-  ["invalid coverage lines", /Invalid browser coverage lines/, f => writeFile(path.join(f.input, "ui-coverage-5-2/e2e-parts/case.json"), JSON.stringify({ "http://localhost/src/app.tsx": [-1] }))],
-  ["invalid coverage JSON", /SyntaxError/, f => writeFile(path.join(f.input, "ui-coverage-5-2/e2e-parts/case.json"), "{")],
+  ["missing shard", /Missing browser coverage shards/, f => rm(path.join(f.input, lastShard), { recursive: true })],
+  ["duplicate shard", /Invalid or duplicate coverage shard/, f => writeFile(path.join(f.input, lastShard, "shard.json"), JSON.stringify({ sourceSha: sha, shard: 3, total }))],
+  ["stale revision", /Coverage belongs to another revision/, f => writeFile(path.join(f.input, lastShard, "shard.json"), JSON.stringify({ sourceSha: "b".repeat(40), shard: total, total }))],
+  ["wrong total", /Coverage shard count changed/, f => writeFile(path.join(f.input, lastShard, "shard.json"), JSON.stringify({ sourceSha: sha, shard: total, total: 5 }))],
+  ["empty coverage", /No browser coverage for shard/, f => rm(path.join(f.input, lastShard, "e2e-parts/case.json"))],
+  ["invalid coverage map", /Invalid browser coverage map/, f => writeFile(path.join(f.input, lastShard, "e2e-parts/case.json"), "null")],
+  ["invalid coverage lines", /Invalid browser coverage lines/, f => writeFile(path.join(f.input, lastShard, "e2e-parts/case.json"), JSON.stringify({ "http://localhost/src/app.tsx": [-1] }))],
+  ["invalid coverage JSON", /SyntaxError/, f => writeFile(path.join(f.input, lastShard, "e2e-parts/case.json"), "{")],
 ]) {
   test(`collection rejects ${name} before replacing previous output`, async t => {
     const f = await fixture(t);
@@ -165,9 +169,9 @@ test("browser coverage consumer rerun selects the latest completed attempt of ea
   const f = await fixture(t);
   const newer = path.join(f.input, "ui-coverage-1-3");
   await mkdir(path.join(newer, "e2e-parts"), { recursive: true });
-  await writeFile(path.join(newer, "shard.json"), JSON.stringify({ sourceSha: sha, shard: 1, total: 5 }));
+  await writeFile(path.join(newer, "shard.json"), JSON.stringify({ sourceSha: sha, shard: 1, total }));
   await writeFile(path.join(newer, "e2e-parts/case.json"), JSON.stringify({ "http://localhost/src/app.tsx": [10] }));
-  const result = spawnSync(process.execPath, [fileURLToPath(collector), f.input, f.output, sha, "5"], { encoding: "utf8", env: { ...process.env, GITHUB_RUN_ATTEMPT: "3" } });
+  const result = spawnSync(process.execPath, [fileURLToPath(collector), f.input, f.output, sha, String(total)], { encoding: "utf8", env: { ...process.env, GITHUB_RUN_ATTEMPT: "3" } });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(await readFile(path.join(f.output, "shard-1-0.json"), "utf8")), { "http://localhost/src/app.tsx": [10] });
 });

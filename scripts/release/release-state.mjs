@@ -10,6 +10,13 @@ export function validateReleaseTag(tag, nightly = false) {
   assert.match(tag, nightly ? /^v\d+\.\d+\.\d+-nightly\.[1-9]\d*\.[1-9]\d*$/ : /^v\d+\.\d+\.\d+(?:\.[1-9]\d*)?$/, "invalid release tag for publication mode");
 }
 
+export function requireNightlyRef(ref, tag, sha) {
+  assert.match(sha, /^[a-f\d]{40}$/);
+  assert.equal(ref.ref, `refs/tags/${tag}`, "unexpected Nightly tag");
+  assert.equal(ref.object?.type, "commit", "Nightly tag must point directly to a commit");
+  assert.equal(ref.object.sha, sha, "Nightly tag source changed. Tags are immutable.");
+}
+
 export function draftSnapshot(release, tag, nightly = false) {
   validateReleaseTag(tag, nightly);
   assert.equal(release?.prerelease === true, nightly, "release prerelease state must match publication mode");
@@ -48,11 +55,11 @@ async function main() {
   validateReleaseTag(tag, nightly);
   assert.ok(["guard", "record", "verify", "publish"].includes(mode), "unsupported release-state operation");
   const release = getReleaseByTag(repo, tag);
-  if (nightly && release !== null) {
-    assert.equal(release.target_commitish, process.env.SOURCE_SHA, "Nightly release source changed");
+  if (nightly) {
+    if (release !== null) assert.equal(release.target_commitish, process.env.SOURCE_SHA, "Nightly release source changed");
+    // Even a first upload must find the immutable ref created before compilation.
     const ref = JSON.parse(execFileSync("gh", ["api", `repos/${repo}/git/ref/tags/${tag}`], { encoding: "utf8" }));
-    assert.equal(ref.object?.type, "commit", "Nightly tag must point directly to source");
-    assert.equal(ref.object.sha, process.env.SOURCE_SHA, "Nightly tag source changed");
+    requireNightlyRef(ref, tag, process.env.SOURCE_SHA);
   }
   if (mode === "guard") {
     if (release === null) return;

@@ -355,6 +355,28 @@ export async function collectWindow(repo, count, get, cache = []) {
   });
 }
 
+// An ordinary rolling window can split a historical push across the cutoff.
+export async function collectMainWindow(repo, from, to, get) {
+  assert.match(repo, /^[\w.-]+\/[\w.-]+$/u);
+  const utc = value => time(value) !== null && new Date(value).toISOString().slice(0, 19) + "Z" === value;
+  assert.ok(utc(from) && utc(to) && time(from) < time(to), "Expected an increasing UTC interval");
+  const query = new URLSearchParams({ event: "push", branch: "main", created: from + ".." + to, per_page: "100" });
+  let membership;
+  const report = await observe(repo, get, [], async (read, base) => {
+    const { total_count, workflow_runs: items } = await read(base + "/actions/runs?" + query);
+    assert.ok(Array.isArray(items) && items.length <= 100 && items.length === total_count,
+      "Main window incomplete. Use a shorter interval.");
+    assert.ok(items.every(row => row.event === "push" && row.head_branch === "main" &&
+      time(row.created_at) !== null && time(row.created_at) >= time(from) && time(row.created_at) <= time(to)),
+      "Expected a main push inside the interval");
+    const ids = items.map(run => run.id).sort((a, b) => a - b);
+    membership ??= ids;
+    assert.deepEqual(ids, membership, "Main push membership changed");
+    return items;
+  });
+  return { ...report, interval: { from, to } };
+}
+
 // A head window can cut off a PR's early pushes. For a merged PR bind both
 // ends of the observation to its source, time range and final commit list.
 export async function collectPullRequestCost(repo, number, get, cache = []) {
@@ -366,10 +388,26 @@ export async function collectPullRequestCost(repo, number, get, cache = []) {
   const owner = pr.head?.repo?.full_name, branch = pr.head?.ref;
   assert.ok(pr.number === number && pr.base?.ref === "main" && pr.state === "closed" &&
     elapsedSeconds !== null && owner && branch && positive(pr.commits), "Expected a merged main PR with an identifiable source");
-  const commits = await readPages(async url => (await get(url)).map(commit => ({ id: commit.sha })), path + "/commits");
-  const heads = new Set(commits.map(commit => commit.id));
-  assert.ok(commits.length === pr.commits && heads.size === pr.commits && heads.has(pr.head.sha) &&
-    commits.every(commit => /^[0-9a-f]{40}$/u.test(commit.id)), "Incomplete PR commit inventory");
+  // GitHub caps the PR commit endpoint at 250 even with pagination. For a
+  // larger history walk the immutable base..head difference, never a branch.
+  const large = pr.commits > 250;
+  if (large) assert.ok(pr.commits <= 10000 && [pr.base.sha, pr.head.sha].every(value => typeof value === "string" && /^[0-9a-f]{40}$/u.test(value)),
+    "Missing PR commit inventory endpoints");
+  const endpoint = large ? "repos/" + repo + "/compare/" + pr.base.sha + "..." + pr.head.sha : path + "/commits";
+  const heads = new Set();
+  const commits = await readPages(async url => {
+    const page = await get(url);
+    if (large) assert.ok(page.base_commit?.sha === pr.base.sha && page.total_commits === pr.commits &&
+      Array.isArray(page.commits) && page.commits.length === Math.min(100, pr.commits - heads.size),
+      "Inconsistent PR commit inventory");
+    const items = (large ? page.commits : page).map(commit => ({ id: commit.sha }));
+    for (const { id } of items) {
+      assert.ok(typeof id === "string" && /^[0-9a-f]{40}$/u.test(id) && !heads.has(id), "Invalid PR commit inventory");
+      heads.add(id);
+    }
+    return large ? { total_count: pr.commits, items } : { items };
+  }, endpoint, "items");
+  assert.ok(commits.length === pr.commits && heads.has(pr.head.sha), "Incomplete PR commit inventory");
   const query = new URLSearchParams({ event: "pull_request", branch, created: pr.created_at + ".." + pr.merged_at });
   let membership;
   const report = await observe(repo, get, cache, async (read, base) => {

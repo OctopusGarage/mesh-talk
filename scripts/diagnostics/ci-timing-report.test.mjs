@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { coordinate, prFeedback, stepArea, triage } from "../ci/pr-feedback.mjs";
 import test from "node:test";
 import { percentile, summarizeRun, buildReport, readPages, collectReport, mainPushHistory } from "../ci/timing-report.mjs";
-import { collectPullRequestCost, collectWindow, summarizeWindow } from "../ci/timing-window.mjs";
+import { collectMainWindow, collectPullRequestCost, collectWindow, summarizeWindow } from "../ci/timing-window.mjs";
 
 const stamp = seconds => new Date(Date.UTC(2026, 0, 1) + seconds * 1000).toISOString();
 const run = (overrides = {}) => ({ id: 1, workflow_id: 10, name: "CI", event: "pull_request", head_sha: "a".repeat(40), run_attempt: 1, status: "completed", conclusion: "success", created_at: stamp(0), updated_at: stamp(120), ...overrides });
@@ -597,6 +597,33 @@ test("window verifies attempts against a stable index and strips untrusted metad
   await assert.rejects(collectWindow("example/repo", 101, get), /1 to 100/);
 });
 
+test("historical main observations bind the interval and reject partial or drifting run sets", async () => {
+  const repo = "example/repo", from = "2026-01-01T00:00:00Z", to = "2026-01-01T02:00:00Z";
+  const source = run({ event: "push", head_branch: "main" });
+  const observe = (overrides = {}, total = 1, drift = false) => {
+    let reads = 0;
+    return collectMainWindow(repo, from, to, async route => {
+      if (route.includes("/actions/runs?")) {
+        const query = new URLSearchParams(route.split("?")[1]);
+        assert.deepEqual(Object.fromEntries(query), { event: "push", branch: "main", created: from + ".." + to, per_page: "100" });
+        const id = drift && reads++ ? 2 : 1;
+        return { total_count: total, workflow_runs: [{ ...source, id, ...overrides }] };
+      }
+      if (route.includes("attempts/1/jobs?")) return { jobs: [job(1, 0, 1, 61, { run_id: 1, run_attempt: 1, head_sha: source.head_sha })] };
+      if (route.endsWith("required_status_checks")) return policy;
+      if (route.includes("/check-runs?")) return { check_runs: [] };
+      throw Error("unexpected main request");
+    });
+  };
+  assert.equal((await observe()).candidates[0].runnerMinutes, 1);
+  for (const bad of [{ head_branch: "feature" }, { event: "schedule" }, { created_at: stamp(7201) }, { created_at: null }])
+    await assert.rejects(observe(bad), /main push/);
+  await assert.rejects(observe({}, 101), /incomplete/);
+  await assert.rejects(observe({}, 1, true), /membership/);
+  await assert.rejects(collectMainWindow(repo, to, from), /interval/);
+  await assert.rejects(collectMainWindow(repo, "2026-02-30T00:00:00Z", "2026-04-01T00:00:00Z"), /interval/);
+});
+
 test("cache observations bind to original jobs and cannot turn unknown or copied work into hits", () => {
   const head = run().head_sha;
   const runs = [prRun(1, [sampleJob(1, 1, 11), sampleJob(2, 0, 20)])];
@@ -675,6 +702,20 @@ test("merged PR cost binds the whole branch window and rejects unprovable heads 
   for (committed of [source.slice(1), [...source, source[1]], [{ head_sha: "invalid" }, source[1]]])
     await assert.rejects(inspect, /commit inventory/);
   committed = source;
+  const large = { ...pr, commits: 251, base: { ...pr.base, sha: "d".repeat(40) } };
+  const history = [source[0].head_sha, ...Array.from({ length: 249 }, (_, i) => i.toString(16).padStart(40, "0")), last];
+  const compare = (override = {}) => collectPullRequestCost(repo, 81, async route => {
+    if (route.endsWith("/pulls/81")) return large;
+    if (!route.includes("/compare/")) return get(route);
+    assert.ok(route.includes("/compare/" + large.base.sha + "..." + last + "?per_page=100&page="));
+    const offset = (Number(route.split("page=").pop()) - 1) * 100;
+    return { base_commit: { sha: large.base.sha }, total_commits: history.length,
+      commits: history.slice(offset, offset + 100).map(sha => ({ sha })), ...(offset === 200 ? override : {}) };
+  });
+  assert.equal((await compare()).prCost.runnerMinutes, 2);
+  for (const invalid of [{ base_commit: { sha: last } }, { total_commits: 250 }, { commits: [] },
+    { commits: history.slice(200).map(sha => ({ sha: sha === last ? source[0].head_sha : sha })) }])
+    await assert.rejects(compare(invalid), /commit inventory/);
   late = true;
   await assert.rejects(inspect, /membership/);
   pr.merged_at = null;
@@ -800,6 +841,47 @@ const trialInput = async () => ({
   change: { platform: "linux", matrix: "asan", parameter: "max-parallel", before: 2, after: 3 },
   minimumSamples: 1, prRequiredToleranceSeconds: 14, mainDispatchToleranceSeconds: 5,
   baseline: await trialArm(10, 2, 510, 900, 100, 420), trial: await trialArm(20, 3, 480, 914, 105, 300),
+});
+
+test("cohort observations use complete PR histories and matched main pushes without declaring trial acceptance", async t => {
+  const { compareCohorts } = await import("../ci/timing-trial.mjs");
+  const { baseline, trial } = await trialInput();
+  const input = { baseline, trial };
+  mkdirSync("tmp", { recursive: true });
+  const work = mkdtempSync("tmp/ci-timing-cohorts-");
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const file = work + "/cohorts.json";
+  writeFileSync(file, JSON.stringify(input));
+  const result = spawnSync(process.execPath, ["scripts/ci/timing-report.mjs", trialRepo, "--compare-cohorts", file], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const view = JSON.parse(result.stdout);
+  assert.equal(view.outcome, undefined);
+  assert.equal(view.observedReductionPercent, 20);
+  assert.equal(view.baseline.lifetimeRunnerMinutes.mean, 10);
+  assert.equal(view.baseline.lifetimeRunnerMinutes.missing, 1);
+  assert.equal(view.trial.firstActionableFailure.p50, 480);
+  assert.equal(view.trial.firstFailure.p50, 480);
+  assert.equal(view.trial.firstAllocationFailure.n, 0);
+  assert.equal(view.trial.firstQuickGreen.p50, 10);
+  assert.equal(view.trial.requiredTerminal.p95, 914);
+  assert.equal(view.trial.requiredGreen.n, 0);
+  assert.equal(view.trial.matchedMainRunnerMinutes.mean, 2);
+  assert.equal(view.trial.mainDispatchSeconds.p95, 105);
+  assert.equal(view.trial.mergeGroupRunnerMinutes.mean, 3);
+  assert.equal(view.trial.ordinaryCandidates, 1);
+  trial.window.sampled++;
+  assert.equal(compareCohorts(trialRepo, input).trial.matchedMainRunnerMinutes.n, 0);
+  trial.window.sampled--;
+  const cost = trial.prCosts[0];
+  cost.prCost.mergeCommit = "f".repeat(40);
+  assert.equal(compareCohorts(trialRepo, input).trial.matchedMainRunnerMinutes.missing, 1);
+  cost.candidates[1].incomplete = true;
+  assert.equal(compareCohorts(trialRepo, input).observedReductionPercent, null);
+  cost.candidates[1].incomplete = false;
+  cost.gaps.push("failed collection");
+  assert.equal(compareCohorts(trialRepo, input).trial.lifetimeRunnerMinutes.n, 0);
+  trial.prCosts.push(cost);
+  assert.throws(() => compareCohorts(trialRepo, input), /duplicate/);
 });
 
 test("offline trial compares complete lifetimes, first failures, PR terminals and per-main-push dispatch separately", async t => {
