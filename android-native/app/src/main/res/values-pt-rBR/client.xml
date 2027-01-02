@@ -260,6 +260,16 @@
     <string name="call_end">Desligar</string>
     <string name="call_mute">Silenciar microfone</string>
     <string name="call_unmute">Ativar microfone</string>
+    <string name="call_output">Saída de áudio</string>
+    <string name="call_earpiece">Auricular</string>
+    <string name="call_loudspeaker">Alto-falante</string>
+    <string name="call_wired">Fones com fio</string>
+    <string name="call_usb">Áudio USB</string>
+    <string name="call_bluetooth">Bluetooth</string>
+    <string name="call_hearing_aid">Aparelho auditivo</string>
+    <string name="call_automatic">Automática</string>
+    <string name="call_switching">Alternando para %1$s…</string>
+    <string name="call_route_failed">Não foi possível mudar a saída de áudio. Verifique o dispositivo e tente de novo.</string>
     <string name="call_speaker">Usar viva-voz</string>
     <string name="call_auto_audio">Usar saída de áudio padrão</string>
     <string name="call_stop_video">Desativar câmera</string>

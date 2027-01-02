@@ -115,6 +115,8 @@ internal class AttachmentController(
         private set
     var copied by mutableLongStateOf(0L)
         private set
+    var checkedStickers by mutableIntStateOf(0)
+        private set
     val stickers = StickerLibrary(MessageAccess(io, session, changed))
     val voice = VoiceAudio(app)
     var video by mutableStateOf<VideoPlayback?>(null)
@@ -230,11 +232,12 @@ internal class AttachmentController(
             val handle = selected.handle
             if (selected.review) {
                 // Decode at most one image between cancellation points.
-                withContext(Dispatchers.Default) {
-                    repeat(selected.info.count.toInt()) {
-                        ensureActive()
-                        handle.checkMember(it.toUInt())
-                    }
+                checkedStickers = 0
+                repeat(selected.info.count.toInt()) { index ->
+                    currentCoroutineContext().ensureActive()
+                    withContext(Dispatchers.Default) { handle.checkMember(index.toUInt()) }
+                    check(owner === session() && view === page)
+                    checkedStickers = index + 1
                 }
                 currentCoroutineContext().ensureActive()
                 check(owner === session() && page === view)
@@ -248,6 +251,7 @@ internal class AttachmentController(
             if (e is CancellationException) throw e
             page.copy(pack = null, error = R.string.pack_error)
         } finally {
+            if (view === page) checkedStickers = 0
             selected.handle.close()
         }
     }
@@ -837,6 +841,7 @@ internal class AttachmentController(
         video?.stop()
         video = null
         voice.clear()
+        checkedStickers = 0
         view?.pack?.handle?.close()
         view = null
         document = null

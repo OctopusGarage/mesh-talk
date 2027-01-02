@@ -61,7 +61,8 @@ internal fun CallScreen(call: CallView, calls: DirectCalls) {
             OutlinedButton(onClick = calls::toggleMute) {
                 Text(stringResource(if (call.muted) R.string.call_unmute else R.string.call_mute))
             }
-            OutlinedButton(onClick = calls::toggleSpeaker) {
+            if (call.routes != null) AudioOutputPicker(call.routes) { calls.chooseOutput(call, it) }
+            else OutlinedButton(onClick = calls::toggleSpeaker) {
                 Text(stringResource(if (call.speaker) R.string.call_auto_audio else R.string.call_speaker))
             }
             if (call.video) OutlinedButton(onClick = calls::toggleCamera) {

@@ -260,6 +260,16 @@
     <string name="call_end">통화 종료</string>
     <string name="call_mute">마이크 끄기</string>
     <string name="call_unmute">마이크 켜기</string>
+    <string name="call_output">오디오 출력</string>
+    <string name="call_earpiece">수화부</string>
+    <string name="call_loudspeaker">스피커</string>
+    <string name="call_wired">유선 이어폰</string>
+    <string name="call_usb">USB 오디오</string>
+    <string name="call_bluetooth">블루투스</string>
+    <string name="call_hearing_aid">보청기</string>
+    <string name="call_automatic">자동</string>
+    <string name="call_switching">%1$s(으)로 전환 중…</string>
+    <string name="call_route_failed">오디오 출력을 전환할 수 없습니다. 기기를 확인하고 다시 시도하세요.</string>
     <string name="call_speaker">스피커 사용</string>
     <string name="call_auto_audio">기본 오디오 출력 사용</string>
     <string name="call_stop_video">카메라 끄기</string>

@@ -760,6 +760,15 @@ capture. Require a decoded frame on the second peer, an audio track,
 restored audio mode and a subsequent incoming audio connection. This
 single-process check cannot establish cross-host interoperability.
 
+Run `CallAudioRouteTest`. On API 31 or later the isolated media fixture
+must observe the actual speaker, reject a missing device, return to the
+system choice and close with an override still active. Verify on phones
+that attaching, choosing and detaching a wired, USB, Bluetooth or hearing
+device updates the list. Check the audible route and the microphone in
+each direction. Try denial, rapid selections and a pending change at
+hangup. No old device name, callback or deadline may reach a subsequent
+call. On API 26–30 verify that the old speakerphone state is restored.
+
 Require the process-local diagnostics assertion on every SDK change.
 Treat any ICE credentials in logcat as a blocker. The internal build
 pins 144.7559.15. Recheck maintained security fixes and the

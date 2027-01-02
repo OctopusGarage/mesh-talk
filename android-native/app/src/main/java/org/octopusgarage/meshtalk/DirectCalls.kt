@@ -19,6 +19,7 @@ internal data class CallView(
     val id: String, val account: String, val name: String, val video: Boolean,
     val phase: CallPhase, val muted: Boolean = false, val camera: Boolean = video,
     val speaker: Boolean = false, val outcome: Int? = null,
+    val routes: CallRoutes? = null,
 )
 
 // All decisions and callbacks run on main. A call object is a lifetime token,
@@ -217,6 +218,8 @@ internal class DirectCalls(
                 attempt.history?.connected()
                 transition(attempt, CallPhase.Live)
             }
+        }, onRoutes = { value ->
+            if (current === attempt) view = view?.copy(routes = value)
         }, onFailure = { fault ->
             val reason = if (fault == CallFault.Camera) R.string.call_camera_unavailable else R.string.call_failed
             if (current === attempt) end(attempt, reason, DirectSignal.Failed)
@@ -337,7 +340,7 @@ internal class DirectCalls(
         if (outcome == null) view = null else ended(outcome)
     }
 
-    private fun ended(message: Int) { view = view?.copy(phase = CallPhase.Ended, outcome = message) }
+    private fun ended(message: Int) { view = view?.copy(phase = CallPhase.Ended, outcome = message, routes = null) }
 
     fun hangUp() {
         val attempt = current
@@ -365,6 +368,10 @@ internal class DirectCalls(
         val call = view ?: return
         media?.camera(!call.camera)
         view = call.copy(camera = !call.camera)
+    }
+
+    fun chooseOutput(call: CallView, choice: CallOutput?) {
+        if (view === call && call.phase == CallPhase.Live) current?.media?.selectOutput(choice)
     }
 
     fun toggleSpeaker() {

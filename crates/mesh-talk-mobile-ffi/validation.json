@@ -37,6 +37,10 @@
             "reference": "docs/architecture/android-client-design.md#show-private-call-history"
           },
           {
+            "name": "Show only the system-confirmed call output. Release routing callbacks, pending deadlines and the selected device with the current media owner.",
+            "reference": "docs/architecture/android-client-design.md#choose-a-call-audio-output"
+          },
+          {
             "name": "Accept call signaling only from the verified peer device. Select one answering sibling before media, reject stale work and release capture on retirement.",
             "reference": "docs/architecture/android-client-design.md#make-and-answer-direct-calls"
           },

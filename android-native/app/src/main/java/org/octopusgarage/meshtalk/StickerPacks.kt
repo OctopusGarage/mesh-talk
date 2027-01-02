@@ -42,7 +42,14 @@ internal fun StickerPacksScreen(page: AttachmentView, files: AttachmentControlle
         page.error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
         when {
             page.busy -> {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (pack?.review == true) {
+                    val total = pack.info.count.toInt()
+                    Text(pack.info.name, style = MaterialTheme.typography.titleMedium)
+                    Text("${files.checkedStickers} / $total")
+                    LinearProgressIndicator(
+                        progress = { files.checkedStickers.toFloat() / total }, modifier = Modifier.fillMaxWidth(),
+                    )
+                } else LinearProgressIndicator(Modifier.fillMaxWidth())
                 OutlinedButton(onClick = files::close) { Text(stringResource(R.string.cancel)) }
             }
             pack == null -> PackList(files, choose)

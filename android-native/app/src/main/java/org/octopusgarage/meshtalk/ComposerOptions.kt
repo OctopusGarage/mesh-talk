@@ -47,12 +47,23 @@ internal fun <T> ComposerChoices(
     title: Int, detail: Int, enabled: Boolean, options: List<T>, current: T,
     label: (T) -> Int, dismiss: () -> Unit, select: (T) -> Unit,
 ) {
+    SingleChoiceDialog(
+        stringResource(title), stringResource(detail), enabled, options, current,
+        label = { stringResource(label(it)) }, dismiss = dismiss, select = select,
+    )
+}
+
+@Composable
+internal fun <T> SingleChoiceDialog(
+    title: String, detail: String, enabled: Boolean, options: List<T>, current: T,
+    label: @Composable (T) -> String, dismiss: () -> Unit, select: (T) -> Unit,
+) {
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text(stringResource(title)) },
+        title = { Text(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
-                Text(stringResource(detail), style = MaterialTheme.typography.bodyMedium)
+                Text(detail, style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(8.dp))
                 options.forEach { option ->
                     Row(
@@ -64,7 +75,7 @@ internal fun <T> ComposerChoices(
                     ) {
                         RadioButton(selected = current == option, onClick = null)
                         Spacer(Modifier.width(12.dp))
-                        Text(stringResource(label(option)), Modifier.weight(1f))
+                        Text(label(option), Modifier.weight(1f))
                     }
                 }
             }

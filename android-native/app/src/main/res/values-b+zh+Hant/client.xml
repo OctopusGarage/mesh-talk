@@ -260,6 +260,16 @@
     <string name="call_end">掛斷</string>
     <string name="call_mute">關閉麥克風</string>
     <string name="call_unmute">開啟麥克風</string>
+    <string name="call_output">音訊輸出</string>
+    <string name="call_earpiece">聽筒</string>
+    <string name="call_loudspeaker">揚聲器</string>
+    <string name="call_wired">有線耳機</string>
+    <string name="call_usb">USB 音訊</string>
+    <string name="call_bluetooth">藍牙</string>
+    <string name="call_hearing_aid">助聽器</string>
+    <string name="call_automatic">自動</string>
+    <string name="call_switching">正在切換到%1$s…</string>
+    <string name="call_route_failed">無法切換音訊輸出，請檢查裝置後重試。</string>
     <string name="call_speaker">使用揚聲器</string>
     <string name="call_auto_audio">使用預設音訊輸出</string>
     <string name="call_stop_video">關閉相機</string>

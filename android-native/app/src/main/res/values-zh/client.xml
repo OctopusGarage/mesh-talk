@@ -260,6 +260,16 @@
     <string name="call_end">挂断</string>
     <string name="call_mute">关闭麦克风</string>
     <string name="call_unmute">开启麦克风</string>
+    <string name="call_output">音频输出</string>
+    <string name="call_earpiece">听筒</string>
+    <string name="call_loudspeaker">扬声器</string>
+    <string name="call_wired">有线耳机</string>
+    <string name="call_usb">USB 音频</string>
+    <string name="call_bluetooth">蓝牙</string>
+    <string name="call_hearing_aid">助听器</string>
+    <string name="call_automatic">自动</string>
+    <string name="call_switching">正在切换到%1$s…</string>
+    <string name="call_route_failed">无法切换音频输出，请检查设备后重试。</string>
     <string name="call_speaker">使用扬声器</string>
     <string name="call_auto_audio">使用默认音频输出</string>
     <string name="call_stop_video">关闭摄像头</string>

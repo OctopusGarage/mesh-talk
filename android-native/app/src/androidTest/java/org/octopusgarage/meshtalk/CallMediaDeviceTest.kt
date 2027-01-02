@@ -61,9 +61,10 @@ class CallMediaDeviceTest {
         val mode = audio.mode
         val events = ArrayBlockingQueue<String>(8)
         val released = CountDownLatch(1)
+        val outputs = ArrayBlockingQueue<CallRoutes>(16)
         val media = CallMedia(app, outgoingVideo, onLocal = { events.offer(it) },
             onConnected = { events.offer("connected") }, onFailure = { events.offer("failed $it") },
-            onReleased = { released.countDown() })
+            onReleased = { released.countDown() }, onRoutes = { outputs.offer(it) })
         fun waitDescription(): String {
             val text = events.poll(45, TimeUnit.SECONDS)
             val status = text?.takeIf { it.startsWith("failed ") } ?: "timeout"
@@ -91,6 +92,7 @@ class CallMediaDeviceTest {
                     assertTrue("Remote decoded video", other.frame.await(30, TimeUnit.SECONDS))
                     media.camera(false)
                 }
+                if (android.os.Build.VERSION.SDK_INT >= 31) exerciseOutputs(media, outputs)
                 media.microphone(false)
             }
         } finally {
@@ -100,6 +102,30 @@ class CallMediaDeviceTest {
             assertNull(media.context)
             assertEquals(mode, audio.mode)
         }
+    }
+
+    private fun exerciseOutputs(media: CallMedia, updates: ArrayBlockingQueue<CallRoutes>) {
+        fun expect(predicate: (CallRoutes) -> Boolean): CallRoutes {
+            val until = android.os.SystemClock.elapsedRealtime() + 35_000
+            while (true) {
+                val left = until - android.os.SystemClock.elapsedRealtime()
+                val snapshot = updates.poll(left.coerceAtLeast(0), TimeUnit.MILLISECONDS)
+                    ?: error("Expected an audio output change")
+                if (predicate(snapshot)) return snapshot
+            }
+        }
+        val speaker = android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        val initial = expect { routes -> routes.outputs.any { it.type == speaker } }
+        val output = initial.outputs.first { it.type == speaker }
+        media.selectOutput(output)
+        expect { it.preferred == output && it.active == output && it.pending == null }
+        media.selectOutput(output.copy(id = -1))
+        expect { it.unavailable && it.pending == null }
+        media.selectOutput(null)
+        expect { !it.unavailable && it.pending == null && it.preferred == null }
+        // Leave an active override for the owner's close path to release.
+        media.selectOutput(output)
+        expect { it.preferred == output && it.active == output }
     }
 
     // A second, receive-only endpoint on the same emulator uses a separate

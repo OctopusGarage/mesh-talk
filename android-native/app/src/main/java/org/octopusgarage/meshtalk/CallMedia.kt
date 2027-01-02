@@ -2,7 +2,6 @@ package org.octopusgarage.meshtalk
 
 import android.app.Application
 import android.media.AudioAttributes
-import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
@@ -31,6 +30,7 @@ internal class CallMedia(
     private val onConnected: () -> Unit,
     private val onFailure: (CallFault) -> Unit,
     private val onReleased: () -> Unit = {},
+    private val onRoutes: (CallRoutes) -> Unit = {},
 ) : PeerConnection.Observer {
     private val main = Handler(Looper.getMainLooper())
     private val closed = AtomicBoolean()
@@ -50,6 +50,7 @@ internal class CallMedia(
     private var grace: Job? = null
     private var focus: AudioFocusRequest? = null
     private var previousMode: Int? = null
+    private var routes: CommunicationRoutes? = null
     private var previousSpeaker = false
     private var speakerSelected = false
     private val audio = checkNotNull(app.getSystemService(AudioManager::class.java))
@@ -245,31 +246,25 @@ internal class CallMedia(
         check(audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
         focus = request
         previousMode = audio.mode
-        previousSpeaker = audio.isSpeakerphoneOn
+        if (Build.VERSION.SDK_INT < 31) previousSpeaker = audio.isSpeakerphoneOn
         audio.mode = AudioManager.MODE_IN_COMMUNICATION
+        if (Build.VERSION.SDK_INT >= 31) {
+            val owner = CommunicationRoutes(audio, main, worker) { value -> post { onRoutes(value) } }
+            routes = owner
+            owner.start()
+        }
+    }
+
+    fun selectOutput(choice: CallOutput?) = execute {
+        if (Build.VERSION.SDK_INT >= 31) routes?.choose(choice)
     }
 
     @Suppress("DEPRECATION")
-    fun speaker(enabled: Boolean, changed: (Boolean) -> Unit = {}) = execute {
-        // A route may disappear as the user taps. Keep the call on the
-        // current route if Android cannot honor the change.
-        val accepted = runCatching {
-            if (Build.VERSION.SDK_INT >= 31) {
-                if (enabled) {
-                    val speaker = audio.availableCommunicationDevices.firstOrNull {
-                        it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                    }
-                    speaker != null && audio.setCommunicationDevice(speaker)
-                } else {
-                    audio.clearCommunicationDevice()
-                    true
-                }
-            } else {
-                audio.isSpeakerphoneOn = if (enabled) true else previousSpeaker
-                true
-            }
-        }.getOrDefault(false)
-        if (accepted) speakerSelected = enabled
+    fun speaker(enabled: Boolean, changed: (Boolean) -> Unit) = execute {
+        if (Build.VERSION.SDK_INT >= 31) return@execute
+        if (runCatching { audio.isSpeakerphoneOn = enabled || previousSpeaker }.isSuccess) {
+            speakerSelected = enabled
+        }
         val selected = speakerSelected
         post { changed(selected) }
     }
@@ -293,10 +288,10 @@ internal class CallMedia(
             runCatching { factory?.dispose() }
             context = null
             runCatching { graphics?.release() }
-            if (speakerSelected) runCatching {
-                if (Build.VERSION.SDK_INT >= 31) audio.clearCommunicationDevice()
-                else audio.isSpeakerphoneOn = previousSpeaker
-            }
+            if (Build.VERSION.SDK_INT >= 31) {
+                routes?.close()
+                routes = null
+            } else if (speakerSelected) runCatching { audio.isSpeakerphoneOn = previousSpeaker }
             previousMode?.let { mode -> runCatching { audio.mode = mode } }
             focus?.let { runCatching { audio.abandonAudioFocusRequest(it) } }
             main.post { onReleased() }

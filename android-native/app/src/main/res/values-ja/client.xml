@@ -260,6 +260,16 @@
     <string name="call_end">通話を終了</string>
     <string name="call_mute">マイクをオフ</string>
     <string name="call_unmute">マイクをオン</string>
+    <string name="call_output">音声出力</string>
+    <string name="call_earpiece">受話口</string>
+    <string name="call_loudspeaker">スピーカー</string>
+    <string name="call_wired">有線イヤホン</string>
+    <string name="call_usb">USB オーディオ</string>
+    <string name="call_bluetooth">Bluetooth</string>
+    <string name="call_hearing_aid">補聴器</string>
+    <string name="call_automatic">自動</string>
+    <string name="call_switching">%1$s に切り替えています…</string>
+    <string name="call_route_failed">音声出力を切り替えられません。デバイスを確認して再試行してください。</string>
     <string name="call_speaker">スピーカーを使う</string>
     <string name="call_auto_audio">標準の音声出力に戻す</string>
     <string name="call_stop_video">カメラをオフ</string>

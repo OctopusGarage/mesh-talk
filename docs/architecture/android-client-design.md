@@ -1505,7 +1505,8 @@ stored or deflated entries. Bound the archive to 12 MiB, its directory to
 64 KiB and each image to 3 MiB. Require 1–100 members. Reject duplicate,
 traversing, mismatched, unsupported or unreferenced entries. Never
 extract paths or evaluate creator data. Validate every image and every
-animation frame before installation. Check cancellation between images.
+animation frame before installation. Show the number
+of checked members and check cancellation between images.
 
 List up to eight candidate documents per page, opening one at a time
 only on demand. Opening a pack retains one compressed snapshot until
@@ -1578,7 +1579,7 @@ within the setup deadline. Exchange one complete description per side.
 Do not store or log session descriptions, candidates, audio or video.
 
 The live screen supports microphone mute, camera pause and
-[speaker routing](https://developer.android.com/reference/android/media/AudioManager#setCommunicationDevice(android.media.AudioDeviceInfo)).
+[audio output selection](#choose-a-call-audio-output).
 One serial worker owns native peer creation and release. A lost connection
 gets eight seconds to recover. End capture and release tracks, audio focus,
 routing and graphics on hangup, denial, failure, lock or a session change.
@@ -1586,6 +1587,27 @@ Retire stale permission and media callbacks. No call timer, worker job or
 capture runs at idle. [Background messaging](#stay-online-in-the-background)
 may surface an incoming offer without starting media. Group conferences,
 screen sharing, whiteboard and TURN remain outside this direct path.
+
+### Choose a call audio output
+
+Use **Audio output** during a live call. On Android 12 and later, list
+only the [communication devices](https://developer.android.com/reference/android/media/AudioManager#getAvailableCommunicationDevices())
+reported by the OS, including a wired or Bluetooth headset when available.
+**Automatic** returns routing to Android. Show the current output separately
+from the requested preference. Android 8–11 retain the default and
+speakerphone actions without extra Bluetooth permissions.
+
+The [media worker](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/CallMedia.kt)
+owns one routing observer for the active media engine. Subscribe before
+taking a snapshot. Coalesce device changes on the same worker. Validate
+the selected port, type and label at tap time. A successful request can
+still be pending. Wait for the device to become current, using at most
+one [30-second setup deadline](https://developer.android.com/develop/connectivity/bluetooth/ble-audio/audio-manager).
+Refresh before expiring it, discard older deadlines and clear an
+unsatisfied override without terminating the call. Ignore retired media
+callbacks. Unregister both listeners, cancel the deadline and release
+the call override before restoring audio mode and focus. Keep output names
+local to the call. No persisted preference, startup scan or idle poll.
 
 ### Show private call history
 

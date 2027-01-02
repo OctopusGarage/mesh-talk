@@ -260,6 +260,16 @@
     <string name="call_end">Hang up</string>
     <string name="call_mute">Mute microphone</string>
     <string name="call_unmute">Unmute microphone</string>
+    <string name="call_output">Audio output</string>
+    <string name="call_earpiece">Earpiece</string>
+    <string name="call_loudspeaker">Speaker</string>
+    <string name="call_wired">Wired headphones</string>
+    <string name="call_usb">USB audio</string>
+    <string name="call_bluetooth">Bluetooth</string>
+    <string name="call_hearing_aid">Hearing aid</string>
+    <string name="call_automatic">Automatic</string>
+    <string name="call_switching">Switching to %1$s…</string>
+    <string name="call_route_failed">Could not switch audio output. Check your device and try again.</string>
     <string name="call_speaker">Use speaker</string>
     <string name="call_auto_audio">Use default audio output</string>
     <string name="call_stop_video">Turn camera off</string>
