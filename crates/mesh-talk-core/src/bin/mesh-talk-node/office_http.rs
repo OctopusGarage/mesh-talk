@@ -910,15 +910,13 @@ async fn http_response(
     use axum::response::IntoResponse;
     if let Some(gate) = proxy
         && action.0 != "identity"
-    {
-        if !matches!(
+        && (!matches!(
             action.0.as_str(),
             "challenge" | "deposit" | "read" | "watch" | "directory" | "presence"
         ) || local_directory_request(&action.0, &body)
-            || gate.check(&office, &body).is_err()
-        {
-            return StatusCode::FORBIDDEN.into_response();
-        }
+            || gate.check(&office, &body).is_err())
+    {
+        return StatusCode::FORBIDDEN.into_response();
     }
     let challenge = action.0 == "challenge";
     let mut response = handler(office, action, origin, body).await.into_response();
