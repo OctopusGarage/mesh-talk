@@ -14,12 +14,15 @@
   function platform() {
     const target = $("office-platform").value;
     const worker = target === "worker", docker = target === "docker";
+    const macos = target === "macos_arm64" || target === "macos_x86_64";
+    const windows = target === "windows_arm64" || target === "windows_x86_64";
     $("native").hidden = worker;
     $("cloud").hidden = !worker;
     const doc = worker ? "network/post-office-federation.md#provision-an-office"
       : docker ? "post-office-release.md#linux-container-image"
-      : target.startsWith("linux") ? "post-office-release.md"
-      : "operations/post-office-" + target.split("_")[0] + "-service.md";
+      : macos ? "operations/post-office-macos-service.md"
+      : windows ? "operations/post-office-windows-service.md"
+      : "post-office-release.md";
     const asset = stable?.offices.get(target);
     const ref = stable && !worker ? stable.tag : "main";
     const link = $("package");
@@ -54,9 +57,10 @@
 `;
       compose.href = "data:application/yaml;charset=utf-8," + encodeURIComponent(yaml);
     }
-    $("instructions").href = repo + "/blob/" + ref + "/docs/" + doc;
+    const instructions = repo + "/blob/" + ref + "/docs/" + doc;
+    $("instructions").href = instructions;
     link.href = worker ? repo + "/tree/main/services/public-post-office"
-      : docker ? $("instructions").href : asset || releases;
+      : docker ? instructions : asset || releases;
     link.textContent = worker ? t("Worker source", "Worker 源码")
       : docker ? t("Docker instructions", "Docker 安装步骤")
       : asset ? t("Download ZIP · ", "下载 ZIP · ") + stable.tag
@@ -67,9 +71,9 @@
       : docker ? t("Use Linux host networking on AMD64 or ARM64. Follow the storage and password steps first. Then run docker compose up -d beside the downloaded file. ",
         "适用于 AMD64 或 ARM64 Linux 主机网络。先按照安装步骤准备持久化目录和密码，再在下载文件旁执行 docker compose up -d。") +
         (stable ? "ghcr.io/octopusgarage/mesh-talk-post-office:" + stable.tag : "")
-      : target.startsWith("macos") ? t("Verify SHA256SUMS. Use the matching macOS script to prepare and activate a boot service.",
+      : macos ? t("Verify SHA256SUMS. Use the matching macOS script to prepare and activate a boot service.",
         "先核对 SHA256SUMS，再用对应版本的 macOS 脚本准备并启用开机服务。")
-      : target.startsWith("windows") ? t("Verify SHA256SUMS and run the included PowerShell installer as administrator.",
+      : windows ? t("Verify SHA256SUMS and run the included PowerShell installer as administrator.",
         "核对 SHA256SUMS 后，以管理员身份运行随包提供的 PowerShell 安装脚本。")
       : t("Verify SHA256SUMS. Run mesh-talk-node with --post-office, a persistent keystore and a private password file.",
         "核对 SHA256SUMS。使用 --post-office、持久化密钥库和私有密码文件启动 mesh-talk-node。");
