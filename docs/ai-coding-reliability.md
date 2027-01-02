@@ -5427,6 +5427,11 @@ retain the exact setup task and wake tokens for assertions, outside panic output
 
 ### Failure injection and observable outcomes
 
+When a test reads generated inputs, create them with the owning renderer in
+an isolated directory. Run the check from tracked files alone and verify it
+leaves existing previews untouched. The [offline evaluation inventory](../scripts/test-ai-eval.mjs)
+exercises release subjects and supporting files without a prior release build.
+
 For SQLite fault injection, check the driver's extended result code and
 the durable outcome. [LogError](../crates/mesh-talk-core/src/eventlog/mod.rs)
 removes SQL text from driver failures. Keep that conversion in isolated
