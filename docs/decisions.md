@@ -4753,6 +4753,145 @@ A known carrier is a retrieval hint only. Keep author identity, read markers
 and the live permission check independent of the device supplying the bytes.
 See [Nearby posts](architecture/communication-channels.md#nearby-posts).
 
+## Keep forum discussion available without the post author
+
+The [native discussion session](architecture/communication-channels.md#native-discussion-sessions)
+separates signed grants, discovery, local actions and explicit sibling pulls.
+[Ordinary participants](architecture/communication-channels.md#direct-discussion-exchange)
+exchange their own signed actions in both directions after one consented
+offer matches. A source prefix accelerates recovery only while it verifies
+against retained evidence. Keep progress disposable and independent per
+direction. Only the author account controls the original post. Keep permission
+to carry others' interactions separate from permission to serve a revision.
+[Indirect exchange](requirements/forum-discussion-requirements.md#p3-indirect-exchange)
+uses one grant and actor per ordered stream. Apply signature and privacy
+checks to the original actor. Bind checkpoints to the supplying device
+and account as well, and charge that account for newly retained bytes.
+
+The [desktop discussion reader](requirements/forum-discussion-requirements.md#p4-desktop-discussions)
+uses one local page and a commit notification. Keep provider requests
+explicit. Derive parent excerpts under the current reader policy and remove
+them on deletion. The earlier development format marks restricted counts
+as partial when the bounded actor scan cannot establish the visible total.
+Selective discussions expose no vote count.
+
+When a carrier advertises more actors than the checkpoint cache holds,
+avoid rotating the entire cache for unchanged short streams. Recompute
+the offered prefix from at most four complete local records for that
+actor and grant. Missing evidence or a different order resumes ordinary
+inventory. Keep the [capacity rehearsal](requirements/forum-discussion-requirements.md#p5-release-limits)
+under the same quotas as production.
+
+Expire synchronization progress independently of votes. Retain verifiable
+parent links and withdrawal evidence in the first design. A higher counter
+after rollback can hide an unseen cancellation, and a fresh reader cannot
+verify ancestry from IDs alone. Apply backpressure before dropping required
+evidence. See the [retention decisions](requirements/forum-discussion-requirements.md#what-can-be-discarded).
+
+Keep [selective relay](requirements/forum-discussion-requirements.md#selective-relay-prototype)
+isolated during evaluation. An author prefix cannot describe an arbitrary
+subset chosen by a carrier. Check the authorized set and fetch missing
+objects by ID. Existing likes and whole-discussion settings grant no
+per-object relay consent.
+
+Evaluate a short ID list for small offers and partitioned summaries for
+large ones. A flat inventory can exhaust a turn before the first request.
+A fixed hash array repeated by every one-item source is expensive too.
+Keep both workloads in the [selective relay experiment](../tools/forum-prototype/README.md#selective-relay-at-scale).
+The production switch point remains open.
+
+The [adaptive experiment](../tools/forum-prototype/README.md#restart-and-adaptive-partitions)
+persists disposable comparison state with the content it describes.
+Invalidate outgoing summaries on changes in public eligibility and incoming
+coverage on loss of retained evidence. Recheck authority on every connection.
+On overflow, subdivide the entire range before claiming complete coverage.
+
+In the [multi-source experiment](../tools/forum-prototype/README.md#multiple-suppliers-and-small-catalogs),
+reuse evidence of local possession by content and scope across suppliers.
+Keep permission and direct availability specific to the current supplier.
+Bound short lists and completed comparisons independently. Recheck short
+lists against current rows and invalidate durable comparisons when evidence
+is lost. A full cache should survive a sweep of already covered catalogs.
+
+Evaluate [relay reach](../tools/forum-prototype/README.md#propagation-across-changing-contacts)
+from confirmed local receipts along time-ordered contacts. Keep post and
+comment choices independent. A carrier of a comment can serve a device
+that obtained the grant elsewhere. It cannot bootstrap a fresh reader
+without a path for the post. Never infer a global audience from a local
+source observation or silently select the parent post.
+
+Measure [replica survival](../tools/forum-prototype/README.md#replica-survival-and-loss)
+with current public offers and a new reader. Missing a contact cannot
+establish extinction. Private retention can support a later explicit
+selection. Neither eviction nor a repeated download renews a cancelled
+choice. Local scarcity can inform a suggestion within free storage, but
+cannot authorize publication or displace a saved object.
+
+For [native selective relay](architecture/forum-selective-relay.md),
+separate a reader's reviewed revision from the provider and permission
+updated during a refresh. Use a distinct signed policy for new discussions
+because the current grant admits votes. Verify a complete post and grant
+path independently of individual reply sources. Require the
+[cutover checks](architecture/forum-selective-relay.md#cutover) before
+changing existing behavior.
+
+The [R1 post path](architecture/communication-channels.md#optional-redistribution)
+keeps the author's ongoing redistribution setting and binds a reader's
+choice to one exact signed version. A provider change preserves that
+choice. An edit or new attestation requires review. Pause legacy reader
+flags on upgrade because the original reviewed version cannot be recovered.
+
+The [R2 selective grant](architecture/forum-selective-relay.md#native-selective-discussions)
+uses a separate signed policy and isolated storage. V4 sibling pulls carry
+only the account's own actions. Keep relay pins out of that journal.
+Commit verified removals of known bodies before unrelated admissions so
+storage pressure cannot bring back text or advance an incomplete page.
+
+The [R3 public exchange](architecture/forum-selective-relay.md#direct-selective-exchange)
+uses an independent V5 probe. Separate exact post-source checks at join
+from subsequent per-object supply. Match advertised grants and request
+objects by connection-local index. Prioritize signed closure and removals.
+Keep private saves out of the queue and retain no per-supplier receipt
+ledger. Share the participant queue and turn budget with legacy exchanges.
+
+The [R4 desktop](architecture/forum-selective-relay.md#desktop-relay-controls)
+uses one selective writer and keeps earlier development discussions read-only.
+Registering the desktop disables legacy public exchange. Published builds
+keep discussion sessions disabled pending qualification. Permit optimized
+local acceptance only with a development identity and explicit compile-time
+opt-in. Preview the optional
+post locally and leave it unchecked. Commit the selected comment and exact
+post together in the participant profile. Stop either separately, even
+after clearing the reading cache. A bounded retry receipt acknowledges a
+prior commit without reviving a revoked choice.
+
+Build forum tag chips and excerpts from the same bounded signed preview.
+Use a captured separator in [post presentation](../frontend/src/features/chat/nearby/postPresentation.ts)
+because the macOS 12 system WebKit can reject lookbehind on the first
+populated row. Include that state in [native checks](ai-coding-reliability.md#test-selection-and-browser-observations).
+
+For [R5](performance-requirements.md#selective-relay-capacity-and-fairness),
+adjust only the next V5 inventory page from a confirmed request. Retain
+one bit for a dense request and one for any visible removal in the first
+pass. Reset them with the corresponding scan. Reuse the bounded supplier
+positions and evict before allocating another entry. Never infer durable
+possession, eligibility or a public count from these hints.
+
+Use [V6](architecture/forum-selective-relay.md#direct-selective-exchange)
+only for manual pulls. Amortize connection setup over one live inventory
+page. Retain the four-object frame, turn byte limit and deadline. Advance
+only the committed prefix at a byte cutoff. Keep the queue and proof
+passes at four objects to preserve fairness and removal ordering.
+
+For [physical forum acceptance](architecture/communication-channels.md#optional-redistribution),
+pair each LAN leg with signed announcements and renew presence through
+the discovery transport. Keep normal expiry in force across long scans.
+Require author process exit before the carrier reopens its profile and
+the fresh reader joins. Count protocol bytes separately from discovery.
+Check installed desktops with normal multicast discovery. Reserve directed
+discovery for the fixture's dedicated UDP endpoints. An authenticated TCP
+connection alone cannot establish the LAN presence required for sharing.
+
 ## Keep local GUI validation off the developer’s foreground desktop
 
 Local automation shares the developer’s keyboard and pointer. Select background-safe

@@ -2,7 +2,7 @@ use super::*;
 
 const CACHE_BYTES: i64 = 16 * 1024 * 1024;
 const CACHE_ENTRIES: i64 = 2048;
-const TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+pub(super) const TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const ROW_OVERHEAD: usize = 256;
 
 // Older installations indexed cache rows by the serving device alone.
@@ -460,10 +460,11 @@ impl ForumStore {
                 } else {
                     revision
                 };
-                let (carry, carrier) = self.carry_choice_on(db, &summary, &raw)?;
+                let choice = self.carry_choice_on(db, &summary, &raw)?;
                 entries.push(ForumEntry {
-                    carry,
-                    carrier,
+                    carry_ticket: choice.ticket,
+                    carry: choice.enabled,
+                    carrier: choice.provider,
                     markdown: false,
                     summary,
                     body_revision,
@@ -483,6 +484,7 @@ impl ForumStore {
         if device_id == PublicIdentity::user_id_from(&self.device) {
             return Ok(self.record(id)?.and_then(|(summary, body)| {
                 body.map(|body| ForumEntry {
+                    carry_ticket: None,
                     carrier: None,
                     carry: None,
                     markdown: mesh_talk_protocol::forum::is_signed_markdown(&summary, &body),
@@ -514,6 +516,7 @@ impl ForumStore {
                 .optional()?;
             row.map(|(raw, body, body_revision, markdown)| {
                 Ok(ForumEntry {
+                    carry_ticket: None,
                     carrier: None,
                     carry: None,
                     markdown,

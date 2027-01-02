@@ -92,7 +92,13 @@ beforeEach(async () => {
   useChat.setState({ peers: [] });
   usePrivacy.getState().reset();
   useContactPolicy.getState().reset();
-  board = { more: false, sharing: false, peers: [], posts: [post] };
+  board = {
+    discussions: true,
+    more: false,
+    sharing: false,
+    peers: [],
+    posts: [post],
+  };
   read = async () => ({ body: "Last verified copy", revision: 1 });
   vi.mocked(invoke)
     .mockReset()
@@ -208,6 +214,113 @@ it("publishes locally while sharing is paused, and explicitly enables sharing", 
     sharing.dispatchEvent(new Event("change", { bubbles: true }));
   });
   expect(sharing.value).toBe("lan");
+});
+
+it("keeps unqualified desktop builds off discussion commands and creation controls", async () => {
+  board = {
+    ...board,
+    discussions: false,
+    posts: [{ ...post, author_key: "4".repeat(64) }],
+  };
+  await click("Forum");
+  await click("Write a post");
+  expect(host.textContent).not.toContain(i18n.t("discussion.allow"));
+  expect(host.textContent).not.toContain(i18n.t("discussion.manage"));
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.some(
+        ([cmd]) => cmd === "nearby_discussion" || cmd === "nearby_relays",
+      ),
+  ).toBe(false);
+});
+
+it("opens discussion only on explicit publication without authorizing post redistribution", async () => {
+  await click("Forum");
+  await click("Write a post");
+  await setText(document.querySelector("textarea")!, "public topic");
+  const permission = [
+    ...document.querySelectorAll<HTMLInputElement>("input[type=checkbox]"),
+  ].find((row) =>
+    row.closest("label")?.textContent?.includes(i18n.t("discussion.allow")),
+  )!;
+  expect(permission.checked).toBe(false);
+  await act(async () => permission.click());
+  const scope = () =>
+    [...document.querySelectorAll("select")].find((field) =>
+      field.closest("label")?.textContent?.includes(i18n.t("discussion.scope")),
+    );
+  expect(scope()?.value).toBe("lan");
+  await act(async () => {
+    const field = scope()!;
+    field.value = "all_eligible";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(scope()?.value).toBe("all_eligible");
+  await act(async () => permission.click());
+  expect(scope()).toBeUndefined();
+  await act(async () => permission.click());
+  expect(scope()?.value).toBe("lan");
+  await click("Publish");
+  expect(invoke).toHaveBeenCalledWith("nearby_write", {
+    id: expect.any(String),
+    owner: "owner",
+    view: expect.any(String),
+    body: "public topic",
+    revision: 0,
+    discussion: "lan",
+  });
+  expect(invoke).not.toHaveBeenCalledWith(
+    "nearby_personal",
+    expect.objectContaining({
+      change: expect.objectContaining({ kind: "carry" }),
+    }),
+  );
+});
+
+it("watches discussion changes only for the open post and never probes on a private read", async () => {
+  const key = "5".repeat(64);
+  board = { ...board, scope: "off", posts: [{ ...post, author_key: key }] };
+  let closed = false;
+  const original = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "nearby_discussion")
+      return closed ? { status: "closed" } : { status: "absent" };
+    return original(cmd, args);
+  });
+  await click("Forum");
+  const watch = vi
+    .mocked(invoke)
+    .mock.calls.find(([name]) => name === "nearby_watch")![1] as {
+    view: string;
+    discussion: { onmessage: () => void };
+  };
+  const reads = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([name]) => name === "nearby_discussion");
+  expect(reads()).toHaveLength(0);
+  await click("Available offline");
+  expect(reads()).toEqual([
+    [
+      "nearby_discussion",
+      {
+        owner: "owner",
+        view: watch.view,
+        id: post.id,
+        authorKey: key,
+        action: { kind: "read", after: null },
+      },
+    ],
+  ]);
+  expect(host.textContent).toContain(i18n.t("discussion.disclosure"));
+  closed = true;
+  await act(async () => watch.discussion.onmessage());
+  expect(host.textContent).toContain(i18n.t("discussion.closed"));
+  expect(reads()).toHaveLength(2);
+  await act(async () => root.render(null));
+  await act(async () => watch.discussion.onmessage());
+  expect(reads()).toHaveLength(2);
 });
 
 it("retires an in-flight body when the same local user's runtime changes", async () => {
@@ -1843,8 +1956,39 @@ it("filters the author before pagination and restores the previous search and fi
   expect(button("Offline").getAttribute("aria-pressed")).toBe("true");
 });
 
-it("keeps ordinary saves private and requests explicit redistribution only after saving a complete revision", async () => {
-  board = { ...board, posts: [{ ...post, carry: false }] };
+it("requires another read when a new signature replaces identical text and revision", async () => {
+  const original = {
+    ...post,
+    digest: "same",
+    signed_revision: "first",
+    carry: false,
+    carry_ticket: "ab".repeat(16),
+  };
+  board.posts = [original];
+  read = async () => ({
+    body: "Verified",
+    revision: 2,
+    digest: "same",
+    signed_revision: "first",
+  });
+  await click("Forum");
+  await click("Latest preview");
+  expect(document.body.textContent).toContain(i18n.t("workspace.assist"));
+  board = {
+    ...board,
+    posts: [{ ...original, signed_revision: "second" }],
+  };
+  await changeMembership();
+  expect(document.body.textContent).not.toContain(i18n.t("workspace.assist"));
+  expect(button(i18n.t("nearby.fetchLatest"))).toBeDefined();
+});
+
+it("saves and relays the reviewed version in a single explicit request", async () => {
+  const ticket = "ab".repeat(16);
+  board = {
+    ...board,
+    posts: [{ ...post, carry: false, carry_ticket: ticket }],
+  };
   read = async () => ({ body: "Verified", revision: 2 });
   await click("Forum");
   await click("Latest preview");
@@ -1858,25 +2002,123 @@ it("keeps ordinary saves private and requests explicit redistribution only after
       ),
   ).toBe(false);
   const check = [...document.querySelectorAll("input[type=checkbox]")].find(
-    (el) => el.parentElement?.textContent?.includes("Save and help distribute"),
+    (el) =>
+      el.parentElement?.textContent?.includes(
+        "Save and relay this version only",
+      ),
   ) as HTMLInputElement;
   expect(check.checked).toBe(false);
   await act(async () => check.click());
   const calls = vi.mocked(invoke).mock.calls;
-  const save = calls.findIndex(([cmd]) => cmd === "nearby_bookmark");
-  expect(save).toBeGreaterThan(-1);
-  expect(calls[save + 1]).toMatchObject([
+  expect(calls.some(([cmd]) => cmd === "nearby_bookmark")).toBe(false);
+  expect(
+    calls.find(
+      ([cmd, args]) =>
+        cmd === "nearby_personal" &&
+        (args as { change: { kind: string } }).change.kind === "carry",
+    ),
+  ).toMatchObject([
     "nearby_personal",
     {
       change: {
         kind: "carry",
         revision: 2,
+        ticket,
         enabled: true,
         device: post.device,
         id: post.id,
       },
     },
   ]);
+});
+
+it("refreshes both selections from the board after a lost paired receipt and stops only the comment", async () => {
+  const ticket = "ab".repeat(16);
+  const reviewed = {
+    ...post,
+    author_key: "4".repeat(64),
+    carry: false,
+    carry_ticket: ticket,
+  };
+  board = { ...board, scope: "lan", posts: [reviewed] };
+  read = async () => ({ body: "Verified", revision: 2 });
+  const original = vi.mocked(invoke).getMockImplementation()!;
+  const writes: unknown[] = [];
+  let retention = "cached";
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd !== "nearby_discussion") return original(cmd, args);
+    const { action } = args as { action: { kind: string; desired?: string } };
+    if (action.kind === "read")
+      return {
+        status: "active",
+        grant: "5".repeat(64),
+        scope: "lan",
+        paused: false,
+        generation: String(writes.length),
+        automatic: retention === "relay",
+        next: null,
+        choices: { participate: false, advertise: false },
+        comments: [
+          {
+            id: "6".repeat(64),
+            actor: "reader",
+            text: "Relay just me",
+            mine: false,
+            deleted: false,
+            retention,
+            reply_to: null,
+            parent: null,
+          },
+        ],
+      };
+    if (action.kind === "review_post") return { status: "reviewed", bytes: 8 };
+    writes.push(action);
+    retention = action.desired!;
+    if (retention === "relay") {
+      board = {
+        ...board,
+        posts: [{ ...reviewed, carry: true, carry_ticket: "cd".repeat(16) }],
+      };
+      throw Error("receipt lost after commit");
+    }
+    return { status: "saved", id: null };
+  });
+  await click("Forum");
+  await click("Latest preview");
+  await click("Relay comment");
+  const also = Array.from(
+    host.querySelectorAll<HTMLInputElement>("input"),
+  ).find((el) =>
+    el.closest("label")?.textContent?.includes("Also relay this post"),
+  )!;
+  expect(also.checked).toBe(false);
+  await act(async () => also.click());
+  await click("Relay both");
+  expect(writes).toEqual([
+    expect.objectContaining({
+      kind: "retain",
+      desired: "relay",
+      also_post: { device: post.device, ticket, revision: 2 },
+    }),
+  ]);
+  expect(host.textContent).toContain(i18n.t("workspace.stop"));
+  await click("Stop relaying");
+  expect(writes[1]).toMatchObject({
+    kind: "retain",
+    desired: "saved",
+    expected: "relay",
+    also_post: null,
+  });
+  expect(host.textContent).toContain(i18n.t("workspace.stop"));
+  expect(host.textContent).toContain(i18n.t("discussion.private"));
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.some(
+        ([cmd]) =>
+          cmd === "nearby_bookmark" || cmd === "nearby_stop_saved_carry",
+      ),
+  ).toBe(false);
 });
 
 it("resumes the replacement saved draft after cancelling a parked editor", async () => {
@@ -3530,7 +3772,7 @@ it("returns to the reader after stopping redistribution even when refreshing the
   const assist = [
     ...document.querySelectorAll<HTMLInputElement>("input[type=checkbox]"),
   ].find((el) =>
-    el.parentElement?.textContent?.includes("Save and help distribute"),
+    el.parentElement?.textContent?.includes("Save and relay this version only"),
   );
   expect(assist?.checked).toBe(false);
 });

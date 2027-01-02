@@ -897,6 +897,12 @@ not fresh presence; retirement's held-writer controls retain lease exclusion.
 Take a final prepared-view cut after admitted producers and workers join: they
 can publish views after the initial cancellation cut. Await that final cleanup;
 `Drop` must not start new storage-owning work after an awaited stop has returned.
+Release each guarded channel, including one that already returned EOF, before
+closing its profile. The [I/O admission check](../crates/mesh-talk-core/src/node/privacy_runtime.rs)
+captures privacy state and its storage handle. Rebinding a local channel
+variable can keep the earlier handle alive until the end of the scope.
+The [discussion restart test](../crates/mesh-talk-core/src/node/forum/tests/discussions/exchange.rs)
+exercises a revoked connection and a second interrupted transfer before reopen.
 Direct Node fixtures must also close work admission, join their accept owners,
 drain actual admitted children/blocking captures, and consume `close_profile`
 before reopening storage. Aborting and joining only the accept-loop parent does
@@ -1795,6 +1801,15 @@ the worker still observes refusal. Cover the scheduler with
 `file_scheduler_continuation_rechecks_changed_inputs_and_live_refusal`
 and live authority with
 `retained_relay_file_exchange_rechecks_signed_consent_and_relay_role`.
+
+When a reader consents to forward a reviewed revision, bind that choice
+to the signed object separately from mutable routing information. Exercise
+the [same text under a different signature](../crates/mesh-talk-core/src/node/forum_store/tests/relay.rs)
+and a provider change with identical evidence. Pause a prepared frame at
+I/O admission, stop forwarding and select the same copy again. Check that
+the [old body and a later image chunk](../crates/mesh-talk-core/src/node/forum/tests.rs)
+still send zero bytes while the connection remains authorized.
+
 A successful ownership check over installed rows can survive deletion and
 matching insertions under the same store lock. Every insertion must extend or
 invalidate that proof; reopening starts with an unqualified store. Pending WAL
@@ -2562,6 +2577,41 @@ read failure recovery, replica opt-out, membership removal and source rotation.
 
 ### Repeated preparation and finite recovery
 
+Account for the inventory before reserving space for a request and reply.
+If every turn repeats the same inventory, it can exhaust the budget before
+any work commits. Check a peer that already has all content, an interruption
+at a turn boundary and a fresh reader. The [forum scale fixtures](../tools/forum-prototype/tests/relay/scale.rs)
+also check that an overfull partition cannot masquerade as a complete one.
+
+Keep invalidation as narrow as the evidence being reused. A private write
+can leave an outgoing catalog intact while a local eviction invalidates
+incoming coverage. Commit each invalidation with the mutation it describes.
+When splitting an oversized range, count rows reread across descendants.
+The [adaptive inventory tests](../tools/forum-prototype/tests/relay/adaptive_tests.rs)
+exercise a failed index transaction, failed reader receipt and long shared
+prefixes. Bound the temporary branch cache as well as each wire frame.
+
+Exercise a full sweep wider than the progress cache. A repeated scan in
+the same order can evict each next checkpoint just before use. Require
+zero writes for unchanged complete short streams, then remove a required
+body or header and verify the optimization falls back to normal repair.
+See the [forum prefix controls](../crates/mesh-talk-core/src/node/forum_store/discussion/tests/exchange/limits.rs)
+and [high-cardinality sweep](../crates/mesh-talk-core/src/node/forum_store/discussion/tests/exchange/limits/scale.rs).
+
+Measure cold and repeated exchanges immediately below and above each
+inventory switch. A compact summary can still trigger a separate request
+for every occupied partition. When packing a page, leave the entire
+incomplete prefix for the next request and verify each included prefix.
+The [multi-source fixtures](../tools/forum-prototype/tests/relay/multisource_tests.rs)
+check the switch costs, a damaged page and a single prefix larger than a page.
+
+When a request can consume only a fraction of an inventory page, count
+repeated suffix bytes across the entire cold transfer. A narrower page
+must preserve the first unchecked item after interruption. When omitting
+a redundant pass, require evidence across all pages in the same generation.
+Exercise an empty final page after an earlier match, as in the
+[selective relay regression](../crates/mesh-talk-core/src/node/forum/tests/discussions/exchange/carrier/selective/capacity.rs).
+
 Check repeated work at both ends of a continuation. A quiet scheduler can
 still repeat a local scan in the response handler or when dequeuing the
 next page. Count actual work across a batch boundary and inject new input
@@ -2594,6 +2644,10 @@ When bounded retention evicts a body, distinguish it from unseen work while
 the same capacity boundary still excludes it. Exercise repeated inventory,
 then free a slot and prove eligibility returns. Apply visibility before
 offset and page counts. Include a whole hidden page between visible rows.
+If a bounded scan filters rows after selection, expose a continuation based
+on the last examined row. A page with no visible results can still have a
+successor. Exercise both the [native cursor](../crates/mesh-talk-core/src/node/forum_store/discussion/tests.rs)
+and [reader navigation](../frontend/src/features/chat/nearby/DiscussionPanel.test.ts).
 See `moments_visible_pages_evictions_and_submission_receipts` in
 [forum tests](../crates/mesh-talk-core/src/node/forum/tests.rs).
 
@@ -3645,6 +3699,23 @@ When discovery grants a temporary choice, invalidate it at rescan start,
 including on invalid input. Recheck the exact selection at publication.
 Exercise the native boundary in `device_enrollment::tests::` and verify
 recovery without resubmission in `DeviceEnrollmentDialog.test.ts`.
+
+When a fixture models device removal, retire all owners of its disposable
+SQLite database before removing the database and any remaining WAL and
+shared-memory files. Verify the replacement starts with empty authority
+and storage. Reopening an existing profile tests a different boundary.
+The [relay survival tests](../tools/forum-prototype/tests/relay/survival_tests.rs)
+exercise both replacement and restart after a private save.
+
+When a store reserves space to replace a live record with terminal
+evidence, protect that replacement from unrelated admission failures.
+Classify known targets across inventory pages and commit their proofs
+before admitting new rows. Ordering statements within a shared transaction
+still lets a later quota rejection roll back the deletion. The
+[forum prototype regressions](../tools/forum-prototype/tests/relay/failures.rs)
+exercise a full store with a new reply and with unseen proofs sorted
+before a known target. Check the retained proof and absence of the body
+before retrying the rejected work.
 
 When reclamation changes granularity, exercise both the remaining rows
 and the last row that triggers mailbox retirement. Check the lifecycle
@@ -4782,6 +4853,11 @@ in `exact_file_page_seeks_past_unrelated_names_without_statistics`. For commit
 cursors, interleave a sparse conversation with a busy one. Test a cutoff
 inside the gap, the next matching record and an exhausted tail, as in
 `sparse_order_seeks_skip_unrelated_commits_before_and_after_analyze`.
+For filtered catalogs, fill the same account and grant with private rows.
+Measure the negative permission and hold lookups as well as the final page.
+The forum regression `private_saves_do_not_expand_empty_relay_seeks`
+checks the actual startup, offer and target statements with cold and
+analyzed statistics.
 
 An idempotent update can still allocate an entire collection before returning
 unchanged. Perform borrowed no-op, identity and capacity checks before copying;
@@ -5342,6 +5418,12 @@ retain the exact setup task and wake tokens for assertions, outside panic output
 
 ### Failure injection and observable outcomes
 
+For SQLite fault injection, check the driver's extended result code and
+the durable outcome. [LogError](../crates/mesh-talk-core/src/eventlog/mod.rs)
+removes SQL text from driver failures. Keep that conversion in isolated
+fixtures. The [paired relay regression](../crates/mesh-talk-core/src/node/forum_store/discussion/selective/tests/management.rs)
+checks the receipt trigger, both selections and the storage charges.
+
 For independent fanout, hold one authenticated request open until a different
 recipient's durable result is observable. Also cut the first connection and
 check the other recipient's exact payload. An aggregate success or an empty
@@ -5650,6 +5732,14 @@ Scope disclosure styles and browser locators to the owning `details > summary`.
 An error can insert nested help after the initial render. Exercise both
 controls in that state, as the [office fixture](../scripts/validation/pwa-office-fixture.mjs)
 does with certificate help inside the add-office form.
+
+Exercise the first populated row on the oldest supported native WebView.
+An empty list can leave a renderer unexecuted, and a successful Vite build
+can still ship regular expressions the system WebKit cannot parse. For
+[forum previews](../frontend/src/features/chat/nearby/postPresentation.ts),
+keep tag extraction and excerpt removal on one pattern without lookbehind.
+Cover tag boundaries in [ForumBody.test.ts](../frontend/src/features/chat/nearby/ForumBody.test.ts)
+and reopen a populated list on macOS 12, including a post without tags.
 
 For a browser operation that can move between HTTPS and WebSocket, match
 the reply to the same device and request scope on either transport. Check
@@ -6263,6 +6353,14 @@ Retain the ordinary lease and business deadlines. Start publication only for liv
 hosts, capture no Node/profile owners, and stop and join it before host/profile
 retirement on success or panic. The linked-device reconnect fixture and private
 availability policy/reannouncement control own this boundary.
+For multi-page physical transfers, keep the control-channel announcement as
+the expected peer identity. Require fresh datagrams on the data network.
+The [forum LAN fixture](../crates/mesh-talk-core/src/node/forum/tests/physical.rs)
+uses the discovery sender on each live leg of `physical_selective_capacity`
+and retires it with the paired listener before reopening the carrier.
+Allocate the ephemeral TCP and UDP ports independently and exchange the
+bound endpoints. A TCP allocation can fall in a UDP exclusion range on
+Windows. Exercise both the initial pairing and a second pairing on reopen.
 For manually driven recovery without discovery, renew signed presence on the
 original live edges before each bounded recovery window. Exclude stopped bridges
 and outsiders. The three-LAN group chain tests check exact message arrival, a
