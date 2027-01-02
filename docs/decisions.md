@@ -897,8 +897,11 @@ Four round-robin Chromium partitions left only 46 seconds for a group voice
 journey previously measured at 53 seconds, with another case still queued.
 Use five Linux partitions from the [shared CLI inventory](ci-maintenance.md)
 and one worker per partition. Firefox uses two workers in its Linux job after
-serial execution reached only 110 of 111 cases. Keep zero retries, the original
-job deadlines and complete coverage and report collection.
+serial execution reached only 110 of 111 cases. Run at most 40 Firefox scenarios
+per Linux process. Later navigations in a long run can consume most of a
+two-login journey before its second chat view loads. Restart the browser
+and Vite together between batches. Keep zero retries, the original job
+deadlines and complete coverage and report collection.
 
 ## Share a verified group directory only within its publication
 

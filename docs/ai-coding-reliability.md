@@ -6654,6 +6654,12 @@ control alongside both Retina viewport journeys.
 An isolated DOM control retires its observers and timers before restoring real
 application content for shared screenshot capture. A passing test on a blank
 document is not meaningful visual evidence; retain the strict PNG rejection.
+For a browser journey that reopens the application, compare the navigation
+and view readiness spans in its trace with earlier cases in the same process.
+The remaining journey budget can expire before the view assertion's own
+deadline. When bounding process lifetime, check the [portable runner's](../scripts/evals/portable-runner.mjs)
+actual shard discovery against the full inventory in [both tiers](../scripts/diagnostics/browser-eval-report.test.mjs).
+Preserve the real second navigation, the original timeouts and every outcome.
 A manual-recovery fixture must keep its provider failure active until the real
 recovery gesture. One failed call does not hold an error state while automatic
 timer or focus retries remain live. The [unread badge scenario](../frontend/e2e/unread-badge.spec.ts)
