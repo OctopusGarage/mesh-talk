@@ -2107,7 +2107,7 @@ sequenceDiagram
 Device-addressed call signals use direct Noise when available or an authenticated, short-lived sealed envelope via a call-capable office and at most one trusted federation hop. A destination device confirms ringing. Signals stay outside durable mailboxes. ICE negotiates WebRTC media independently using host candidates and optional site-managed STUN/TURN. See [deployment and limits](network/post-office-federation.md#one-to-one-call-deployment).
 
 Distributed group voice negotiates per-speaker UDP tracks through the same
-authenticated group signaling path. Source devices encrypt 20 ms G.711 frames
+authenticated group signaling path. Source devices encrypt 20 ms mono frames
 with a fresh AES-GCM key per generation and sign the ciphertext with ephemeral
 P-256. The source sends keys only to admitted listeners. A shared relay receives
 a separate transport capability. It verifies subscriber reachability, forwards
@@ -2116,6 +2116,31 @@ site and track. Each native generation has a lease; reducing the roster retires
 the source's previous key before further transmission. An eight-device room
 retains all seven remote voices. The native endpoints keep no packet history.
 See [site configuration](network/post-office-federation.md#distribute-conference-audio-at-a-site).
+
+#### Distributed audio codec negotiation
+
+Negotiate Opus by default on new and upgraded profiles. The native account
+settings writer owns `group_voice_opus` on this installation. Shared settings
+cannot change it. Snapshot the preference at meeting entry. Disabling it skips
+the codec probe and uses 8 kHz G.711 PCMU (160 bytes) in both directions.
+Opus requires a 48 kHz capture context and WebCodecs support for both directions.
+An unavailable, failed or stalled probe leaves PCMU available.
+
+A listener advertises `opus: true` and optionally `adaptive: true` in its
+authenticated `want`. Select the highest common mode in `receive`. A missing
+Opus capability keeps the original PCMU bytes. Fixed `codec: "opus"` uses
+24 kbps CBR (60 bytes). Only unanimous adaptive support permits
+`codec: "opus-adaptive"`. Reject unknown selections. Append the selected
+codec string to the stream scope for both key wrapping and media authentication
+only for Opus. Each generation has one codec, key and upload. A changed
+selection needs a new generation. Relays still handle opaque packets.
+
+Keep a working subscription until the replacement decodes. Encoder failure
+disables Opus publication for this call. Decoder failure requests PCMU from
+that speaker. See [Opus media](network/group-voice-opus.md) for feedback,
+packet repair, mute cadence, playout, failure handling and verification.
+
+#### Shared-route key grants
 
 Shared-route meetings require `group-voice-3` at both endpoints. Version 2
 carried the audio key inside the signaling envelope. Its static recipient key

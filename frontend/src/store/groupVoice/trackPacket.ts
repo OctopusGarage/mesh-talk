@@ -1,8 +1,11 @@
 // Control only. Each packet travels through the authenticated group call signal path.
 export const DISTRIBUTED_CAPACITY = 8;
+export type OpusRate = 16 | 24 | 32;
 export type TrackControl =
   | {
       op: "want";
+      opus?: true;
+      adaptive?: true;
       receiverKey: string;
       hosts: string[];
       retry?: true;
@@ -24,7 +27,15 @@ export type TrackControl =
     }
   | { op: "unavailable" | "release"; stream: string }
   | {
+      op: "quality";
+      stream: string;
+      generation: number;
+      sequence: number;
+      rate: OpusRate;
+    }
+  | {
       op: "receive";
+      codec?: "opus" | "opus-adaptive";
       stream: string;
       generation: number;
       ticket: string;
@@ -50,6 +61,8 @@ export function parseTrackControl(x: unknown): TrackControl | null {
     return list(v.hosts) && point(v.receiverKey)
       ? {
           op: "want",
+          ...(v.opus === true ? { opus: true } : {}),
+          ...(v.opus === true && v.adaptive === true ? { adaptive: true } : {}),
           hosts: v.hosts,
           receiverKey: v.receiverKey,
           ...(v.retry === true ? { retry: true } : {}),
@@ -107,8 +120,25 @@ export function parseTrackControl(x: unknown): TrackControl | null {
           }
         : null;
     }
-    case "receive":
+    case "quality":
       return Number.isSafeInteger(v.generation) &&
+        Number(v.generation) > 0 &&
+        typeof v.sequence === "number" &&
+        v.sequence >>> 0 === v.sequence &&
+        (v.rate === 16 || v.rate === 24 || v.rate === 32)
+        ? {
+            op: v.op,
+            stream,
+            generation: Number(v.generation),
+            sequence: v.sequence,
+            rate: v.rate,
+          }
+        : null;
+    case "receive":
+      return (v.codec === undefined ||
+        v.codec === "opus" ||
+        v.codec === "opus-adaptive") &&
+        Number.isSafeInteger(v.generation) &&
         Number(v.generation) > 0 &&
         ticket(v.ticket) &&
         !("secret" in v) &&
@@ -120,6 +150,7 @@ export function parseTrackControl(x: unknown): TrackControl | null {
             op: v.op,
             stream,
             generation: Number(v.generation),
+            ...(v.codec ? { codec: v.codec } : {}),
             ticket: v.ticket,
             senderKey: v.senderKey,
             wrappedKey: v.wrappedKey,

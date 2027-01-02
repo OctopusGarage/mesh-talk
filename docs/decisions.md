@@ -2915,6 +2915,19 @@ test failures directly. For partial reruns, fetch smaller pages of job history
 to keep long runs readable while retaining all attempts for verification.
 See [CI maintenance](ci-maintenance.md).
 
+## Choose one codec per distributed voice publication
+
+Negotiate Opus by default for distributed voice. Read the local account's
+preference when starting or joining, so an edit never disrupts a live call.
+The desktop settings writer persists the choice on this installation. A listener
+without Opus keeps the shared publication on PCMU so a site still receives
+one upstream copy. Bind the choice to the generation and preserve the existing
+[grant and media scope](network-design-reference.md#distributed-audio-codec-negotiation)
+for legacy peers. Require separate unanimous consent to adaptive framing.
+Use packet-level parity because the WebCodecs decoder has no explicit
+previous-frame recovery operation. Only reduce packet frequency after an explicit mute. A quiet
+microphone must not expose speech pauses through packet timing.
+
 ## Protect shared-route audio keys beyond the lifetime of signaling
 
 Use group-voice-3 for shared-route meetings. Wrap each publication key for the

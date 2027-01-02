@@ -3331,11 +3331,14 @@
         "frontend/src/features/chat/settings/MediaDeviceCheck.test.ts",
         "frontend/e2e/media-device-check.spec.ts",
         "frontend/e2e/group-voice-fanout.spec.ts",
+        "frontend/e2e/group-voice-load.spec.ts",
         "frontend/e2e/helpers/group-fanout-network.ts",
         "frontend/e2e/helpers/group-fanout-renderer.ts",
         "frontend/e2e/helpers/group-fanout-room.html",
         "frontend/src/store/groupVoice/audioCodec.test.ts",
         "frontend/src/store/groupVoice/audioCodec.ts",
+        "frontend/src/store/groupVoice/opus.ts",
+        "frontend/src/store/groupVoice/opus.test.ts",
         "frontend/src/store/groupVoice/audioCodecSamples.ts",
         "frontend/src/store/groupVoice/groupAudioCodecWorklet.js",
         "frontend/src/store/groupVoice/distribution.test.ts",
@@ -3384,6 +3387,7 @@
         "src/lib/ringtones.test.ts",
         "src/features/chat/settings/NotificationSettings.test.ts",
         "src/store/groupVoice/audioCodec.test.ts",
+        "src/store/groupVoice/opus.test.ts",
         "src/store/groupVoice/distribution.test.ts",
         "src/store/groupVoice/fanout.test.ts",
         "src/store/groupVoice/quality.test.ts",
@@ -3412,6 +3416,10 @@
           {
             "name": "Member audio forwarding requires local consent. Automatic offers withdraw on resource pressure. Only recent native sends to another listener light the activity indicator.",
             "reference": "docs/help/topics/calls.md#group-voice-meetings"
+          },
+          {
+            "name": "Negotiate Opus by default at meeting entry. Use PCMU when the local preference is off or a listener lacks support. Require unanimous adaptive support for variable sizes and bounded repair. Reduce packet cadence only on explicit mute. Rotate the grant on fallback, discard retired codec output and keep PCMU for legacy listeners.",
+            "reference": "docs/network-design-reference.md#distributed-audio-codec-negotiation"
           },
           {
             "name": "Each shared-route audio grant carries a listener-bound wrapped key. Reject legacy raw keys, altered context and stale grants after roster removal.",
@@ -5057,6 +5065,8 @@
         "frontend/src/store/groupVoice/trackPacket.ts",
         "frontend/src/store/groupVoice/audioCodec.test.ts",
         "frontend/src/store/groupVoice/audioCodec.ts",
+        "frontend/src/store/groupVoice/opus.ts",
+        "frontend/src/store/groupVoice/opus.test.ts",
         "frontend/src/store/groupVoice/audioCodecSamples.ts",
         "frontend/src/store/groupVoice/groupAudioCodecWorklet.js",
         "frontend/e2e/group-voice-fanout.spec.ts",

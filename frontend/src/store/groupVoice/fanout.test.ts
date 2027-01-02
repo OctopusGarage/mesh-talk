@@ -45,11 +45,12 @@ let status: {
   forwarding: boolean;
   congested: boolean;
 };
-let capture: (frame: Uint8Array) => void;
+let capture: (frame: Uint8Array, raw?: Float32Array<ArrayBuffer>) => void;
 let receive: (event: { payload: Media }) => void;
 const unlisten = vi.fn();
 const codec = { play: vi.fn(), remove: vi.fn(), close: vi.fn() };
 const frame = Uint8Array.of(5, 9);
+const pcmuFrame = new Uint8Array(160);
 const active: Awaited<ReturnType<typeof openVoiceFanout>>[] = [];
 
 const tick = (ms = 180) => vi.advanceTimersByTimeAsync(ms);
@@ -97,7 +98,7 @@ beforeEach(() => {
   });
   f.importKey.mockResolvedValue("receiver");
   f.seal.mockResolvedValue(frame);
-  f.open.mockResolvedValue(frame);
+  f.open.mockResolvedValue(pcmuFrame);
   f.invoke.mockImplementation(async (command, args) => {
     switch (command) {
       case "group_voice_fanout_status":
@@ -122,7 +123,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function room() {
+async function room(track = { enabled: true }) {
   const send = vi
     .fn<(id: string, packet: TrackControl) => Promise<void>>()
     .mockResolvedValue(undefined);
@@ -131,7 +132,7 @@ async function room() {
   const call = await openVoiceFanout(
     scope,
     self,
-    {} as MediaStream,
+    { getAudioTracks: () => [track] } as MediaStream,
     send,
     connected,
     relay,
@@ -373,14 +374,14 @@ describe("shared group voice receive and relay lifecycle", () => {
     media(old, 1);
     await tick(0);
     expect(connected).toHaveBeenCalledExactlyOnceWith(true);
-    expect(codec.play).toHaveBeenCalledExactlyOnceWith("a", 1, frame);
+    expect(codec.play).toHaveBeenCalledExactlyOnceWith("a", 1, pcmuFrame);
     await call.control("a", next);
     await call.control("a", old);
     f.open.mockRejectedValueOnce(Error("bad signature"));
     media(next, 2);
     media(old, 3);
     await tick(0);
-    expect(codec.play).toHaveBeenLastCalledWith("a", 3, frame);
+    expect(codec.play).toHaveBeenLastCalledWith("a", 3, pcmuFrame);
     expect(calls("disconnect")).toHaveLength(0);
     media(next, 4);
     await tick(0);
@@ -390,7 +391,7 @@ describe("shared group voice receive and relay lifecycle", () => {
     });
     media(old, 5);
     await tick(0);
-    expect(codec.play).toHaveBeenLastCalledWith("a", 4, frame);
+    expect(codec.play).toHaveBeenLastCalledWith("a", 4, pcmuFrame);
     call.sync([]);
     expect(codec.remove).toHaveBeenCalledWith("a");
     expect(connected).toHaveBeenLastCalledWith(false);
@@ -677,7 +678,7 @@ it("retires temporary bindings when a queued frame finishes after its source lea
   });
   finish(frame);
   await tick(0);
-  expect(codec.play).toHaveBeenCalledExactlyOnceWith("a", 1, frame);
+  expect(codec.play).toHaveBeenCalledExactlyOnceWith("a", 1, pcmuFrame);
   expect(connected).toHaveBeenLastCalledWith(true);
 });
 
@@ -920,4 +921,349 @@ it("keeps the old listener out of a new publication with real WebCrypto", async 
     );
   await expect(open(old.aes)).rejects.toThrow();
   expect(new Uint8Array(await open(current.aes))).toEqual(frame);
+});
+
+describe("distributed Opus negotiation", () => {
+  const capable = { ...want(), opus: true as const };
+  beforeEach(() => {
+    Object.assign(codec, { opus: true, setRawCapture: vi.fn() });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(codec, "opus");
+    Reflect.deleteProperty(codec, "setRawCapture");
+  });
+
+  it("binds adaptive selection to the publication and keeps fixed Opus for older trials", async () => {
+    const { call, packet } = await room();
+    call.sync(["a", "b"]);
+    expect(packet("a", "want")).toMatchObject({ opus: true, adaptive: true });
+    await call.control("a", { ...capable, adaptive: true });
+    await tick();
+    const first = packet("a", "receive")!;
+    expect(first.codec).toBe("opus-adaptive");
+    expect(f.wrap.mock.calls[0][1]).toBe(
+      JSON.stringify([
+        scope.group,
+        scope.meeting,
+        first.stream,
+        "opus-adaptive",
+      ]),
+    );
+    await call.control("b", capable);
+    await tick();
+    expect(packet("a", "receive")!.codec).toBe("opus");
+    await call.control("b", { ...capable, adaptive: true });
+    await tick();
+    expect(packet("a", "receive")!.codec).toBe("opus-adaptive");
+  });
+
+  it("ignores ungranted and stale rate requests and suppresses silence before sequence assignment", async () => {
+    const configure = vi.fn();
+    const pcm = new Float32Array(960);
+    vi.stubGlobal(
+      "AudioData",
+      class {
+        constructor(public data: AudioDataInit) {}
+        close() {}
+      },
+    );
+    vi.stubGlobal(
+      "AudioEncoder",
+      class {
+        size = 60;
+        constructor(private init: AudioEncoderInit) {}
+        configure(config: AudioEncoderConfig) {
+          configure(config.bitrate);
+          this.size = config.bitrate! / 400;
+        }
+        encode({ data }: { data: AudioDataInit }) {
+          this.init.output({
+            timestamp: data.timestamp,
+            duration: 20000,
+            byteLength: this.size,
+            copyTo: vi.fn(),
+          } as unknown as EncodedAudioChunk);
+        }
+        close() {}
+      },
+    );
+    try {
+      const track = { enabled: false };
+      const { call, packet } = await room(track);
+      call.sync(["a", "b"]);
+      await call.control("a", { ...capable, adaptive: true });
+      await tick();
+      const { stream, generation } = packet("a", "receive")!;
+      const quality = {
+        op: "quality",
+        stream,
+        generation,
+        sequence: 0,
+        rate: 16,
+      } as const;
+      for (let i = 0; i < 34; i++) {
+        capture(frame, pcm);
+        await tick(0);
+      }
+      expect(calls("send")).toHaveLength(15);
+      await call.control("b", quality);
+      await call.control("a", { ...quality, stream: "wrong" });
+      await call.control("a", { ...quality, generation: generation + 1 });
+      await call.control("a", { ...quality, sequence: 99 });
+      capture(frame, pcm);
+      expect(configure.mock.calls).toEqual([[24000]]);
+      await call.control("a", quality);
+      capture(frame, pcm.fill(0.1));
+      await tick(0);
+      expect(configure.mock.calls).toEqual([[24000], [16000]]);
+      expect(calls("send").slice(-1)[0].sequence).toBe(16);
+      track.enabled = true;
+      for (let i = 0; i < 34; i++) {
+        capture(frame, pcm.fill(0));
+        await tick(0);
+      }
+      expect(calls("send").slice(-1)[0].sequence).toBe(50);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("retires the Opus encoder and republishes PCMU after configuration fails", async () => {
+    vi.stubGlobal(
+      "AudioEncoder",
+      class {
+        configure() {
+          throw Error("no hardware encoder");
+        }
+        close() {}
+      },
+    );
+    try {
+      const { call, packet } = await room();
+      call.sync(["a"]);
+      await call.control("a", capable);
+      await tick();
+      const first = packet("a", "receive")!;
+      expect(first.codec).toBe("opus");
+      expect(f.wrap.mock.calls[0][1]).toBe(
+        JSON.stringify([scope.group, scope.meeting, first.stream, "opus"]),
+      );
+      capture(frame, new Float32Array(960));
+      await tick(1);
+      const next = packet("a", "receive")!;
+      expect(next.codec).toBeUndefined();
+      expect(next.generation).toBeGreaterThan(first.generation);
+      capture(frame);
+      await tick(0);
+      expect(f.seal).toHaveBeenCalledExactlyOnceWith(
+        { key: "publisher" },
+        JSON.stringify([scope.group, scope.meeting, next.stream]),
+        1,
+        frame,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not forward stale encoder output across roster removal", async () => {
+    let encoder!: AudioEncoderInit;
+    const close = vi.fn();
+    vi.stubGlobal(
+      "AudioEncoder",
+      class {
+        constructor(init: AudioEncoderInit) {
+          encoder = init;
+        }
+        configure() {}
+        encode() {}
+        close = close;
+      },
+    );
+    vi.stubGlobal(
+      "AudioData",
+      class {
+        close() {}
+      },
+    );
+    try {
+      const { call, packet } = await room();
+      call.sync(["a"]);
+      await call.control("a", capable);
+      await tick();
+      const stream = packet("a", "receive")!.stream;
+      const chunk = (timestamp: number) =>
+        encoder.output({
+          timestamp,
+          duration: 20000,
+          byteLength: 60,
+          copyTo: vi.fn(),
+        } as unknown as EncodedAudioChunk);
+      capture(frame, new Float32Array(960));
+      chunk(0);
+      await tick(0);
+      expect(f.seal).toHaveBeenCalledWith(
+        { key: "publisher" },
+        JSON.stringify([scope.group, scope.meeting, stream, "opus"]),
+        0,
+        new Uint8Array(60),
+      );
+      capture(frame, new Float32Array(960));
+      call.sync([]);
+      chunk(20000);
+      await tick(0);
+      expect(close).toHaveBeenCalledOnce();
+      expect(calls("send")).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("decodes only authenticated packets and releases playback on decoder failure", async () => {
+    let decoder!: AudioDecoderInit;
+    const decode = vi.fn(),
+      close = vi.fn();
+    vi.stubGlobal(
+      "AudioDecoder",
+      class {
+        constructor(init: AudioDecoderInit) {
+          decoder = init;
+        }
+        configure() {}
+        decode = decode;
+        close = close;
+      },
+    );
+    vi.stubGlobal("EncodedAudioChunk", class {});
+    try {
+      const { call, packet, connected } = await room();
+      call.sync(["a"]);
+      const initial = { ...offer("a"), codec: "opus" as const };
+      await call.control("a", initial);
+      f.open
+        .mockRejectedValueOnce(Error("authentication"))
+        .mockResolvedValue(new Uint8Array(60));
+      media(initial, 0);
+      await tick(0);
+      expect(decode).not.toHaveBeenCalled();
+      media(initial, 1);
+      await tick(0);
+      expect(connected).not.toHaveBeenCalledWith(true);
+      decoder.output({
+        timestamp: 20000,
+        numberOfChannels: 1,
+        numberOfFrames: 960,
+        sampleRate: 48000,
+        copyTo: vi.fn(),
+        close: vi.fn(),
+      } as unknown as AudioData);
+      expect(codec.play).toHaveBeenCalledWith("a", 1, new Float32Array(960));
+      expect(connected).toHaveBeenCalledWith(true);
+      decoder.error(new DOMException());
+      expect(codec.remove).toHaveBeenCalledWith("a");
+      expect(packet("a", "want")).not.toHaveProperty("opus");
+      expect(close).toHaveBeenCalledOnce();
+      const current = calls("connect").length;
+      await call.control("a", { ...offer("a", 2), codec: "opus" });
+      expect(calls("connect")).toHaveLength(current);
+      await call.control("a", offer("a", 3));
+      expect(calls("connect")).toHaveLength(current + 1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("uses one codec per publication, rotates on downgrade and restores after a legacy listener leaves", async () => {
+    const { call, packet } = await room();
+    call.sync(["a", "b"]);
+    expect(packet("a", "want")).toMatchObject({ opus: true });
+    await call.control("a", capable);
+    await tick();
+    const opus = packet("a", "receive")!;
+    expect(opus).toMatchObject({ codec: "opus" });
+    await call.control("b", want());
+    await tick();
+    expect(packet("a", "receive")).not.toHaveProperty("codec");
+    expect(packet("b", "receive")?.stream).toBe(packet("a", "receive")?.stream);
+    expect(packet("a", "receive")?.stream).not.toBe(opus.stream);
+    call.sync(["a"]);
+    await tick();
+    const restored = packet("a", "receive")!;
+    expect(restored).toMatchObject({ codec: "opus" });
+    await call.control("a", {
+      ...want(),
+      retry: true,
+      generation: restored.generation,
+    });
+    await tick();
+    expect(packet("a", "receive")).not.toHaveProperty("codec");
+    expect(packet("a", "receive")?.stream).not.toBe(restored.stream);
+  });
+
+  it("does not replace playing audio with an invalid Opus trial and withdraws the capability", async () => {
+    const { call, packet } = await room();
+    call.sync(["a"]);
+    const old = offer("a"),
+      next = { ...offer("a", 2), codec: "opus" as const };
+    await call.control("a", old);
+    media(old, 1);
+    await tick(0);
+    await call.control("a", next);
+    media(next, 2);
+    await tick(0);
+    expect(packet("a", "want")).toMatchObject({ retry: true, generation: 2 });
+    expect(packet("a", "want")).not.toHaveProperty("opus");
+    expect(calls("disconnect")).toContainEqual({
+      ...scope,
+      handle: "handle:a:2",
+    });
+    media(old, 3);
+    await tick(0);
+    expect(codec.play).toHaveBeenCalledTimes(2);
+    expect(codec.play).toHaveBeenLastCalledWith("a", 3, pcmuFrame);
+  });
+});
+
+it("requests a legacy grant once when Opus is unavailable and ignores malformed PCMU", async () => {
+  const { call, packet, send, connected } = await room();
+  call.sync(["a"]);
+  await call.control("a", { ...offer("a"), codec: "opus" });
+  expect(packet("a", "want")).toMatchObject({ retry: true, generation: 1 });
+  expect(packet("a", "want")).not.toHaveProperty("opus");
+  await call.control("a", { ...offer("a", 2), codec: "opus" });
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(calls("connect")).toHaveLength(0);
+  const replacement = offer("a", 3);
+  await call.control("a", replacement);
+  f.open.mockResolvedValueOnce(new Uint8Array(60));
+  media(replacement, 0);
+  await tick(0);
+  expect(connected).not.toHaveBeenCalledWith(true);
+  expect(codec.play).not.toHaveBeenCalled();
+  media(replacement, 1);
+  await tick(0);
+  expect(connected).toHaveBeenCalledWith(true);
+});
+
+it("requests PCMU after the WebView loses decoder support during a call", async () => {
+  f.audio.mockResolvedValueOnce({
+    ...codec,
+    opus: true,
+    setRawCapture: vi.fn(),
+  });
+  vi.stubGlobal("AudioDecoder", undefined);
+  try {
+    const { call, packet } = await room();
+    call.sync(["a"]);
+    const initial = { ...offer("a"), codec: "opus" as const };
+    await call.control("a", initial);
+    f.open.mockResolvedValueOnce(new Uint8Array(60));
+    media(initial, 1);
+    await tick(0);
+    expect(packet("a", "want")).toMatchObject({ retry: true, generation: 1 });
+    expect(packet("a", "want")).not.toHaveProperty("opus");
+    expect(codec.play).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

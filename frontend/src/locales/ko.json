@@ -1501,6 +1501,8 @@
     "sectionCalls": "통화",
     "calls": "음성 및 영상 통화",
     "callsDesc": "1:1 음성 및 영상 통화와 그룹 음성 회의를 켭니다.",
+    "groupVoiceOpus": "그룹 음성 통화에 Opus 사용",
+    "groupVoiceOpusDesc": "다음 분산형 그룹 통화부터 모두가 지원하면 Opus를 사용합니다. 끄면 항상 PCMU를 사용합니다.",
     "ringtone": "벨소리",
     "ringtoneDesc": "전화가 올 때 재생할 소리입니다. 선택하면 미리 들을 수 있습니다.",
     "ringtonePreview": "미리 듣기",

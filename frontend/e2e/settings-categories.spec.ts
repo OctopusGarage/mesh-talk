@@ -33,6 +33,29 @@ async function allowLoadRetry(page: Page) {
   });
 }
 
+test("group voice negotiates Opus by default and remembers compatibility mode", async ({
+  page,
+}) => {
+  await enterChat(page);
+  const open = async () => {
+    await openSidebarMenuAction(page, "sidebar-nav-settings");
+    await selectSettingsCategory(page, "notifications");
+  };
+  await open();
+  const control = page.locator("#setting-group-voice-opus");
+  await expect(control).toBeChecked();
+  await control.click();
+  await expect(control).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-dialog")).toBeHidden();
+  await open();
+  await expect(control).not.toBeChecked();
+  await control.focus();
+  await control.press("Space");
+  await expect(control).toBeChecked();
+  await expect(control).toBeFocused();
+});
+
 for (const viewport of [
   { width: 1440, height: 1000 },
   { width: 760, height: 520 },

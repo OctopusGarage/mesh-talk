@@ -113,6 +113,9 @@ test("eight group members hear all remote tracks through two offices and recover
   expect(measured.memberOpens).toBe(0);
   expect(measured.peak).toBeLessThanOrEqual(2);
   for (const c of measured.counts) {
+    const sizes = [140, 160];
+    expect(c.sizes).toHaveLength(c.uploads);
+    for (const size of new Set(c.sizes)) expect(sizes).toContain(size);
     expect(c.crossings).toBe(c.uploads);
     expect(c.deliveries).toBe(7 * c.uploads);
   }
@@ -147,9 +150,42 @@ test("eight group members hear all remote tracks through two offices and recover
       ),
     )
     .toBe(true);
+  const sizes = await page.evaluate(() => [
+    ...window.fanoutFixture.impairedSizes,
+  ]);
+  expect(sizes).toEqual(expect.arrayContaining([120, 161]));
+  expect(sizes).not.toContain(240);
+  await expectAudible(8);
   await page.evaluate(() => {
     window.fanoutFixture.impairedListener = undefined;
   });
+  await member(0)
+    .getByRole("button", { name: /groupVoice.mute|^Mute/i })
+    .click();
+  await page.evaluate(() => {
+    const net = window.fanoutFixture;
+    net.counts.clear();
+    net.measure = true;
+  });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (id) => window.fanoutFixture.counts.get(id)?.uploads ?? 0,
+        devices[1],
+      ),
+    )
+    .toBeGreaterThanOrEqual(60);
+  const [quiet, active] = await page.evaluate(([a, b]) => {
+    const net = window.fanoutFixture;
+    net.measure = false;
+    return [net.counts.get(a)?.uploads ?? 0, net.counts.get(b)?.uploads ?? 0];
+  }, devices);
+  expect(quiet).toBeGreaterThan(0);
+  expect(quiet).toBeLessThan(active / 2);
+  await member(0)
+    .getByRole("button", { name: /groupVoice.unmute|^Unmute/i })
+    .click();
+  await expectAudible(8);
   await member(7)
     .getByRole("button", { name: /groupVoice.leave|^Leave$/i })
     .click();
@@ -202,11 +238,59 @@ test("eight group members hear all remote tracks through two offices and recover
     expect(await frame.evaluate(() => window.captureEnded())).toBe(true);
 });
 
+test("one listener choosing compatibility keeps both directions on PCMU", async ({
+  page,
+}) => {
+  const peer = page.frame({ name: devices[4] })!;
+  await peer.evaluate(async () => {
+    const path = "/src/store/settings.ts";
+    const { useSettings }: typeof import("../src/store/settings") =
+      await import(path);
+    useSettings.getState().installLocal({ group_voice_opus: false });
+  });
+  const host = page.frame({ name: devices[0] })!;
+  await host
+    .getByRole("button", { name: /groupVoice.start|Start group voice/i })
+    .click();
+  await peer
+    .getByRole("button", { name: /groupVoice.join|Join group voice/i })
+    .click();
+  await expect
+    .poll(() => host.evaluate(() => window.playedTones()), { timeout: 15000 })
+    .toEqual([4]);
+  await expect
+    .poll(() => peer.evaluate(() => window.playedTones()), { timeout: 15000 })
+    .toEqual([0]);
+  await page.evaluate(() => (window.fanoutFixture.measure = true));
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          [...window.fanoutFixture.counts.values()].filter(
+            (c) => c.uploads >= 10,
+          ).length,
+      ),
+    )
+    .toBe(2);
+  const sizes = await page.evaluate(() => [
+    ...new Set(
+      [...window.fanoutFixture.counts.values()].flatMap((c) => c.sizes),
+    ),
+  ]);
+  expect(sizes).toEqual([240]);
+});
+
 test("a publisher accepts a downstream grant across two office refresh windows", async ({
   page,
 }) => {
   const member = (i: number) =>
     page.frameLocator('iframe[name="' + devices[i] + '"]');
+  // One shared-route member has no WebCodecs. The same publisher must
+  // reach both listeners without requiring a second upload for that member.
+  const legacy = page.frame({ name: devices[5] })!;
+  await legacy.evaluate(() => {
+    Object.defineProperty(window, "AudioDecoder", { value: undefined });
+  });
   await page.evaluate(() => {
     const net = window.fanoutFixture;
     const deliver = net.signal.bind(net);
@@ -244,6 +328,11 @@ test("a publisher accepts a downstream grant across two office refresh windows",
       { timeout: 24000 },
     )
     .toBe(2);
+  await expect
+    .poll(() => legacy.evaluate(() => window.playedTones()), {
+      timeout: 15000,
+    })
+    .toEqual([0, 4]);
 });
 
 test("sharing consent is visible and reversible while the host waits alone", async ({

@@ -40,6 +40,21 @@ it("retires a stalled initial settings read before a healthy retry", async () =>
   }
 });
 
+it("loads the account codec choice, ignores a stale read and resets on replacement", async () => {
+  invoke.mockResolvedValueOnce({
+    calls_enabled: true,
+    group_voice_opus: false,
+  });
+  await useSettings.getState().load();
+  expect(useSettings.getState().local.groupVoiceOpus).toBe(false);
+  invoke.mockResolvedValueOnce({ calls_enabled: true, group_voice_opus: true });
+  const pending = useSettings.getState().load();
+  useSettings.getState().installLocal({ group_voice_opus: false });
+  await pending;
+  expect(useSettings.getState().local.groupVoiceOpus).toBe(false);
+  useSettings.getState().setOwner("bob");
+  expect(useSettings.getState().local.groupVoiceOpus).toBe(true);
+});
 it("loads device-local screenshot bindings and clears them when the owner changes", async () => {
   const shortcuts = { capture: "Alt+KeyB", capture_hidden: null, global: true };
   invoke.mockResolvedValue({ screenshot_shortcuts: shortcuts });

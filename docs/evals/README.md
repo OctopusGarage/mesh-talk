@@ -438,6 +438,86 @@ node scripts/ai-eval.mjs --suite docs/evals/personal-calls-ai-eval-suite.json --
 For executable media acceptance, use the
 [two-site deployment and validation guide](../network/post-office-federation.md#one-to-one-call-deployment).
 
+## Distributed voice benchmark
+
+Run this offline experiment before changing [distributed audio](../roadmap.md#group-voice-quality-automatic-selection-and-capacity).
+The routine diagnostic tests use Node 22.18+ alone. Speech runs also need Python
+with NumPy, SciPy and pystoi, a local libopus shared library and Koffi. Keep
+these tools outside the app. Example for a fresh ignored directory on macOS
+or Linux, with libopus already installed:
+
+```bash
+python3.11 -m venv tmp/voice-tools
+tmp/voice-tools/bin/python -m pip install numpy==1.26.4 scipy==1.13.1 pystoi==0.4.1
+npm install --prefix tmp/voice-tools --no-save --ignore-scripts koffi@3.5.1
+export NODE_PATH="$PWD/tmp/voice-tools/node_modules"
+# Linux defaults to libopus.so.0. For Homebrew on macOS use:
+# export OPUS_LIBRARY="$(brew --prefix opus)/lib/libopus.dylib"
+tmp/voice-tools/bin/python -B scripts/evals/test_group_voice.py
+tmp/voice-tools/bin/python scripts/evals/group_voice.py tmp/speech.wav --out tmp/voice-run
+```
+
+Use 2–30 seconds of consented or synthetic mono 48 kHz PCM16 WAV speech.
+Keep the same recording across comparisons. No capture, playback or network
+access is needed. The optional `--pesq` flag requires the separate `pesq`
+package and adds wideband PESQ to STOI. With `--listen`, give listeners only
+the shuffled first-run `listen/` WAV files. Collect clarity and dropout ratings
+before consulting the key in `summary.json`. Keep identifiable audio private.
+Use a fresh output directory for every run and remove it after review.
+
+- The Node worker compares the checked-in 8 kHz PCMU worklet and decode
+  table with mono 48 kHz libopus VoIP at 16, 20, 24 and 32 kbps CBR. Frames
+  last 20 ms. Missing PCMU frames play silence. Opus uses PLC without FEC
+  or DTX. Each profile starts a fresh decoder. For scoring and blind clips,
+  compensate encoder lookahead, resample both paths to 16 kHz and omit
+  the last frame uniformly. Higher scores indicate better results.
+- Replay a 1 Mbps uplink and 30 ms path with a 40 ms sender queue limit and
+  a fixed 60 ms playout margin. Separate profiles apply 5% independent loss,
+  5% loss of three-frame blocks, uniform added delay of 0–45 ms or 0–75 ms,
+  or a 100 kbps uplink. Compare identical seeds. Reordered frames arriving
+  before the deadline still play. `longestGapMs` counts consecutive missing
+  media before concealment. `quietDuringSpeechMs` counts 20 ms windows
+  above −35 dBFS RMS in the reference and at or below −50 dBFS in playback.
+- `ipv4Kbps` estimates offered traffic per stream. Each frame adds 80 bytes
+  from [sealing](../../frontend/src/store/groupVoice/distribution.ts), 62 from
+  [fanout](../../crates/mesh-talk-core/src/voice_fanout/wire.rs) and 28 for
+  IPv4/UDP. `sentKbps` excludes queue drops. No link layer or control traffic
+  is modeled. Transit p95 includes late arrivals. Lookahead is reported
+  separately from network delay.
+- Inspect the per-run values and medians in `summary.json`. Use `--runs`
+  (default 3, maximum 10) for repeated baselines. One fresh worker per
+  rate and trial warms up for up to a second of audio. Clean decode stress
+  runs one or eight independent decoders serially per tick. CPU is process
+  time as a percentage of one core over audio duration. Compare p95 tick
+  time and ticks over 20 ms. Peak RSS includes Node, the codec and input
+  through the stress phase. Keep device, versions and input hash fixed.
+  JS and native binding overhead differ. Set budgets only after repeated
+  runs on target devices.
+
+This harness does not measure WebView scheduling, microphone-to-speaker
+latency, radio use or eight physical devices. Keep [real call checks](../performance-requirements.md#distributed-group-audio),
+human listening, negotiation and old-client fallback as separate acceptance steps.
+
+### Distributed voice load
+
+From `frontend/`, run the opt-in saturation probe in isolation:
+
+```bash
+MESH_TALK_OPUS_LOAD=1 npm run e2e -- e2e/group-voice-load.spec.ts --workers=1 --reporter=html
+```
+
+Read the `voice-load` JSON attachment for each size. One headless Chromium
+process tree simulates 8, 16 or 32 speakers and every ordered receive pair.
+Each of 60 unpaced batches encodes one 20 ms frame per speaker at 16 kbps,
+seals once and verifies, opens and decodes per listener. The fixture drops
+the second protected packet every 15 frames and checks all four repairs per
+direction. Compare repeated p95 batch times and counts over 20 ms. Browser
+CPU seconds cover setup and work across the browser processes. Sampled JS
+heap excludes native codec memory. Bytes count sealed uploads before loss.
+The probe omits signaling, key distribution, transport, capture and speakers.
+It cannot establish live latency, real-world loss recovery or room capacity.
+Keep the eight-device admission limit until physical acceptance.
+
 ## Attachment transfer
 
 The [attachment transfer suite](attachment-transfer-ai-eval-suite.json) reviews

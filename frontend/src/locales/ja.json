@@ -1501,6 +1501,8 @@
     "sectionCalls": "通話",
     "calls": "音声・ビデオ通話",
     "callsDesc": "1 対 1 の音声・ビデオ通話とグループ音声会議を有効にします。",
+    "groupVoiceOpus": "グループ通話で Opus を使う",
+    "groupVoiceOpusDesc": "次の分散型グループ通話から、全員が対応している場合に Opus を使います。オフにすると常に PCMU を使います。",
     "ringtone": "着信音",
     "ringtoneDesc": "着信時に鳴る音。選ぶと試聴できます。",
     "ringtonePreview": "試聴",

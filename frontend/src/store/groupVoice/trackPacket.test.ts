@@ -105,3 +105,42 @@ it("keeps track controls exclusive to the distributed protocol and validates its
   ).toBeNull();
   expect(parseGroupVoice(JSON.stringify(track).padEnd(65537))).toBeNull();
 });
+
+it("accepts explicit Opus capabilities and rejects ambiguous selections", () => {
+  const request = { op: "want", receiverKey, hosts: [alice] };
+  expect(parseTrackControl({ ...request, opus: true })).toEqual({
+    ...request,
+    opus: true,
+  });
+  expect(parseTrackControl({ ...request, opus: "true" })).toEqual(request);
+  expect(parseTrackControl({ ...receive, codec: "opus" })).toEqual({
+    ...receive,
+    codec: "opus",
+  });
+  expect(parseTrackControl({ ...receive, codec: "other" })).toBeNull();
+});
+
+it("negotiates adaptive Opus separately and bounds listener feedback", () => {
+  const want = { op: "want", receiverKey, hosts: [] };
+  expect(parseTrackControl({ ...want, adaptive: true })).toEqual(want);
+  const capable = { ...want, opus: true, adaptive: true };
+  expect(parseTrackControl(capable)).toEqual(capable);
+  const selected = { ...receive, codec: "opus-adaptive" };
+  expect(parseTrackControl(selected)).toEqual(selected);
+  const report = {
+    op: "quality",
+    generation: 1,
+    stream,
+    sequence: 100,
+    rate: 16,
+  };
+  expect(parseTrackControl(report)).toEqual(report);
+  for (const invalid of [
+    { generation: 0 },
+    { sequence: -1 },
+    { sequence: 2 ** 32 },
+    { rate: 99 },
+    { rate: "16" },
+  ])
+    expect(parseTrackControl({ ...report, ...invalid })).toBeNull();
+});

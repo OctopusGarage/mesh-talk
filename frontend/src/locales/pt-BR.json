@@ -1501,6 +1501,8 @@
     "sectionCalls": "Chamadas",
     "calls": "Chamadas de voz e vídeo",
     "callsDesc": "Ativa chamadas individuais de voz e vídeo e reuniões de voz em grupo.",
+    "groupVoiceOpus": "Usar Opus em chamadas de grupo",
+    "groupVoiceOpusDesc": "A partir da próxima chamada de grupo distribuída, o Opus será usado se todos forem compatíveis. Desative para usar sempre PCMU.",
     "ringtone": "Toque de chamada",
     "ringtoneDesc": "O som das chamadas recebidas. Escolha um para ouvir.",
     "ringtonePreview": "Ouvir",

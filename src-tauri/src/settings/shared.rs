@@ -93,7 +93,7 @@ pub(super) fn installation_patch(patch: &Value) -> bool {
     })
 }
 
-/// Reading-only patches need the local profile writer but no node policy application.
+/// Renderer-only patches need the local profile writer but no node policy application.
 pub(super) fn chat_reading_patch(patch: &Value) -> bool {
     const FIELDS: &[&str] = &[
         "draft_translation_shortcut",
@@ -109,6 +109,7 @@ pub(super) fn chat_reading_patch(patch: &Value) -> bool {
         "conversation_list_collapsed",
         "workspace_order",
         "conversation_expiry",
+        "group_voice_opus",
         "message_sound",
         "sound_profile",
         "send_sound",

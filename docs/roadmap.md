@@ -412,13 +412,16 @@ devices cannot reconnect.
 one click away. Retain WebRTC for small calls and older clients, and develop
 distributed audio for larger groups. Keep the one-call override available.
 
-1. **Evaluate Opus for distributed audio first.** Compare Opus with the
+1. **Validate automatic Opus on physical devices.** Use the [offline benchmark](evals/README.md#distributed-voice-benchmark)
+   for fixed-rate comparisons. The [default negotiation](network-design-reference.md#distributed-audio-codec-negotiation)
+   supports adaptive bitrate, packet repair, reduced traffic while muted and
+   adaptive playout. Use the [single-host load probe](evals/README.md#distributed-voice-load)
+   to investigate capacity before hardware acceptance. Compare Opus with the
    current 8 kHz G.711 PCMU codec using the same speech, devices and network
    conditions. Include blind listening tests, constrained uplinks, packet loss
    and jitter. Measure speech clarity, audio gaps, end-to-end delay, bandwidth
    and CPU per device. Define acceptance thresholds from repeated baseline
-   runs. Verify codec negotiation and fallback with existing clients before
-   changing the default.
+   runs. Verify codec negotiation and fallback across installed releases.
 2. **Improve automatic selection.** At call start, consider client capabilities,
    expected attendance, available relays and recent network quality. Test large
    groups with few callers, mixed versions and unreachable relays. Compare

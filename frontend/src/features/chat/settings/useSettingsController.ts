@@ -433,6 +433,7 @@ export function useSettingsController(open: boolean) {
         // presentation policy in step with acknowledged writes in that case too.
         const localEdit =
           patch.optional_features !== undefined ||
+          patch.group_voice_opus !== undefined ||
           patch.speech_auto_transcribe !== undefined ||
           patch.speech_language !== undefined ||
           patch.speech_shortcut !== undefined ||

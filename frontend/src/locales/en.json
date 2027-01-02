@@ -1504,6 +1504,8 @@
     "sectionCalls": "Calls",
     "calls": "Voice & video calls",
     "callsDesc": "Enable direct voice and video calls and group voice meetings.",
+    "groupVoiceOpus": "Use Opus for group voice",
+    "groupVoiceOpusDesc": "Starting with your next distributed call, use Opus when everyone supports it. Turn this off to always use PCMU.",
     "ringtone": "Ringtone",
     "ringtoneDesc": "The sound for incoming calls. Pick one to preview it.",
     "ringtonePreview": "Preview",
