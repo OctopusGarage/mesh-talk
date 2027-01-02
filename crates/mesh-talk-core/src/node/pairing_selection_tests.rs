@@ -782,7 +782,7 @@ async fn browser_invitation_certifies_only_the_proven_keys_once() {
     let phone = DeviceIdentity::generate();
     let device = phone.public();
     let source_public = source.identity.public();
-    let browser_code = source.start_browser_linking();
+    let (browser_code, mut consumed) = source.issue_invitation(true);
     assert!(!source.pairing_retry_allowed(&device, None));
     let code = hex::decode(&browser_code).unwrap();
     let mut info = b"mesh-talk-browser-enroll-v1".to_vec();
@@ -805,10 +805,17 @@ async fn browser_invitation_certifies_only_the_proven_keys_once() {
             .await
             .is_err()
     );
+    assert!(matches!(
+        consumed.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
     let certificate = source
         .approve_browser_device(device.clone(), signature)
         .await
         .unwrap();
+    consumed
+        .try_recv()
+        .expect("verified browser consumed its own invitation");
     assert!(certificate.verify_for_device(&device.ed25519_pub));
     assert_eq!(certificate.account_id(), source.account_id());
     assert!(
@@ -832,4 +839,42 @@ async fn browser_invitation_certifies_only_the_proven_keys_once() {
             .is_err()
     );
     assert!(source.pairing_retry_allowed(&device, None));
+}
+
+#[tokio::test]
+async fn retired_invitations_never_report_device_authorization() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = open(dir.path(), "source");
+    let device = DeviceIdentity::generate().public();
+    let (_, canceled) = source.issue_computer_invitation();
+    assert!(source.withdraw_invitation());
+    assert!(!source.withdraw_invitation());
+    assert!(canceled.await.is_err());
+
+    let (_, expired) = source.issue_invitation(true);
+    source
+        .pending_link
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .created_at_ms = 0;
+    assert!(
+        source
+            .approve_browser_device(device.clone(), [0; 64])
+            .await
+            .is_err()
+    );
+    assert!(expired.await.is_err());
+
+    let (_, burned) = source.issue_invitation(true);
+    for _ in 0..MAX_PAIRING_ATTEMPTS {
+        assert!(
+            source
+                .approve_browser_device(device.clone(), [0; 64])
+                .await
+                .is_err()
+        );
+    }
+    assert!(burned.await.is_err());
 }

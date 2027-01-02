@@ -9,6 +9,14 @@ use crate::node::pairing::PendingLink;
 use crate::transport::{SecureChannel, TransportError};
 use tokio::net::TcpStream;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PairingAccess {
+    Legacy,
+    Enroll,
+    Install,
+    Login,
+}
+
 /// A pairing code is valid for this long after it's shown (defense-in-depth TTL).
 const PAIRING_TTL_MS: u64 = 120_000;
 /// Wrong proofs before a pending code is invalidated (anti-brute-force, belt-and-braces).
@@ -77,20 +85,45 @@ impl Node {
     /// Enter "link a device" mode: generate a one-time code to display. The next valid
     /// pairing request from a device proving this code is served the account secret.
     pub fn start_linking(&self) -> String {
-        self.start_linking_for(false)
+        self.start_linking_for(false, None)
     }
 
     /// Authorize certificate-only enrollment. Native account export requires its own code.
     pub fn start_browser_linking(&self) -> String {
-        self.start_linking_for(true)
+        self.start_linking_for(true, None)
     }
 
-    fn start_linking_for(&self, browser_only: bool) -> String {
+    /// Upper bound for observing a newly issued pairing code locally.
+    pub const INVITATION_LIFETIME: std::time::Duration =
+        std::time::Duration::from_millis(PAIRING_TTL_MS);
+
+    /// Issue a fresh desktop code and observe only its consumption. This does
+    /// not attest delivery, history transfer or sign-in on the other device.
+    pub fn issue_computer_invitation(&self) -> (String, tokio::sync::oneshot::Receiver<()>) {
+        self.issue_invitation(false)
+    }
+
+    pub(crate) fn issue_invitation(
+        &self,
+        browser_only: bool,
+    ) -> (String, tokio::sync::oneshot::Receiver<()>) {
+        let (consumed, receipt) = tokio::sync::oneshot::channel();
+        (
+            self.start_linking_for(browser_only, Some(consumed)),
+            receipt,
+        )
+    }
+
+    fn start_linking_for(
+        &self,
+        browser_only: bool,
+        consumed: Option<tokio::sync::oneshot::Sender<()>>,
+    ) -> String {
         let mut guard = self.pending_link.lock().expect("pending_link mutex");
-        // Idempotent: if an unexpired code is already pending (e.g. the UI double-fired
-        // the button), return it rather than invalidating the code the user may already
-        // be reading aloud. A fresh code requires stop_linking (or letting it expire).
-        if let Some(pl) = guard.as_ref()
+        // Ordinary callers reuse a pending code. A verified desktop issuance
+        // atomically replaces both the old code and its observer.
+        if consumed.is_none()
+            && let Some(pl) = guard.as_ref()
             && pl.browser_only == browser_only
             && now_millis().saturating_sub(pl.created_at_ms) <= PAIRING_TTL_MS
         {
@@ -103,13 +136,24 @@ impl Node {
             code,
             created_at_ms: now_millis(),
             attempts: 0,
+            consumed,
         });
         hex
     }
 
     /// Leave linking mode (clear any pending code).
     pub fn stop_linking(&self) {
-        *self.pending_link.lock().expect("pending_link mutex") = None;
+        self.withdraw_invitation();
+    }
+
+    /// True only if withdrawal won the same lock as authorization. Otherwise
+    /// the issuing channel owns the terminal outcome, which may still be in flight.
+    pub fn withdraw_invitation(&self) -> bool {
+        self.pending_link
+            .lock()
+            .expect("pending_link mutex")
+            .take()
+            .is_some()
     }
 
     /// Joiner side: dial `addr` (the linker, pinned to `peer_public`), prove `code_hex`,
@@ -344,7 +388,11 @@ impl Node {
             peer_public,
             code,
             history,
-            access_required,
+            if access_required {
+                PairingAccess::Enroll
+            } else {
+                PairingAccess::Legacy
+            },
             budget,
         )
         .await?;
@@ -393,7 +441,7 @@ impl Node {
         signature: [u8; 64],
     ) -> Result<crate::identity::account::DeviceCertificate, NodeError> {
         let denied = || NodeError::Authorization("invalid or expired device invitation".into());
-        let _transition = self.privacy.gate.write().await;
+        let transition = self.privacy.gate.write().await;
         let mut pending = self.pending_link.lock().expect("pending link");
         let invite = pending
             .as_mut()
@@ -434,7 +482,12 @@ impl Node {
             return Err(denied());
         }
         let (cert, _) = self.register_linked_device(&joiner)?;
-        *pending = None;
+        let consumed = pending.take().and_then(|invite| invite.consumed);
+        drop(pending);
+        drop(transition);
+        if let Some(consumed) = consumed {
+            let _ = consumed.send(());
+        }
         Ok(cert)
     }
 
@@ -477,7 +530,7 @@ impl Node {
         selected: Option<bool>,
         metadata: bool,
     ) {
-        self.serve_pairing_version(channel, req, selected, metadata, false)
+        self.serve_pairing_version(channel, req, selected, metadata, PairingAccess::Legacy)
             .await;
     }
     pub(in crate::node) async fn serve_pairing_access(
@@ -486,18 +539,36 @@ impl Node {
         req: PairingRequest,
         history: bool,
     ) {
-        self.serve_pairing_version(channel, req, Some(history), true, true)
+        self.serve_pairing_version(channel, req, Some(history), true, PairingAccess::Enroll)
             .await;
     }
+    pub(in crate::node) async fn serve_pairing_install(
+        self: &std::sync::Arc<Self>,
+        channel: &mut SecureChannel<TcpStream>,
+        req: PairingRequest,
+        history: bool,
+    ) {
+        self.serve_pairing_version(channel, req, Some(history), true, PairingAccess::Install)
+            .await;
+    }
+    pub(in crate::node) async fn serve_pairing_login(
+        self: &std::sync::Arc<Self>,
+        channel: &mut SecureChannel<TcpStream>,
+        req: PairingRequest,
+    ) {
+        self.serve_pairing_version(channel, req, None, false, PairingAccess::Login)
+            .await;
+    }
+
     async fn serve_pairing_version(
         self: &std::sync::Arc<Self>,
         channel: &mut SecureChannel<TcpStream>,
         req: PairingRequest,
         selected: Option<bool>,
         metadata: bool,
-        access_required: bool,
+        purpose: PairingAccess,
     ) {
-        let access = if access_required {
+        let access = if purpose != PairingAccess::Legacy {
             match self.account_access_snapshot() {
                 Some(access) => Some(access),
                 None => return,
@@ -511,7 +582,11 @@ impl Node {
         }
         let my_ed = self.identity.public().ed25519_pub;
         let verifies = |code: &PairingCode| {
-            if access_required {
+            if purpose == PairingAccess::Login {
+                code.verify_login(&my_ed, &req)
+            } else if purpose == PairingAccess::Install {
+                code.verify_install(&my_ed, &req, selected.unwrap_or(false))
+            } else if purpose == PairingAccess::Enroll {
                 code.verify_access(
                     &my_ed,
                     &req.joiner.ed25519_pub,
@@ -532,7 +607,7 @@ impl Node {
         };
         // Decide under the lock: reject if there's no pending code, it has expired, or the
         // proof is wrong (counting the attempt and burning the code after too many).
-        {
+        let approved_login = {
             let _operation = self.privacy.gate.read().await;
             if !channel.io_admitted()
                 || (!self.account_allowed(channel.peer_identity(), channel.peer_announcement())
@@ -558,6 +633,23 @@ impl Node {
                 }
                 return;
             }
+            // A return consumes this exact invitation without changing device
+            // inventory, privacy generations or any existing transport session.
+            if purpose == PairingAccess::Login {
+                guard.take()
+            } else {
+                None
+            }
+        };
+        if let Some(invitation) = approved_login {
+            if let Some(consumed) = invitation.consumed {
+                let _ = consumed.send(());
+            }
+            if let Some(access) = access {
+                let response = zeroize::Zeroizing::new(super::wire::frame(b"MTPS5", &access));
+                let _ = channel.send(&response).await;
+            }
+            return;
         }
         // Serialize durable enrollment with privacy changes. A second request
         // authenticated before the transition cannot enroll under a stale guard.
@@ -576,7 +668,7 @@ impl Node {
         if !channel.io_admitted() {
             return;
         }
-        let cert = {
+        let (cert, consumed) = {
             let mut pending = self.pending_link.lock().expect("pending_link mutex");
             if pending.as_ref().is_none_or(|pl| {
                 pl.browser_only
@@ -585,14 +677,23 @@ impl Node {
             }) {
                 return;
             }
-            let Ok((cert, generation)) = self.register_linked_device(&req.joiner) else {
-                return;
+            let cert = if purpose == PairingAccess::Install {
+                // The receiver can validate and stage its own signed identity,
+                // but a collision or withdrawal must leave no roster entry.
+                self.account.certify(&req.joiner.ed25519_pub)
+            } else {
+                let Ok((cert, generation)) = self.register_linked_device(&req.joiner) else {
+                    return;
+                };
+                self.guard_channel(channel, generation);
+                cert
             };
-            self.guard_channel(channel, generation);
-            *pending = None; // atomically consume this exact authorized code
-            cert
+            (cert, pending.take().and_then(|invite| invite.consumed))
         };
         drop(transition);
+        if let Some(consumed) = consumed {
+            let _ = consumed.send(());
+        }
         let (offered, policy_revision) = self.device_sync_policy_snapshot();
         let resp = PairingResponse {
             account_secret: self.account.secret_bytes(),
@@ -644,8 +745,32 @@ impl Node {
                 }
             }
         }
-        if self.device_sync_policy_snapshot().1 == policy_revision {
-            let _ = channel.send(&[]).await;
+        if self.device_sync_policy_snapshot().1 != policy_revision
+            || channel.send(&[]).await.is_err()
+        {
+            return;
+        }
+        if purpose == PairingAccess::Install {
+            // Only this same authenticated stream can acknowledge publication.
+            // Hold no privacy or invitation lock while the target stages data.
+            let Ok(Ok(receipt)) =
+                tokio::time::timeout(std::time::Duration::from_secs(120), channel.recv()).await
+            else {
+                return;
+            };
+            if receipt != b"MTPA6" {
+                return;
+            }
+            let transition = self.privacy.gate.write().await;
+            if !channel.io_admitted() {
+                return;
+            }
+            let Ok((_, generation)) = self.register_linked_device(&req.joiner) else {
+                return;
+            };
+            self.guard_channel(channel, generation);
+            drop(transition);
+            let _ = channel.send(b"MTPD6").await;
         }
     }
 
@@ -864,7 +989,7 @@ pub(super) async fn pairing_exchange(
     peer_public: &PublicIdentity,
     code: &PairingCode,
     history: bool,
-    access_required: bool,
+    purpose: PairingAccess,
     budget: std::time::Duration,
 ) -> Result<
     (
@@ -877,13 +1002,18 @@ pub(super) async fn pairing_exchange(
 > {
     let linker_ed = peer_public.ed25519_pub;
     let joiner = joiner.clone();
-    let tag = if access_required {
+    let access_required = purpose != PairingAccess::Legacy;
+    let tag = if purpose == PairingAccess::Install {
+        code.install_tag(&linker_ed, &joiner.ed25519_pub, history)
+    } else if access_required {
         code.authenticator_access(&linker_ed, &joiner.ed25519_pub, history)
     } else {
         code.authenticator_metadata(&linker_ed, &joiner.ed25519_pub, history)
     };
     let request = PairingRequest { joiner, tag };
-    let bytes = if access_required {
+    let bytes = if purpose == PairingAccess::Install {
+        request.encode_install(history)
+    } else if access_required {
         request.encode_access(history)
     } else {
         request.encode_metadata(history)

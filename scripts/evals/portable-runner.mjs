@@ -5,11 +5,18 @@ import { resolve, dirname, relative, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import { requiredBrowserPaths, validateBrowserReport, validateBrowserEvidence } from "./browser-report.mjs";
 
-export function portableShards(platform, scenarioCount = requiredBrowserPaths("core").length) {
+function processLimit(platform, browser) {
+  if (platform === "win32") return 20;
+  // Both Firefox workers share a Vite server. Restart the whole batch
+  // before accumulated module load time consumes a second sign-in.
+  if (platform === "linux" && browser === "firefox") return 40;
+  return Infinity;
+}
+
+export function portableShards(platform, scenarioCount = requiredBrowserPaths("core").length, browser = "chromium") {
   assert.ok(Number.isSafeInteger(scenarioCount) && scenarioCount > 0, "Missing portable scenario inventory");
-  // Restart before Windows page-load latency accumulates. Keep at least the
-  // existing four processes and derive extra capacity from the actual inventory.
-  return platform === "win32" ? Math.min(scenarioCount, Math.max(4, Math.ceil(scenarioCount / 20))) : 1;
+  const minimum = platform === "win32" ? 4 : 1;
+  return Math.min(scenarioCount, Math.max(minimum, Math.ceil(scenarioCount / processLimit(platform, browser))));
 }
 
 /** Preserve every outcome and identity; the full inventory remains authoritative. */
@@ -38,9 +45,10 @@ export async function runPortable({ shards } = {}) {
   assert.ok(["chromium", "webkit", "firefox"].includes(browser), "Unsupported portable browser");
   assert.ok(["core", "extended"].includes(tier), "Unsupported portable tier");
   const expectedPaths = requiredBrowserPaths(tier);
-  const count = shards ?? portableShards(process.platform, expectedPaths.length);
+  const count = shards ?? portableShards(process.platform, expectedPaths.length, browser);
   assert.ok(Number.isSafeInteger(count) && count > 0 && count <= expectedPaths.length, "Portable execution requires bounded nonempty shards");
-  if (process.platform === "win32") assert.ok(Math.ceil(expectedPaths.length / count) <= 20, "Windows portable processes must contain at most 20 scenarios");
+  const limit = processLimit(process.platform, browser);
+  assert.ok(Math.ceil(expectedPaths.length / count) <= limit, `${process.platform} ${browser} portable processes must contain at most ${limit} scenarios`);
   const root = resolve(process.env.EVAL_EVIDENCE_ROOT ?? `eval-results/portable/${browser}/${tier}`);
   const reports = [];
   const cli = resolve("node_modules/@playwright/test/cli.js");
@@ -51,7 +59,10 @@ export async function runPortable({ shards } = {}) {
     });
     if (result.error) throw result.error;
     assert.equal(result.status, 0, `Portable shard ${shard}/${count} did not pass`);
-    reports.push(JSON.parse(await readFile(resolve(evidence, "results.json"), "utf8")));
+    const report = JSON.parse(await readFile(resolve(evidence, "results.json"), "utf8"));
+    const size = reportPaths(report).length;
+    assert.ok(size > 0 && size <= limit, `Unexpected portable shard size: ${size}`);
+    reports.push(report);
   }
   const report = mergePortableReports(reports);
   validateBrowserReport(report, { count: expectedPaths.length, browser, expectedPaths });

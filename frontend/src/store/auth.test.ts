@@ -19,6 +19,7 @@ beforeEach(() => {
     operation: 0,
     booting: true,
     loggingOut: false,
+    enrollAfterLogout: false,
     loading: false,
     error: null,
   });
@@ -45,6 +46,33 @@ describe("auth store", () => {
     await pending;
     expect(useAuth.getState().loggingOut).toBe(false);
   });
+
+  it.each(["success", "failed", "unconfirmed", "replaced"])(
+    "opens enrollment only on confirmed, current logout (%s)",
+    async (outcome) => {
+      let finish!: (value: unknown) => void;
+      invoke.mockImplementation((name: string) =>
+        name === "logout"
+          ? new Promise((resolve) => {
+              finish = resolve;
+            })
+          : Promise.resolve(),
+      );
+      useAuth.setState({ user: { id: "u", username: "u", display_name: "U" } });
+      const logout = useAuth.getState().logout("pair");
+      expect(useAuth.getState().enrollAfterLogout).toBe(false);
+      if (outcome === "replaced") useAuth.setState({ generation: 42 });
+      finish(
+        outcome === "failed"
+          ? Promise.reject(new Error("cleanup failed"))
+          : { success: outcome !== "unconfirmed" },
+      );
+      await logout;
+      expect(useAuth.getState().enrollAfterLogout).toBe(outcome === "success");
+      if (outcome === "failed")
+        expect(useAuth.getState().error).toBe("cleanup failed");
+    },
+  );
 
   it("an old logout cannot release a newer session's logout gate", async () => {
     const finishes: Array<() => void> = [];
@@ -99,9 +127,12 @@ describe("auth store", () => {
     useAuth.setState({
       user: { id: "same", username: "alice", display_name: "old" },
     });
+    const firstLogin = useAuth.getState().loginOperation;
     const rename = useAuth.getState().rename("stale");
+    expect(useAuth.getState().loginOperation).toBe(firstLogin);
     await useAuth.getState().logout();
     await useAuth.getState().login("alice", "pw");
+    expect(useAuth.getState().loginOperation).not.toBe(firstLogin);
     rejectOld("old error");
     await rename;
     expect(useAuth.getState()).toMatchObject({

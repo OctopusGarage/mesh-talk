@@ -13,11 +13,14 @@ export async function copySensitiveText(
   // Clipboard API can lack user-gesture permission for system-menu commands.
   writeText: (text: string) => void | Promise<void> = (text) =>
     navigator.clipboard.writeText(text),
+  canWrite?: () => boolean,
 ): Promise<boolean> {
   const policy = useSettings.getState().privacy;
   if (policy.confirm_sensitive_copy && !window.confirm(confirmMessage)) {
     return false;
   }
+  // A blocking confirmation can outlive the operation that requested it.
+  if (canWrite && !canWrite()) return false;
   // A content comparison cannot distinguish an identical external copy.
   // macOS owns the timed write and expiry together, including for ⌘C.
   if (policy.clipboard_clear_seconds > 0 && isMacOverlay()) {

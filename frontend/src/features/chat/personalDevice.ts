@@ -55,3 +55,19 @@ export function deviceSummary(label: string, info?: DeviceInfo) {
     .filter(Boolean)
     .join(" · ");
 }
+
+/** Keep compact IDs unambiguous even when names and the last six digits match. */
+export function deviceIdHints(ids: Iterable<string>) {
+  const distinct = new Set(ids);
+  const counts = new Map<string, number>();
+  for (const id of distinct) {
+    const tail = id.slice(-6);
+    counts.set(tail, (counts.get(tail) ?? 0) + 1);
+  }
+  const hints = new Map<string, string>();
+  for (const id of distinct) {
+    const tail = id.slice(-6);
+    hints.set(id, counts.get(tail) === 1 ? tail : id);
+  }
+  return hints;
+}

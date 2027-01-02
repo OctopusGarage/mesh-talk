@@ -1672,6 +1672,7 @@ export const test = base.extend<{
             user: { id: "u_self", username: "tester", display_name: "tester" },
           }),
           retry_saved_session: () => "saved",
+          enrollment_registration_notice: () => false,
           login: (a) => {
             contactOwner = a.username === "other_user" ? "u_other" : "u_self";
             for (const account of erasedHistory())

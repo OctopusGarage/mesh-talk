@@ -201,6 +201,8 @@ for (const [theme, width, height] of [
       .getByRole("button", { name: "Chat", exact: true })
       .click();
     await expect(editor).toBeHidden();
+    const unsaved = page.locator('[data-unsaved-workspace="moments"]');
+    await expect(unsaved).toHaveCount(1);
     await button("Moments").click();
     await expect(editor).toHaveValue("A new chapter");
     const jpeg = await page.evaluate(
@@ -247,6 +249,7 @@ for (const [theme, width, height] of [
     await page.evaluate(() => window.dispatchEvent(new Event("moment-ack")));
     await button("Moments").click();
     await expect(dialog.getByText("Moment published.")).toBeVisible();
+    await expect(unsaved).toHaveCount(0);
     await expect(editor).toBeHidden();
     await expect(dialog.getByText("A new chapter")).toBeVisible();
     await expect(dialog.getByRole("heading")).toBeFocused();

@@ -1136,13 +1136,9 @@ test.describe("Mesh-Talk UI flow", () => {
     await expect(page.getByTestId("link-device-dialog")).toBeVisible();
     const linking = page.getByTestId("link-device-dialog");
     await expect(
-      linking.getByText("Keep this device’s account", { exact: true }),
+      linking.getByRole("heading", { name: "Add a computer" }),
     ).toBeVisible();
-    await expect(
-      linking.getByText("Switch this device to another account", {
-        exact: true,
-      }),
-    ).toBeVisible();
+    await expect(linking.locator("#link-device-code")).toHaveCount(0);
     await expect(linking.getByTestId("link-source-identity")).toContainText(
       "tester",
     );

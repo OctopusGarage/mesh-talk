@@ -6,7 +6,7 @@ you want to add.
 - **Mobile & web** grants messaging access to a phone, tablet or browser.
   Each has its own device keys. Your desktop login and password stay on the
   computer. [Follow the QR steps](#connect-a-phone).
-- **Computers** switches the joining computer to the account you keep.
+- **Computers** adds a signed-out computer to this account.
   Both computers share that account’s login name and password. It also
   supplies the nickname, avatar and bio. Update Mesh Talk on both computers
   before linking. [Follow the computer steps](#open-device-linking).
@@ -29,43 +29,55 @@ while a device is offline or its connection status is unknown.
 
 ## Open device linking
 
-Choose which account to keep before entering a code. The device displaying the
-code keeps its account. The device entering that code switches to that account.
+1. On the new computer, choose **Pair with another computer** on the sign-in screen. If you are signed in, open **More → Link a device → Computers → Sign out to use the other computer’s account here** and choose **Sign out and pair**. Make sure you can sign back in. Your existing local chats stay separate.
+2. On the signed-in computer, open **More → Link a device → Computers**. Check the login name and nickname. On the receiving computer, select the other computer if needed. Use **Find devices** to search again.
+3. Check the device ID on both computers. On the signed-in computer, choose **Show pairing code**. Leave the window open. Enter the 32 characters on the receiving computer within two minutes. Spaces are fine.
+4. Confirm the device ID. If the account is already here, choose **Sign in and sync**. The other computer supplies the sign-in details over the encrypted connection. You keep your local chats, device identity and sync settings. You do not need to type the password again when the shared login matches. If two-factor authentication is enabled, enter your authenticator or recovery code here. You have two minutes. You do not need another pairing code to correct a mistyped verification code.
+5. For a new account on this computer, select **Sync message history** if you want earlier messages. It starts off. Choosing another account clears this option. Choose **Link and sign in**. Both computers use the same login name, password and account profile even with history off.
 
-1. On the computer whose account you want to keep, open **More → Link a device → Computers → Keep this device’s account**, then choose **Show code for the other device**. Keep this dialog open.
-2. On a new computer, choose **Use an account from another device** from the sign-in screen. You do not need to create a temporary account. If already signed in, open **More → Link a device → Computers → Switch this device to another account**.
-3. Select the computer showing the code. Review the source device and the current-to-target account IDs, then enter its code within two minutes.
-4. Confirm that **this joining device** will switch to the selected device’s account, then choose **Use …’s account on this device**. The source computer keeps its account, login name and password. Check login sync on the joining computer before relying on the shared login name and password. Once the shared login is active, its previous login no longer works. The kept computer shows its login name and nickname separately before issuing its code.
+If several local logins match, the shared login has changed or the local account cannot be verified, use the sign-in screen. Pairing will not overwrite local data.
 
-Check the result on the joining computer. The source can still display a used
-code until you close the window or the timer ends. If **Finish account setup**
-appears, the joining computer has already saved its new account. Choose **Retry**
-to load it again without entering another code. If that fails, quit and reopen
-Mesh Talk and check the active account before trying to link again.
+If sign-out pauses for unfinished work, close the dialog and return to
+the named workspace. Save, publish or discard your edits there and try again.
+A saved Forum draft can stay on this computer.
 
-If the source login name already belongs to another local user on the joining
-computer, linking fails without replacing that user. Resolve the name conflict
-before trying again; Mesh-Talk does not merge local users or invent a new login.
-Login credentials are shared regardless of the optional synchronization choices.
+The QR contains the same private, single-use code. To use an image on the new
+computer, paste it in the code field or select **Choose QR image**. Use a
+private clipboard or an unsynced PNG or JPEG up to 4 MiB with each side
+between 100 and 4,096 pixels. Delete the image
+afterward. Never send a code to a third party. Reading an image only fills in
+the field. Changing the source or searching again clears the code and confirmation.
 
-Pairing keeps each computer’s current sync choices by default. On the joining
-computer, select the source first. Changing the source clears the code,
-account confirmation and optional sync selection. Select
-**Enable all sync categories** on a computer to turn on history, available
-attachments, profile, appearance and contacts there, including any categories
-you previously turned off. This change persists even after the code expires.
-Before issuing a code, the source prepares saved preferences for the selected
-categories. The joining computer does not publish blank local defaults over
-the source’s data.
-That explicit source choice is signed with the account login record, so an older
-linked installation can apply it once after updating. Later manual category
-changes remain respected. Leave the option unchecked to keep your choices.
-Device-specific permissions, paths and settings remain local; this option does
-not promise synchronization of every installation setting or draft.
+You can cancel on the new computer before submitting. After 30 seconds,
+**Stop setup here** lets you stop an unfinished local setup. If saving or
+sign-in has started, wait for the result. If the app stays unresponsive,
+restart it and try signing in before requesting another code. Stopping
+locally cannot undo authorization on the original computer. Until the
+receiving computer saves its profile and confirms it, the original computer
+does not add a device to its list. Returning to an existing profile keeps the
+same device. If you cancel verification or run out of attempts after saving, sign in with the saved account. If the other computer did not confirm the new device, a notice appears after sign-in. Check **Devices** and
+**Sync & security** on both computers before trying again.
 
-Choose the sync options before generating the code. To change them while a desktop code is active, choose **Cancel pairing code**, adjust the options and generate a new code.
+If cancellation on the original computer is uncertain, check **Devices**
+before sharing a new code. A late authorization can still appear after
+you dismiss the cancellation window. To withdraw a code,
+choose **Cancel pairing code** on the computer showing it. If cancellation
+cannot be confirmed, retry when offered or wait for expiry. Keep both apps
+open during transfer. The original computer closes the code window when
+it authorizes the new device. Check the new computer for the sign-in result.
+Repeated incorrect entries can invalidate a code early. Show a new code
+and check the selected device ID before trying again. Canceling a code
+leaves devices that already paired connected to the account.
 
-Treat a linking code as sensitive. Do not share it with someone who should not join your account.
+- **Account saved** means the account is available locally. Sign in to that account and complete any extra verification. Check **Devices** and **Sync & security** on both computers to confirm registration and sync. You do not need a new code.
+- **Login name already in use** means an existing local login prevented the transfer. Sign in normally if that account is already on this computer. Otherwise choose a computer without that login name. Pairing never overwrites or merges local accounts.
+
+The original computer keeps its sync choices by default. Selecting
+**Enable all sync categories** before issuing a code turns on all five
+categories there, including previous opt-outs. That change survives expiry.
+If code creation fails, review **Sync & security** for any changes.
+The new computer’s history choice still applies. You can adjust sync
+categories later in **Sync & security**.
 
 ### If you lose a linked computer
 
@@ -82,11 +94,11 @@ Linking needs a direct connection between the devices. This can use a shared LAN
 or a reachable VPN/routed network; the devices do not have to use the same Wi-Fi.
 Messages may work through a post office even when device linking cannot.
 
-- Keep both devices awake and running Mesh-Talk, with the source signed in. Leave the current code displayed on the original device. A code expires after two minutes and can be used once; spaces in a copied code are accepted by the device dialog.
-- The device picker excludes devices visible only through a post office. Connect both devices over a shared LAN or reachable VPN, then choose **Refresh devices**. A device becomes selectable when a direct route is discovered; linking still checks that the route works. If that route disappears, the device is removed from the picker and **Link** is disabled.
-- Allow Mesh-Talk through the firewall. Guest Wi-Fi or client isolation can prevent device-to-device connections even on the same Wi-Fi network.
-- If linking asks for an upgrade, update Mesh-Talk on both computers, then generate a fresh code. Sharing the same login name and password requires the current desktop linking protocol; changing history choices cannot bypass it.
-- If linking times out, check the connection, then generate a fresh code. The failure appears beside **Link** with an optional **Technical details** disclosure. Keep your history choice; a network failure does not require enabling history synchronization.
+- Keep the original computer signed in and unlocked. Choose **Find devices** on the new computer before requesting a code. The search uses direct connections and excludes post offices.
+- Open **Connection tips** to enter the original computer’s discovery address on a VPN. Use its IP address and discovery port, usually 47474. Clear the address to search the LAN again.
+- Allow Mesh-Talk through the firewall. Guest Wi-Fi can prevent direct connections.
+- If an upgrade is required, update both computers before issuing another code.
+- If the request times out, check the connection and use a fresh code. Open **Technical details** for more information. Confirm the device again before retrying. Your history choice stays in place.
 
 ## Choose what synchronizes
 
@@ -287,7 +299,8 @@ Open the web app in the browser profile you want to keep. In the signed-in
 desktop app choose **More → Link a device → Mobile & web → Show QR code** and select the same
 site as the browser. You can click the site name beside the QR code to open
 the public starting page in your default browser. The link leaves out the code.
-**Leave the QR window open until pairing finishes.**
+**Leave the QR window open.** It closes when the computer authorizes the
+browser. Finish setup in that browser.
 **Cancel pairing code** and closing the window both request cancellation,
 including any screenshots of the code. If cancellation fails, retry or wait
 until the code expires. If creating or cancelling a code stalls, close the

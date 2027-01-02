@@ -147,13 +147,34 @@ async fn prepare_linking_sync(
     Ok(())
 }
 
+// Each command gets a separate renderer channel. A canceled, burned or
+// replaced invitation drops the sender, and never reports consumption.
+fn forward_invitation_end(
+    receipt: tokio::sync::oneshot::Receiver<()>,
+    channel: Option<tauri::ipc::Channel<bool>>,
+) {
+    let Some(channel) = channel else { return };
+    tauri::async_runtime::spawn(async move {
+        // Bound a missing renderer's lifetime even if it never asks to stop.
+        if let Ok(result) =
+            tokio::time::timeout(mesh_talk_core::node::Node::INVITATION_LIFETIME, receipt).await
+        {
+            // A dropped sender invalidates the QR without authorizing a device.
+            let _ = channel.send(result.is_ok());
+        }
+    });
+}
+
 #[tauri::command]
-pub async fn start_phone_linking(
+pub async fn start_phone_linking<R: tauri::Runtime>(
+    webview: tauri::Webview<R>,
+    on_invitation_end: Option<tauri::ipc::JavaScriptChannelId>,
     app: tauri::State<'_, AppState>,
     state: tauri::State<'_, NodeState>,
     password: Option<String>,
     include_origins: Option<bool>,
 ) -> Result<serde_json::Value, CommandError> {
+    let channel = on_invitation_end.map(|id| id.channel_on(webview));
     let admission = RuntimeAdmission::capture_current(&app, &state)?
         .verify_identity(password, "link a phone to Mesh Talk")
         .await?;
@@ -172,7 +193,8 @@ pub async fn start_phone_linking(
             if rt.phone_gateway_origin().as_ref() != Some(&gateway) {
                 return Err(unavailable());
             }
-            let invitation = rt.phone_invitation().ok_or_else(unavailable)?;
+            let (invitation, receipt) = rt.issue_phone_invitation().ok_or_else(unavailable)?;
+            forward_invitation_end(receipt, channel);
             let mut url = format!("{invitation}&tls={hint}");
             if let Some(root) = rt.phone_gateway_root() {
                 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -195,17 +217,74 @@ pub async fn start_phone_linking(
         .await
 }
 
+// The WebView can answer only its own preparation request. It never holds
+// an authorization token or a pairing code while snapshots are being saved.
+struct LinkingPreparation(tokio::sync::oneshot::Sender<bool>);
+impl tauri::Resource for LinkingPreparation {}
+
+fn consume_preparation(table: &mut tauri::ResourceTable, request: u32, ready: bool) -> bool {
+    table
+        .take::<LinkingPreparation>(request)
+        .ok()
+        .and_then(std::sync::Arc::into_inner)
+        .is_some_and(|slot| slot.0.send(ready).is_ok())
+}
+
+#[tauri::command]
+pub fn finish_linking_preparation<R: tauri::Runtime>(
+    webview: tauri::Webview<R>,
+    request: u32,
+    ready: bool,
+) -> bool {
+    use tauri::Manager;
+    consume_preparation(&mut webview.resources_table(), request, ready)
+}
+
+async fn await_linking_preparation<R: tauri::Runtime>(
+    webview: &tauri::Webview<R>,
+    channel: tauri::ipc::Channel<u32>,
+) -> Result<(), CommandError> {
+    use tauri::Manager;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let request = webview.resources_table().add(LinkingPreparation(tx));
+    // Do not hold an admission or resource lock while the renderer calls
+    // back into the host. A stalled or closed renderer cannot issue a code.
+    let ready = channel.send(request).is_ok()
+        && matches!(
+            tokio::time::timeout(mesh_talk_core::node::Node::INVITATION_LIFETIME, rx).await,
+            Ok(Ok(true))
+        );
+    if ready {
+        return Ok(());
+    }
+    let _ = webview
+        .resources_table()
+        .take::<LinkingPreparation>(request);
+    Err(CommandError::Authorization(
+        "pairing preparation did not complete".into(),
+    ))
+}
+
 #[tauri::command]
 pub async fn start_linking<R: tauri::Runtime>(
     handle: tauri::AppHandle<R>,
+    webview: tauri::Webview<R>,
+    on_invitation_end: Option<tauri::ipc::JavaScriptChannelId>,
+    on_prepare: Option<tauri::ipc::JavaScriptChannelId>,
     app: tauri::State<'_, AppState>,
     state: tauri::State<'_, NodeState>,
     password: Option<String>,
     sync_all: Option<bool>,
 ) -> Result<String, CommandError> {
+    let channel = on_invitation_end.map(|id| id.channel_on(webview.clone()));
+    let preparation = on_prepare.map(|id| id.channel_on(webview.clone()));
     let admission = RuntimeAdmission::capture_current(&app, &state)?
         .verify_identity(password, "link a Mesh-Talk device")
         .await?;
+    if let Some(preparation) = preparation {
+        admission.with_runtime(|_| Ok(())).await?;
+        await_linking_preparation(&webview, preparation).await?;
+    }
     prepare_linking_sync(&admission, sync_all).await?;
     let source_app = app.inner().clone();
     admission
@@ -230,19 +309,22 @@ pub async fn start_linking<R: tauri::Runtime>(
         admission.clone(),
     )
     .await?;
-    admission.with_runtime(|rt| Ok(rt.start_linking())).await
+    admission
+        .with_runtime(|rt| {
+            let (code, receipt) = rt.handle().issue_computer_invitation();
+            forward_invitation_end(receipt, channel);
+            Ok(code)
+        })
+        .await
 }
 
 #[tauri::command]
 pub async fn stop_linking(
     app: tauri::State<'_, AppState>,
     state: tauri::State<'_, NodeState>,
-) -> Result<(), CommandError> {
+) -> Result<bool, CommandError> {
     RuntimeAdmission::capture_current(&app, &state)?
-        .with_runtime(move |rt| {
-            rt.stop_linking();
-            Ok(())
-        })
+        .with_runtime(|rt| Ok(rt.handle().withdraw_invitation()))
         .await
 }
 
@@ -605,6 +687,53 @@ mod recovery_accounts_tests {
         assert_eq!(rows[0].account_id, "shared-account");
         assert_eq!(rows[0].device_count, 0);
         assert!(rows[0].names.is_empty());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn invitation_preparation_is_scoped_single_use_and_fails_closed() {
+    let mut owner = tauri::ResourceTable::default();
+    let mut unrelated = tauri::ResourceTable::default();
+    for ready in [false, true] {
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        let id = owner.add(LinkingPreparation(tx));
+        assert!(!consume_preparation(&mut unrelated, id, true));
+        assert!(consume_preparation(&mut owner, id, ready));
+        assert!(!consume_preparation(&mut owner, id, true));
+        assert_eq!(rx.try_recv(), Ok(ready));
+        assert!(!owner.has(id));
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let id = owner.add(LinkingPreparation(tx));
+    drop(rx);
+    assert!(!consume_preparation(&mut owner, id, true));
+    assert!(!owner.has(id));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn invitation_channel_distinguishes_authorization_from_invalidation() {
+    for consumed in [false, true] {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (out, mut messages) = tokio::sync::mpsc::unbounded_channel();
+        forward_invitation_end(
+            rx,
+            Some(tauri::ipc::Channel::new(move |payload| {
+                let tauri::ipc::InvokeResponseBody::Json(json) = payload else {
+                    panic!("unexpected pairing payload")
+                };
+                out.send(json).unwrap();
+                Ok(())
+            })),
+        );
+        if consumed {
+            tx.send(()).unwrap();
+        } else {
+            drop(tx);
+        }
+        assert_eq!(messages.recv().await.unwrap(), consumed.to_string());
+        assert!(messages.recv().await.is_none());
     }
 }
 

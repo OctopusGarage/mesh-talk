@@ -9,11 +9,14 @@ interface AuthState {
   createdUsername: string | null;
   newAccount: boolean;
   savedSession: SavedSessionStatus | null;
+  registrationUnconfirmed: boolean;
   dismissProtection: () => void;
   dismissBackupReminder: () => void;
   retrySavedSession: () => Promise<boolean>;
   generation: number;
   operation: number;
+  /** The operation that established this login. Lock and rename leave it intact. */
+  loginOperation: number;
   /** True until live-session restoration or cold saved login resolves; gates the
    * unlocking splash so an authenticated session does not flash the login screen. */
   booting: boolean;
@@ -36,13 +39,17 @@ interface AuthState {
     sourceId: string,
     code: string,
     includeHistory: boolean,
+    onFailure?: (cause: unknown) => void,
+    totp?: string,
   ) => Promise<boolean>;
   /** Change the editable display name (nickname). Returns true on success. */
   rename: (newDisplayName: string) => Promise<boolean>;
   /** Login-name hints live only in this process and never authorize a session. */
   previousLoginName: string | null;
   suggestedLoginName: string | null;
-  logout: (mode?: "switch") => Promise<void>;
+  /** One-shot navigation after a successful native logout, never a credential. */
+  enrollAfterLogout: boolean;
+  logout: (mode?: "switch" | "pair") => Promise<void>;
 }
 
 /** All successful native authentication paths publish through one generation owner. */
@@ -51,6 +58,7 @@ async function enterAuthenticatedSession(
   newAccount: boolean,
   set: (state: Partial<AuthState>) => void,
   get: () => AuthState,
+  onFailure?: (cause: unknown) => void,
 ): Promise<boolean> {
   const generation = get().generation + 1;
   const operation = get().operation + 1;
@@ -60,6 +68,7 @@ async function enterAuthenticatedSession(
     user: null,
     newAccount: false,
     savedSession: null,
+    registrationUnconfirmed: false,
     loading: true,
     loggingOut: false,
     error: null,
@@ -71,6 +80,7 @@ async function enterAuthenticatedSession(
     if (!res.success || !res.user) throw new Error("Unable to sign in");
     set({
       user: res.user,
+      loginOperation: operation,
       savedLoginPrompt: null,
       suggestedLoginName: null,
       loading: false,
@@ -78,12 +88,14 @@ async function enterAuthenticatedSession(
       newAccount,
       createdUsername: null,
       savedSession: res.saved_session ?? null,
+      registrationUnconfirmed: res.registration_unconfirmed === true,
     });
     return true;
   } catch (e) {
     if (get().generation !== generation || get().operation !== operation)
       return false;
-    set({ error: errMsg(e), loading: false });
+    set({ error: onFailure ? null : errMsg(e), loading: false });
+    onFailure?.(e);
     return false;
   }
 }
@@ -93,7 +105,13 @@ export const useAuth = create<AuthState>((set, get) => ({
   createdUsername: null,
   newAccount: false,
   savedSession: null,
-  dismissProtection: () => set({ newAccount: false, savedSession: null }),
+  registrationUnconfirmed: false,
+  dismissProtection: () =>
+    set({
+      newAccount: false,
+      savedSession: null,
+      registrationUnconfirmed: false,
+    }),
   dismissBackupReminder: () => set({ newAccount: false }),
   retrySavedSession: async () => {
     const { user, generation } = get();
@@ -106,6 +124,7 @@ export const useAuth = create<AuthState>((set, get) => ({
   },
   generation: 0,
   operation: 0,
+  loginOperation: 0,
   booting: true,
   loggingOut: false,
   loading: false,
@@ -124,6 +143,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       // Stale/absent secret resolves to null → fall through to the login screen.
       set({
         user: user ?? null,
+        loginOperation: operation,
         booting: false,
         loading: false,
         savedLoginPrompt: null,
@@ -154,7 +174,14 @@ export const useAuth = create<AuthState>((set, get) => ({
       set,
       get,
     ),
-  enrollDevice: (enrollmentId, sourceId, code, includeHistory) =>
+  enrollDevice: (
+    enrollmentId,
+    sourceId,
+    code,
+    includeHistory,
+    onFailure,
+    totp,
+  ) =>
     enterAuthenticatedSession(
       () =>
         auth.completeDeviceEnrollment(
@@ -162,10 +189,12 @@ export const useAuth = create<AuthState>((set, get) => ({
           sourceId,
           code,
           includeHistory,
+          ...(totp === undefined ? [] : [totp]),
         ),
       false,
       set,
       get,
+      onFailure,
     ),
 
   register: async (username, password) => {
@@ -180,6 +209,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       createdUsername: null,
       newAccount: false,
       savedSession: null,
+      registrationUnconfirmed: false,
     });
     try {
       const res = await auth.register(username, password);
@@ -226,6 +256,7 @@ export const useAuth = create<AuthState>((set, get) => ({
 
   previousLoginName: null,
   suggestedLoginName: null,
+  enrollAfterLogout: false,
   logout: async (mode) => {
     const { user, previousLoginName } = get();
     const owner = get().user?.id;
@@ -235,6 +266,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       createdUsername: null,
       newAccount: false,
       savedSession: null,
+      registrationUnconfirmed: false,
       savedLoginPrompt: null,
       previousLoginName: mode === "switch" ? (user?.username ?? null) : null,
       suggestedLoginName:
@@ -246,6 +278,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       loading: false,
       booting: false,
       loggingOut: true,
+      enrollAfterLogout: false,
       error: null,
     }));
     const { generation, operation } = get();
@@ -254,13 +287,19 @@ export const useAuth = create<AuthState>((set, get) => ({
     if (owner) void chat.setBadge(0, owner).catch(() => {});
     let logoutError: string | null = null;
     try {
-      await auth.logout();
+      const result = await auth.logout();
+      if (mode === "pair" && !result?.success)
+        logoutError = "Sign-out was not confirmed";
     } catch (e) {
       logoutError = errMsg(e);
     }
     // Native logout already serializes exact-original-owner remembered-secret cleanup.
     // No ownerless post-retirement cleanup or state mutation may target a newer login.
     if (get().generation === generation && get().operation === operation)
-      set({ loggingOut: false, error: logoutError });
+      set({
+        loggingOut: false,
+        error: logoutError,
+        enrollAfterLogout: mode === "pair" && logoutError === null,
+      });
   },
 }));

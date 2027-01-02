@@ -3579,6 +3579,73 @@ no overlapping mutation and correct late settlement. See
 
 ## R08: Durable state and failure semantics
 
+Key the authenticated subtree by the login that established it. A request
+counter can advance for an unrelated nickname change, including a failed
+one. Remounting on that counter discards editor state and pending cleanup.
+Test both rename outcomes with a hidden edit and verify that a pending
+revocation still blocks issuance after unlock in `device-enrollment.spec.ts`.
+
+Before signing out from a secondary action, check the session’s unsaved
+editors, including hidden workspaces. React Activity can disconnect their
+effects while retaining input. A failed save must keep the editor available.
+Acknowledge the native write before releasing a saved draft. Check that
+the acknowledged write is still the last one and no dirty keys remain at
+handoff. Completing a send can clear its pending flag and queue a new write
+while the earlier save is in progress. Delay that save and reject the
+queued clear in `LinkDeviceDialog.test.ts`. Exercise a
+hidden edit, rejected save and successful retry in `device-enrollment.spec.ts`
+and a background publication in `moments.spec.ts`.
+
+When an operation publishes durable data before starting a session, retire
+the request at the commit point. Preserve distinct outcomes for a namespace
+conflict, a failed write and a saved profile awaiting sign-in. Only a
+confirmed conflict can instruct the user to resolve a duplicate name.
+Before a single-use transfer, check whether the target already has that
+account by stable account ID. A matching name alone cannot distinguish
+a returning user from a collision. Use hints only for navigation. Test
+different aliases, ambiguous matches, corrupt bindings and a concurrent
+installation in `identity::account_login::tests::`. Confirm a returning
+login consumes a fresh invitation only after confirmation. Verify the
+authorized credential against the existing encrypted account binding and
+keystore, retain second-factor checks and test that storage identity and
+history policy are unchanged. Compare both inventories before and after
+repeated returns. Never register a temporary login peer. A first installation
+confirms local publication on the original channel before source registration.
+Reject stale selections before publication. A failed second factor retries
+only local verification, with the original authorization deadline. Explain
+a saved profile after verification expires and show missing source
+confirmation separately from successful local login. In
+`LinkDeviceDialog.test.ts`, replace the launcher during cleanup and deliver
+the original receipt after an inconclusive stop. Require one notice and
+unchanged focus in the new view.
+Separate dismissal from withdrawal. Closing a progress view discards
+secrets, but a missing pending request may indicate an earlier commit.
+Retain an opaque operation identity for its terminal result. Exercise
+both receipt orders, dismissed retries and replacement sessions in
+`LinkDeviceDialog.test.ts`. A timer can offer recovery but cannot prove
+cancellation. Test an unpublished, a busy and a missing ticket separately.
+If a stop targets a ticket, never reuse it for a retry after transfer
+failure. A late stop can reach the native owner before its reply reaches
+the UI. Delay the stop across the next submission in
+`DeviceEnrollmentDialog.test.ts` and verify the new ticket wins. If that
+ticket also owns a later factor challenge, a negative stop may have
+discarded the challenge after publication. Test both response orders and
+two pending stops. Recover the saved account without submitting proof to a
+retired challenge or inferring remote confirmation from local sign-in.
+A synchronous confirmation can outlive a deadline while timers cannot
+run. Recheck ownership and expiry after confirmation, immediately before
+writing sensitive text. Exercise a delayed confirmation in
+`LinkDeviceDialog.test.ts` and both clipboard paths in
+`sensitiveClipboard.test.ts`.
+Scope optional history consent to the selected signed account. On a
+rescan, accept only the same account after reselection. In
+`DeviceEnrollmentDialog.test.ts`, replace the account behind a reused
+selection ID and verify the submitted request excludes history.
+When discovery grants a temporary choice, invalidate it at rescan start,
+including on invalid input. Recheck the exact selection at publication.
+Exercise the native boundary in `device_enrollment::tests::` and verify
+recovery without resubmission in `DeviceEnrollmentDialog.test.ts`.
+
 When reclamation changes granularity, exercise both the remaining rows
 and the last row that triggers mailbox retirement. Check the lifecycle
 before starting federation, then check each eligible and evicted ID after
@@ -6323,7 +6390,13 @@ deadline. The requester's acknowledgement alone cannot prove the result path.
 For two sources sharing a requester, verify both routes and restore the
 requester's original observer in reverse installation order. The
 `queued_setup_requires_both_startup_routes_on_the_shared_requester` test
-checks peer isolation and observer cleanup.
+checks peer isolation and observer cleanup. Keep observing both directions
+through queued-source setup. Acknowledged startup can overlap later Directory
+and Optional work on the same peer sockets. Before explicit role pulls and
+setup Wakes, let active pages and immediate continuations finish inside the
+existing setup budget. Release observers before the protected hold. Exercise
+this distinction in
+`queued_setup_wake_waits_for_both_directions_after_startup_acknowledgements`.
 For idle publication tests, admit the real startup Wake before the sibling's
 cold History work can compete for its socket. Keep the acknowledgement and
 initial convergence inside one setup budget. Verify the subsequent publication
@@ -6581,6 +6654,12 @@ control alongside both Retina viewport journeys.
 An isolated DOM control retires its observers and timers before restoring real
 application content for shared screenshot capture. A passing test on a blank
 document is not meaningful visual evidence; retain the strict PNG rejection.
+For a browser journey that reopens the application, compare the navigation
+and view readiness spans in its trace with earlier cases in the same process.
+The remaining journey budget can expire before the view assertion's own
+deadline. When bounding process lifetime, check the [portable runner's](../scripts/evals/portable-runner.mjs)
+actual shard discovery against the full inventory in [both tiers](../scripts/diagnostics/browser-eval-report.test.mjs).
+Preserve the real second navigation, the original timeouts and every outcome.
 A manual-recovery fixture must keep its provider failure active until the real
 recovery gesture. One failed call does not hold an error state while automatic
 timer or focus retries remain live. The [unread badge scenario](../frontend/e2e/unread-badge.spec.ts)

@@ -1643,6 +1643,7 @@ it.each(["ready", "connecting", "sharing"])(
     const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
     const deliver = vi.spyOn(linkedInput, "deliver").mockResolvedValue();
     const pc = new RTCPeerConnection();
+    const later = new RTCPeerConnection();
     vi.stubGlobal("RTCPeerConnection", function () {
       return pc;
     });
@@ -1707,6 +1708,32 @@ it.each(["ready", "connecting", "sharing"])(
     );
     frame("stop");
     expect(status()).toMatchObject({ control: false, phase: "ready", until });
+    vi.stubGlobal("RTCPeerConnection", function () {
+      return later;
+    });
+    const next = id.replace("1", "2");
+    const followup = { ...event, payload: event.payload.replace(id, next) };
+    prepareIncomingView(followup);
+    dispatchLinkedView(followup);
+    await vi.advanceTimersByTimeAsync(1);
+    Object.defineProperty(later, "connectionState", { value: "connected" });
+    later.onconnectionstatechange!({} as Event);
+    expect(status()).toMatchObject({
+      phase: "sharing",
+      control: false,
+      activeInput: false,
+      until,
+    });
+    const input = {
+      ...channel,
+      label: "mesh-linked-input/1/" + next,
+      close: vi.fn(),
+    };
+    later.ondatachannel!({ channel: input } as unknown as RTCDataChannelEvent);
+    expect(input.close).toHaveBeenCalledOnce();
+    expect(linkedInput.authorize).toHaveBeenCalledOnce();
+    expect(deliver).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
     revokePreparedView();
     expect(stop).toHaveBeenCalledOnce();
     expect(end).toHaveBeenCalledTimes(1);

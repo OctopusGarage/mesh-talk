@@ -111,3 +111,25 @@ it("uses one native macOS timed write and never schedules a content-only clear",
   expect(readText).not.toHaveBeenCalled();
   expect(writeText).not.toHaveBeenCalled();
 });
+
+it("checks authorization after confirmation before native clipboard dispatch", async () => {
+  native.mac = true;
+  native.invoke.mockClear();
+  useSettings.setState({
+    privacy: {
+      ...balancedPrivacy,
+      confirm_sensitive_copy: true,
+      clipboard_clear_seconds: 30,
+    },
+  });
+  let current = true;
+  vi.spyOn(window, "confirm").mockImplementation(() => {
+    current = false;
+    return true;
+  });
+  expect(
+    await copySensitiveText("expired", "confirm", writeText, () => current),
+  ).toBe(false);
+  expect(native.invoke).not.toHaveBeenCalled();
+  expect(writeText).not.toHaveBeenCalled();
+});

@@ -35,6 +35,7 @@
       "name": "device-link status wakes on scoped events and retains explicit repair",
       "subject_file": "frontend/src/features/chat/LinkDeviceDialog.tsx",
       "context_files": [
+        "frontend/src/lib/recoveryRefresh.ts",
         "frontend/src/features/chat/useSerialPoll.ts",
         "frontend/src/lib/readDeadline.ts",
         "frontend/src/lib/syncInvalidation.ts",

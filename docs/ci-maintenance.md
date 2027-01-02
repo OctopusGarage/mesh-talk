@@ -1000,12 +1000,17 @@ Each job uses one worker. [PR admission](#scheduling-full-verification)
 limits concurrent jobs. Other events default to five. Include repeated setup
 and report upload when measuring the slowest shard.
 The Ubuntu Firefox job and the scheduled or manually extended Chromium
-job each opt into two workers sharing one Vite server per job. Only extended
+job each opt into two workers sharing one Vite server per process. Only extended
 Chromium accepts its parallel flag. Other portable invocations default to
 one worker. Preserve isolated contexts, zero retries, per-test traces,
 screenshots and the exact inventory. Compare the same extended inventory
 with and without the flag, including validation and upload time. To roll
 back, remove the Chromium opt-in and update its scheduling assertion.
+Run Linux Firefox in sequential batches of at most 40 scenarios within
+the existing job. A fresh Playwright process and Vite server bound the
+accumulation of navigation and module loading time. Count both workers
+together. Validate the complete core and extended inventories against actual
+Playwright shard discovery and retain each batch's own evidence directory.
 With both Firefox workers fetching lazy Vite modules, allow 30 seconds for
 post-login chat-shell visibility on Linux. Keep the 90-second journey limit,
 zero retries and the original unread badge assertions. For a focused check,

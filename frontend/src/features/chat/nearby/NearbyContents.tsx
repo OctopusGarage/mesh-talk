@@ -126,6 +126,9 @@ export default function NearbyContents({
   useLayoutEffect(() => {
     activeDraft.current = draft;
   }, [draft]);
+  // Only membership affects the workspace guard. Keep text and images in the
+  // existing editor map and avoid rerendering the board on each keystroke.
+  const [mergeCount, setMergeCount] = useState(0);
   const [merges] = useState(
     () =>
       new Map<
@@ -670,7 +673,7 @@ export default function NearbyContents({
           !!body && packed?.markdown,
         );
         if (!owner.current()) return;
-        if (!body) merges.delete(id);
+        if (!body && merges.delete(id)) setMergeCount(merges.size);
         // The write belongs to the runtime. A hidden reader cannot start new
         // operations, but its editor must still reflect the accepted write.
         if (body && !revision && allowId === id) {
@@ -1002,6 +1005,11 @@ export default function NearbyContents({
   return (
     <section
       data-forum-surface
+      data-unsaved-workspace={
+        dirty || preparing || interruptedImage || mergeCount
+          ? "forum"
+          : undefined
+      }
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col"
       onKeyDown={(e) => {
@@ -1286,6 +1294,7 @@ export default function NearbyContents({
                         baseRevision={draft.revision}
                         disabled={preparing || busy}
                         drafts={merges}
+                        onDraftCountChange={setMergeCount}
                         id={draft.id}
                         initial={
                           packed && {
@@ -1591,6 +1600,7 @@ export default function NearbyContents({
                         key={post.id}
                         disabled={busy}
                         drafts={merges}
+                        onDraftCountChange={setMergeCount}
                         api={view.current.api}
                         id={post.id}
                         onResolved={() => {

@@ -1,8 +1,15 @@
+import { PairingRequests, PairingSession } from "./pairingSession";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { playActionSound } from "@/lib/ringtones";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
-import { isDeviceSyncInvalidation } from "@/lib/syncInvalidation";
+import {
+  isDeviceSyncInvalidation,
+  subscribeDocumentInvalidation,
+} from "@/lib/syncInvalidation";
+import { startTrackedRead } from "@/lib/readDeadline";
+import { subscribeRefreshActivation } from "@/lib/recoveryRefresh";
+import { isNativeWindowMinimized } from "@/lib/nativeWindowVisibility";
 import {
   type ReactNode,
   createContext,
@@ -17,6 +24,9 @@ import {
 import { createPortal } from "react-dom";
 import {
   Monitor,
+  MonitorSmartphone,
+  QrCode,
+  LogOut,
   Settings2,
   Smartphone,
   KeyRound,
@@ -38,7 +48,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { auth, chat, diag } from "@/lib/api";
+import { chat } from "@/lib/api";
 import { accountDocuments } from "@/lib/api/accountDocuments";
 import type {
   AccountLoginSyncStatus,
@@ -48,22 +58,24 @@ import type {
   SyncCategory,
 } from "@/lib/api/chat";
 import { errorKind, errorMessage, isVerificationCanceled } from "@/lib/error";
-import { clientCompatibilityIssue } from "@/lib/clientCompatibility";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { shortId } from "@/lib/format";
 import { isContactPeer } from "@/lib/contactVisibility";
 import { publishAppearanceBeforeLink } from "@/lib/linkedDevices/appearance";
+import { pairingCode } from "@/lib/linkedDevices/pairingCode";
 import { publishContactsBeforeLink } from "@/lib/linkedDevices/contacts";
 import { publishDraftsBeforeLink, useDrafts } from "@/store/drafts";
 import { useCopyFeedback } from "./useCopyFeedback";
 import { useSerialPoll } from "./useSerialPoll";
-import { deviceTitle } from "./personalDevice";
+import { deviceTitle, deviceIdHints } from "./personalDevice";
 import { DeviceIdentity } from "./PersonalDeviceRow";
 import { useChat } from "@/store/chat";
 import { useAuth } from "@/store/auth";
-import { CompatibilityNotice } from "./CompatibilityNotice";
 
 const DEVICE_SYNC_REFRESH_MS = 5_000;
+// Peer acknowledgements can advance without an account-profile event.
+// Keep their existing five-second window on a separate serial reader.
+const ACCOUNT_LOGIN_REFRESH_MS = 5_000;
 
 function displayTimeLeft(element: HTMLTimeElement | null, ms: number) {
   if (!element || document.hidden) return;
@@ -98,11 +110,13 @@ function combinedSyncPhase(
 // revocable list and the full device ID remains the only action target.
 function PairingDevice({
   id,
+  hints,
   directory,
   grant = false,
   confirming = false,
 }: {
   id: string;
+  hints: Map<string, string>;
   directory?: DeviceDirectory;
   grant?: boolean;
   confirming?: boolean;
@@ -116,7 +130,18 @@ function PairingDevice({
     false,
     t(web ? "linkDevice.webDevice" : "personal.linkedDevice"),
   );
-  const identity = <DeviceIdentity device={{ id, title, phone: web, info }} />;
+  const idHint = hints.get(id) ?? id;
+  const identity = (
+    <DeviceIdentity
+      device={{
+        id,
+        title,
+        phone: web,
+        info,
+        idHint: grant ? undefined : idHint,
+      }}
+    />
+  );
   if (grant) {
     return (
       <div className="min-w-0 flex-1">
@@ -124,7 +149,9 @@ function PairingDevice({
         {!confirming && (
           <div className="ms-11 text-xs text-muted-foreground">
             {t("memberProfile.deviceId")}{" "}
-            <bdi className="whitespace-nowrap font-mono">…{id.slice(-6)}</bdi>
+            <bdi className="break-all font-mono">
+              {idHint === id ? id : "…" + idHint}
+            </bdi>
           </div>
         )}
       </div>
@@ -134,11 +161,6 @@ function PairingDevice({
     <details className="min-w-0 flex-1 text-sm">
       <DisclosureSummary className="flex cursor-pointer items-center gap-2 py-1 text-foreground before:shrink-0">
         {identity}
-        {!directory?.names[id] && (
-          <span className="shrink-0 text-xs text-muted-foreground">
-            ID <bdi className="font-mono">…{id.slice(-6)}</bdi>
-          </span>
-        )}
       </DisclosureSummary>
       <div className="mt-1 text-xs text-muted-foreground">
         {t("memberProfile.deviceId")}{" "}
@@ -150,11 +172,14 @@ function PairingDevice({
   );
 }
 
-function syncGroups(statuses: DeviceSyncStatus[], directory?: DeviceDirectory) {
+function syncGroups(
+  statuses: DeviceSyncStatus[],
+  revoked: ReadonlySet<string>,
+  directory?: DeviceDirectory,
+) {
   const current: DeviceSyncStatus[] = [],
     waiting: DeviceSyncStatus[] = [],
     web: DeviceSyncStatus[] = [];
-  const revoked = new Set(directory?.revoked);
   const grants = new Set(directory?.phones);
   for (const device of statuses) {
     const id = device.device_id;
@@ -185,30 +210,6 @@ function syncGroups(statuses: DeviceSyncStatus[], directory?: DeviceDirectory) {
   };
 }
 
-function linkFailureKey(error: unknown) {
-  switch (errorKind(error)) {
-    case "link-no-direct-route":
-      return "linkDevice.noDirectRoute";
-    case "link-connection":
-    case "relay-unreachable":
-      return "linkDevice.connectionFailed";
-    case "link-timeout":
-      return "linkDevice.responseTimedOut";
-    case "link-rejected":
-      return "linkDevice.requestClosed";
-    case "link-upgrade-required":
-      return "linkDevice.credentialsUpgrade";
-    case "link-protocol":
-      return "linkDevice.invalidResponse";
-    case "invalid-input":
-      return "linkDevice.invalidCode";
-    case "peer-unknown":
-      return "linkDevice.deviceUnavailable";
-    default:
-      return "linkDevice.couldNotLink";
-  }
-}
-
 const INVITATION_LIFETIME_MS = 120_000;
 
 // Issuance and cancellation both target one native desktop runtime. A
@@ -216,70 +217,26 @@ const INVITATION_LIFETIME_MS = 120_000;
 function usePairingOperations(scope: string) {
   // Both entry points edit the same LAN settings. Scope edits to the live
   // identity and keep a native write fenced across a launcher replacement.
-  const epoch = useChat((s) => `${s.runEpoch}:${s.identityEpoch}`);
+  const epoch = useChat((s) => `${s.myId}:${s.runEpoch}:${s.identityEpoch}`);
   const editor = scope + ":" + epoch;
   const [draft, setDraft] = useState<{ editor: string; value: GatewayDraft }>();
   const gatewayWrite = useRef<Promise<unknown> | null>(null);
   const [writingGateway, setWritingGateway] = useState(false);
   const [unverifiedEditor, setUnverifiedEditor] = useState<string>();
-  type Issue = {
-    scope: string;
-    kind: "computer" | "phone" | "rotation" | "adoption";
-  };
-  const issuance = useRef<Issue | null>(null);
-  const [issuing, setIssuing] = useState<Issue | null>(null);
+  const requests = useContext(PairingRequests);
+  if (!requests) throw new Error("Missing pairing session");
+  const { waitingForStop } = requests;
   // The native sync policy belongs to this login, even if the dialog that
   // requested the change has already been replaced by the other launcher.
   const [policyRevision, refreshPolicy] = useState(0);
   const [syncBusy, setSyncBusy] = useState(false);
-  const isIssuing = () => issuance.current?.scope === scope;
-  function setIssuance(kind: Issue["kind"] | null) {
-    // A previous login cannot release the current login's in-flight request.
-    if (!kind && !isIssuing()) return;
-    issuance.current = kind ? { scope, kind } : null;
-    setIssuing(issuance.current);
-  }
-  const pending = useRef(new Set<Promise<void>>());
-  const [waitingForStop, setWaitingForStop] = useState(false);
-  // Share the fence across launchers, but never forward an unscoped native
-  // cancellation to a different runtime. Do not retain the code for retry.
-  const [failedStop, setFailedStop] = useState<{
-    editor: string;
-    until: number;
-  }>();
-  const unconfirmedUntil = failedStop?.until ?? 0;
-  useEffect(() => {
-    if (!unconfirmedUntil) return;
-    const timer = window.setTimeout(
-      () => setFailedStop(undefined),
-      Math.max(0, unconfirmedUntil - Date.now()),
-    );
-    return () => window.clearTimeout(timer);
-  }, [unconfirmedUntil]);
-  const stopping = useCallback(() => pending.current.size > 0, []);
-  function trackStop(request: Promise<void>) {
-    pending.current.add(request);
-    setWaitingForStop(true);
-    void request.finally(() => {
-      pending.current.delete(request);
-      if (!stopping()) setWaitingForStop(false);
-    });
-  }
+  const { failedStop, setFailedStop, unconfirmedUntil } = requests;
   return {
-    isIssuing,
+    ...requests,
     policyRevision,
     refreshPolicy,
     syncBusy,
     setSyncBusy,
-    issuingInvitation:
-      issuing?.scope === scope &&
-      (issuing.kind === "phone" || issuing.kind === "computer"),
-    creatingCode: issuing?.scope === scope,
-    creatingPhone: issuing?.scope === scope && issuing.kind === "phone",
-    changingAccount: issuing?.scope === scope && issuing.kind === "adoption",
-    setIssuance,
-    stopping,
-    trackStop,
     gatewayDraft: draft?.editor === editor ? draft.value : {},
     setGatewayDraft: (value: GatewayDraft) => setDraft({ editor, value }),
     clearGatewayDraft: (saved: GatewayDraft) =>
@@ -312,25 +269,26 @@ function usePairingOperations(scope: string) {
     waitingForStop: waitingForStop || unconfirmedUntil > 0,
   };
 }
+type PairingNotice =
+  | "rotationDone"
+  | "rotationFailed"
+  | "computerAccepted"
+  | "phoneAccepted"
+  | "cancelFailed"
+  | "reviewDevices"
+  | "syncMayHaveChanged";
 type PairingScope = ReturnType<typeof usePairingOperations> & {
-  onLinkResult: (
-    success: boolean,
-    operation?: "pairing" | "rotation" | "activation",
-  ) => void;
-  retryAccount?: string;
-  activate: (account: string) => Promise<boolean>;
-  activating: boolean;
+  showNotice: (message: PairingNotice) => void;
+  clearPairingNotice: () => void;
 };
 const PairingFeedback = createContext<PairingScope | null>(null);
 
-// Account adoption replaces the device list and can close its popover. Keep
-// completion feedback with the authenticated session above both launchers.
+// Issuance and rotation can outlive the launcher that started them.
 export function PairingFeedbackProvider({ children }: { children: ReactNode }) {
   const owner = useAuth((state) => state.user?.id);
   const generation = useAuth((state) => state.generation);
-  // Only retiring the authenticated login retires a never-resolving native
-  // stop. Both launchers and runtime remounts in that login share its fence.
-  return (
+  const session = useContext(PairingRequests);
+  const content = (
     <LoginPairingFeedback
       key={`${owner}:${generation}`}
       owner={owner}
@@ -338,6 +296,13 @@ export function PairingFeedbackProvider({ children }: { children: ReactNode }) {
     >
       {children}
     </LoginPairingFeedback>
+  );
+  // The full app supplies a longer-lived owner across its lock screen.
+  // Standalone chat roots use their own login lifetime.
+  return session ? (
+    content
+  ) : (
+    <PairingSession key={`${owner}:${generation}`}>{content}</PairingSession>
   );
 }
 
@@ -354,115 +319,71 @@ function LoginPairingFeedback({
   const scope = `${owner}:${generation}`;
   const source = useChat((state) => state.myAccountId);
   const operations = usePairingOperations(`${scope}:${source}`);
-  // A successful native link has already committed the new account. Reload
-  // it in this login even across a runtime remount, never replay the code.
-  const [incomplete, setIncomplete] = useState<{
-    scope: string;
-    source: string;
-    account: string;
-  }>();
-  const [activating, setActivating] = useState("");
-  const activeRequest = useRef("");
-  const [linkedScope, setLinkedScope] = useState<{
-    scope: string;
-    success: boolean;
-    operation: "pairing" | "rotation" | "activation";
-  } | null>(null);
-  const current = () => {
+  const [notice, setNotice] = useState<{ message: PairingNotice } | null>(null);
+  const warning = (message: PairingNotice) =>
+    message === "rotationFailed" ||
+    message === "cancelFailed" ||
+    message === "reviewDevices" ||
+    message === "syncMayHaveChanged";
+  const authorized =
+    notice?.message === "computerAccepted" ||
+    notice?.message === "phoneAccepted";
+  const showNotice = (message: PairingNotice) => {
     const login = useAuth.getState();
-    return (
-      !!owner && login.user?.id === owner && login.generation === generation
-    );
-  };
-  const onLinkResult: PairingScope["onLinkResult"] = (
-    success,
-    operation = "pairing",
-  ) => {
-    if (!current()) return;
-    setLinkedScope({ scope, success, operation });
-    playActionSound(success ? "linked" : "retry");
-  };
-  const activate = async (account: string) => {
-    if (!current() || activeRequest.current === scope) return false;
-    activeRequest.current = scope;
-    setActivating(scope);
-    try {
-      await auth.adoptLinkedAccount();
-      if (!current()) return false;
-      setIncomplete(undefined);
-      onLinkResult(true);
-      return true;
-    } catch {
-      if (current()) {
-        setIncomplete({ scope, source, account });
-        onLinkResult(false, "activation");
-      }
-      return false;
-    } finally {
-      if (activeRequest.current === scope) {
-        activeRequest.current = "";
-        setActivating("");
-      }
-    }
+    if (!owner || login.user?.id !== owner || login.generation !== generation)
+      return;
+    setNotice({ message });
+    if (warning(message)) playActionSound("retry");
+    else if (message === "rotationDone") playActionSound("linked");
   };
   useEffect(() => {
-    if (!linkedScope) return;
-    const timer = window.setTimeout(() => setLinkedScope(null), 8000);
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 8000);
     return () => window.clearTimeout(timer);
-  }, [linkedScope]);
+  }, [notice]);
   return (
     <PairingFeedback.Provider
       value={{
         ...operations,
-        onLinkResult,
-        activate,
-        activating: activating === scope,
-        retryAccount:
-          incomplete?.scope === scope &&
-          (incomplete.source === source ||
-            incomplete.account === source ||
-            !source)
-            ? incomplete.account
-            : undefined,
+        showNotice,
+        clearPairingNotice: () =>
+          setNotice((current) =>
+            current?.message.startsWith("rotation") ? current : null,
+          ),
       }}
     >
       {children}
-      {linkedScope?.scope === scope &&
+      {notice &&
+        (notice.message !== "cancelFailed" || operations.unconfirmed) &&
         createPortal(
           <div
-            role={linkedScope.success ? "status" : "alert"}
+            role={warning(notice.message) ? "alert" : "status"}
             data-testid={
-              linkedScope.operation === "rotation"
+              notice.message.startsWith("rotation")
                 ? "rotation-notice"
-                : linkedScope.success
-                  ? "pairing-success-notice"
-                  : "pairing-failure-notice"
+                : "pairing-notice"
             }
             className="pairing-success fixed bottom-6 left-1/2 z-[70] flex w-[calc(100vw-3rem)] max-w-md -translate-x-1/2 items-start gap-3 rounded-lg border bg-popover p-4 text-sm text-foreground shadow-elevation"
           >
-            {linkedScope.success && (
+            {authorized && (
+              <KeyRound
+                aria-hidden="true"
+                className="mt-0.5 size-5 shrink-0 text-muted-foreground"
+              />
+            )}
+            {notice.message === "rotationDone" && (
               <Check
                 aria-hidden="true"
                 className="action-success mt-0.5 h-5 w-5 shrink-0 text-verified"
               />
             )}
             <span className="min-w-0 flex-1">
-              {t(
-                linkedScope.operation === "activation"
-                  ? "linkDevice.retryActivation"
-                  : linkedScope.operation === "rotation"
-                    ? linkedScope.success
-                      ? "linkDevice.rotationDone"
-                      : "linkDevice.rotationFailed"
-                    : linkedScope.success
-                      ? "linkDevice.linked"
-                      : "linkDevice.couldNotLink",
-              )}
+              {t(`linkDevice.${notice.message}`)}
             </span>
             <button
               type="button"
               aria-label={t("common.dismiss")}
-              onClick={() => setLinkedScope(null)}
+              onClick={() => setNotice(null)}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X aria-hidden="true" className="h-4 w-4" />
@@ -486,7 +407,8 @@ export function LinkDeviceDialog({
   const owner = useAuth((state) => state.user?.id);
   const generation = useAuth((state) => state.generation);
   const runtime = useChat(
-    (state) => `${state.myAccountId}:${state.runEpoch}:${state.identityEpoch}`,
+    (state) =>
+      `${state.myAccountId}:${state.myId}:${state.runEpoch}:${state.identityEpoch}`,
   );
   const pairing = useContext(PairingFeedback);
   if (!owner) return null;
@@ -510,6 +432,7 @@ function OwnedLinkDeviceDialog({
   welcome,
   phoneGrant,
   pairing: {
+    pendingReceipt,
     isIssuing,
     policyRevision,
     refreshPolicy,
@@ -518,12 +441,10 @@ function OwnedLinkDeviceDialog({
     issuingInvitation,
     creatingCode,
     creatingPhone,
-    changingAccount,
+    signingOut,
     setIssuance,
-    onLinkResult,
-    activate,
-    activating,
-    retryAccount,
+    showNotice,
+    clearPairingNotice,
     gatewayDraft,
     setGatewayDraft,
     clearGatewayDraft,
@@ -559,8 +480,18 @@ function OwnedLinkDeviceDialog({
   }, [t]);
   const user = useAuth((state) => state.user);
   const myAccountId = useChat((s) => s.myAccountId);
+  const myDeviceId = useChat((s) => s.myId);
+  const sourceReady = !!myAccountId.trim() && !!myDeviceId.trim();
+  const ownsSource = () => {
+    const state = useChat.getState();
+    return (
+      sourceReady &&
+      ownsSession() &&
+      state.myAccountId === myAccountId &&
+      state.myId === myDeviceId
+    );
+  };
   const peers = useChat((s) => s.peers);
-  const setError = useChat((s) => s.setError);
 
   const [open, setOpen] = useState(false);
   const [pane, setPane] = useState<"web" | "computer" | "sync">("web");
@@ -587,6 +518,15 @@ function OwnedLinkDeviceDialog({
   const [phoneUrl, setPhoneUrl] = useState<string | null>(null);
   const invitationDeadline = useRef(0);
   const latestHostExpiry = useRef(0);
+  // Receipt ownership starts before the invoke, including snapshot preparation.
+  // An explicit cancellation still needs the outcome if authorization won.
+  type Attempt = {
+    canceled?: () => void;
+    settled?: boolean;
+    expired?: boolean;
+    retired?: boolean;
+  };
+  const activeAttempt = useRef<Attempt | null>(null);
   const releaseInvitation = useRef<(() => void) | null>(null);
   const timeLeft = useRef<HTMLTimeElement>(null);
   const cancelling = !!cancellation;
@@ -618,16 +558,47 @@ function OwnedLinkDeviceDialog({
   const cancelRetry = useRef<HTMLButtonElement>(null);
   const siteAttempt = useRef(0);
   const phoneButton = useRef<HTMLButtonElement>(null);
+  const retryIssueFocus = useRef<HTMLButtonElement | null>(null);
   const phoneTitle = useRef<HTMLHeadingElement>(null);
   const [invitation, setInvitation] = useState<{
     value: string;
     until: number;
+    unmapped: number;
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const code = invitation?.value;
   const activeInvitation = useRef<HTMLDivElement>(null);
   const returnToGenerate = useRef(false);
   const generate = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (creatingCode || waitingForStop) return;
+    const action = retryIssueFocus.current;
+    retryIssueFocus.current = null;
+    if (
+      action &&
+      action ===
+        (pane === "computer"
+          ? generate.current
+          : pane === "web"
+            ? phoneButton.current
+            : null) &&
+      open &&
+      !action.disabled &&
+      (document.activeElement === document.body ||
+        document.activeElement === action.closest('[role="dialog"]'))
+    )
+      action.focus();
+  }, [creatingCode, waitingForStop, open, pane]);
+  useLayoutEffect(() => {
+    if (
+      cancellation &&
+      !cancellation.stopping &&
+      (document.activeElement === document.body ||
+        document.activeElement ===
+          cancelRetry.current?.closest('[role="dialog"]'))
+    )
+      cancelRetry.current?.focus();
+  }, [cancellation]);
   const stopStatus = useRef<HTMLParagraphElement>(null);
   const retryStop = useRef<HTMLButtonElement>(null);
   const retryFocus = useRef<HTMLElement | null>(null);
@@ -653,7 +624,7 @@ function OwnedLinkDeviceDialog({
     if (next && !next.disabled) next.focus();
     else document.getElementById("link-view-" + pane)?.focus();
   }, [open, pane, waitingForStop, unconfirmed]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (
       !code &&
       !busy &&
@@ -661,16 +632,38 @@ function OwnedLinkDeviceDialog({
       returnToGenerate.current &&
       generate.current
     ) {
+      // Focus can move to a different control while stop_linking settles.
+      if (
+        document.activeElement !== document.body &&
+        document.activeElement !==
+          generate.current.closest('[role="dialog"]') &&
+        document.activeElement !== computerExpiry.current &&
+        document.activeElement !== generate.current
+      ) {
+        returnToGenerate.current = false;
+        return;
+      }
+      if (generate.current.disabled) {
+        computerExpiry.current?.focus();
+        return;
+      }
       returnToGenerate.current = false;
-      if (generate.current.disabled) computerExpiry.current?.focus();
-      else generate.current.focus();
+      generate.current.focus();
     }
-  }, [code, busy, pane]);
+  }, [code, busy, pane, waitingForStop, creatingCode, syncBusy]);
   useEffect(() => {
-    if (code && !creatingCode)
-      activeInvitation.current?.querySelector("button")?.focus();
+    const invitation = activeInvitation.current;
+    if (
+      code &&
+      !creatingCode &&
+      (document.activeElement === document.body ||
+        document.activeElement === invitation?.closest('[role="dialog"]'))
+    )
+      invitation?.querySelector("button")?.focus();
   }, [code, creatingCode]);
   const [codeExpired, setCodeExpired] = useState(false);
+  const [phoneInvalidated, setPhoneInvalidated] = useState(false);
+  const [computerInvalidated, setComputerInvalidated] = useState(false);
   useEffect(() => {
     if (
       codeExpired &&
@@ -681,18 +674,25 @@ function OwnedLinkDeviceDialog({
       generate.current?.focus();
     }
   }, [codeExpired, pane, waitingForStop]);
-  const [joinPeer, setJoinPeer] = useState("");
-  const [joinCode, setJoinCode] = useState("");
-  const [accountChangeConfirmed, setAccountChangeConfirmed] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [msgIsError, setMsgIsError] = useState(false);
+  const signOutTrigger = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    const action = signOutTrigger.current;
+    if (!action || busy) return;
+    signOutTrigger.current = null;
+    if (
+      open &&
+      msgIsError &&
+      msg &&
+      action.isConnected &&
+      !action.disabled &&
+      (document.activeElement === document.body ||
+        document.activeElement === action.closest('[role="dialog"]'))
+    )
+      action.focus();
+  }, [open, busy, msg, msgIsError]);
   const [rotating, setRotating] = useState(false);
-  const [linkError, setLinkError] = useState<unknown>(null);
-  const linkFeedback = useRef<HTMLDivElement>(null);
-  const [refreshStatus, setRefreshStatus] = useState<
-    "idle" | "loading" | "done"
-  >("idle");
-  const [refreshError, setRefreshError] = useState<string | null>(null);
   const contactPeers = peers.filter(isContactPeer);
   const phoneContacts = contactPeers.filter(
     (p) => p.account_id !== myAccountId && /^[a-f0-9]{32}$/.test(p.user_id),
@@ -700,25 +700,9 @@ function OwnedLinkDeviceDialog({
   const selectedContact = phoneContacts.find((p) => p.user_id === phoneTarget);
   const eligibleTarget = selectedContact?.user_id ?? "";
   if (phoneTarget && !eligibleTarget) setPhoneTarget("");
-  const pairingPeers = contactPeers.filter(
-    (peer) => peer.directly_reachable !== false,
-  );
-  const hasUnavailablePeers = pairingPeers.length < contactPeers.length;
-  const selectedPeer = pairingPeers.find((peer) => peer.user_id === joinPeer);
-  const targetLabel = selectedPeer
-    ? `${selectedPeer.name || t("common.unnamed")} (${shortId(selectedPeer.user_id)})`
-    : "";
   // Passing true to the host durably enables even categories the owner
   // turned off. Only a new opt-in may expand the saved policy.
   const [syncAll, setSyncAll] = useState(false);
-  const consentRevision = useRef(0);
-  useEffect(() => {
-    consentRevision.current++;
-    setAccountChangeConfirmed(false);
-    setSyncAll(false);
-    setLinkError(null);
-    setJoinCode("");
-  }, [open, joinPeer, selectedPeer?.user_id, selectedPeer?.account_id]);
   const openRef = useRef(false);
   const dialogSession = useRef(0);
   const { status: copyStatus, copy, reset: resetCopy } = useCopyFeedback();
@@ -731,7 +715,7 @@ function OwnedLinkDeviceDialog({
     null,
   );
   const [loginStatusFailed, setLoginStatusFailed] = useState(false);
-  // Read once for a visible roster, never per row or per sync status tick.
+  // Refresh names and revocations on a directory invalidation, never per row or status tick.
   // The enclosing dialog is keyed by login, account and runtime. Retire a
   // visit before accepting labels for the next one, even for identical IDs.
   const ids =
@@ -740,33 +724,110 @@ function OwnedLinkDeviceDialog({
       : pane === "web" && grantsVisible
         ? gateway?.phones
         : undefined;
-  const roster =
-    open && ids?.length ? pane + "/" + [...new Set(ids)].sort().join(",") : "";
+  // Even an empty visible gateway can receive its first grant from another device.
+  const webGrants =
+    open && pane === "web" && grantsVisible ? gateway?.phones : undefined;
+  const roster = webGrants
+    ? "web"
+    : open && ids?.length
+      ? pane + "/" + [...new Set(ids)].sort().join(",")
+      : "";
+  const [checkingGrants, setCheckingGrants] = useState(false);
   const [directory, setDirectory] = useState<DeviceDirectory>();
+  // A failed refresh may discard labels but cannot reinstate a device.
+  // Retain only the latest exclusions in this account/runtime instance.
+  const [revoked, setRevoked] = useState<ReadonlySet<string>>(() => new Set());
   useLayoutEffect(() => {
     setDirectory(undefined);
+    setCheckingGrants(false);
     if (!roster || !myAccountId) return;
     let active = true;
-    void chat.getDeviceDirectory(owner, myAccountId).then(
-      (result) => {
-        if (active) setDirectory(result);
-      },
+    let reading = false;
+    let dirty = false;
+    let checkGrants = false;
+    const applyGrants = (phones: GatewaySettings["phones"]) => {
+      setCheckingGrants(false);
+      setGateway((current) =>
+        current && current.phones === webGrants
+          ? { ...current, phones }
+          : current,
+      );
+    };
+    const refresh = () => {
+      if (!active) return;
+      if (reading || document.hidden || isNativeWindowMinimized()) {
+        dirty = true;
+        return;
+      }
+      dirty = false;
+      reading = true;
+      const check = checkGrants;
+      checkGrants = false;
+      const read = startTrackedRead(() =>
+        Promise.allSettled([
+          chat.getDeviceDirectory(owner, myAccountId),
+          check ? chat.phoneGatewaySettings(owner) : undefined,
+        ]),
+      );
+      void read.result
+        .then(
+          ([labels, inventory]) => {
+            if (!active || dirty) return;
+            const result =
+              labels.status === "fulfilled" ? labels.value : undefined;
+            if (result) setRevoked(new Set(result.revoked));
+            setDirectory(result);
+            if (check) {
+              const phones =
+                inventory.status === "fulfilled"
+                  ? inventory.value?.phones
+                  : undefined;
+              // Do not replace user-edited gateway settings or start a second
+              // directory read if the authoritative list is unchanged.
+              applyGrants(
+                phones &&
+                  phones.length === webGrants?.length &&
+                  phones.every((id, i) => id === webGrants[i])
+                  ? webGrants
+                  : phones,
+              );
+            }
+          },
+          () => {
+            if (!active || dirty) return;
+            setDirectory(undefined);
+            if (check) applyGrants(undefined);
+          },
+        )
+        .finally(() => {
+          void read.settled.then(() => {
+            reading = false;
+            if (active && dirty) refresh();
+          });
+        });
+    };
+    const unsubscribe = subscribeDocumentInvalidation(owner, () => {
+      if (webGrants) {
+        checkGrants = true;
+        setCheckingGrants(true);
+      }
+      refresh();
+    });
+    const deactivate = subscribeRefreshActivation(
       () => {
-        /* Offline or older hosts can still identify a device by ID. */
+        if (dirty && !reading) refresh();
       },
+      { background: false },
     );
+    if (!webGrants || webGrants.length) refresh();
     return () => {
       active = false;
+      unsubscribe();
+      deactivate();
     };
-  }, [owner, myAccountId, roster]);
-  const groups = syncGroups(syncStatus, directory);
-  const linkCompatibility = clientCompatibilityIssue(linkError);
-
-  useEffect(() => {
-    if (linkError !== null)
-      linkFeedback.current?.scrollIntoView?.({ block: "nearest" });
-  }, [linkError]);
-
+  }, [owner, myAccountId, roster, webGrants]);
+  const groups = syncGroups(syncStatus, revoked, directory);
+  const hints = deviceIdHints(ids ?? []);
   useLayoutEffect(() => {
     if (!open) return;
     let active = true;
@@ -812,7 +873,7 @@ function OwnedLinkDeviceDialog({
 
   useSerialPoll(
     open && pane === "sync",
-    5_000,
+    ACCOUNT_LOGIN_REFRESH_MS,
     () => chat.getAccountLoginSyncStatus(owner),
     (status) => {
       if (!ownsSession() || !status || status.account_id !== myAccountId) {
@@ -829,7 +890,7 @@ function OwnedLinkDeviceDialog({
     },
     "account_profile",
     (change) => change.owner === owner,
-    DEVICE_SYNC_REFRESH_MS,
+    ACCOUNT_LOGIN_REFRESH_MS,
   );
 
   const setSyncCategory = async (category: SyncCategory, enabled: boolean) => {
@@ -866,20 +927,38 @@ function OwnedLinkDeviceDialog({
   const stopLinking = (
     expires: number,
     onStopped?: () => void,
-    onFailure?: (error: unknown) => void,
+    onFailure?: () => void,
+    attempt?: Attempt,
   ) => {
     if (!ownsSession()) return;
+    const receipt = pendingReceipt.current;
     const pending = chat.stopLinking().then(
-      () => {
-        if (!ownsSession()) return;
+      (withdrawn) => {
+        if (receipt !== pendingReceipt.current) return;
+        if (withdrawn === false && receipt) {
+          // The host no longer has the code. A delayed authorization can
+          // still arrive after Dismiss, including during a later retry.
+          if (expires > Date.now()) recordStop(expires);
+          if (ownsSession() && !attempt?.expired) showNotice("reviewDevices");
+          return;
+        }
+        pendingReceipt.current = null;
         recordStop(0);
-        onStopped?.();
+        // A missing pending code is ambiguous. Only this invitation's
+        // receipt can distinguish authorization from early invalidation.
+        if (withdrawn !== false && ownsSession()) onStopped?.();
       },
-      (error) => {
+      () => {
+        if (attempt?.settled || pendingReceipt.current !== receipt) return;
+        // The login outlives an app lock. Carry the deadline but never
+        // forward an obsolete failure to the replacement dialog.
+        if (expires <= Date.now()) return;
+        recordStop(expires);
         if (!ownsSession()) return;
-        if (expires > Date.now()) recordStop(expires);
-        if (onFailure) onFailure(error);
-        else setError(error);
+        // Open dialogs own retry feedback. Only a background failure needs
+        // a separate notice, scoped to the outstanding invitation.
+        if (openRef.current) onFailure?.();
+        else showNotice("cancelFailed");
       },
     );
     trackStop(pending);
@@ -900,22 +979,26 @@ function OwnedLinkDeviceDialog({
       openRef.current &&
       session === dialogSession.current &&
       Date.now() < expires;
+    const attempt = activeAttempt.current;
+    const finishCancel = () => {
+      if (!current() || activeAttempt.current !== attempt) return;
+      activeAttempt.current = null;
+      returnToPhone.current = !close && !!phoneUrl;
+      returnToGenerate.current = !close && !!code;
+      setCancellation(undefined);
+      setPhoneUrl(null);
+      setInvitation(null);
+      if (close) changeOpen(false);
+    };
+    if (attempt) attempt.canceled = finishCancel;
     stopLinking(
       expires,
+      finishCancel,
       () => {
         if (!current()) return;
-        returnToPhone.current = !close && !!phoneUrl;
-        returnToGenerate.current = !close && !!code;
-        setCancellation(undefined);
-        setPhoneUrl(null);
-        setInvitation(null);
-        if (close) changeOpen(false);
-      },
-      (error) => {
-        if (!current()) return;
         setCancellation({ stopping: false, close });
-        setError(error);
       },
+      attempt ?? undefined,
     );
   };
   const onOpenChange = (v: boolean) => {
@@ -928,6 +1011,7 @@ function OwnedLinkDeviceDialog({
   function changeOpen(v: boolean) {
     if (v !== openRef.current) dialogSession.current++;
     if (!v) {
+      activeAttempt.current = null;
       retryFocus.current = null;
       returnToPhone.current = false;
       latePhoneFocus.current = null;
@@ -938,6 +1022,7 @@ function OwnedLinkDeviceDialog({
     setOpen(v);
     setGrantsVisible(false);
     if (v) {
+      clearPairingNotice();
       recheckGateway.current = false;
       // Keep edits, but never carry availability or grant inventory from a
       // previous visit. Opening the disclosure reads current host settings.
@@ -953,16 +1038,13 @@ function OwnedLinkDeviceDialog({
       setQrFailed(false);
       setPhoneUrl(null);
       setExpiredRoot(undefined);
+      setPhoneInvalidated(false);
       setInvitation(null);
       setCodeExpired(false);
       setConfirmIdentity(false);
       setMsg(null);
       setMsgIsError(false);
       resetCopy();
-      setJoinCode("");
-      setLinkError(null);
-      setRefreshError(null);
-      setRefreshStatus("idle");
     }
   }
 
@@ -970,6 +1052,7 @@ function OwnedLinkDeviceDialog({
     () => () => {
       openRef.current = false;
       dialogSession.current++;
+      activeAttempt.current = null;
       releaseInvitation.current?.();
       releaseInvitation.current = null;
     },
@@ -981,6 +1064,32 @@ function OwnedLinkDeviceDialog({
   const ownsPanel = () => panelVisit === gatewayVisit.current && currentVisit();
   const currentVisit = () =>
     ownsSession() && openRef.current && visit === dialogSession.current;
+  // Deadline and native invalidation share the same recovery controls.
+  const expireInvitation = useCallback(
+    (phone: boolean, fingerprint: string | undefined, waiting: boolean) => {
+      if (!phone) {
+        focusExpiry.current = waiting;
+        returnToGenerate.current =
+          !focusExpiry.current &&
+          (cancelRetry.current === document.activeElement ||
+            !!activeInvitation.current?.contains(document.activeElement));
+        setInvitation(null);
+        setCancellation(undefined);
+        setCodeExpired(true);
+        return;
+      }
+      focusExpiry.current =
+        waiting ||
+        !!document.activeElement?.closest(
+          "select, [data-review-certificate], [data-qr-help]",
+        );
+      returnToPhone.current = !focusExpiry.current;
+      setExpiredRoot(fingerprint ?? "");
+      setCancellation(undefined);
+      setPhoneUrl(null);
+    },
+    [],
+  );
   const rootHash = phoneUrl?.match(/&ca=([a-f0-9]{64})\./)?.[1];
   useEffect(() => {
     if (!phoneUrl && !invitation && !retryDeadline) return;
@@ -1001,31 +1110,13 @@ function OwnedLinkDeviceDialog({
         // Only the login owner releases the failed stop. This view has no
         // invitation to revoke and must never issue a second native stop.
         if (retryDeadline) return;
-        // A slow reply can leave the native code valid after we hide it.
-        // An explicit cancellation has already consumed this callback.
+        // Expiry hides the secret immediately. Authorization can already
+        // have won the host lock with its receipt still in transit.
+        if (activeAttempt.current) activeAttempt.current.expired = true;
         const release = releaseInvitation.current;
         releaseInvitation.current = null;
         release?.();
-        if (invitation) {
-          focusExpiry.current = !release && stopping();
-          returnToGenerate.current =
-            !focusExpiry.current &&
-            (cancelRetry.current === document.activeElement ||
-              !!activeInvitation.current?.contains(document.activeElement));
-          setInvitation(null);
-          setCancellation(undefined);
-          setCodeExpired(true);
-          return;
-        }
-        focusExpiry.current =
-          (!release && stopping()) ||
-          !!document.activeElement?.closest(
-            "select, [data-review-certificate], [data-qr-help]",
-          );
-        returnToPhone.current = !focusExpiry.current;
-        setExpiredRoot(rootHash ?? "");
-        setCancellation(undefined);
-        setPhoneUrl(null);
+        expireInvitation(!invitation, rootHash, !release && stopping());
         return;
       }
       displayTimeLeft(timeLeft.current, ms);
@@ -1040,13 +1131,21 @@ function OwnedLinkDeviceDialog({
       document.removeEventListener("visibilitychange", tick);
       window.clearTimeout(timer);
     };
-  }, [phoneUrl, rootHash, invitation, stopping, cancelling, retryDeadline]);
+  }, [
+    phoneUrl,
+    rootHash,
+    invitation,
+    stopping,
+    cancelling,
+    retryDeadline,
+    expireInvitation,
+  ]);
 
   useEffect(() => {
     if (
       !creatingCode &&
       !waitingForStop &&
-      expiredRoot !== undefined &&
+      !phoneUrl &&
       returnToPhone.current &&
       phoneButton.current &&
       !phoneButton.current.disabled
@@ -1061,9 +1160,10 @@ function OwnedLinkDeviceDialog({
       )
         phoneButton.current.focus();
     }
-  }, [creatingCode, expiredRoot, waitingForStop, pane, gatewayBusy]);
+  }, [creatingCode, phoneUrl, expiredRoot, waitingForStop, pane, gatewayBusy]);
   const showCode = async (phone = false) => {
     if (
+      !ownsSource() ||
       (!phone && needsPolicy) ||
       (phone && (gatewayWrite.current || gatewayUnverified)) ||
       stopping() ||
@@ -1075,7 +1175,6 @@ function OwnedLinkDeviceDialog({
       phoneUrl
     )
       return;
-    const session = dialogSession.current;
     const sourceAccount = myAccountId;
     const initialFocus = document.activeElement;
     latePhoneFocus.current = null;
@@ -1084,45 +1183,106 @@ function OwnedLinkDeviceDialog({
     const ownsSourceAccount = () => {
       const current = useChat.getState();
       return (
-        ownsSession() &&
-        current.myAccountId === sourceAccount &&
+        ownsSource() &&
         current.runEpoch === runEpoch &&
         current.identityEpoch === identityEpoch
       );
     };
+    clearPairingNotice();
     setIssuance(phone ? "phone" : "computer");
     setQrFailed(false);
     setCancellation(undefined);
-    // Keep the expired code's public fingerprint until a valid replacement
-    // is ready. Native verification and QR loading can both be cancelled.
-    setCodeExpired(false);
+    if (!phone) {
+      setComputerInvalidated(false);
+      // Keep the expired code's public fingerprint until a valid replacement
+      // is ready. Native verification and QR loading can both be cancelled.
+      setCodeExpired(false);
+    }
     setMsg(null);
     setMsgIsError(false);
     // The host may create the invitation anytime up to its reply. Bound
     // failed revocation from that reply, but display from the earlier request.
     let cleanupDeadline = 0;
     let displayed = false;
+    const receipt = Symbol();
+    pendingReceipt.current = receipt;
+    const attempt: Attempt = {};
+    let prepared = false;
+    activeAttempt.current = attempt;
+    let fingerprint: string | undefined;
+    const canDisplay = () =>
+      activeAttempt.current === attempt &&
+      ownsSourceAccount() &&
+      currentVisit();
+    const retire = () => {
+      attempt.retired = true;
+      const forget = () => {
+        if (activeAttempt.current === attempt) activeAttempt.current = null;
+      };
+      if (!attempt.expired) forget();
+      if (stopping()) return;
+      const live = Date.now() < cleanupDeadline;
+      if (ownsSourceAccount()) {
+        if (!displayed || live)
+          stopLinking(cleanupDeadline, forget, undefined, attempt);
+      } else if (live) recordStop(cleanupDeadline);
+    };
+    // A receipt may beat the invoke reply. Update only the issuing
+    // visit and never revoke a newer code, even if this IPC arrives late.
+    const onInvitationEnd = (authorized: boolean) => {
+      if (pendingReceipt.current !== receipt || attempt.settled) return;
+      const visible = canDisplay();
+      if (
+        !visible &&
+        (!displayed ||
+          !(attempt.canceled || attempt.expired || attempt.retired) ||
+          !ownsSourceAccount())
+      )
+        return;
+      pendingReceipt.current = null;
+      attempt.settled = true;
+      recordStop(0);
+      if (!visible) {
+        // The initiating view has gone. Only publish the outcome. A new
+        // visit, even in the same launcher, keeps its content and focus.
+        if (authorized === true)
+          showNotice(phone ? "phoneAccepted" : "computerAccepted");
+        else clearPairingNotice();
+        return;
+      }
+      if (authorized !== true) clearPairingNotice();
+      if (authorized !== true && attempt.expired) {
+        activeAttempt.current = null;
+        return;
+      }
+      if (authorized !== true && attempt.canceled) {
+        attempt.canceled();
+        return;
+      }
+      activeAttempt.current = null;
+      releaseInvitation.current = null;
+      if (authorized !== true) {
+        if (phone) setPhoneInvalidated(true);
+        else setComputerInvalidated(true);
+        resetCopy();
+        expireInvitation(phone, fingerprint, false);
+        return;
+      }
+      changeOpen(false);
+      showNotice(phone ? "phoneAccepted" : "computerAccepted");
+    };
     try {
       // Keep the two-minute invitation lifetime available for scanning.
       if (phone) await QRCodeSVG.warm();
-      if (
-        !ownsSourceAccount() ||
-        !openRef.current ||
-        session !== dialogSession.current
-      )
-        return;
+      if (!canDisplay()) return;
       if (phone) {
         if (!QRCodeSVG.loaded()) throw new Error(t("linkDevice.qrLoadFailed"));
         // A delayed native authorization or IPC response must not extend
         // the host's two-minute invitation lifetime.
         const deadline = Date.now() + INVITATION_LIFETIME_MS;
-        const issued = await chat.startPhoneLinking();
+        const issued = await chat.startPhoneLinking(onInvitationEnd);
         cleanupDeadline = Date.now() + INVITATION_LIFETIME_MS;
-        if (
-          ownsSourceAccount() &&
-          openRef.current &&
-          session === dialogSession.current
-        ) {
+        if (canDisplay()) {
           if (Date.now() >= deadline) {
             // No QR was displayed, so there is no remount to restore focus.
             // Respect a selection the user made while verification was open.
@@ -1144,11 +1304,13 @@ function OwnedLinkDeviceDialog({
             !origin ||
             !url.startsWith(origin + "/") ||
             !Array.isArray(origins) ||
-            (origins.length && !origins.includes(origin))
+            (origins.length && !origins.includes(origin)) ||
+            !issuedPhoneGateway(url)
           )
-            throw new Error(t("linkDevice.gatewayInvalid"));
+            throw new Error(t("linkDevice.qrDisplayFailed"));
           invitationDeadline.current = deadline;
           setExpiredRoot(undefined);
+          setPhoneInvalidated(false);
           // Returning from the QR must not reuse the unmounted gateway's
           // inventory, even if the user never closed the parent dialog.
           gatewayVisit.current++;
@@ -1167,85 +1329,75 @@ function OwnedLinkDeviceDialog({
           );
           setPhoneOrigins([...new Set(sites)]);
           setPhoneOrigin(origin);
+          fingerprint = url.match(/&ca=([a-f0-9]{64})\./)?.[1];
           setPhoneUrl(url);
           displayed = true;
         }
         return;
       }
-      // Native authentication precedes sync expansion. Keep the code concealed
-      // until all source snapshots are ready, and revoke it if preparation fails.
-      // The host owns one-time use. Bound display from before the request
-      // so preparing snapshots cannot extend the two-minute window.
+      // The host requests these writes only after identity verification.
+      // It waits without holding the runtime lock and issues no valid code
+      // until all selected snapshots are ready for this same visit.
       const until = Date.now() + INVITATION_LIFETIME_MS;
-      const nextCode = await chat.startLinking(syncAll).finally(() => {
-        // Issuance can persist the policy even if the host reply is lost.
-        // Retire pre-write reads before deciding who may display this code.
-        if (syncAll && ownsSession()) refreshPolicy((value) => value + 1);
-      });
+      let unmapped = 0;
+      const requireVisit = () => {
+        if (!canDisplay()) throw { kind: "authentication-canceled" };
+      };
+      const prepare = async () => {
+        requireVisit();
+        if (syncAll || syncPolicy?.appearance) {
+          await publishAppearanceBeforeLink(owner);
+          requireVisit();
+        }
+        if (syncAll || syncPolicy?.contacts) {
+          await publishContactsBeforeLink(owner);
+          requireVisit();
+        }
+        if (syncAll || syncPolicy?.history) {
+          if (!sourceAccount) throw new Error(t("linkDevice.couldNotLink"));
+          await accountDocuments.publishLegacyControls(owner, sourceAccount);
+          requireVisit();
+          const report = await publishDraftsBeforeLink(owner);
+          requireVisit();
+          unmapped = report.unmapped;
+        }
+        prepared = true;
+      };
+      // A single opt-in may update the saved policy. Never replay the choice.
+      setSyncAll(false);
+      const nextCode = await chat
+        .startLinking(syncAll, onInvitationEnd, prepare)
+        .finally(() => {
+          if (syncAll && ownsSession()) refreshPolicy((value) => value + 1);
+        });
       cleanupDeadline = Date.now() + INVITATION_LIFETIME_MS;
-      if (
-        !ownsSourceAccount() ||
-        !openRef.current ||
-        session !== dialogSession.current
-      )
-        return;
+      if (!canDisplay()) return;
       setInvitation(null);
       resetCopy();
-      if (syncAll || syncPolicy?.appearance)
-        await publishAppearanceBeforeLink(owner);
-      if (
-        !ownsSourceAccount() ||
-        !openRef.current ||
-        session !== dialogSession.current
-      )
-        return;
-      if (syncAll || syncPolicy?.contacts)
-        await publishContactsBeforeLink(owner);
-      if (
-        !ownsSourceAccount() ||
-        !openRef.current ||
-        session !== dialogSession.current
-      )
-        return;
-      if (syncAll || syncPolicy?.history) {
-        if (!sourceAccount) throw new Error(t("linkDevice.couldNotLink"));
-        await accountDocuments.publishLegacyControls(owner, sourceAccount);
-        if (
-          !ownsSourceAccount() ||
-          !openRef.current ||
-          session !== dialogSession.current
-        )
-          return;
-        const report = await publishDraftsBeforeLink(owner);
-        if (
-          !ownsSourceAccount() ||
-          !openRef.current ||
-          session !== dialogSession.current
-        )
-          return;
-        if (report.unmapped)
-          setMsg(t("linkDevice.draftsUnmapped", { count: report.unmapped }));
-      }
-      if (
-        ownsSourceAccount() &&
-        openRef.current &&
-        session === dialogSession.current
-      ) {
+      // Older native commands lack the preparation handshake. Keep their
+      // code concealed and retire it on any snapshot failure.
+      if (!prepared) await prepare();
+      if (canDisplay()) {
         if (Date.now() >= until) {
+          // The button never unmounted. Restore lost focus after cleanup
+          // only if the keyboard user started here and hasn't moved on.
+          if (initialFocus === generate.current)
+            retryIssueFocus.current = generate.current;
           setCodeExpired(true);
           return;
         }
         invitationDeadline.current = until;
-        setInvitation({ value: nextCode, until });
+        setInvitation({ value: nextCode, until, unmapped });
         displayed = true;
       }
     } catch (e) {
-      if (
-        !isVerificationCanceled(e) &&
-        ownsSourceAccount() &&
-        openRef.current &&
-        session === dialogSession.current
-      ) {
+      const action = phone ? phoneButton.current : generate.current;
+      if (action && initialFocus === action && canDisplay())
+        retryIssueFocus.current = action;
+      const checkSync = !phone && syncAll && prepared;
+      if (checkSync && !canDisplay() && ownsSourceAccount())
+        showNotice("syncMayHaveChanged");
+      if ((checkSync || !isVerificationCanceled(e)) && canDisplay()) {
         if (
           phone &&
           (errorKind(e) === "invalid-input" || errorKind(e) === "validation") &&
@@ -1256,135 +1408,149 @@ function OwnedLinkDeviceDialog({
           setGateway(undefined);
           gatewayPanel.current.open = true;
           void refreshGateway.current?.();
-          gatewayPanel.current.querySelector("summary")?.focus();
+          if (
+            document.activeElement === action ||
+            document.activeElement === document.body ||
+            document.activeElement ===
+              gatewayPanel.current.closest('[role="dialog"]')
+          )
+            gatewayPanel.current.querySelector("summary")?.focus();
         } else {
           setMsgIsError(true);
-          setMsg(errorMessage(e));
+          setMsg(
+            checkSync ? t("linkDevice.syncMayHaveChanged") : errorMessage(e),
+          );
         }
       }
     } finally {
-      if (displayed) {
+      if (displayed && canDisplay()) {
         latestHostExpiry.current = cleanupDeadline;
-        releaseInvitation.current = () => {
-          if (
-            ownsSourceAccount() &&
-            Date.now() < cleanupDeadline &&
-            !stopping()
-          )
-            stopLinking(cleanupDeadline);
-        };
-      } else if (cleanupDeadline && ownsSourceAccount())
-        stopLinking(cleanupDeadline);
+        releaseInvitation.current = retire;
+      } else if (!attempt.settled) {
+        if (activeAttempt.current === attempt) activeAttempt.current = null;
+        if (cleanupDeadline) retire();
+        else if (pendingReceipt.current === receipt)
+          pendingReceipt.current = null;
+      }
       setIssuance(null);
     }
   };
 
   const copyCode = async () => {
-    if (!code || !invitation || Date.now() >= invitation.until) return;
-    await copy(() => copySensitiveText(code, t("settings.confirmCopyPrompt")));
+    const attempt = activeAttempt.current;
+    if (!code || !invitation || !attempt) return;
+    const canCopy = () =>
+      currentVisit() &&
+      ownsSource() &&
+      activeAttempt.current === attempt &&
+      !attempt.settled &&
+      !attempt.canceled &&
+      !attempt.expired &&
+      Date.now() < invitation.until;
+    if (!canCopy()) return;
+    await copy(() =>
+      copySensitiveText(
+        code,
+        t("settings.confirmCopyPrompt"),
+        undefined,
+        canCopy,
+      ),
+    );
   };
 
-  const doLink = async () => {
-    const pairingCode = joinCode.replace(/\s+/g, "");
-    const consent = consentRevision.current;
+  // The joining computer must have no authenticated session. Carry only
+  // navigation intent through logout, never a source, code or consent.
+  const leaving = useRef(false);
+  const signOut = async (
+    purpose: "pair" | "recover",
+    trigger: HTMLButtonElement,
+  ) => {
+    const pairing = purpose === "pair";
+    const stalled = () => stopping() || (issuingInvitation && isIssuing());
     if (
-      !selectedPeer ||
-      !pairingCode ||
-      !accountChangeConfirmed ||
-      activating ||
-      retryAccount ||
+      !currentVisit() ||
       protectGateway ||
-      isIssuing() ||
-      !!invitation ||
-      !!phoneUrl ||
+      gatewayWrite.current ||
+      leaving.current ||
+      (pairing ? waitingForStop || stopping() || isIssuing() : !stalled()) ||
       busy ||
-      syncBusy
+      syncBusy ||
+      code ||
+      phoneUrl
     )
       return;
-    const session = dialogSession.current;
-    // The native commit survives closing this launcher. Its source account
-    // must not acquire new LAN drafts from either entry point meanwhile.
-    setIssuance("adoption");
+    leaving.current = true;
+    signOutTrigger.current = trigger;
+    // Recovery must not overwrite the invitation that is still in flight.
+    if (pairing) setIssuance("signout");
     setBusy(true);
     setMsg(null);
-    setMsgIsError(false);
-    setLinkError(null);
     try {
-      const current = () =>
-        ownsSession() && openRef.current && session === dialogSession.current;
-      let draftFailed = false;
-      try {
-        await useDrafts.getState().flush();
-      } catch {
-        draftFailed = true;
-      }
-      // Reappearing with the same IDs cannot restore a withdrawn confirmation.
-      if (!current() || consent !== consentRevision.current) return;
-      if (draftFailed || useDrafts.getState().error) {
+      const write = useDrafts.getState().flush();
+      const saved = await write.then(
+        () => true,
+        () => false,
+      );
+      if (!currentVisit() || gatewayWrite.current || (!pairing && !stalled()))
+        return;
+      const { error, pending, recovery, isFlushCurrent } = useDrafts.getState();
+      if (!saved || error) {
+        const reason =
+          error === "conflict"
+            ? "drafts.conflict"
+            : error === "load"
+              ? "drafts.loadFailed"
+              : "drafts.saveFailed";
         setMsgIsError(true);
-        setMsg(t("drafts.saveFailed") + " " + t("contactVisibility.retry"));
+        setMsg(t(reason) + " " + t("linkDevice.resolveDrafts"));
         return;
       }
-      const peer = useChat
-        .getState()
-        .peers.find((candidate) => candidate.user_id === selectedPeer.user_id);
-      if (
-        !peer ||
-        !isContactPeer(peer) ||
-        peer.directly_reachable === false ||
-        peer.account_id !== selectedPeer.account_id
-      )
-        throw {
-          kind: "peer-unknown",
-          message: "Selected device changed during account setup",
-        };
-      // The native commit changes this signed-in account even if its dialog
-      // closed meanwhile. Reconcile it, but never dismiss a newer dialog.
-      const account = await chat.linkDevice(joinPeer, pairingCode, syncAll);
-      if (!ownsSession()) return;
-      if (current()) {
-        setJoinCode("");
-        setAccountChangeConfirmed(false);
-        setSyncAll(false);
+      if (!isFlushCurrent(write)) {
+        setMsgIsError(true);
+        setMsg(t("linkDevice.draftsChanged"));
+        return;
       }
-      if ((await activate(account)) && current()) changeOpen(false);
-    } catch (e) {
+      // A successful draft flush cannot persist rejected text, file handles
+      // or an in-flight send. Keep these with the current composer.
       if (
-        !isVerificationCanceled(e) &&
-        consent === consentRevision.current &&
-        openRef.current &&
-        session === dialogSession.current
+        Object.values(pending).some(Boolean) ||
+        [...recovery.values()].some(
+          (row) =>
+            row.files.length ||
+            row.rejected.length ||
+            row.transfer ||
+            row.sendFailed,
+        )
       ) {
-        if (ownsSession()) playActionSound("retry");
-        setLinkError(() => e ?? new Error(errorMessage(e)));
-      } else if (ownsSession() && !isVerificationCanceled(e)) {
-        // Never put private command errors into session-level notices.
-        onLinkResult(false);
+        setMsgIsError(true);
+        setMsg(t("linkDevice.pendingMessages"));
+        return;
       }
+      // Hidden React Activity panels retain edits but disconnect effects.
+      // Read their current UI flags once at handoff, without copying content
+      // or treating a draft acknowledged by the native store as unsaved.
+      const workspace = document.querySelector<HTMLElement>(
+        "[data-active-workspace][data-unsaved-workspace], [data-active-workspace] [data-unsaved-workspace]",
+      )?.dataset.unsavedWorkspace;
+      if (workspace) {
+        setMsgIsError(true);
+        setMsg(
+          t("linkDevice.unfinishedWorkspace", {
+            workspace: t(
+              workspace === "moments"
+                ? "moments.title"
+                : "earlyAccess.forumAlias",
+            ),
+          }),
+        );
+        return;
+      }
+      if (pairing) await useAuth.getState().logout("pair");
+      else await useAuth.getState().logout();
     } finally {
-      setIssuance(null);
+      leaving.current = false;
+      if (pairing) setIssuance(null);
       setBusy(false);
-    }
-  };
-
-  const refreshDevices = async () => {
-    if (refreshStatus === "loading" || busy) return;
-    const session = dialogSession.current;
-    setRefreshStatus("loading");
-    setRefreshError(null);
-    try {
-      await diag.rescan();
-      if (ownsSession() && openRef.current && session === dialogSession.current)
-        setRefreshStatus("done");
-    } catch (error) {
-      if (
-        ownsSession() &&
-        openRef.current &&
-        session === dialogSession.current
-      ) {
-        setRefreshStatus("idle");
-        setRefreshError(errorMessage(error));
-      }
     }
   };
 
@@ -1410,13 +1576,13 @@ function OwnedLinkDeviceDialog({
       if (!ownsSession()) return;
       if (openRef.current && session === dialogSession.current)
         setMsg(t("linkDevice.rekeyed", { id: shortId(id, 12) }));
-      else onLinkResult(true, "rotation");
+      else showNotice("rotationDone");
     } catch (e) {
       if (!ownsSession() || isVerificationCanceled(e)) return;
       if (openRef.current && session === dialogSession.current) {
         setMsgIsError(true);
         setMsg(t("linkDevice.rekeyFailed", { error: errorMessage(e) }));
-      } else onLinkResult(false, "rotation");
+      } else showNotice("rotationFailed");
     } finally {
       setIssuance(null);
       setRotating(false);
@@ -1450,11 +1616,8 @@ function OwnedLinkDeviceDialog({
   const installation = site ? site + "/mesh-talk/pwa/" : "";
   // Only the origin from the native invitation belongs to this code. Do
   // not reuse draft settings, the device inventory or a link fragment.
-  const issuedGateway = phoneUrl?.match(
-    /#link=[0-9a-f]{32}(?:\.[0-9a-f]{64}){3}\.(https:\/\/[^/?#&]+)(?:&|$)/,
-  )?.[1];
   const gatewayAddress = phoneUrl
-    ? trustedOrigin(issuedGateway ?? "")
+    ? issuedPhoneGateway(phoneUrl)
     : gateway?.running &&
         !gateway.managed &&
         !needsGatewayRestart(gateway) &&
@@ -1504,31 +1667,6 @@ function OwnedLinkDeviceDialog({
       />
     </span>
   );
-  if (open && (retryAccount || activating))
-    return (
-      <Dialog open onOpenChange={onOpenChange}>
-        <DialogContent data-testid="link-device-dialog">
-          <DialogHeader>
-            <DialogTitle>{t("linkDevice.retryActivation")}</DialogTitle>
-            <DialogDescription>
-              {t(activating ? "common.loading" : "linkDevice.activationFailed")}
-            </DialogDescription>
-          </DialogHeader>
-          {retryAccount && (
-            <Button
-              data-retry-adoption=""
-              disabled={activating}
-              onClick={async () => {
-                if ((await activate(retryAccount)) && currentVisit())
-                  changeOpen(false);
-              }}
-            >
-              {t(activating ? "common.loading" : "contactVisibility.retry")}
-            </Button>
-          )}
-        </DialogContent>
-      </Dialog>
-    );
   if ((phoneUrl || code) && cancellation)
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1540,7 +1678,9 @@ function OwnedLinkDeviceDialog({
             </DialogDescription>
           </DialogHeader>
           <div className="text-center text-sm">{countdown}</div>
-          {cancellation.stopping ? (
+          {cancellation.stopping && unconfirmed ? (
+            <p role="alert">{t("linkDevice.reviewDevices")}</p>
+          ) : cancellation.stopping ? (
             <>
               <p
                 role="status"
@@ -1558,7 +1698,6 @@ function OwnedLinkDeviceDialog({
             <>
               <p role="alert">{t("linkDevice.cancelFailed")}</p>
               <Button
-                autoFocus
                 ref={cancelRetry}
                 onClick={() => cancelInvitation(cancellation.close)}
               >
@@ -1577,21 +1716,26 @@ function OwnedLinkDeviceDialog({
       </Dialog>
     );
   const accountDescription = (
-    <DialogDescription className="flex min-w-0 items-baseline gap-1">
-      <span className="shrink-0">{t("linkDevice.thisAccount")}</span>
+    <DialogDescription
+      className={
+        phoneUrl
+          ? "-mr-8 flex flex-wrap items-baseline gap-x-1 text-xs leading-4"
+          : "flex flex-wrap items-baseline gap-x-1"
+      }
+    >
+      <span>{t("linkDevice.thisAccount")}</span>
+      <code className="shrink-0 font-mono text-foreground/80">
+        {myAccountId ? shortId(myAccountId, 12) : "—"}
+      </code>
       {user?.username && (
         <span
           dir="auto"
           data-pairing-login=""
-          title={user.username}
-          className="min-w-0 truncate font-medium"
+          className="min-w-0 select-text font-medium [overflow-wrap:anywhere]"
         >
           {user.username}
         </span>
       )}
-      <code className="shrink-0 font-mono text-foreground/80">
-        {myAccountId ? shortId(myAccountId, 12) : "—"}
-      </code>
     </DialogDescription>
   );
   if (phoneUrl && selectedUrl)
@@ -1697,10 +1841,15 @@ function OwnedLinkDeviceDialog({
             <Button
               variant="outline"
               data-cancel-phone=""
+              aria-describedby="cancel-phone-help"
               onClick={() => cancelInvitation(false)}
             >
               {t("linkDevice.cancelCode")}
             </Button>
+            <p className="text-xs text-muted-foreground" id="cancel-phone-help">
+              {t("linkDevice.cancelPhoneHint")} {t("linkDevice.gateway")} →{" "}
+              {t("linkDevice.reviewGrant")}
+            </p>
             {fingerprint && (
               <details data-review-certificate="" className="text-xs">
                 <DisclosureSummary className="cursor-pointer">
@@ -1729,8 +1878,32 @@ function OwnedLinkDeviceDialog({
     );
   // A late reply can outlive the display deadline. Until the host's code
   // expires, keep the cleanup outcome visible even in an expiry notice.
+  const syncChoice = (
+    <label className="flex items-start gap-2 text-sm" htmlFor="link-sync-all">
+      <input
+        id="link-sync-all"
+        type="checkbox"
+        checked={syncAll}
+        disabled={
+          busy || creatingCode || syncBusy || !!invitation || !!phoneUrl
+        }
+        onChange={(event) => setSyncAll(event.target.checked)}
+        className="mt-0.5 size-4 shrink-0 accent-signal"
+      />
+      <span>
+        <span className="block font-medium">{t("linkDevice.syncAll")}</span>
+        <span className="mt-1 block text-xs text-muted-foreground">
+          {t("linkDevice.syncAllHint")}
+        </span>
+      </span>
+    </label>
+  );
   const stopNotice = waitingForStop
-    ? t(unconfirmed ? "linkDevice.unconfirmed" : "linkDevice.stopPending")
+    ? !unconfirmed
+      ? t("linkDevice.stopPending")
+      : t("linkDevice.unconfirmed") +
+        " " +
+        t(retryDeadline ? "linkDevice.retryOrWait" : "linkDevice.waitForExpiry")
     : null;
   const triggerLabel = t(
     welcome
@@ -1766,15 +1939,28 @@ function OwnedLinkDeviceDialog({
                 ? "phone-access-link"
                 : "sidebar-action-link"
           }
-          title={triggerLabel}
+          title={
+            welcome || phoneGrant
+              ? triggerLabel
+              : `${triggerLabel} · ${t("linkDevice.computerPane")} / ${t("linkDevice.webPane")}`
+          }
+          aria-label={triggerLabel}
         >
-          <Smartphone className="h-4 w-4" />
+          {welcome || phoneGrant ? (
+            <Smartphone className="h-4 w-4" />
+          ) : (
+            <MonitorSmartphone className="h-4 w-4" />
+          )}
           {(menuItem || welcome) && <span>{triggerLabel}</span>}
         </Button>
       </DialogTrigger>
       <DialogContent
         data-testid="link-device-dialog"
-        className="max-w-lg"
+        className={
+          pane === "computer"
+            ? "max-w-2xl gap-3 [overflow-wrap:anywhere]"
+            : "max-w-lg"
+        }
         onOpenAutoFocus={(event) => {
           if (focusExpiry.current && expiryNotice.current) {
             event.preventDefault();
@@ -1782,16 +1968,23 @@ function OwnedLinkDeviceDialog({
             expiryNotice.current.focus();
           } else if (returnToPhone.current && phoneButton.current) {
             event.preventDefault();
-            if (phoneButton.current.disabled) expiryNotice.current?.focus();
-            else {
+            if (phoneButton.current.disabled) {
+              const pending =
+                expiryNotice.current ??
+                phoneButton.current.closest<HTMLElement>('[role="dialog"]');
+              pending?.focus();
+              latePhoneFocus.current = pending;
+            } else {
               returnToPhone.current = false;
               phoneButton.current.focus();
             }
           } else if (returnToGenerate.current && generate.current) {
             event.preventDefault();
-            returnToGenerate.current = false;
             if (generate.current.disabled) expiryNotice.current?.focus();
-            else generate.current.focus();
+            else {
+              returnToGenerate.current = false;
+              generate.current.focus();
+            }
           } else if (welcome && pane === "web" && !gateway && !gatewayBusy) {
             // The welcome action explicitly requests phone setup. Reuse the
             // panel's visit-scoped read without issuing an invitation.
@@ -1818,14 +2011,17 @@ function OwnedLinkDeviceDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>{t("linkDevice.title")}</DialogTitle>
+          <DialogTitle>
+            {t(code ? "linkDevice.enterCodeHint" : "linkDevice.title")}
+          </DialogTitle>
           {accountDescription}
         </DialogHeader>
 
         <div
           role="group"
           aria-label={t("linkDevice.title")}
-          className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1"
+          hidden={!!code}
+          className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1 [&[hidden]]:hidden"
         >
           {(
             [
@@ -1843,9 +2039,13 @@ function OwnedLinkDeviceDialog({
               disabled={
                 !!code || busy || creatingCode || gatewayBusy || rotating
               }
-              className="flex min-h-11 flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 motion-reduce:transition-none"
+              className="flex min-h-11 flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-xs font-medium text-muted-foreground sm:flex-row sm:gap-2 transition-colors hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 motion-reduce:transition-none"
               onClick={() => {
                 if (id === pane) return;
+                // An expired invitation can still deliver a receipt. Leaving
+                // its pane retires dismissal authority, even if we return.
+                if (activeAttempt.current?.expired)
+                  activeAttempt.current = null;
                 returnToPhone.current = false;
                 latePhoneFocus.current = null;
                 returnToGenerate.current = false;
@@ -1860,8 +2060,6 @@ function OwnedLinkDeviceDialog({
                   void refreshGateway.current?.();
                 }
                 setMsg(null);
-                setAccountChangeConfirmed(false);
-                setLinkError(null);
                 setSyncStatus([]);
                 setSyncStatusError(null);
                 setLoginStatus(null);
@@ -1874,25 +2072,28 @@ function OwnedLinkDeviceDialog({
             </button>
           ))}
         </div>
-        {pane !== "web" && protectGateway && (
-          <div className="space-y-2 rounded-lg bg-muted p-3 text-sm">
-            <p role="status">
-              {t(
-                writingGateway ? "common.loading" : "linkDevice.resolveGateway",
+        {(pane !== "web" || issuingInvitation || waitingForStop) &&
+          protectGateway && (
+            <div className="space-y-2 rounded-lg bg-muted p-3 text-sm">
+              <p role="status">
+                {t(
+                  writingGateway
+                    ? "common.loading"
+                    : "linkDevice.resolveGateway",
+                )}
+              </p>
+              {!writingGateway && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-discard-gateway=""
+                  onClick={() => setGatewayDraft({})}
+                >
+                  {t("linkDevice.discardGateway")}
+                </Button>
               )}
-            </p>
-            {!writingGateway && (
-              <Button
-                variant="outline"
-                size="sm"
-                data-discard-gateway=""
-                onClick={() => setGatewayDraft({})}
-              >
-                {t("linkDevice.discardGateway")}
-              </Button>
-            )}
-          </div>
-        )}
+            </div>
+          )}
         {retryDeadline > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             {countdown}
@@ -1929,9 +2130,6 @@ function OwnedLinkDeviceDialog({
             </Button>
           </div>
         )}
-        {changingAccount && !busy && (
-          <p role="status">{t("linkDevice.linkCommit")}</p>
-        )}
         {((waitingForStop && !unconfirmed) || issuingInvitation) && (
           <details className="text-sm" data-stop-recovery="">
             <DisclosureSummary className="cursor-pointer py-1">
@@ -1940,19 +2138,17 @@ function OwnedLinkDeviceDialog({
             <p className="mb-2">{t("linkDevice.recoverSession")}</p>
             <Button
               variant="outline"
-              onClick={() => {
-                // A delayed, unscoped stop could cancel a new code. Only
-                // explicit retirement of this login can start another host.
-                if (
-                  ownsSession() &&
-                  (stopping() || (issuingInvitation && isIssuing()))
-                )
-                  void useAuth.getState().logout();
-              }}
+              disabled={protectGateway || busy || syncBusy}
+              onClick={(event) => void signOut("recover", event.currentTarget)}
             >
               {t("sidebar.signOut")}
             </Button>
           </details>
+        )}
+        {!sourceReady && pane !== "sync" && (
+          <p role="status" className="text-sm">
+            {t("contactVisibility.initializing")}
+          </p>
         )}
         {stopNotice &&
           (expiredRoot === undefined || pane !== "web") &&
@@ -1982,7 +2178,12 @@ function OwnedLinkDeviceDialog({
                   ref={phoneExpiry}
                   className="text-sm"
                 >
-                  {stopNotice ?? t("linkDevice.phoneExpired")}
+                  {stopNotice ??
+                    t(
+                      phoneInvalidated
+                        ? "linkDevice.invalidated"
+                        : "linkDevice.phoneExpired",
+                    )}
                 </p>
                 {expiredRoot && rootInfo(expiredRoot)}
               </>
@@ -1996,6 +2197,7 @@ function OwnedLinkDeviceDialog({
               <Button
                 hidden={!!setupNeeded && !gatewayUnverified}
                 disabled={
+                  !sourceReady ||
                   busy ||
                   creatingCode ||
                   syncBusy ||
@@ -2008,11 +2210,15 @@ function OwnedLinkDeviceDialog({
                 }
                 aria-busy={creatingPhone}
                 aria-describedby={
-                  gatewayUnverified
-                    ? "link-gateway-unverified"
-                    : gatewayEdited
-                      ? "link-gateway-draft"
-                      : undefined
+                  [
+                    gatewayUnverified && "link-gateway-unverified",
+                    gatewayEdited && "link-gateway-draft",
+                    gateway &&
+                      (!gateway.running || needsGatewayRestart(gateway)) &&
+                      "link-gateway-status",
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
                 }
                 ref={phoneButton}
                 data-testid="link-phone"
@@ -2058,12 +2264,15 @@ function OwnedLinkDeviceDialog({
           {!code && (
             <PhoneGateway
               owner={owner}
+              ownsPanel={ownsPanel}
               panel={gatewayPanel}
               refresh={refreshGateway}
               writing={gatewayWrite}
               setWriting={setWritingGateway}
               phoneGrant={phoneGrant}
               snapshot={gateway}
+              checkingGrants={checkingGrants}
+              revoked={revoked}
               onDisclosure={setGrantsVisible}
               directory={directory}
               unverified={gatewayUnverified}
@@ -2074,17 +2283,20 @@ function OwnedLinkDeviceDialog({
                 if (next) confirmGateway();
               }}
               busy={gatewayBusy}
-              issuing={creatingCode}
+              issuing={creatingCode || busy}
               setBusy={(next) => {
                 if (ownsPanel()) setGatewayBusy(next);
               }}
               draft={gatewayDraft}
               setDraft={(next) => {
-                if (!isIssuing())
+                if (!isIssuing() && !leaving.current)
                   setGatewayDraft(gatewayChanges(next, gateway));
               }}
               clearSaved={(saved) => {
-                if (ownsPanel()) setExpiredRoot(undefined);
+                if (ownsPanel()) {
+                  setExpiredRoot(undefined);
+                  setPhoneInvalidated(false);
+                }
                 clearGatewayDraft(saved);
               }}
             />
@@ -2093,7 +2305,7 @@ function OwnedLinkDeviceDialog({
         <div
           id="link-pane-computer"
           hidden={pane !== "computer"}
-          className="space-y-4"
+          className="space-y-3"
         >
           {codeExpired && (
             <p
@@ -2102,135 +2314,64 @@ function OwnedLinkDeviceDialog({
               tabIndex={-1}
               className="text-sm"
             >
-              {stopNotice ?? t("linkDevice.codeExpired")}
+              {stopNotice ??
+                t(
+                  computerInvalidated
+                    ? "linkDevice.invalidated"
+                    : "linkDevice.codeExpired",
+                )}
             </p>
           )}
-          <label
-            className="flex items-start gap-3 text-sm leading-relaxed"
-            htmlFor="link-sync-all"
-          >
-            <input
-              id="link-sync-all"
-              type="checkbox"
-              checked={syncAll}
-              disabled={
-                busy || creatingCode || syncBusy || !!invitation || !!phoneUrl
-              }
-              onChange={(event) => setSyncAll(event.target.checked)}
-              className="mt-1 h-4 w-4 shrink-0 accent-signal"
-            />
-            <span>
-              <span className="block font-medium">
-                {t("linkDevice.syncAll")}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {t("linkDevice.syncAllHint")}
-              </span>
-            </span>
-          </label>
-
-          {/* Show this device's pairing code on the OTHER device. */}
-          <section className="space-y-3 rounded-lg border p-4">
-            <p className="font-display text-sm font-semibold tracking-tight">
-              {t("linkDevice.addDevice")}
-            </p>
-            <p className="text-sm leading-relaxed">
-              {t("linkDevice.keepAccountHint")}
-            </p>
-            {user?.username && (
-              <div
-                data-testid="link-source-identity"
-                className="space-y-1 break-words text-sm leading-relaxed [overflow-wrap:anywhere]"
-              >
-                <p>
-                  {t("linkDevice.sourceLoginName", { login: user.username })}
-                </p>
-                {user.display_name?.trim() && (
-                  <p>
-                    {t("linkDevice.sourceNickname", {
-                      nickname: user.display_name,
-                    })}
-                  </p>
-                )}
-              </div>
-            )}
-            {!code ? (
-              <>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {t("linkDevice.showOnOther")}
-                </p>
-                {needsPolicy &&
-                  (syncError ? (
-                    <div className="space-y-2 text-sm">
-                      <p role="alert" className="[overflow-wrap:anywhere]">
-                        {syncError}
-                      </p>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        data-retry-policy=""
-                        onClick={() => refreshPolicy((value) => value + 1)}
-                      >
-                        {t("contactVisibility.retry")}
-                      </Button>
-                    </div>
-                  ) : (
-                    <p role="status" className="text-sm">
-                      {t("common.loading")}
-                    </p>
-                  ))}
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  ref={generate}
-                  data-testid="link-show-code"
-                  disabled={
-                    needsPolicy ||
-                    waitingForStop ||
-                    creatingCode ||
-                    busy ||
-                    syncBusy
-                  }
-                  aria-busy={creatingCode && !creatingPhone && !changingAccount}
-                  onClick={() => void showCode()}
+          {code ? (
+            <section ref={activeInvitation} className="space-y-3">
+              <div className="grid items-center gap-4 rounded-xl bg-primary/5 p-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-6">
+                <div
+                  className="justify-self-center overflow-hidden rounded-lg bg-white"
+                  data-testid="computer-qr"
                 >
-                  {creatingCode && !creatingPhone && !changingAccount && (
-                    <Loader2
-                      aria-hidden="true"
-                      className="h-4 w-4 animate-spin motion-reduce:animate-none"
-                    />
-                  )}
-                  {t("linkDevice.showCode")}
-                </Button>
-              </>
-            ) : (
-              <div ref={activeInvitation} className="flex items-center gap-4">
-                {/* Display-only QR: this is a desktop app with no scanner, so the QR is just
-                  a convenience for transcribing the code via a phone camera / future mobile
-                  client. The copyable text remains the primary (desktop) path. */}
-                <div className="shrink-0 rounded-lg bg-white p-2">
-                  <QRCodeSVG value={code} size={104} />
+                  <QRCodeSVG value={code} size={198} marginSize={4} />
                 </div>
-                <div className="min-w-0 flex-1 space-y-2">
+                <div className="min-w-0 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-sm">
+                    <span className="font-medium">
+                      {t("memberProfile.deviceId")}{" "}
+                      <bdi className="select-text break-all font-mono text-xs">
+                        {myDeviceId}
+                      </bdi>
+                    </span>
+                    {countdown}
+                  </div>
                   <button
                     type="button"
                     onClick={() => void copyCode()}
                     title={t("common.copy")}
-                    className="group flex w-full items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-left transition-colors hover:bg-muted"
+                    aria-label={
+                      t("common.copy") + " · " + t("linkDevice.pairingCode")
+                    }
+                    aria-describedby="computer-pairing-code"
+                    className="group flex w-full items-center justify-center gap-3 rounded-lg border border-primary/20 bg-background px-2 py-3 hover:border-primary"
                   >
-                    {/* The FULL code must be readable (the user types it on the other device),
-                      so it's shown grouped in 4s and WRAPS within the column — never
-                      truncated, and never wider than the dialog. */}
                     <span
+                      dir="ltr"
+                      id="computer-pairing-code"
                       data-testid="pairing-code"
-                      className="min-w-0 flex-1 break-words font-mono text-base font-semibold leading-relaxed tracking-wider text-signal"
+                      className="min-w-0 whitespace-pre-line font-mono text-base font-semibold leading-relaxed tracking-wider text-signal sm:text-xl"
                     >
-                      {code.replace(/(.{4})(?=.)/g, "$1 ")}
+                      {code
+                        .match(/.{1,16}/g)
+                        ?.map((line) => line.replace(/(.{4})(?=.)/g, "$1 "))
+                        .join("\n")}
                     </span>
                     {copyStatus === "copied" ? (
-                      <Check className="action-success mt-0.5 h-4 w-4 shrink-0 text-verified" />
+                      <Check
+                        aria-hidden="true"
+                        className="size-4 shrink-0 text-verified"
+                      />
                     ) : (
-                      <Copy className="mt-0.5 h-4 w-4 shrink-0 opacity-40 group-hover:opacity-100" />
+                      <Copy
+                        aria-hidden="true"
+                        className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground"
+                      />
                     )}
                   </button>
                   {copyStatus && (
@@ -2238,8 +2379,8 @@ function OwnedLinkDeviceDialog({
                       role={copyStatus === "failed" ? "alert" : "status"}
                       className={
                         copyStatus === "failed"
-                          ? "text-xs text-destructive"
-                          : "text-xs text-verified"
+                          ? "text-sm text-destructive"
+                          : "text-sm text-verified"
                       }
                     >
                       {t(
@@ -2249,265 +2390,157 @@ function OwnedLinkDeviceDialog({
                       )}
                     </p>
                   )}
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    {t("linkDevice.qrHint")} {countdown}
+                  <p className="text-sm leading-relaxed text-muted-foreground">
+                    {t("linkDevice.qrHint")}
                   </p>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => cancelInvitation(false)}
-                  >
-                    {t("linkDevice.cancelCode")}
-                  </Button>
                 </div>
               </div>
-            )}
-          </section>
-
-          {/* Enter a code FROM another device here. */}
-          <section
-            className="space-y-2 rounded-lg border p-4"
-            inert={!!invitation || !!phoneUrl}
-          >
-            <p className="font-display text-sm font-semibold tracking-tight">
-              {t("linkDevice.haveCode")}
-            </p>
-            <p className="text-sm leading-relaxed">
-              {t("linkDevice.adoptAccountHint")}
-            </p>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              {t("linkDevice.directConnectionHint")}
-            </p>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label
-                htmlFor="link-device-peer"
-                className="block text-xs font-medium text-muted-foreground"
-              >
-                {t("linkDevice.device")}
-              </label>
-              <Button
-                variant="ghost"
-                size="sm"
-                data-testid="link-refresh-devices"
-                disabled={busy || refreshStatus === "loading"}
-                onClick={() => void refreshDevices()}
-              >
-                {t(
-                  refreshStatus === "loading"
-                    ? "linkDevice.refreshing"
-                    : "linkDevice.refreshDevices",
-                )}
-              </Button>
-            </div>
-            <AppSelect
-              id="link-device-peer"
-              value={selectedPeer?.user_id ?? ""}
-              disabled={busy}
-              aria-describedby="link-device-route-hint"
-              onChange={(e) => {
-                if (joinPeer !== e.target.value) {
-                  setJoinCode("");
-                  setAccountChangeConfirmed(false);
-                }
-                setJoinPeer(e.target.value);
-                setLinkError(null);
-              }}
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm transition-colors hover:border-ring focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background [@media(hover:none)]:min-h-11"
-            >
-              <option value="">{t("linkDevice.pickDevice")}</option>
-              {pairingPeers.map((p) => (
-                <option key={p.user_id} value={p.user_id}>
-                  {p.name || t("common.unnamed")} ({shortId(p.user_id)})
-                </option>
-              ))}
-            </AppSelect>
-            <p
-              id="link-device-route-hint"
-              className="text-xs leading-relaxed text-muted-foreground"
-            >
-              {t(
-                !selectedPeer && hasUnavailablePeers
-                  ? "linkDevice.relayOnlyHint"
-                  : "linkDevice.deviceHint",
-              )}
-            </p>
-            {refreshStatus === "done" && (
-              <p role="status" className="text-xs text-muted-foreground">
-                {t("linkDevice.refreshStarted")}
-              </p>
-            )}
-            {refreshError && (
-              <p role="alert" className="break-words text-xs text-destructive">
-                {t("linkDevice.refreshFailed", { error: refreshError })}
-              </p>
-            )}
-            {selectedPeer && (
-              <div
-                data-testid="link-account-change"
-                className="space-y-1 break-words rounded-md bg-muted/50 p-3 text-sm leading-relaxed"
-              >
-                <p className="font-medium">
-                  {t("linkDevice.accountChange", { device: targetLabel })}
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                <p className="min-w-0 flex-[1_1_16rem] text-sm">
+                  {t("linkDevice.showOnOther")}
                 </p>
-                <p>
-                  {t("linkDevice.accountChangeIds", {
-                    current: myAccountId || "—",
-                    target: selectedPeer.account_id || selectedPeer.user_id,
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => cancelInvitation(false)}
+                >
+                  {t("linkDevice.cancelCode")}
+                </Button>
+              </div>
+              {!!invitation.unmapped && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {t("linkDevice.draftsUnmapped", {
+                    count: invitation.unmapped,
                   })}
                 </p>
-                <p className="text-xs text-muted-foreground">
-                  <code className="block break-all">
-                    {selectedPeer.user_id}
-                  </code>
-                  {t("linkDevice.localProfileHint")}
-                </p>
-              </div>
-            )}
-            <label
-              htmlFor="link-device-code"
-              className="block text-xs font-medium text-muted-foreground"
-            >
-              {t("linkDevice.pairingCode")}
-            </label>
-            <div className="space-y-3">
-              <Input
-                id="link-device-code"
-                placeholder={t("linkDevice.pairingCode")}
-                value={joinCode}
-                disabled={busy || !selectedPeer}
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                aria-describedby={
-                  linkError !== null
-                    ? "link-device-feedback"
-                    : "link-device-code-hint"
-                }
-                onChange={(e) => {
-                  if (e.target.value.trim()) setCodeExpired(false);
-                  setJoinCode(e.target.value);
-                  setLinkError(null);
-                }}
-                className="min-w-0 font-mono tracking-widest"
-              />
-              {selectedPeer && (
-                <label
-                  className="flex items-start gap-2 text-sm leading-relaxed"
-                  htmlFor="link-account-consent"
-                >
-                  <input
-                    id="link-account-consent"
-                    type="checkbox"
-                    className="mt-1 h-4 w-4 shrink-0 accent-signal"
-                    checked={accountChangeConfirmed}
-                    disabled={busy}
-                    onChange={(event) =>
-                      setAccountChangeConfirmed(event.target.checked)
-                    }
-                  />
-                  <span className="min-w-0 [overflow-wrap:anywhere]">
-                    {t("linkDevice.confirmAccountChange", {
-                      device: targetLabel,
-                    })}
-                  </span>
-                </label>
               )}
-              {(accountChangeConfirmed || (busy && !rotating)) && (
-                <p id="link-commit" className="text-sm">
-                  {t("linkDevice.linkCommit")}
-                </p>
-              )}
-              <Button
-                data-testid="link-adopt-account"
-                aria-describedby={
-                  accountChangeConfirmed || (busy && !rotating)
-                    ? "link-commit"
-                    : undefined
-                }
-                disabled={
-                  protectGateway ||
-                  !selectedPeer ||
-                  !joinCode.trim() ||
-                  !accountChangeConfirmed ||
-                  creatingCode ||
-                  !!invitation ||
-                  syncBusy ||
-                  busy
-                }
-                onClick={doLink}
-                aria-busy={busy && !rotating}
-                className="h-auto min-h-10 w-full whitespace-normal py-2"
-              >
-                {busy && !rotating && (
-                  <span aria-hidden="true" className="connection-pulse" />
-                )}
-                <span
-                  aria-live="polite"
-                  className="min-w-0 [overflow-wrap:anywhere]"
-                >
-                  {t(
-                    busy && !rotating
-                      ? "linkDevice.connecting"
-                      : "linkDevice.adoptAccount",
-                    {
-                      device: targetLabel || t("linkDevice.selectedDevice"),
-                    },
-                  )}
-                </span>
-              </Button>
-            </div>
-            <p
-              id="link-device-code-hint"
-              className="text-xs leading-relaxed text-muted-foreground"
-            >
-              {t("linkDevice.codeHint")}
-            </p>
-            {linkError !== null && (
-              <div
-                ref={linkFeedback}
-                id="link-device-feedback"
-                role="alert"
-                className="space-y-2 break-words text-sm"
-              >
-                <p className="font-medium text-destructive">
-                  {t(linkFailureKey(linkError))}
-                </p>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {t("linkDevice.retryHint")}
-                </p>
-                <details className="text-xs text-muted-foreground">
-                  <DisclosureSummary className="cursor-pointer py-1">
-                    {t("linkDevice.technicalDetails")}
-                  </DisclosureSummary>
-                  <p className="mt-1 whitespace-pre-wrap break-words">
-                    {errorMessage(linkError)}
+            </section>
+          ) : (
+            <>
+              <section className="grid items-start gap-4 sm:grid-cols-2 sm:gap-6">
+                <div className="min-w-0 space-y-3">
+                  <h3 className="font-display text-lg font-semibold tracking-tight">
+                    {t("linkDevice.addComputer")}
+                  </h3>
+                  <div
+                    data-testid="link-source-identity"
+                    className="flex items-start gap-3 rounded-lg bg-muted/60 p-3 text-sm"
+                  >
+                    <Monitor
+                      aria-hidden="true"
+                      className="mt-0.5 size-5 shrink-0 text-primary"
+                    />
+                    <div className="min-w-0 space-y-1">
+                      {user?.username && (
+                        <p className="font-medium">
+                          {t("linkDevice.sourceLoginName", {
+                            login: user.username,
+                          })}
+                        </p>
+                      )}
+                      {user?.display_name?.trim() && (
+                        <p>
+                          {t("linkDevice.sourceNickname", {
+                            nickname: user.display_name,
+                          })}
+                        </p>
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        {t("memberProfile.deviceId")}{" "}
+                        <bdi className="select-text break-all font-mono text-xs">
+                          {myDeviceId}
+                        </bdi>
+                      </p>
+                    </div>
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    {t("linkDevice.computerHint")}
                   </p>
-                </details>
-              </div>
-            )}
-            {linkCompatibility && (
-              <CompatibilityNotice
-                message={t("linkDevice.credentialsUpgrade")}
-                refreshLabel={t("linkDevice.refreshDevices")}
-                onRefresh={() => void refreshDevices()}
-                chooseLabel={t("createChannel.checkForUpdate")}
-                onChoose={() =>
-                  window.dispatchEvent(new Event("mesh-talk:open-about"))
-                }
-              />
-            )}
-            <details className="text-xs text-muted-foreground">
-              <DisclosureSummary className="cursor-pointer py-1">
-                {t("linkDevice.connectionTips")}
-              </DisclosureSummary>
-              <ul className="mt-2 list-disc space-y-1 pl-4 leading-relaxed">
-                <li>{t("linkDevice.networkTip")}</li>
-                <li>{t("linkDevice.awakeTip")}</li>
-                <li>{t("linkDevice.firewallTip")}</li>
-              </ul>
-            </details>
-          </section>
+                </div>
+                <div className="min-w-0 space-y-3">
+                  {syncChoice}
+                  <p className="text-sm text-muted-foreground">
+                    {t("linkDevice.beforeCode")}
+                  </p>
+                  {needsPolicy &&
+                    (syncError ? (
+                      <div className="space-y-2 text-sm">
+                        <p role="alert" className="[overflow-wrap:anywhere]">
+                          {syncError}
+                        </p>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          data-retry-policy=""
+                          onClick={() => refreshPolicy((value) => value + 1)}
+                        >
+                          {t("contactVisibility.retry")}
+                        </Button>
+                      </div>
+                    ) : (
+                      <p role="status" className="text-sm">
+                        {t("common.loading")}
+                      </p>
+                    ))}
+                  <Button
+                    className="h-auto min-h-10 w-full whitespace-normal px-4"
+                    ref={generate}
+                    data-testid="link-show-code"
+                    disabled={
+                      !sourceReady ||
+                      needsPolicy ||
+                      waitingForStop ||
+                      creatingCode ||
+                      busy ||
+                      syncBusy
+                    }
+                    aria-busy={creatingCode && !creatingPhone && !signingOut}
+                    onClick={() => void showCode()}
+                  >
+                    {creatingCode && !creatingPhone && !signingOut && (
+                      <Loader2
+                        aria-hidden="true"
+                        className="h-4 w-4 animate-spin motion-reduce:animate-none"
+                      />
+                    )}
+                    {!creatingCode && (
+                      <QrCode className="size-4" aria-hidden="true" />
+                    )}
+                    {t(
+                      creatingCode && !creatingPhone && !signingOut
+                        ? "common.loading"
+                        : "linkDevice.showCode",
+                    )}
+                  </Button>
+                </div>
+              </section>
+              <details className="border-t pt-2 text-sm" key={pane}>
+                <DisclosureSummary className="cursor-pointer py-1.5 font-medium text-primary">
+                  {t("linkDevice.receiveAccount")}
+                </DisclosureSummary>
+                <p className="my-2 text-sm">{t("linkDevice.signOutHint")}</p>
+                <Button
+                  variant="outline"
+                  data-testid="sign-out-to-pair"
+                  aria-busy={signingOut}
+                  className="h-auto min-h-10 whitespace-normal"
+                  disabled={
+                    protectGateway ||
+                    waitingForStop ||
+                    busy ||
+                    syncBusy ||
+                    creatingCode
+                  }
+                  onClick={(event) => void signOut("pair", event.currentTarget)}
+                >
+                  <LogOut aria-hidden="true" />
+                  {t(
+                    signingOut ? "common.loading" : "linkDevice.signOutToPair",
+                  )}
+                </Button>
+              </details>
+            </>
+          )}
         </div>
         <div id="link-pane-sync" hidden={pane !== "sync"} className="space-y-4">
           <section
@@ -2533,15 +2566,17 @@ function OwnedLinkDeviceDialog({
               )}
             </p>
             {loginStatus?.devices
-              .filter(
-                (device) => !directory?.revoked.includes(device.device_id),
-              )
+              .filter((device) => !revoked.has(device.device_id))
               .map((device) => (
                 <div
                   key={device.device_id}
                   className="space-y-1 border-t pt-2 text-xs leading-relaxed"
                 >
-                  <PairingDevice id={device.device_id} directory={directory} />
+                  <PairingDevice
+                    hints={hints}
+                    id={device.device_id}
+                    directory={directory}
+                  />
                   <p className="ms-11 text-muted-foreground">
                     {t(
                       device.phase === "unsupported"
@@ -2622,6 +2657,7 @@ function OwnedLinkDeviceDialog({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-foreground">
                       <PairingDevice
+                        hints={hints}
                         id={device.device_id}
                         directory={directory}
                       />
@@ -2693,6 +2729,7 @@ function OwnedLinkDeviceDialog({
                             className="py-2"
                           >
                             <PairingDevice
+                              hints={hints}
                               id={device_id}
                               directory={directory}
                             />
@@ -2777,9 +2814,6 @@ function OwnedLinkDeviceDialog({
                 : "text-sm font-medium text-signal"
             }
           >
-            {!msgIsError && msg === t("linkDevice.linked") && (
-              <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-            )}
             {msg}
           </p>
         )}
@@ -2793,13 +2827,6 @@ const previewOrigin =
   "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev";
 type GatewayDraft = { host?: string; sites?: string[] };
 type GatewaySettings = Awaited<ReturnType<typeof chat.phoneGatewaySettings>>;
-
-// Never retain URL credentials, invitation fragments, queries or their
-// escaped forms in a login-scoped editor. Blank the field instead of
-// extracting a trusted origin from the rejected input.
-function gatewayField(value: string) {
-  return /[#?@%=&]/.test(value) ? "" : value;
-}
 
 // A collapsed or reopened editor discards the host snapshot. Only real
 // edits should survive that boundary and override a newly read value.
@@ -2823,6 +2850,20 @@ function gatewayChanges(
 
 // Only accept the origin or the installation URL. Avoid silently granting
 // a whole site when an unrelated path, credentials or an invitation was pasted.
+// Accept the desktop-issued subset of scannedInvitation in pwa/src/app.ts.
+// Only the site selector can change the app origin. The chat target is appended
+// later by this view. Trust and certificate checks remain on the receiving app.
+function issuedPhoneGateway(url: string) {
+  if (url.length > 2304) return "";
+  const fields =
+    /^https:\/\/[^/]+\/mesh-talk\/pwa\/#link=[a-f0-9]{32}(?:\.[a-f0-9]{64}){3}\.(https:\/\/[^/?#&]+)(?:&tls=(?:none|1\.[vu]\.(\d{1,12})\.(\d{1,12})\.[a-f0-9]{64}))?(?:&ca=[a-f0-9]{64}\.[A-Za-z0-9_-]{400,1024})?$/.exec(
+      url,
+    );
+  if (!fields || (fields[2] && Number(fields[2]) >= Number(fields[3])))
+    return "";
+  return trustedOrigin(fields[1]) === fields[1] ? fields[1] : "";
+}
+
 function trustedOrigin(value: string) {
   const text = value.trim();
   if (!/^https:\/\/[^/?#@*%,\s\\]+(?:\/mesh-talk\/pwa)?\/?$/i.test(text))
@@ -2864,6 +2905,7 @@ function canRetryGateway(snapshot?: GatewaySettings) {
 }
 
 function PhoneGateway({
+  ownsPanel,
   onMismatch,
   unverified,
   writing,
@@ -2874,6 +2916,8 @@ function PhoneGateway({
   phoneGrant,
   directory,
   onDisclosure,
+  checkingGrants,
+  revoked,
   snapshot,
   setValue,
   busy,
@@ -2883,6 +2927,7 @@ function PhoneGateway({
   setDraft,
   clearSaved,
 }: {
+  ownsPanel: () => boolean;
   owner: string;
   writing: React.RefObject<Promise<unknown> | null>;
   setWriting: (value: boolean) => void;
@@ -2891,6 +2936,8 @@ function PhoneGateway({
   phoneGrant?: string;
   directory?: DeviceDirectory;
   onDisclosure: (visible: boolean) => void;
+  checkingGrants: boolean;
+  revoked: ReadonlySet<string>;
   snapshot: GatewaySettings | undefined;
   onMismatch: () => void;
   unverified: boolean;
@@ -2910,6 +2957,16 @@ function PhoneGateway({
   // Issuance can be rejected after the user opens the disclosure. Invalidate
   // that earlier read, including its failure, without overlapping host calls.
   const reread = useRef(false);
+  // The directory observer needs a snapshot. Cover the initial read and
+  // explicit refreshes before any grant rows exist. This flag alone never
+  // starts work, and is reset immediately before each read.
+  useLayoutEffect(
+    () =>
+      subscribeDocumentInvalidation(owner, () => {
+        if (panel.current?.open) reread.current = true;
+      }),
+    [owner, panel],
+  );
   useImperativeHandle(refresh, () => async () => {
     // An imperative open also queues a toggle event for this same visit.
     expanded.current = !!panel.current?.open;
@@ -2919,7 +2976,12 @@ function PhoneGateway({
   useEffect(() => {
     if (phoneGrant && panel.current) panel.current.open = true;
   }, [phoneGrant, panel]);
-  const value = snapshot && { ...snapshot, ...draft };
+  const value = snapshot && {
+    ...snapshot,
+    ...draft,
+    phones: snapshot.phones?.filter((id) => !revoked.has(id)),
+  };
+  const hints = deviceIdHints(value?.phones ?? []);
   const sites =
     draft.sites ?? (snapshot?.origin || productionOrigin).split(",");
   const origins = sites.map(trustedOrigin);
@@ -2928,7 +2990,18 @@ function PhoneGateway({
     origins.every(Boolean) &&
     uniqueOrigins.size === origins.length &&
     origins.join(",").length <= 2048;
-  const setSites = (sites: string[]) => setDraft({ ...draft, sites });
+  const [rejectedEdit, setRejectedEdit] = useState(false);
+  // Reject the entire change. Do not store any part of an invitation or
+  // discard the last safe edit when a private link is pasted over it.
+  const acceptEdit = (next: string) => {
+    const forbidden = /[#?@%=&]/.test(next) || !!pairingCode(next);
+    setRejectedEdit(forbidden);
+    return !forbidden;
+  };
+  const setSites = (sites: string[]) => {
+    setRejectedEdit(false);
+    setDraft({ ...draft, sites });
+  };
   const restart = needsGatewayRestart(snapshot);
   const status =
     snapshot?.managed && !snapshot.running
@@ -2946,13 +3019,44 @@ function PhoneGateway({
             : snapshot
               ? t("linkDevice.gatewaySetup")
               : "";
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<
+    | string
+    | {
+        device: string;
+        phones: GatewaySettings["phones"];
+        message: string;
+      }
+  >("");
+  // A removal result describes only the inventory that confirmed it.
+  // A changed or unavailable list must never inherit an earlier success.
+  const currentNotice =
+    typeof notice === "string"
+      ? notice
+      : notice.phones === snapshot?.phones &&
+          (!notice.phones?.includes(notice.device) ||
+            !revoked.has(notice.device))
+        ? notice.message
+        : "";
   const [mismatch, setMismatch] = useState(false);
   const [selected, select] = useState("");
   const previousDevice = useRef("");
+  useLayoutEffect(() => {
+    if (!busy && selected && !value?.phones?.includes(selected)) select("");
+  }, [busy, selected, value?.phones]);
   useEffect(() => {
     const root = panel.current;
     if (!root?.open || busy) return;
+    // A delayed result may have reopened a panel the user collapsed.
+    // Keep their position on the summary or elsewhere in the dialog.
+    if (
+      previousDevice.current &&
+      document.activeElement !== document.body &&
+      document.activeElement !== root.closest('[role="dialog"]') &&
+      !root.querySelector("[data-web-grants]")?.contains(document.activeElement)
+    ) {
+      previousDevice.current = selected;
+      return;
+    }
     if (selected)
       root.querySelector<HTMLButtonElement>("[data-cancel-revoke]")?.focus();
     else if (previousDevice.current) {
@@ -2987,18 +3091,32 @@ function PhoneGateway({
     } catch (error) {
       if (!reread.current || source !== panel.current) throw error;
     }
-    // The launcher stays busy until the fresh inventory settles.
-    return chat.phoneGatewaySettings(owner, undefined);
+    // Bound a burst to one follow-up. A second superseded result can
+    // still describe the settings, but cannot authorize grant actions.
+    if (document.hidden || isNativeWindowMinimized())
+      throw new Error(t("linkDevice.gatewayUnknown"));
+    reread.current = false;
+    const fresh = await chat.phoneGatewaySettings(owner, undefined);
+    return reread.current ? { ...fresh, phones: undefined } : fresh;
+  }
+  function revealResult(source: HTMLDetailsElement | null) {
+    if (!source || source !== panel.current || !ownsPanel() || source.open)
+      return;
+    // Consume the toggle so another read cannot clear the result.
+    expanded.current = true;
+    source.open = true;
   }
   async function revoke(device: string) {
-    if (!value || writeDisabled) return;
+    if (checkingGrants || writeDisabled || !value?.phones?.includes(device))
+      return;
+    const sourcePanel = panel.current;
     setBusy(true);
     setNotice("");
     try {
       await write(() => chat.revokePhoneAccess(owner, device));
       select("");
       setValue(undefined);
-      const current = await chat.phoneGatewaySettings(owner);
+      const current = await read();
       setValue(current);
       const result = t(
         current.phones?.includes(device)
@@ -3007,22 +3125,25 @@ function PhoneGateway({
             ? "linkDevice.gatewayRemoved"
             : "linkDevice.gatewayUnknown",
       );
-      setNotice(t("memberProfile.deviceId") + " " + device + " · " + result);
+      setNotice({
+        device,
+        phones: current.phones,
+        message: t("memberProfile.deviceId") + " " + device + " · " + result,
+      });
+      revealResult(sourcePanel);
     } catch (error) {
-      if (!isVerificationCanceled(error)) setNotice(errorMessage(error));
+      if (!isVerificationCanceled(error)) {
+        setNotice(errorMessage(error));
+        revealResult(sourcePanel);
+      }
     } finally {
       setBusy(false);
     }
   }
   async function update(change?: [string, string]) {
     if (busy || (change && issuing)) return;
-    const collapsed = !change && !panel.current?.open ? panel.current : null;
-    const revealRetry = () => {
-      if (!collapsed || collapsed !== panel.current) return;
-      // Consume the disclosure's toggle so a second read cannot race the first.
-      expanded.current = true;
-      collapsed.open = true;
-    };
+    const sourcePanel = panel.current;
+    const initiator = document.activeElement;
     if (!change) setValue(undefined);
     select("");
     setBusy(true);
@@ -3039,17 +3160,26 @@ function PhoneGateway({
         setValue(undefined);
         setValue(await read());
         setMismatch(true);
+        revealResult(sourcePanel);
         return;
       }
       setValue(saved);
-      if (canRetryGateway(saved)) revealRetry();
+      if (canRetryGateway(saved)) revealResult(sourcePanel);
       if (!change && phoneGrant && saved.phones?.includes(phoneGrant))
         select(phoneGrant);
       if (change) {
         if (change[0]) clearSaved(draft);
         setNotice(t("linkDevice.gatewaySaved"));
-        if (needsGatewayRestart(saved)) {
-          const summary = panel.current?.querySelector("summary");
+        if (
+          needsGatewayRestart(saved) &&
+          sourcePanel &&
+          sourcePanel === panel.current &&
+          ownsPanel() &&
+          (document.activeElement === document.body ||
+            document.activeElement === initiator ||
+            document.activeElement === sourcePanel.closest('[role="dialog"]'))
+        ) {
+          const summary = sourcePanel.querySelector("summary");
           summary?.focus();
           summary?.scrollIntoView?.({ block: "center" });
         }
@@ -3058,7 +3188,7 @@ function PhoneGateway({
       if (!change) setValue(undefined);
       if (!isVerificationCanceled(error)) {
         setNotice(errorMessage(error));
-        revealRetry();
+        revealResult(sourcePanel);
       }
     } finally {
       setBusy(false);
@@ -3088,6 +3218,7 @@ function PhoneGateway({
       )}
       {status && (
         <p
+          id="link-gateway-status"
           data-gateway-status=""
           role="status"
           className={
@@ -3097,6 +3228,11 @@ function PhoneGateway({
           }
         >
           {status}
+          {snapshot &&
+            !snapshot.running &&
+            !unverified &&
+            canRetryGateway(snapshot) &&
+            ` · ${t("linkDevice.gateway")} → ${t("contactVisibility.retry")}`}
         </p>
       )}
       <details
@@ -3129,6 +3265,9 @@ function PhoneGateway({
           value && (
             <div className="grid gap-2 py-2">
               <p>{t("linkDevice.gatewayHelp")}</p>
+              {rejectedEdit && (
+                <p role="alert">{t("linkDevice.rejectPrivateLink")}</p>
+              )}
               <label>
                 {t("linkDevice.gatewayHost")}
                 <Input
@@ -3136,9 +3275,10 @@ function PhoneGateway({
                   disabled={writeDisabled}
                   placeholder="computer.local"
                   autoComplete="off"
-                  onChange={(e) =>
-                    setDraft({ ...draft, host: gatewayField(e.target.value) })
-                  }
+                  onChange={(e) => {
+                    if (acceptEdit(e.target.value))
+                      setDraft({ ...draft, host: e.target.value });
+                  }}
                 />
               </label>
               <fieldset className="grid min-w-0 gap-2">
@@ -3156,13 +3296,15 @@ function PhoneGateway({
                       spellCheck={false}
                       autoCapitalize="none"
                       placeholder="https://chat.example.org"
-                      onChange={(e) =>
-                        setSites(
-                          sites.map((entry, i) =>
-                            i === index ? gatewayField(e.target.value) : entry,
-                          ),
-                        )
-                      }
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        if (acceptEdit(next))
+                          setSites(
+                            sites.map((entry, i) =>
+                              i === index ? next : entry,
+                            ),
+                          );
+                      }}
                     />
                     {sites.length > 1 && (
                       <Button
@@ -3219,7 +3361,12 @@ function PhoneGateway({
               </fieldset>
               <div className="flex gap-2">
                 <Button
-                  disabled={writeDisabled || !value.host.trim() || !valid}
+                  disabled={
+                    writeDisabled ||
+                    rejectedEdit ||
+                    !value.host.trim() ||
+                    !valid
+                  }
                   onClick={() =>
                     void update([
                       value.host.trim().toLowerCase(),
@@ -3243,7 +3390,11 @@ function PhoneGateway({
           )
         )}
         {value?.phones && (
-          <section className="mt-3 space-y-2 border-t pt-3" data-web-grants="">
+          <section
+            className="mt-3 space-y-2 border-t pt-3"
+            data-web-grants=""
+            aria-busy={checkingGrants}
+          >
             <h3 className="font-display font-semibold">
               {t("linkDevice.webDevices")} · {value.phones.length}
             </h3>
@@ -3259,6 +3410,7 @@ function PhoneGateway({
                 <div key={device} className="space-y-2 py-3">
                   <div className="flex items-center gap-2">
                     <PairingDevice
+                      hints={hints}
                       id={device}
                       directory={directory}
                       grant
@@ -3266,7 +3418,7 @@ function PhoneGateway({
                     />
                     {selected !== device && (
                       <Button
-                        disabled={writeDisabled}
+                        disabled={writeDisabled || checkingGrants}
                         variant="outline"
                         aria-label={[
                           t("linkDevice.reviewGrant"),
@@ -3300,7 +3452,7 @@ function PhoneGateway({
                         {t("linkDevice.revokeScope")}
                       </p>
                       <Button
-                        disabled={writeDisabled}
+                        disabled={writeDisabled || checkingGrants}
                         variant="destructive"
                         aria-label={[
                           t("linkDevice.gatewayRevoke"),
@@ -3330,12 +3482,16 @@ function PhoneGateway({
         )}
         {mismatch && <p role="alert">{t("linkDevice.gatewayMismatch")}</p>}
         <p role="status" className="[overflow-wrap:anywhere]">
-          {busy
+          {busy || checkingGrants
             ? t("common.loading")
-            : notice ||
-              (value?.running && !value.phones && !restart
-                ? t("linkDevice.gatewayUnknown")
-                : "")}
+            : value?.running && !value.phones && !restart
+              ? [
+                  t("linkDevice.gatewayUnknown"),
+                  typeof notice === "string" && notice,
+                ]
+                  .filter(Boolean)
+                  .join(" ")
+              : currentNotice}
         </p>
         {!busy && !unverified && canRetryGateway(snapshot) && (
           <Button variant="outline" onClick={() => void update()}>
