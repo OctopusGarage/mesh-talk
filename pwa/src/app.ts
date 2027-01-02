@@ -485,7 +485,7 @@ function updateNodes(report = true) {
     peer,
     peer && officeRoute,
     peer && backupOffice,
-    [...new Map([...backups, ...accountOffices, ...savedOffices]
+    [...new Map([...savedOffices, ...backups, ...accountOffices]
       .filter(allowedOffice).map(o => [o.key, o])).values()],
     listener.desktopStates(),
     restrictions.flatMap(r => r.url ? [{ key: r.key, url: r.url }] : []),
@@ -2269,7 +2269,14 @@ function scheduleLease() {
     const available = nodes.filter(o => !officeRetryDelay(o));
     if (available.length)
       await renewPhone(
-        available,
+        available.map(office => ({
+          ...office,
+          routeHint(mailbox, forwarding, until, peerRouteMs) {
+            if (!ready() || grants !== permissions || !allowedOffice(office)) return;
+            listener.routeHint(office, mailbox, forwarding, target === recipient ? until : undefined,
+              target === recipient ? peerRouteMs : undefined);
+          },
+        })),
         target,
         () => {
           if (grants !== permissions || !ready()) throw new DOMException("Inactive", "AbortError");
@@ -3797,6 +3804,7 @@ async function officeRequest(
   target: Contact,
   hint: Office & { accountOnly?: true },
   current: () => boolean,
+  verifyOnly = false,
 ) {
   const device = await loadDevice();
   const { certificate } = required(await savedBinding());
@@ -3821,6 +3829,10 @@ async function officeRequest(
       action,
       0,
     );
+    if (verifyOnly) {
+      if (!admitted) throw new ConnectionProblem(new URL(hint.url).origin, 403);
+      return result;
+    }
     if (admitted && current() && binding === linked) {
       const name = accountOfficeKey(binding);
       await officeWrite(async () => {
@@ -4859,7 +4871,7 @@ async function maintainLinks(
           recent: boxes.join(""),
           requireLiveScope: peer !== accountEndpoint && sameAccount && officeRoute?.key === office.key,
           watchRevision: inboxGeneration,
-          bias: addressScope(office.url) === "public" ? 180 : 60,
+          bias: 60,
           async proof(signal: AbortSignal, live: (enabled: boolean) => void) {
             let multi = false;
             const sign = (id: string) =>
@@ -4969,7 +4981,8 @@ async function readStandby(target: Contact, via: Endpoint, epoch: number) {
     const fromNotice = office && office.key === noticeStandby?.key &&
       office.url === noticeStandby.url;
     if (fromNotice) noticeStandby = undefined;
-    if (!fromNotice && !listener.ready(office)) continue;
+    const httpOnly = office && listener.httpOnly(office) && allowedOffice(office);
+    if (!fromNotice && !httpOnly && !listener.ready(office)) continue;
     const observed = listener.desktopId();
     const restored = !office && desktopReadyEpoch === epoch;
     if (!office) desktopReadyEpoch = undefined;
@@ -5003,11 +5016,11 @@ async function readStandby(target: Contact, via: Endpoint, epoch: number) {
       }
       paint(rows);
       if (
-        office && !fromNotice &&
+        office && !fromNotice && !httpOnly &&
         retry.hidden &&
         listener.ready(via) &&
         Date.now() >= nextProbe &&
-        listener.cost(office) + 75 < listener.cost(via) &&
+        listener.better(office, via) &&
         !(await hasOfficeWork(target, officeRoute))
       ) {
         guard();
@@ -5200,7 +5213,7 @@ async function check(now = false) {
           best &&
           best.key !== via?.key &&
           listener.ready(best) &&
-          listener.cost(best) + 75 < listener.cost(via)
+          listener.better(best, via)
         )
           invalidate(best);
       }
@@ -5239,6 +5252,10 @@ async function check(now = false) {
     reading = false;
     refresh.disabled = !!sending;
     refresh.removeAttribute("data-automatic");
+    if (active() && target === recipient && epoch === routeEpoch && !dirty.size) {
+      const other = listener.nextHttpStandby(via);
+      if (other && allowedOffice(other)) invalidate(other);
+    }
     finishChatWork();
   }
 }
@@ -5252,7 +5269,8 @@ async function submitOffices(
   eventIds?: string[],
   explicitRetry = false,
 ) {
-  const alternatives = listener.rank(choices).filter(o =>
+  // Recovery can concern a different recipient from the open chat.
+  const alternatives = listener.rank(choices, !eventIds).filter(o =>
     o.key !== via.key && !officeRetryDelay(o)).slice(0, 2);
   const routes = [via, ...alternatives].filter(allowedOffice);
   const ready = alternatives.find(o => listener.ready(o));
@@ -5265,6 +5283,7 @@ async function submitOffices(
   for (const [index, office] of routes.entries()) {
     if (!current()) return 0;
     try {
+      const started = performance.now();
       const count = await panel.watch(office, () =>
         deliverPending(office, peer, {
           current, eventIds, explicitRetry,
@@ -5274,7 +5293,7 @@ async function submitOffices(
         }),
       );
       if (count) {
-        listener.result(office, true);
+        listener.result(office, true, undefined, (performance.now() - started) / count);
         if (!eventIds && office.key !== via.key && current() && via === officeRoute)
           await useBackup(office);
         return count;
@@ -5562,11 +5581,12 @@ async function send(text?: string, automatic = false) {
         // A known outage must not pin a new message to the failed office.
         // Keep the local commit independent of any network preflight.
         const via = officeRoute;
-        if (via && officeRetryDelay(via) && !(await hasOfficeWork(target, via)) &&
+        const candidate = via && listener.rank(backups).find(o =>
+          o.key !== via.key && listener.better(o, via));
+        if (via && candidate && (officeRetryDelay(via) || Date.now() >= nextProbe) &&
+            !(await hasOfficeWork(target, via)) &&
             target === recipient && via === officeRoute && active()) {
-          const next = listener.rank(backups).find(o =>
-            o.key !== via.key && !officeRetryDelay(o) && listener.ready(o));
-          if (next) await useBackup(next);
+          if (listener.better(candidate, via)) await useBackup(candidate);
         }
         // A failed flush can leave an older revision of this same edit.
         // queueText compares that revision inside its enqueue transaction.
@@ -5576,7 +5596,7 @@ async function send(text?: string, automatic = false) {
           submission.text,
           officeRoute,
           clear ? owner : undefined,
-          backupOffice && backups.map((o) => o.key),
+          backupOffice && listener.rank(backups).map((o) => o.key),
         );
         if (clear) {
           owner.generation++;
@@ -5751,6 +5771,7 @@ async function refreshOfficeSettings(binding: Binding): Promise<void> {
   backups = orderedOffices([...choice.backups, officeRoute, ...accountOffices], choice.backup);
   backupOffice = backups[0];
   $("transit").open = false;
+  $("transit").hidden = !transitOffice();
   $("setup-result").hidden = true;
   clearTrust();
   setBaseHints(baseHints);
@@ -5792,6 +5813,62 @@ function manageOffice(office: Office, anchor: HTMLButtonElement) {
   scope.textContent = enabled
     ? t("Turning it off stops routing here and keeps your settings. Other devices and notification subscriptions are unchanged.", "停用后本机不再通过它收发消息，保留配置。其他设备和通知订阅不变。")
     : t("Turn it on to use this office again on this device. Pending deliveries can resume.", "启用后本机可以再次使用此邮局，待发消息可能继续投递。");
+  const target = accountEndpoint ?? recipient;
+  const join = $("managed-join") as HTMLButtonElement;
+  const verifyOnly = !!office.presence;
+  join.hidden = !enabled || !target;
+  join.disabled = false;
+  join.textContent = verifyOnly
+    ? t("Check connection", "检测连接")
+    : t("Verify access and connect", "验证权限并接入");
+  if (!join.hidden && !verifyOnly)
+    scope.textContent = t(
+      "Connecting checks this account’s access and adds the office to automatic routing. It can see your presence while the app is open.",
+      "接入时会验证账号权限并加入自动选路。应用在前台时，这个邮局可以看到你的在线状态。",
+    );
+  join.onclick = async () => {
+    if (!target || join.disabled || sending || binding !== linked) return;
+    const current = () => manager.open && linked === binding && allowedOffice(office) &&
+      !document.hidden && !$("privacy-gate").open && target === (accountEndpoint ?? recipient);
+    join.disabled = toggle.disabled = remove.disabled = cancel.disabled = true;
+    error.hidden = true;
+    try {
+      await panel.watch(office, async () => {
+        await checkOffice({ ...office, signal: AbortSignal.timeout(6000) });
+        if (!current()) throw new DOMException("Setup closed", "AbortError");
+        const request = await officeRequest(target, { ...office, accountOnly: true }, current, verifyOnly);
+        const page = await request("read");
+        if (!current()) throw new DOMException("Setup closed", "AbortError");
+        if (!page || (!verifyOnly && !accountOffices.some(o => o.key === office.key && o.url === office.url)))
+          throw new ConnectionProblem(office.url, 403);
+      });
+      if (!current()) return;
+      if (verifyOnly) {
+        if (!listener.ready(office)) {
+          listener.networkChanged();
+          scheduleLease();
+        }
+        manager.close();
+        result.textContent = t("Identity and account access verified", "邮局身份及账号权限验证通过") + " · " + host;
+        result.hidden = false;
+        return;
+      }
+      officeChanges?.postMessage("changed");
+      await refreshOfficeSettings(binding);
+      if (!current()) return;
+      manager.close();
+      result.textContent = t("Added to automatic routing", "已加入自动选路") + " · " + host;
+      result.hidden = false;
+    } catch (problem) {
+      if (!current()) return;
+      error.textContent = httpStatus(problem) === 403
+        ? t("This account needs approval from the office.", "请先向邮局管理员申请账号授权。")
+        : describe(problem, true);
+      error.hidden = false;
+    } finally {
+      join.disabled = toggle.disabled = remove.disabled = cancel.disabled = false;
+    }
+  };
   toggle.hidden = false;
   toggle.textContent = enabled ? t("Turn off on this device", "在本机停用") : t("Turn on on this device", "在本机启用");
   remove.textContent = t("Delete from this device…", "从本机删除…");
@@ -5831,7 +5908,7 @@ function manageOffice(office: Office, anchor: HTMLButtonElement) {
   remove.onclick = () => {
     if (remove.hasAttribute("data-confirm")) return void commit("delete");
     heading.textContent = t("Delete this post office?", "删除这个邮局？");
-    kind.hidden = toggle.hidden = true;
+    kind.hidden = toggle.hidden = join.hidden = true;
     scope.textContent = t(
       "This removes the connection from all chats on this device. Chats and queued messages stay. Messages without another approved route will wait. Account access and push subscriptions are separate.",
       "移除本机所有会话中的这条线路，保留聊天记录和待发消息。没有其他已授权线路的消息会等待。账号授权和通知订阅需另行管理。",
@@ -5969,9 +6046,9 @@ async function failover(error: unknown) {
     active();
   if (!current() || (officeRoute && (await hasOfficeWork(target, officeRoute))))
     return;
-  for (const candidate of listener.rank(backups)) {
+  const candidates = listener.rank(backups).filter(o => o.key !== officeRoute?.key && !officeRetryDelay(o));
+  for (const candidate of candidates.slice(0, 2)) {
     if (!current()) return;
-    if (candidate.key === officeRoute?.key || officeRetryDelay(candidate)) continue;
     if (backups.length > 1) {
       try {
         // Identity alone can succeed even when storage is unavailable. A
@@ -6033,14 +6110,22 @@ $("use-backup").onclick = () => {
 
 // A settings visit reads the office's current revision once. Never mirror
 // consent into browser storage or assume a timed-out change succeeded.
-function transitOffice() {
+function transitChoices() {
   const hosted = hostedOffice(new URL("./", location.href).href);
-  const choices = [...savedOffices, ...backups, ...accountOffices];
-  return choices.find(o => hosted && o.key === hosted.key && new URL(o.url).origin === hosted.url)
-    ?? choices.find(o => o.key === selectedOffice?.key && addressScope(o.url) === "public");
+  const choices = [...accountOffices, ...backups, ...savedOffices]
+    .filter(o => allowedOffice(o) && addressScope(o.url) === "public");
+  const shared = choices.find(o => hosted && o.key === hosted.key && new URL(o.url).origin === hosted.url);
+  return rankOffices(choices, shared);
+}
+const transitPicker = $("transit-office") as HTMLSelectElement;
+function transitOffice() {
+  const choices = transitChoices();
+  return choices.find(o => o.key === transitPicker.value) ?? choices[0];
 }
 let transitVisit = 0;
-$("transit").ontoggle = () => {
+transitPicker.onchange = showTransit;
+$("transit").ontoggle = showTransit;
+function showTransit() {
   const visit = ++transitVisit;
   const binding = linked, office = transitOffice(), section = $("transit");
   const deviceButton = $("transit-change"), accountButton = $("transit-account");
@@ -6054,10 +6139,15 @@ $("transit").ontoggle = () => {
   };
   hideActions();
   if (!section.open || !office || !binding) return;
+  const choices = transitChoices();
+  transitPicker.replaceChildren(...choices.map(o => new Option(new URL(o.url).host, o.key)));
+  transitPicker.value = office.key;
+  $("transit-picker").hidden = choices.length < 2;
+  $("transit-host").hidden = choices.length > 1;
   $("transit-host").textContent = new URL(office.url).hostname;
   const current = () => visit === transitVisit && linked === binding && section.open &&
     dialog.open && !$("privacy-gate").open && !$("connections").hidden &&
-    transitOffice()?.key === office.key;
+    transitOffice()?.key === office.key && transitOffice()?.url === office.url;
   type Change = {
     network: string; revision: number; enabled: boolean;
     scope: "device" | "account" | "follow"; accountRevision?: number;
@@ -6091,13 +6181,16 @@ $("transit").ontoggle = () => {
             (change.accountRevision !== undefined && (!shared ||
               (change.scope !== "account" && followsAccount !== (change.scope === "follow")))))))
         throw Error("Invalid transit policy");
+      if (!enabled || typeof result.connected === "boolean")
+        listener.routeHint(office, "", enabled && result.connected, undefined, enabled ? undefined : 0);
       const deviceState = enabled ? t("On for this device", "本机已开启") : t("Off for this device", "本机已关闭");
       const accountState = followsAccount ? t("Follows account", "跟随账号")
         : accountEnabled ? t("Account on", "账号已开启") : t("Account off", "账号已关闭");
       status.textContent = [
         deviceState,
         shared ? accountState : "",
-        enabled && result.connected !== true ? t("Office connection unconfirmed", "尚未确认转运邮局已连接") : "",
+        result.connected === true ? t("Forwarding network connected", "转运网络已连接")
+          : enabled ? t("Office connection unconfirmed", "尚未确认转运邮局已连接") : "",
       ].filter(Boolean).join(" · ");
       const edit = (scope: Change["scope"], value: boolean) =>
         void refresh({network,revision,enabled:value,scope,accountRevision: shared ? accountRevision : undefined});
@@ -6126,7 +6219,7 @@ $("transit").ontoggle = () => {
     deviceButton.hidden = false;
   }
   void refresh();
-};
+}
 function showOffices(list: Office[], office: Office) {
   savedOffices = list;
   updateNodes();

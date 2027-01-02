@@ -61,7 +61,7 @@ impl Inbox {
 
 impl Settings {
     fn validate(&self) -> io::Result<()> {
-        if self.upstreams.len() > 4
+        if self.upstreams.len() > super::office_upstream::MAX_UPSTREAMS
             || self.upstreams.iter().any(|name| {
                 !name.ends_with(".json")
                     || !name
@@ -188,7 +188,9 @@ mod tests {
             settings.upstreams = vec![bad.into()];
             assert!(settings.validate().is_err());
         }
-        settings.upstreams = vec!["upstream-a.json".into(); 5];
+        settings.upstreams = vec!["upstream-a.json".into(); 6];
+        assert!(settings.validate().is_ok());
+        settings.upstreams.push("upstream-b.json".into());
         assert!(settings.validate().is_err());
         settings.upstreams.clear();
         for bad in [

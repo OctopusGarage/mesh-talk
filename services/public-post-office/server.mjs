@@ -1,3 +1,4 @@
+import { peerConfig } from "./office-peers.mjs";
 import { directAccounts, transitNetwork } from "./transit.mjs";
 // Single process per private directory. Terminate HTTPS at a reverse proxy.
 import { createServer } from "node:http";
@@ -13,6 +14,7 @@ import { openOfficeStorage } from "./node-office-storage.mjs";
 process.umask(0o077);
 const [settings, dir, port = "8787"] = process.argv.slice(2);
 const env = JSON.parse(readFileSync(settings, "utf8"));
+peerConfig(env);
 if (
   !checks.pwaOrigins(env.PWA_ORIGIN).length ||
   !env.NODE_SIGNING_PKCS8 ||
@@ -72,6 +74,7 @@ for (const id of [...configured,...direct.filter(id => !configured.includes(id))
   const account = new Account(
     {
       storage,
+      localTransitReady: networkId => accounts.get(networkId)?.transitConnected(networkId) === true,
       sendSocket: sendNodeOfficeFrame,
       getTags: (s) => sockets.get(s) ?? [],
       getWebSockets: (tag) =>

@@ -642,7 +642,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     });
     await capturePhone(page, "partial-setup");
     await page.evaluate(async () => {
-      const { orderedOffices } = await import("./routes.js");
+      const { orderedOffices, addressScope } = await import("./routes.js");
       const lan = { key: "lan", url: "https://desktop.local:8878" };
       const remote = { key: "public", url: "https://example.workers.dev" };
       const full = Array.from({ length: 8 }, (_, i) => ({
@@ -659,6 +659,11 @@ export async function verifyOffice(page, origin, tls, listen, native) {
         combined[0] !== nearby[0] ||
         orderedOffices(combined, full[7])[0] !== full[7]
       ) throw Error("A full public list displaced the LAN directory");
+      const late = { key: "later", url: "https://example.hostless.app" };
+      if (addressScope(late.url) !== "public" ||
+          addressScope(late.url + ".invalid") !== "unknown" ||
+          !orderedOffices([...combined, late]).includes(late))
+        throw Error("Saved office was lost or misclassified");
       const offices = orderedOffices([remote, lan, lan]);
       const preferred = orderedOffices(offices, remote);
       const saved = JSON.parse(
@@ -671,6 +676,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       )
         throw Error("Backup order changed");
     });
+    await page.evaluate(checkOfficeHealth);
     await verifyOfficeControls(page, office);
     await returnToOfficeChat(page);
     console.log(
@@ -802,6 +808,48 @@ async function returnToOfficeChat(page) {
 // Use the paired installation and an isolated, never-contacted second route.
 // A refresh must not let discovery, another chat or an old preference bypass
 // a device choice. The approved live office is restored before the send rig.
+export async function checkOfficeHealth() {
+  const { routePanel } = await import("./routes.js");
+  const { ConnectionProblem } = await import("./connection.js");
+  const list = document.getElementById("nodes");
+  const bar = document.getElementById("forwarding");
+  const saved = [...list.querySelector("ul").childNodes];
+  const hidden = [list.hidden, bar.hidden];
+  try {
+    const office = { key: "test", url: "https://test.workers.dev", presence: true };
+    const panel = routePanel(en => en);
+    const binding = { gateway: "https://desktop.local" };
+    panel.configure(binding, undefined, undefined, undefined, [office]);
+    const status = list.querySelector("li:last-child small");
+    const expect = state => {
+      if (status.dataset.state !== state) throw Error("Unexpected route state " + status.dataset.state);
+    };
+    const fail = code => panel.watch(office, async () => {
+      throw new ConnectionProblem(office.url, code);
+    }).catch(() => {});
+    panel.live(office, false);
+    expect("disconnected");
+    await fail(0);
+    expect("failed");
+    panel.live(office, true, 20);
+    expect("degraded");
+    if (!status.textContent.includes("Connected")) throw Error("Recovered heartbeat hidden");
+    await fail(403);
+    panel.live(office, true, 24);
+    expect("denied");
+    await fail(429);
+    expect("limited");
+    await panel.watch(office, async () => 1);
+    expect("reachable");
+    panel.configure(binding, undefined, undefined, undefined, [], [], [office]);
+    panel.live(office, true);
+    expect("disabled");
+  } finally {
+    list.querySelector("ul").replaceChildren(...saved);
+    [list.hidden, bar.hidden] = hidden;
+  }
+}
+
 async function verifyOfficeControls(page, office) {
   const row = (host) => page.locator("#nodes li").filter({ hasText: host });
   const host = new URL(office).host;

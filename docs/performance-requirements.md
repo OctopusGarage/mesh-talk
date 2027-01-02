@@ -2147,7 +2147,7 @@ Exercise refusal and recovery in `verifyDesktopRecovery`.
 
 The separate gateway directory considers at most 32 live LAN listener
 identities in stable key order, plus eight configured suggestions. Keep the
-16 approved office and six active office socket budgets independent. Use
+signed 16-office directory limit independent of saved approvals and the four active office sockets. Use
 two concurrent 200 ms queries per discovery owner and reuse a complete
 batch for 30 seconds. An unchanged signed digest omits the directory.
 Coalesce office membership changes for 500 ms and phone wake bursts for
@@ -2208,8 +2208,14 @@ and the office capability tests before changing this budget.
 Reuse the foreground heartbeat for desktop latency. Bound discovered
 computers to the account roster of 64 and reuse failed connection slots
 at their existing backoff deadlines. Exercise four desktop sockets
-alongside six LAN and public office sockets from at most sixteen approved
-offices. Limit presence renewal and directory exchange to eight hosts per
+alongside four LAN and public office sockets. Exercise 26 approved offices
+with one disabled, including a late low-latency candidate. Keep at most one
+replacement per 30 seconds of healthy foreground heartbeats, with no new
+idle timer. Keep recipient and forwarding hints only on current links.
+Expire recipient evidence with its verified lease and forwarding evidence
+after 15 seconds. Reuse foreground presence replies and the local socket
+inventory without polling another partition. On the desktop share four watch permits and four HTTPS reader
+permits across configured offices. Limit presence renewal and directory exchange to eight hosts per
 pass, retaining the active route and ranking alternatives by observed cost. Reuse a failed slot within its own pool. A private gateway record is
 bounded to 16 KiB. Group verified roots by fingerprint in connection details,
 retire download URLs on close and check at most two hosts at once on demand.
@@ -2354,6 +2360,32 @@ Keep the existing eight-envelope, 64 KiB wire page and verify at most
 eight additional custody signatures per bridge page. Reuse the existing
 expiry alarm, native mailbox retirement and change notifications. No
 additional startup fetch or recurring settings work is required.
+
+A public office stores at most four peer tickets per retained envelope
+(1,024 per full 256-envelope partition). Tickets reference the original
+ciphertext and retire on deletion or eviction. A due alarm takes at most
+four envelopes and permits one identity check per distinct pin and one
+transfer per ticket, with a shared six-second timeout per destination.
+Four same-peer envelopes take five HTTP requests on a cold page and four
+on a warm page. Keep at most four confirmed compact capabilities per
+account in memory for 60 seconds from challenge start. Invalidate on
+failure and refresh only on demand. Arm the first attempt immediately.
+Measure source custody through verified peer receipt on the source clock,
+separating scheduling, preparation and transfer from client delivery.
+Binary framing saves one byte per envelope byte plus ten bytes of JSON.
+Each account keeps at most 256 ephemeral outcomes in memory, with up to
+60 seconds of positive evidence and 15 seconds of negative evidence.
+A cold account has no hints. Reuse presence responses without extra reads
+or probes. Do not infer end-to-end latency from request counts. Verify a redirect and a forged
+receipt each retain one ticket, a valid retry leaves one copy and no ticket,
+and withdrawal prevents another transfer. Idle offices do no peer polling.
+
+A managed LAN office admits six upstream scopes across its CLI and profile.
+Two services can each use one directory, one account and one transit session.
+Keep one in-flight page per scope, independent reconnect backoff and the
+existing shared 512-entry profile bound. Verify six accepted scopes and
+rejection of a seventh. A manual phone connection check uses a single
+identity check and scoped read flow without introducing a polling timer.
 
 [Independent directory queries](network/post-office-federation.md#public-discovery-through-a-lan-office)
 reuse the foreground renewal and inventory socket. With publication enabled,

@@ -164,6 +164,40 @@ has already confirmed. With one public upload in flight, use the remaining
 initial LAN slot for a fresh zero-hop introduction. Reuse existing limits
 and the [delivery owner](network-design-reference.md#delivery-clocks).
 
+## Forward addressed custody directly between trusted public offices
+
+A phone can use a different public office from its contact even when every
+LAN connector is offline. Use one mutually pinned hop for new, addressed
+envelopes with effective forwarding permission at each endpoint. Preserve
+the original deadline and event ID. Keep imports out of both export paths.
+The source owns retries until signed peer custody, withdrawal or expiry.
+Arm the existing alarm immediately. Reuse a pinned peer's compact HTTPS
+capability for up to 60 seconds after a successful exchange to avoid an
+extra round trip on consecutive messages. Verify each signed receipt and
+renegotiate on failure. Rank signed custody below verified contact reachability.
+Keep forwarding evidence local to the sending device and mailbox.
+See [public peers](network/post-office-federation.md#connect-two-public-offices).
+
+## Trust each discovery office explicitly
+
+Two public offices can serve the same account through one LAN relay. Keep
+independent inventories and checkpoints, verify exclusions against the
+issuing pin and apply a verified exclusion across the local account. Keep
+the presence directory and transit network separate from personal grants.
+See [account discovery](network/post-office-federation.md#discover-account-mailboxes-from-a-native-office).
+
+## Separate approved offices from live connections
+
+A saved address needs verified access before account-wide use. Keep all
+approved choices available for selection, including those beyond one signed
+directory page. Limit concurrent network work, rotate waiting watches and
+retain the current sender during ambiguous custody. Keep pending delivery
+authority, signed directory sizes and per-office cursors independent of the
+live pool. Select each forwarding authority independently. Prefer verified
+recipient paths and live forwarding over latency alone. An active network
+watch does not prove delivery. See [phone routing](network/post-office-federation.md#foreground-phone-notifications)
+and [desktop routing](network/post-office-federation.md#connect-a-signed-in-desktop-to-a-public-mailbox).
+
 ## Address eligible mail within one public office
 
 Two certified clients on the same office can exchange opaque pairwise mail

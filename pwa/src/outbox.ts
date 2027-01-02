@@ -11,6 +11,8 @@ import {
   restore,
 } from "./message-storage.js";
 export { localPreference, saveDraft } from "./message-storage.js";
+// Freeze a bounded set of approved alternatives at enqueue, independent of discovery.
+const envelopeRouteLimit = 16;
 // The ciphertext queued for retry and the advanced ratchet checkpoint commit together.
 import {
   loadDevice,
@@ -23,7 +25,7 @@ import { makeReceipt, openReceipt } from "./receipt.js";
 import { federatedMailbox, wrapMail, openMail, newMessageId } from "./mailbox.js";
 import { ConnectionProblem } from "./connection.js";
 import { readRestrictions } from "./office-access.js";
-import { mailRequest, officeCandidateLimit, OfficeUnavailable } from "./office.js";
+import { mailRequest, OfficeUnavailable } from "./office.js";
 import {
   GatewayError,
   accountChat,
@@ -381,14 +383,14 @@ export async function queueText(
       const approved = office && [...new Set([
         office.key,
         ...(intent ? [intent.fallbackKey!, ...(intent.alternates ?? [])] : fallbackKeys ?? []),
-      ])].slice(0, officeCandidateLimit);
+      ])].slice(0, envelopeRouteLimit);
       const row: Row = {
         ...(office
           ? { officeKey: office.key, ...(approved && approved.length > 1 ? { officeSet: approved } : {}) }
           : fallbackKeys?.length
             ? {
                 fallbackKey: fallbackKeys[0],
-                alternates: fallbackKeys.slice(1, officeCandidateLimit),
+                alternates: fallbackKeys.slice(1, envelopeRouteLimit),
               }
             : {}),
         eventId: prepared.eventId,

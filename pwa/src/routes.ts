@@ -1,5 +1,4 @@
 import { sharedOffice } from "./install.js";
-import { officeCandidateLimit } from "./office.js";
 import { ConnectionProblem, element } from "./connection.js";
 
 import type { Office } from "./office-request.js";
@@ -10,6 +9,9 @@ type Health =
   | "unknown"
   | "reachable"
   | "failed"
+  | "limited"
+  | "disconnected"
+  | "degraded"
   | "invalid"
   | "denied"
   | "offline"
@@ -26,6 +28,7 @@ interface Row {
   requestFailed?: boolean;
   active?: boolean;
   paused?: boolean;
+  manual?: boolean;
   rtt?: number;
   time?: number;
   token?: object;
@@ -39,7 +42,7 @@ export function addressScope(url: string) {
   if (host.endsWith(".local") || /^\[(f[cd]|fe[89ab])/.test(host)) return "lan";
   if (/^\[[23][\da-f]{3}:/.test(host) && !host.startsWith("[2001:db8:"))
     return "public";
-  if (host.endsWith(".workers.dev")) return "public";
+  if (host.endsWith(".workers.dev") || host.endsWith(".hostless.app")) return "public";
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) return "unknown";
   const [a, b, c] = host.split(".").map(Number);
   if (a === 127) return "local";
@@ -84,7 +87,10 @@ export function routePanel(t: Translate, locale = navigator.language) {
       unknown: t("Not checked", "未检测"),
 
       reachable: t("Reachable", "可达"),
-      failed: t("Unreachable", "不可达"),
+      failed: t("Last request failed", "上次请求失败"),
+      limited: t("Rate limited", "请求过于频繁"),
+      disconnected: t("No live connection", "实时连接已断开"),
+      degraded: t("Connected · Last request failed", "已连接 · 上次请求失败"),
       invalid: t("Unverified", "验证失败"),
       denied: t("Access denied", "无权限"),
       offline: t("Phone offline", "手机离线"),
@@ -100,7 +106,7 @@ export function routePanel(t: Translate, locale = navigator.language) {
     entries = new Map<string, Row>();
   function live(office: Endpoint, ready: boolean, rtt?: number) {
     const row = entries.get(id(office));
-    if (!row) return;
+    if (!row || row.paused) return;
     const dropped = row.connected && !ready;
     row.connected = ready;
     row.rtt = ready && rtt !== undefined ? Math.round(rtt) : undefined;
@@ -108,9 +114,11 @@ export function routePanel(t: Translate, locale = navigator.language) {
     if (ready && !row.requestFailed) {
       row.state = "reachable";
       row.time = Date.now();
-    } else if (row.state === "unknown" || row.state === "stale") {
-      row.state = "failed";
-      row.time = Date.now();
+    } else if (!ready && !row.requestFailed && (dropped || row.state === "unknown")) {
+      // Idle standbys, replaced subscriptions and HTTPS-only routes may all
+      // lack a socket. None of these transitions is a failed request.
+      row.state = "disconnected";
+      row.time = undefined;
     }
     paint(row);
     return dropped;
@@ -123,10 +131,14 @@ export function routePanel(t: Translate, locale = navigator.language) {
     }
     const state = !navigator.onLine
       ? "offline"
-      : row.time && Date.now() - row.time > 60000
-        ? "stale"
-        : row.state;
-    const label = labels[state];
+      : row.connected && row.state === "failed"
+        ? "degraded"
+        : row.time && Date.now() - row.time > 60000 && !row.connected
+          ? "stale"
+          : row.state;
+    const label = state === "unknown" && row.manual
+      ? t("Saved only · Connect in Manage", "仅保存 · 点管理接入")
+      : labels[state];
     const detail =
       row.connected && state === "reachable"
         ? t("Connected", "已连接") +
@@ -222,7 +234,9 @@ export function routePanel(t: Translate, locale = navigator.language) {
       entries.set(key, row);
       row.active = active;
       row.paused = disabled;
+      row.manual = !!office && !office.presence && !active;
       if (disabled) {
+        row.requestFailed = false;
         row.token = {};
         row.connected = false;
         row.time = undefined;
@@ -293,6 +307,7 @@ export function routePanel(t: Translate, locale = navigator.language) {
           ? error.status
           : 0;
       if (status === 403 || status === 401) record("denied");
+      else if (status === 429) record("limited");
       else if (status >= 400) record("error");
       else if (error instanceof ConnectionProblem && !error.status)
         record("failed");
@@ -324,7 +339,6 @@ export function orderedOffices<T extends Office>(
   const unique = new Map<string, T>();
   for (const office of [preferred, ...choices]) {
     if (office && !unique.has(office.key)) unique.set(office.key, office);
-    if (unique.size === officeCandidateLimit) break;
   }
   const rank = (o: T) =>
     o.key === preferred?.key

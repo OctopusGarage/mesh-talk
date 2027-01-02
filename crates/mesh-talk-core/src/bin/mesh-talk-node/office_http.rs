@@ -76,14 +76,19 @@ enum AccountRule {
     #[serde(rename = "account-bridge")]
     Bridge { account: String, device: String },
     #[serde(rename = "revocation-source")]
-    Source { account: String, key: String },
+    Source {
+        account: String,
+        key: String,
+        #[serde(default)]
+        additional: Vec<String>,
+    },
     #[serde(rename = "revoke-device")]
     Revoke { account: String, device: String },
 }
 #[derive(Default)]
 struct Accounts {
     bridges: HashSet<([u8; 32], [u8; 32])>,
-    sources: HashMap<[u8; 32], [u8; 32]>,
+    sources: HashMap<[u8; 32], HashSet<[u8; 32]>>,
     denied: Mutex<HashSet<(String, String)>>,
     allowed: HashSet<[u8; 32]>,
     revoked: HashSet<([u8; 32], [u8; 32])>,
@@ -100,8 +105,24 @@ impl Accounts {
                 }
                 self.bridges.insert(pair);
             }
-            AccountRule::Source { account, key } => {
-                self.sources.insert(decode(&account)?, decode(&key)?);
+            AccountRule::Source {
+                account,
+                key,
+                additional,
+            } => {
+                let id = decode(&account)?;
+                if self.sources.contains_key(&id)
+                    || additional.len() >= super::office_upstream::MAX_UPSTREAMS
+                {
+                    return Err(StatusCode::BAD_REQUEST);
+                }
+                let mut pins = HashSet::from([decode(&key)?]);
+                for pin in additional {
+                    if !pins.insert(decode(&pin)?) {
+                        return Err(StatusCode::BAD_REQUEST);
+                    }
+                }
+                self.sources.insert(id, pins);
             }
             AccountRule::Allow { account } => {
                 self.allowed.insert(decode(&account)?);
@@ -871,7 +892,7 @@ async fn handle(
         let (account, device, signature) =
             (account.to_owned(), device.to_owned(), signature.to_owned());
         return tokio::task::spawn_blocking(move || {
-            office.record_denial(&account, &device, &signature)?;
+            office.record_denial(&account, &device, &signature, None)?;
             Ok(Json(json!({"denied":true})))
         })
         .await
@@ -1334,7 +1355,11 @@ impl Office {
         self.public_custody.is_none()
             && self.accounts.allowed.contains(account)
             && self.accounts.bridges.contains(&(*account, device))
-            && self.accounts.sources.get(account) == Some(issuer)
+            && self
+                .accounts
+                .sources
+                .get(account)
+                .is_some_and(|pins| pins.contains(issuer))
             && !self.accounts.revoked(&Scope {
                 account: hex::encode(account),
                 device: hex::encode(device),
@@ -1360,23 +1385,25 @@ impl Office {
         account: &str,
         device: &str,
         signature: &str,
+        issuer: Option<&[u8; 32]>,
     ) -> Result<(), Error> {
         let account_key = decode::<32>(account)?;
         let device_key = decode::<32>(device)?;
-        let source = self
+        let sources = self
             .accounts
             .sources
             .get(&account_key)
             .ok_or(StatusCode::FORBIDDEN)?;
+        let proof = decode(signature)?;
+        let message = format!("mesh-talk-office-deny-v1\n{account}\n{device}");
         if account
             .bytes()
             .chain(device.bytes())
             .any(|b| b.is_ascii_uppercase())
-            || !DeviceIdentity::verify(
-                source,
-                format!("mesh-talk-office-deny-v1\n{account}\n{device}").as_bytes(),
-                &decode(signature)?,
-            )
+            || !sources.iter().any(|source| {
+                issuer.is_none_or(|expected| expected == source)
+                    && DeviceIdentity::verify(source, message.as_bytes(), &proof)
+            })
         {
             return Err(StatusCode::FORBIDDEN);
         }
@@ -1827,6 +1854,74 @@ fn custody_rejection(error: LogError) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn paired_upstreams_require_explicit_pins_and_share_durable_denials() {
+        use crate::office_upstream::OfficeConnector;
+        use mesh_talk_core::storage::profile::ProfileStorageLease;
+        let root = tempfile::tempdir().unwrap();
+        let relay = DeviceIdentity::generate();
+        let (ed, x) = relay.secret_bytes();
+        let device = hex::encode(relay.public().ed25519_pub);
+        let store = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(root.path()).unwrap(),
+            &root.path().join("relay.log"),
+            "test-password",
+            relay,
+        )
+        .unwrap();
+        let account = hex::encode([23; 32]);
+        let issuers = [DeviceIdentity::generate(), DeviceIdentity::generate()];
+        let pins = issuers.each_ref().map(|i| i.public().ed25519_pub);
+        let paths = [0, 1].map(|i| {
+            let path = root.path().join(format!("upstream-{i}.json"));
+            std::fs::write(
+                &path,
+                json!({"url": format!("https://office{i}.example"),
+                "account":account,"key":hex::encode(pins[i]),"discover":true,"publish":true})
+                .to_string(),
+            )
+            .unwrap();
+            path
+        });
+        let grants = root.path().join("grants.json");
+        let open = |additional: Vec<String>| {
+            std::fs::write(&grants, json!([
+                {"role":"account","account":account},
+                {"role":"account-bridge","account":account,"device":device},
+                {"role":"revocation-source","account":account,"key":hex::encode(pins[0]),"additional":additional},
+            ]).to_string()).unwrap();
+            router(
+                store.clone(),
+                DeviceIdentity::from_secret_bytes(ed, x),
+                &grants,
+                None,
+                "https://example.org".parse().unwrap(),
+                None,
+                None,
+            )
+            .map(|(_, office)| office)
+        };
+        let connectors = |office| OfficeConnector::open_all(&paths, ed, x, &store, Some(office));
+        assert!(connectors(open(vec![]).unwrap()).is_err());
+        assert!(open(vec![hex::encode(pins[0])]).is_err());
+        let office = open(vec![hex::encode(pins[1])]).unwrap();
+        assert_eq!(connectors(office.clone()).unwrap().len(), 2);
+        let proof = hex::encode(
+            issuers[1].sign(format!("mesh-talk-office-deny-v1\n{account}\n{device}").as_bytes()),
+        );
+        assert!(
+            office
+                .record_denial(&account, &device, &proof, Some(&pins[0]))
+                .is_err()
+        );
+        assert_eq!(connectors(office.clone()).unwrap().len(), 2);
+        office
+            .record_denial(&account, &device, &proof, Some(&pins[1]))
+            .unwrap();
+        assert!(connectors(office).is_err());
+        assert!(connectors(open(vec![hex::encode(pins[1])]).unwrap()).is_err());
+    }
 
     #[test]
     fn public_challenge_windows_reset_without_spending_another_scopes_nonce() {

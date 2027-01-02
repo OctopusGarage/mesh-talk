@@ -8,7 +8,10 @@ import type { PublicDevice } from "./device.js";
 import type { Permission } from "./availability.js";
 
 // The signed gateway projection has independent configured and live LAN budgets.
-export const officeCandidateLimit = 8 + 8;
+export const directoryOfficeLimit = 8 + 8;
+// Three stable watches and one slot to learn about the rest of the approved pool.
+const officeSlots = 3 + 1;
+const sampleInterval = 30_000;
 
 interface DesktopProof {
   device: PublicDevice;
@@ -51,6 +54,11 @@ interface Link extends Route {
   ready: boolean;
   rtt: number;
   samples?: boolean;
+  variation?: number;
+  receipt?: number;
+  peerPath?: { mailbox: string; until: number };
+  forwarding?: { connected: boolean; until: number };
+  federation?: { mailbox: string; confirmed: boolean; until: number };
   penalty?: number;
   timer?: number;
   backoff?: { until: number; resume: () => void };
@@ -181,6 +189,32 @@ export function officeListener(
   const unsupported = new Map<string, Route>();
   let preferred: string | undefined;
   let nextNetworkProbe = 0;
+  let nextSample = 0;
+  let queuedSample = false;
+  let nextHttpRead = 0;
+  // Only reconsider a standby on a successful foreground heartbeat. No idle
+  // scan timer, and no eviction of a live call, active sender or pending repair.
+  function sampleStandby() {
+    const now = performance.now();
+    if (!standby.size || now < nextSample) return;
+    if ([...links.values()].some(link => link.office && (!link.ready || !link.samples))) return;
+    const next = [...standby].find(([, route]) => !officeRetryDelay(route.office));
+    if (!next) return;
+    const candidates = [...links].filter(([, link]) =>
+      link.office && link.office.key !== preferred && !link.requireLiveScope &&
+      link.ready && link.samples && !link.retry?.size);
+    if (!candidates.length) return;
+    const [id, prior] = candidates.sort((a, b) => compare(a[1].office!, b[1].office!)).at(-1)!;
+    const [nextId, route] = next;
+    nextSample = now + sampleInterval;
+    const { scope, recent, requireLiveScope, watchRevision, url, office, mailbox, bias, proof } = prior;
+    standby.delete(nextId);
+    standby.set(id, { scope, recent, requireLiveScope, watchRevision, url, office, mailbox, bias, proof });
+    links.delete(id);
+    stop(prior);
+    start(nextId, route);
+    publish(prior);
+  }
   function desktop() {
     let best = selected?.ready ? selected : undefined;
     const score = (link: Link) => link.rtt + (link.penalty ?? 0);
@@ -216,10 +250,13 @@ export function officeListener(
     link.socket = undefined;
     link.projection = undefined;
     link.ready = false;
+    link.federation = link.peerPath = link.forwarding = undefined;
     link.live = false;
     link.retry?.clear();
   }
   function disconnectOffice(id: string) {
+    standby.delete(id);
+    unsupported.delete(id);
     for (const [route, link] of links) {
       if (link.office?.key !== id) continue;
       stop(link);
@@ -235,6 +272,7 @@ export function officeListener(
     preferred = undefined;
     selected = undefined;
     nextNetworkProbe = 0;
+    nextSample = nextHttpRead = 0;
   }
   // iOS can move from Wi-Fi to cellular without ever going offline. Give
   // sleeping routes one early turn when the last live path disappears.
@@ -445,6 +483,8 @@ export function officeListener(
         if (!link.ready && !link.office) link.projection = {};
         link.ready = true;
         link.failures = 0;
+        if (ping !== undefined && link.samples)
+          link.variation = (link.variation ?? 0) * 0.75 + Math.abs(elapsed - link.rtt) * 0.25;
         link.rtt =
           ping === undefined
             ? elapsed
@@ -469,6 +509,11 @@ export function officeListener(
             if (!current()) return;
             changed(link.office, "retry", box);
           }
+        }
+        if (data === "pong" && link.office && standby.size && !queuedSample && performance.now() >= nextSample) {
+          // Let the current socket finish dispatching hints before releasing its slot.
+          queuedSample = true;
+          queueMicrotask(() => { queuedSample = false; if (current()) sampleStandby(); });
         }
         if (data === "heartbeat-v1") {
           changed(link.office, "ready", subscription?.mailbox);
@@ -511,7 +556,7 @@ export function officeListener(
       const id = key(route.office, route.desktopId);
       const pool = route.office ? offices : computers;
       if (
-        pool.size < (route.office ? officeCandidateLimit : 64) &&
+        (route.office || pool.size < 64) &&
         !pool.has(id)
       )
         pool.set(id, route);
@@ -551,7 +596,7 @@ export function officeListener(
     fill(
       offices,
       standby,
-      6,
+      officeSlots,
       preferred !== active?.key ? active?.key : undefined,
     );
     preferred = active?.key;
@@ -566,6 +611,7 @@ export function officeListener(
         link.recent = route.recent;
         link.requireLiveScope = route.requireLiveScope;
         link.proof = route.proof;
+        if (link.mailbox !== route.mailbox) link.federation = link.peerPath = undefined;
         link.mailbox = route.mailbox;
         continue;
       }
@@ -577,27 +623,77 @@ export function officeListener(
   function ready(office: Endpoint) {
     return !!routeFor(office)?.ready;
   }
+  // A route hint only influences selection among already authorized offices.
+  // A verified peer belongs to one mailbox. A transit watch covers the device.
+  function routeHint(office: Office, mailbox: string, forwarding?: boolean, peerUntil?: number, peerRouteMs?: number) {
+    const link = routeFor(office);
+    if (!link?.ready || link.url !== office.url) return;
+    if (typeof forwarding === "boolean")
+      link.forwarding = { connected: forwarding, until: performance.now() + 15000 };
+    if (peerRouteMs === 0 && (!mailbox || link.mailbox === mailbox)) link.federation = undefined;
+    if (peerRouteMs && link.mailbox === mailbox && Number.isSafeInteger(peerRouteMs) &&
+        Math.abs(peerRouteMs) <= 15000)
+      link.federation = {mailbox, confirmed:peerRouteMs > 0, until:performance.now() + Math.abs(peerRouteMs)};
+    if (peerUntil && link.mailbox === mailbox)
+      link.peerPath = { mailbox, until: peerUntil };
+  }
+  function reach(link: Link, usePeer = true) {
+    if (usePeer && link.peerPath && link.peerPath.mailbox === link.mailbox && link.peerPath.until > Date.now())
+      return 3;
+    // Peer custody suggests a path, never recipient presence or delivery.
+    // A peer failure cannot disqualify an independent live LAN connector.
+    const now = performance.now();
+    const route = usePeer && link.federation?.mailbox === link.mailbox ? link.federation : undefined;
+    const recent = route && route.until > now;
+    if (recent && route.confirmed) return 2;
+    if (link.forwarding && link.forwarding.until > now)
+      return link.forwarding.connected ? 1 : -1;
+    return recent ? -1 : 0;
+  }
+  function better(office: Office, current: Endpoint) {
+    const next = routeFor(office);
+    if (!next?.ready || officeRetryDelay(office)) return false;
+    const prior = routeFor(current);
+    if (reach(next) < 0 && prior?.ready && !officeRetryDelay(current)) return false;
+    if (current && prior?.ready && !officeRetryDelay(current)) {
+      const change = reach(next) - reach(prior);
+      if (change) return change > 0;
+    }
+    return cost(office) + 75 < cost(current);
+  }
   function cost(office: Endpoint) {
     if (officeRetryDelay(office)) return Infinity;
     const link = routeFor(office);
     if (!link?.ready) return link?.failures ? 10000 : 5000;
-    return Math.min(3000, link.rtt) + (link.penalty ?? 0) + (link.bias ?? 0);
+    const measured = link.receipt === undefined ? link.rtt : link.rtt * 0.75 + link.receipt * 0.25;
+    return Math.min(3000, measured + (link.variation ?? 0)) + (link.penalty ?? 0) + (link.bias ?? 0);
   }
   function result(
     office: Endpoint,
     ok: boolean,
     observed = desktop()?.desktopId,
+    receiptMs?: number,
   ) {
     const link = office
       ? links.get(key(office))
       : links.get(key(undefined, observed));
+    if (link && ok && receiptMs !== undefined)
+      link.receipt = link.receipt === undefined ? receiptMs : link.receipt * 0.75 + receiptMs * 0.25;
     if (link)
       link.penalty = ok
         ? (link.penalty ?? 0) / 2
         : Math.min(3000, (link.penalty ?? 0) + 750);
   }
-  function rank<T extends Office>(routes: readonly T[]) {
-    return [...routes].sort((a, b) => cost(a) - cost(b));
+  function tier(office: Office, usePeer: boolean) {
+    if (officeRetryDelay(office)) return -3;
+    const link = routeFor(office);
+    return link?.ready ? reach(link, usePeer) : -2;
+  }
+  function compare(a: Office, b: Office, usePeer = true) {
+    return tier(b, usePeer) - tier(a, usePeer) || cost(a) - cost(b);
+  }
+  function rank<T extends Office>(routes: readonly T[], usePeer = true) {
+    return [...routes].sort((a, b) => compare(a, b, usePeer));
   }
   function desktopStates() {
     const best = desktop();
@@ -609,6 +705,22 @@ export function officeListener(
         selected: link === best,
         rtt: link.samples ? link.rtt : undefined,
       }));
+  }
+  // Borrow the existing foreground check, including when no office supports
+  // WebSockets. A later sync can revoke a queued read before it runs.
+  function httpOnly(office: Office) {
+    return unsupported.get(office.key)?.url === office.url;
+  }
+  function nextHttpStandby(current: Endpoint) {
+    const now = performance.now();
+    if (now < nextHttpRead) return;
+    for (const [id, route] of unsupported) {
+      if (!route.office || id === current?.key || officeRetryDelay(route.office)) continue;
+      unsupported.delete(id);
+      unsupported.set(id, route);
+      nextHttpRead = now + sampleInterval;
+      return route.office;
+    }
   }
   function report() {
     for (const link of links.values())
@@ -642,10 +754,14 @@ export function officeListener(
     sync,
     reset,
     ready,
+    routeHint,
+    better,
     rank,
     cost,
     result,
     report,
+    httpOnly,
+    nextHttpStandby,
     networkChanged,
     retryRead,
     callSession,

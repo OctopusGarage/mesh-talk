@@ -850,6 +850,8 @@ main .avatar[data-tone="3"] {
 }
 :is(
   [data-state="failed"],
+  [data-state="degraded"],
+  [data-state="limited"],
   [data-state="invalid"],
   [data-state="denied"],
   [data-state="error"]

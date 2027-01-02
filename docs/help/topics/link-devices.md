@@ -224,8 +224,10 @@ A desktop-only permission does not transfer to the phone. Use **Post-office
 access** in the chat for a restricted office. No new phone pairing is needed.
 
 While the app is open and unlocked, it can listen to four computers and
-six offices at once. LAN and public offices share those six places. Switching
-the sending route keeps other healthy listeners connected.
+four offices at once. LAN and public offices share those connections.
+You can keep more offices enabled. The phone checks waiting offices in turn
+and favors fast, reliable routes. A new message can take longer to appear
+if it arrives at an office waiting for its turn.
 
 For example, at home the phone can use a nearby computer. On mobile data,
 it can fall back to an approved public office. Back on Wi-Fi, the phone
@@ -241,6 +243,10 @@ The hosted release and preview both offer the same shared public office.
 A saved address, a connected listener and delivery to a recipient are separate
 states.
 
+- **Saved only** means the address is stored on this device. Choose
+  **Verify access and connect** to check your account and include the office
+  in automatic routing. The office can then see when you are online.
+  If access is denied, ask its administrator to approve your account.
 - **Turn off on this device** pauses this route across chats. The address and
   key stay saved. Choose **Turn on on this device** to resume.
 - **Delete from this device** removes the saved route across chats after you
@@ -256,6 +262,27 @@ them off in **Settings → Notifications** before removing the office.
 Changing a route does not cancel a server subscription or authorize another
 provider. A retired test provider must be replaced by enabling notifications
 again on an available public office.
+
+### Choose a forwarding network
+
+Open **Settings → Connection settings → Automatic forwarding**. When several
+public offices are enabled, select the office by hostname. Check the device
+setting and network connection separately. **Turn on on this device** allows
+that office's trusted network to relay new encrypted messages and receipts.
+The account option applies to devices that follow the account. Repeat the
+choice for each office you trust. Earlier deposits keep their original scope.
+
+If your contact uses a different public office, the two operators must
+connect their offices and approve the accounts. Each of you can enable
+forwarding on your own office. The receiving office sees the destination
+account and device, mailbox ID, times and sizes. Message contents stay
+encrypted. Check the recipient confirmation to know the message arrived.
+
+The phone favors recent evidence that the selected contact is reachable,
+then a route that recently handed mail for this conversation to another
+public office, then a connected forwarding network. It uses measured speed
+and reliability to choose between similar routes. A connected network alone cannot confirm
+delivery to a particular person.
 
 ### Connect a phone
 
@@ -654,6 +681,12 @@ chats without requesting permission again. The office receives your online
 status while connected. You may still need to trust a LAN certificate.
 If you linked before automatic setup, tap **Verify all listed offices and
 route automatically** once to enable these checks.
+
+If an office shows **Connected · Last request failed**, the live connection
+is working but the last request failed. Open **Connection settings → Manage →
+Check connection** to verify the office identity and your account access.
+**No live connection** can also mean the office is on standby. A successful
+check does not confirm delivery to your contact.
 
 For offline custody, open **… → Connection settings → Post-office access**.
 While using an office, opening this section checks your paired computer for

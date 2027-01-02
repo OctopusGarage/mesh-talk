@@ -1082,13 +1082,20 @@
         <p id="history-sync" role="status" hidden></p>
         <details id="transit" hidden>
           <summary data-zh="自动转运">Automatic forwarding</summary>
+          <label id="transit-picker" hidden>
+            <span data-zh="公网邮局">Public office</span>
+            <select id="transit-office"></select>
+          </label>
           <p id="transit-host" dir="auto"></p>
           <p
-            data-zh="开启后，这个网络现在和以后加入的受信邮局能转运新信件和回执。内容已加密，邮局能看到信箱标识、时间和大小。关闭不会撤销单独授予邮局的权限。"
+            data-zh="开启后，这个网络现在和以后加入的受信邮局能转运新信件和回执。内容已加密，邮局能看到信箱标识、时间和大小。跨公网邮局转运时，双方需分别开启，接收邮局还能看到收件账号和设备标识。关闭不会撤销单独授予邮局的权限。"
           >
             When enabled, current and future trusted offices in this network
             can forward new encrypted mail and receipts. They can see mailbox
-            IDs, times and sizes. Turning this off keeps separate office grants.
+            IDs, times and sizes. For transfers between public offices, both
+            sides must enable forwarding. The receiving office also sees
+            the recipient account and device IDs. Turning this off keeps
+            separate office grants.
           </p>
           <p id="transit-status" role="status"></p>
           <button type="button" id="transit-change" hidden></button>
@@ -1428,6 +1435,7 @@
       <p id="managed-kind"></p>
       <p id="managed-scope"></p>
       <p id="managed-error" role="alert" hidden></p>
+      <button type="button" id="managed-join" class="primary" hidden></button>
       <button type="button" id="managed-toggle" class="primary"></button>
       <button type="button" id="managed-delete"></button>
       <button type="button" id="managed-cancel" data-zh="取消">Cancel</button>

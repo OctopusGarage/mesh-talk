@@ -1099,6 +1099,64 @@ notification immediately, even if the destination partition is slow or
 returns a retryable error. A source receipt alone cannot establish
 that the second copy exists. Only a recipient confirmation proves delivery.
 
+### Connect two public offices
+
+To relay without a LAN connector, set `OFFICE_FEDERATION` on each Node
+host or `MESH_TALK_OFFICE_FEDERATION` for the Worker build. Keep the binding
+in the deployment configuration across upgrades. Use the local office's
+public signing key as `self` and pin the other office's verified HTTPS
+origin and public key. Reverse the roles on the second host.
+
+```json
+{"self":"<local public key>","peers":[{"url":"https://other.example","key":"<remote public key>"}]}
+```
+
+Use distinct lowercase 64-digit hex keys and up to four distinct origins.
+Never share a signing secret, device key or administrator token. Provision
+the accounts for direct delivery and a valid transit network at each office.
+Each phone enables **Automatic forwarding** at its own office. The sender's
+office needs both direct entries and an active sender grant. The receiving
+office checks the recipient's grant, device revocation and forwarding policy.
+A peer sees the destination account and device, opaque mailbox, encrypted
+envelope, sizes and times. It receives no sender certificate or inbox access.
+
+Only the first eligible addressed deposit queues work, including addressed
+receipts. Arm the source alarm before committing custody, due immediately.
+Share one signed identity challenge per cold destination within a page.
+After signed custody confirms compact support, the same source account can
+reuse that capability for the same office keys and URL for 60 seconds from
+the challenge start. Success never extends this deadline. Any failed ticket
+invalidates the result for its destination, even if another ticket succeeds.
+Retries always require a new challenge. If a previously compatible peer
+rejects a cached compact request with HTTP 400, renegotiate on retry.
+Always check permission and verify each receipt independently.
+When the identity request and reply both specify `federate: 2`, send
+`application/octet-stream` with a UTF-8 JSON header of at most 1,024 bytes,
+one LF and up to 65,024 original envelope bytes. The header omits `event`.
+Otherwise use the existing JSON packet with a hex `event`. Both forms use
+the same signed `POST /v1/federate`. Bind the target office, account, device, mailbox,
+envelope digest, original deadline and a short request lifetime. Never follow
+redirects. Recheck the original policy revision before dispatch. Import once
+by event ID, without publishing the copy to LAN or public peers. No historic
+backfill occurs when permission changes. In-flight mail may already have
+arrived when forwarding is disabled.
+
+The account can attach `peerRouteMs` to an existing foreground presence
+response. A positive lifetime reports recent signed peer custody for this
+device, policy revision and mailbox. A negative lifetime reports a failed
+attempt. Zero clears the hint. Limit the absolute value to 15 seconds.
+Omit it on older hosts. Prefer verified contact reachability, then recent
+peer custody, then a live LAN forwarding path. A failed transfer to a
+public peer cannot invalidate a working LAN path. Discard contact-specific
+evidence when switching mailboxes or reconnecting. Preserve the original
+custody owner for retries with uncertain outcomes.
+
+A signed peer receipt ends retry for that copy. Sender custody alone does
+not confirm peer storage or delivery to a person. Verify each direction with
+a fresh pairwise mailbox, one client per office and no return route. Check
+decryption, one retained copy after retry, no export on the receiving side
+and no pending source ticket after acknowledgement.
+
 ### Connect a signed-in desktop to a public mailbox
 
 For persistent per-installation settings use a regular `desktop-offices.json`
@@ -1113,7 +1171,9 @@ custody race. Use the same account grants and device pins for either desktop
 or phone correspondents.
 
 Before starting the desktop, set `MESH_TALK_DESKTOP_OFFICES` to a JSON array
-of one to four routes, at most 64 KiB in total. Each route is an object.
+of routes, at most 64 KiB in total. Set `enabled` to false to keep a
+route configured without sending, watching, reading or advertising it. Omission
+preserves the original behavior. Each route is an object.
 Use `account` for the account root and
 `device` for the installation signing key. Both are lowercase hex Ed25519
 public keys. Supply
@@ -1126,14 +1186,16 @@ its account certificate. A different account or installation ignores the
 route. LAN-only and invisible modes suppress these public paths.
 Each active route needs a distinct HTTPS origin and office signing key.
 Allocate one socket per group of up to three receive correspondents per office,
-up to four sockets across the installation. A route set exceeding this limit
-fails before any route is installed. Send-only offices use no sockets.
+up to four sockets across the installation. When more groups compete for
+a slot, each takes a 60–74 second turn in a FIFO queue. Reconnecting,
+denied and disabled groups do not hold a slot during backoff. At most
+four HTTPS page reads run together. Send-only offices use no sockets.
 
 One desktop writer tries approved offices sequentially for a signed event.
 Rank by recent successful HTTPS exchange time with a variation margin.
 Move a failed write behind untried offices even when the office still allows
 reads. Observations expire after two minutes. Configuration order breaks ties.
-Divide the remaining one-minute budget among remaining offices, rechecking
+Divide the remaining one-minute budget among up to three attempts at a time, rechecking
 permission for each attempt. Stop at the first verified custody receipt.
 If a response was lost, more than one office may retain the same opaque event.
 This never creates a second native message or transfers a phone command
@@ -1219,7 +1281,7 @@ WSS use CONNECT through 127.0.0.1 with the original office TLS identity
 and signing pin. There is no direct fallback on proxy failure. Other
 routes keep their own transport settings.
 
-Repeat `--office-upstream` with separate files for up to four routes.
+Repeat `--office-upstream` with separate files for up to six routes.
 Distinct offices require distinct pins and HTTPS origins. Different accounts
 using discovery may share the same canonical origin and pinned key with
 identical CA and proxy settings. Give each its own grants, settings and
@@ -1230,9 +1292,9 @@ for the longer-term alternative to account bridges. Fixed routes may
 publish the same local mailbox to several offices for one account. An import
 from any office is excluded from every enabled export of that mailbox in
 the custody transaction. Later activations exclude existing mail. Each
-office retries and resumes independently of argument order. Account discovery
-uses one authority per account and cannot be mixed with another route for
-that account. Invalid configuration prevents startup.
+office retries and resumes independently of argument order. Account discovery can use independent pinned offices for the same account.
+Do not mix fixed, transit and account discovery for the same principal.
+Invalid configuration prevents startup.
 
 The native connector opens an authenticated outbound WSS session and reads
 signed pages on startup, reconnect and mail notifications. It imports only
@@ -1304,7 +1366,7 @@ account grant, device proof and current forwarding consent are still required.
 On each member, add one upstream with `network` instead of `account`, the
 same pinned `url`, `key`, CA and optional loopback proxy as the service, and
 both `discover` and `publish` set to true. Omit `mailbox`, `start_on_phone`
-and `federate_presence`. This consumes one of the four connector slots. Keep
+and `federate_presence`. This consumes one of the six connector slots. Keep
 the existing account connectors while older clients depend on them. A
 network connector rejects account inventories and device denials. It has no
 local account grant, private directory, presence or revocation authority.
@@ -1317,7 +1379,9 @@ Earlier device settings remain explicit, including off. A device can keep
 its current choice independently without switching it first. Choose **Follow
 account** to resume inheritance. The action shows the resulting state before
 you confirm. A scoped grant or bridge cannot set the
-default. Independent office authorities keep independent choices.
+default. Independent office authorities keep independent choices. The
+phone selects the authority by pinned office and origin. Switching offices
+invalidates the previous visit before drawing controls for the new one.
 
 The account partition resolves the effective scope at admission. Opening
 the panel and confirming a change each read it with a fresh device proof.
@@ -1407,7 +1471,18 @@ the selected public office. Set `publish` and optionally `start_on_phone`
 to apply the same activation policy independently to each discovered
 mailbox.
 
-The native connector owns one authenticated account WSS session. It refreshes
+To trust a second office for the same account, add
+`"additional":["<second office signing key>"]` to the existing
+`revocation-source` rule. Keep the original `key`. Use a single rule with
+unique pins. Every discovery route requires an explicit pin. Each inventory
+can convey only its own signed exclusions. A valid exclusion from either
+source denies the device on this LAN office across restarts. Independent
+public offices still require separate revocation. The account bridge can
+exchange authorized mailbox contents independently of device-level transit
+consent. Grant it only to a trusted LAN identity. Use a separate directory
+principal for presence and a network principal for transit.
+
+Each native connector owns one authenticated account WSS session. It refreshes
 the pinned inventory at startup, on directory changes and on reconnect. The
 same session carries separately signed read and deposit requests for the
 discovered mailboxes. Both public hosts check the account bridge grant and the active mailbox
@@ -1677,12 +1752,39 @@ remains eligible for retry even if that upload fails.
 
 ### Foreground phone notifications
 
+The connection panel tracks live sockets separately from request results.
+A replaced or idle socket does not establish a network failure. A heartbeat
+after a failed request shows both facts. It cannot clear a grant denial.
+**Manage → Check connection** verifies the pinned identity and reads one
+authorized page without changing preferences, advancing a cursor or
+enabling forwarding. A successful request clears the prior failure.
+
 The unlocked foreground application uses independent limits of four desktop
-and six office WSS connections. LAN and public offices share the office
-limit. A failed slot rotates through remaining approved offices or certified
-computers in its own pool at the existing reconnect deadline. An HTTPS-only
-node yields its socket slot immediately. Changing the active office can
-promote a waiting endpoint. Keep at most sixteen office candidates. Prefer the current desktop
+and four office WSS connections. LAN and public offices share the office
+pool. Keep all approved routes eligible. The signed suggestion list still
+carries up to eight configured and eight discovered offices per response.
+When more than four offices are eligible, a foreground pong can exchange
+one watch for the next waiting office at most once per 30 seconds. Keep
+the active route and pending repairs. Prefer a verified, unexpired recipient
+announcement for the current mailbox, then an available forwarding network.
+An explicit negative forwarding hint ranks below unknown support. Use
+smoothed latency, variation, time per accepted message and failure cost
+within that tier. Account queue recovery ignores the visible chat's peer.
+The standalone service can report an optional `forwarding` boolean during
+presence renewal using device consent and a local inventory socket. It
+confers no permission and supplies no proof of recipient delivery. Older
+services can omit this field. A newly
+connected watch triggers the normal authenticated catch-up read. A saved
+address needs consent and a successful account read through **Manage →
+Verify access and connect** to join account-wide routing. Per-conversation
+grants stay scoped. A queued message keeps its own set of at most sixteen
+approved keys. Changing preferences cannot extend that grant. A failed slot
+rotates through remaining approved offices or certified computers in its own
+pool at the existing reconnect deadline. An HTTPS-only node yields its
+socket slot immediately. During foreground chat checks, read at most one
+waiting HTTPS-only office every 30 seconds after live hints drain.
+Changing the active office can
+promote a waiting endpoint. Prefer the current desktop
 unless another ready connection improves its latency and failure score by
 more than 75 ms. See [phone enrollment](../decisions.md#one-phone-enrollment-across-same-account-desktops).
 Changing the sending route does not tear down healthy listeners.
