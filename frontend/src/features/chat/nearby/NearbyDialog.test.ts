@@ -246,6 +246,21 @@ it("opens discussion only on explicit publication without authorizing post redis
   )!;
   expect(permission.checked).toBe(false);
   await act(async () => permission.click());
+  const scope = () =>
+    [...document.querySelectorAll("select")].find((field) =>
+      field.closest("label")?.textContent?.includes(i18n.t("discussion.scope")),
+    );
+  expect(scope()?.value).toBe("lan");
+  await act(async () => {
+    const field = scope()!;
+    field.value = "all_eligible";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(scope()?.value).toBe("all_eligible");
+  await act(async () => permission.click());
+  expect(scope()).toBeUndefined();
+  await act(async () => permission.click());
+  expect(scope()?.value).toBe("lan");
   await click("Publish");
   expect(invoke).toHaveBeenCalledWith("nearby_write", {
     id: expect.any(String),

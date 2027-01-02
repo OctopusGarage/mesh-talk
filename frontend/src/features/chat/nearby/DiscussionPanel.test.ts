@@ -204,6 +204,77 @@ it("saves privately then selects only this comment and stops without removing th
   );
 });
 
+it.each([
+  ["already relayed", { ...post, carry: true }, false],
+  ["owned", { ...post, owned: true }, false],
+  ["missing its ticket", { ...post, carry_ticket: "" }, true],
+] as const)(
+  "offers only comment relay when the post is %s",
+  async (_, source, unavailable) => {
+    const preview = vi.spyOn(api, "reviewRelayPost");
+    await open(source);
+    await click("Relay comment");
+    expect(preview).not.toHaveBeenCalled();
+    expect(host.querySelector("li input")).toBeNull();
+    expect(
+      host.textContent?.includes(i18n.t("discussion.postUnavailable")),
+    ).toBe(unavailable);
+    expect(actions).toEqual([]);
+    await click("Relay comment only");
+    expect(actions).toEqual([
+      expect.objectContaining({
+        kind: "retain",
+        desired: "relay",
+        also_post: null,
+      }),
+    ]);
+  },
+);
+
+it("can release a private save or stop a deleted comment's proof without pinning a body", async () => {
+  page = { ...active, comments: [{ ...comment, retention: "saved" }] };
+  await open();
+  await click("Remove save");
+  page = {
+    ...active,
+    comments: [{ ...comment, retention: "relay", deleted: true, text: null }],
+  };
+  await refresh();
+  expect(host.textContent).toContain(i18n.t("discussion.proof"));
+  expect(host.textContent).not.toContain(comment.text);
+  await click("Stop relaying");
+  expect(actions).toEqual(
+    ["saved", "relay"].map((expected) =>
+      expect.objectContaining({
+        kind: "retain",
+        target: comment.id,
+        expected,
+        desired: "cached",
+        also_post: null,
+      }),
+    ),
+  );
+});
+
+it("ignores a failed preview after cancellation and keeps the next review valid", async () => {
+  let reject!: (reason: Error) => void;
+  vi.spyOn(api, "reviewRelayPost").mockImplementationOnce(
+    () =>
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+  );
+  await open();
+  await click("Relay comment");
+  expect(button("Relay comment only").disabled).toBe(true);
+  await click("Cancel");
+  await click("Relay comment");
+  await act(async () => reject(Error("late eviction")));
+  expect(host.textContent).toContain("1327");
+  expect(host.querySelector<HTMLInputElement>("li input")?.checked).toBe(false);
+  expect(actions).toHaveLength(0);
+});
+
 it("requires fresh consent after the post changes, then rereads both choices on a lost receipt", async () => {
   const snapshot = vi.fn(async () => {});
   await open(post, snapshot);
@@ -233,6 +304,54 @@ it("requires fresh consent after the post changes, then rereads both choices on 
   await click("Relay both");
   expect(actions[1]).toEqual(actions[0]);
 });
+
+it("reports a failed post refresh after a paired save and still reloads comment retention", async () => {
+  const snapshot = vi.fn(async () => {
+    throw Error("post unavailable");
+  });
+  await open(post, snapshot);
+  await click("Relay comment");
+  await act(async () =>
+    host.querySelector<HTMLInputElement>("li input")!.click(),
+  );
+  submit = () => {
+    page = { ...active, comments: [{ ...comment, retention: "relay" }] };
+  };
+  await click("Relay both");
+  expect(snapshot).toHaveBeenCalledOnce();
+  expect(host.textContent).toContain(i18n.t("discussion.failed"));
+  expect(button("Stop relaying").disabled).toBe(false);
+  expect(actions).toHaveLength(1);
+});
+
+it.each(["saved", "lost"])(
+  "ignores a late %s paired receipt after leaving the post",
+  async (outcome) => {
+    const snapshot = vi.fn(async () => {});
+    let finish!: () => void;
+    vi.spyOn(api, "actOnDiscussion").mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          finish = () => {
+            if (outcome === "saved") resolve({ status: "saved", id: null });
+            else reject(Error("lost receipt"));
+          };
+        }),
+    );
+    await open(post, snapshot);
+    await click("Relay comment");
+    await act(async () =>
+      host.querySelector<HTMLInputElement>("li input")!.click(),
+    );
+    await click("Relay both");
+    expect(button("Relay both").disabled).toBe(true);
+    await act(async () => root.render(null));
+    const calls = vi.mocked(invoke).mock.calls.length;
+    await act(async () => finish());
+    expect(invoke).toHaveBeenCalledTimes(calls);
+    expect(snapshot).not.toHaveBeenCalled();
+  },
+);
 
 it("requests only one explicit receive turn and never enables sharing or auto-pages", async () => {
   page = {
@@ -337,6 +456,21 @@ it("keeps a reply independent of late or deleted parents and requires owner conf
   expect(host.textContent).not.toContain("surviving reply");
 });
 
+it("keeps a failed deletion cancellable without submitting it again", async () => {
+  page = { ...active, comments: [{ ...comment, mine: true }] };
+  await open();
+  submit = () => {
+    throw Error("write failed");
+  };
+  await click("Delete comment");
+  await click("Delete comment");
+  expect(host.textContent).toContain(i18n.t("discussion.failed"));
+  await click("Cancel");
+  expect(host.textContent).not.toContain(i18n.t("discussion.confirm"));
+  expect(host.textContent).toContain(comment.text);
+  expect(actions).toHaveLength(1);
+});
+
 it("can advance past a hidden page and never redirects a draft when its parent disappears", async () => {
   read = async (after) =>
     after ? active : { ...active, comments: [], next: "cursor" };
@@ -373,6 +507,35 @@ it("clears blocked content immediately and coalesces events during a read racing
   expect(host.textContent).not.toContain(comment.text);
   expect(host.querySelector("button")).toBeNull();
   expect(actions).toEqual([]);
+});
+
+it("discards a read completed while hidden and refreshes once on return", async () => {
+  let finish!: (view: DiscussionState) => void;
+  read = () =>
+    new Promise((resolve) => {
+      finish = resolve;
+    });
+  await open();
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  try {
+    visibility.mockReturnValue("hidden");
+    await act(async () => finish(active));
+    expect(host.textContent).not.toContain(comment.text);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    read = async () => ({ status: "closed" });
+    visibility.mockReturnValue("visible");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain(i18n.t("discussion.closed"));
+    expect(actions).toHaveLength(0);
+  } finally {
+    visibility.mockRestore();
+  }
 });
 
 it("keeps the failed page cursor and a single native read through a timeout and retry", async () => {
@@ -466,6 +629,37 @@ it("ignores a late review after a privacy change and retires the reader on close
   await refresh();
   expect(invoke).toHaveBeenCalledTimes(n);
   expect(actions).toHaveLength(0);
+});
+
+it("retries local management reads and refreshes the page after failed cache cleanup", async () => {
+  const list = vi
+    .spyOn(api, "relayPage")
+    .mockRejectedValueOnce(Error("busy"))
+    .mockResolvedValue({
+      status: "page",
+      generation: "42",
+      entries: [],
+      more: false,
+    });
+  vi.spyOn(api, "trimComments").mockRejectedValue(Error("locked"));
+  await act(async () =>
+    root.render(
+      createElement(RelayManager, {
+        api,
+        current: () => true,
+        disabled: false,
+        sharingOff: true,
+      }),
+    ),
+  );
+  await click(i18n.t("discussion.manage"));
+  expect(host.textContent).toContain(i18n.t("common.loadFailed"));
+  await click(i18n.t("common.retry"));
+  expect(host.textContent).toContain(i18n.t("discussion.none"));
+  await click(i18n.t("discussion.trim"));
+  expect(list.mock.calls).toEqual(Array(3).fill([false, null]));
+  expect(host.textContent).toContain(i18n.t("discussion.failed"));
+  expect(button(i18n.t("discussion.trim")).disabled).toBe(false);
 });
 
 it("manages local pins without a post or a peer, clears previews on blocking and stops choices independently", async () => {
