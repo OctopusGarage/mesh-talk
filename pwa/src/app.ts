@@ -333,6 +333,7 @@ function $(
     | "chat-search"
     | "query"
     | "office-url"
+    | "alternate-url"
     | "office-key"
     | "public-address",
 ): HTMLElementTagNameMap["input"];
@@ -1162,8 +1163,8 @@ function canReload(prepare = false) {
       (!field.value || (!!editor && !editor.dirty)) &&
       !$("invitation").value &&
       !urlField.readOnly &&
-      urlField.value === (selectedOffice?.url ?? "") &&
-      keyField.value === (selectedOffice?.key ?? "") &&
+      !urlField.value && !keyField.value &&
+      !$("alternate-url").value &&
       !field.hasAttribute("data-saving") &&
       $("quote").hidden &&
       !editor?.dirty &&
@@ -1635,6 +1636,9 @@ dialog.onclose = () => {
   clearTrust();
   $("setup-result").hidden = true;
   detailsSession++;
+  $("manual-office").open = false;
+  $("office-save-status").textContent = "";
+  $("office-guide").hidden = true;
   $("transit").open = false;
   stopHintRefresh();
   hideGrant();
@@ -5781,7 +5785,7 @@ async function restoreOfficePicker() {
   selectedOffice = undefined;
   officePicker.replaceChildren();
   $("office-picker").hidden = $("office-actions").hidden = true;
-  $("transfer-host").textContent = urlField.value = keyField.value = "";
+  $("transfer-host").textContent = "";
   updateNodes();
 }
 
@@ -5830,6 +5834,11 @@ if (officeChanges) officeChanges.onmessage = () => {
   });
 };
 
+function alternateScope(url: string) {
+  const scope = addressScope(url);
+  return scope === "lan" ? "public" : scope === "public" ? "lan" : undefined;
+}
+
 function manageOffice(office: Office, anchor: HTMLButtonElement) {
   const binding = linked;
   if (!binding || manager.open) return;
@@ -5857,6 +5866,73 @@ function manageOffice(office: Office, anchor: HTMLButtonElement) {
     : t("Turn it on to use this office again on this device. Pending deliveries can resume.", "启用后本机可以再次使用此邮局，待发消息可能继续投递。");
   const target = accountEndpoint ?? recipient;
   const join = $("managed-join") as HTMLButtonElement;
+  const alternate = $("managed-alternate") as HTMLDetailsElement;
+  const input = $("alternate-url");
+  const form = $("alternate-form") as HTMLFormElement;
+  const save = required(form.querySelector("button"));
+  const expected = alternateScope(office.url);
+  alternate.open = false;
+  alternate.hidden = !enabled || !!other || !expected;
+  input.value = "";
+  $("alternate-label").textContent = expected === "public"
+    ? t("Public HTTPS address", "公网 HTTPS 地址")
+    : t("LAN HTTPS address", "内网 HTTPS 地址");
+  input.placeholder = expected === "public" ? "https://office.workers.dev" : "https://office.local:8878";
+  save.disabled = input.readOnly = cancel.disabled = toggle.disabled = remove.disabled = false;
+  form.onsubmit = async function submit(event) {
+    event.preventDefault();
+    if (alternate.hidden || !alternate.open || cancel.disabled || officePicker.disabled) return;
+    const current = () => manager.open && form.onsubmit === submit && binding === linked &&
+      allowedOffice(office) && !document.hidden && !$("privacy-gate").open;
+    const address = new URL(input.value.trim());
+    error.hidden = true;
+    if (address.protocol !== "https:" || address.href !== address.origin + "/" ||
+        addressScope(address.origin) !== expected || retiredOffice({key: office.key, url: address.origin})) {
+      error.textContent = expected === "public"
+        ? t("Enter a public HTTPS origin without a path.", "请输入不带路径的公网 HTTPS 地址。")
+        : t("Enter a LAN HTTPS origin without a path.", "请输入不带路径的内网 HTTPS 地址。");
+      error.hidden = false;
+      return;
+    }
+    const url = address.origin;
+    save.disabled = input.readOnly = join.disabled = toggle.disabled = remove.disabled = cancel.disabled = true;
+    let committed = false;
+    try {
+      await checkOffice({ key: office.key, url, signal: AbortSignal.timeout(6000) });
+      if (!current()) return;
+      // A saved address changes neither the selected chat nor the account grant.
+      await officeWrite(async () => {
+        const limits = await readRestrictions();
+        const list = (await localPreference<SavedOffice[]>("office-list")) ?? [];
+        const previous = list.find(o => o.key === office.key);
+        if (!current() || limits.some(r => r.key === office.key) ||
+            previous?.alternate || (previous && previous.url !== office.url))
+          throw Error("Office settings changed");
+        const entry = { ...previous, key: office.key, url: office.url, alternate: url };
+        const next = previous ? list.map(o => o === previous ? entry : o) : [...list, entry];
+        await localPreference("office-list", next);
+        committed = true;
+        officeChanges?.postMessage("changed");
+      });
+      await refreshOfficeSettings(binding);
+      if (!current()) return;
+      manager.close();
+      result.textContent = t("Alternate address verified and saved", "备用地址已验证并保存") + " · " + address.host;
+      result.hidden = false;
+      result.scrollIntoView({ block: "nearest" });
+    } catch (problem) {
+      if (!current()) return;
+      error.textContent = committed
+        ? t("Saved. Reopen the app to refresh connections.", "已保存。请重新打开应用刷新连接。")
+        : problem instanceof Error && problem.message === "Office settings changed"
+          ? t("Office settings changed. Reopen Manage and try again.", "邮局设置已更改，请重新打开管理后再试。")
+          : describe(problem, true);
+      error.hidden = false;
+    } finally {
+      if (form.onsubmit === submit)
+        save.disabled = input.readOnly = join.disabled = toggle.disabled = remove.disabled = cancel.disabled = false;
+    }
+  };
   const verifyOnly = !!office.presence;
   join.hidden = !enabled || !target;
   join.disabled = false;
@@ -5950,7 +6026,8 @@ function manageOffice(office: Office, anchor: HTMLButtonElement) {
   remove.onclick = () => {
     if (remove.hasAttribute("data-confirm")) return void commit("delete");
     heading.textContent = t("Delete this post office?", "删除这个邮局？");
-    kind.hidden = toggle.hidden = join.hidden = true;
+    kind.hidden = toggle.hidden = join.hidden = alternate.hidden = true;
+    error.hidden = true;
     scope.textContent = t(
       "This removes the connection from all chats on this device. Chats and queued messages stay. Messages without another approved route will wait. Account access and push subscriptions are separate.",
       "移除本机所有会话中的这条线路，保留聊天记录和待发消息。没有其他已授权线路的消息会等待。账号授权和通知订阅需另行管理。",
@@ -5962,6 +6039,8 @@ function manageOffice(office: Office, anchor: HTMLButtonElement) {
   cancel.onclick = () => manager.close();
   manager.oncancel = event => { if (cancel.disabled) event.preventDefault(); };
   manager.onclose = () => {
+    form.onsubmit = null;
+    input.value = "";
     if (anchor.isConnected) anchor.focus({ preventScroll: true });
     else $("close").focus({ preventScroll: true });
   };
@@ -5978,10 +6057,7 @@ async function selectOffice(office: Office, verified = false) {
     const previous = list.find(o => o.key === office.key);
     const candidates = [previous?.url, previous?.alternate,
       ...accountOffices.filter(o => o.key === office.key && o.presence).map(o => o.url)];
-    const scope = addressScope(office.url);
-    const alternate = candidates.find(url => url && (
-      (scope === "lan" && addressScope(url) === "public") ||
-      (scope === "public" && addressScope(url) === "lan")));
+    const alternate = candidates.find(url => url && addressScope(url) === alternateScope(office.url));
     const entry = alternate && (verified || previous?.url === office.url || previous?.alternate === office.url)
       ? { ...office, alternate } : office;
     const next = [entry, ...list.filter((o) => o.key !== office.key)];
@@ -5993,10 +6069,8 @@ async function selectOffice(office: Office, verified = false) {
       officeChanges?.postMessage("changed");
     }
     showOffices(next.filter(allowedOffice), entry);
-    if (alternate && entry !== office) {
-      officeChanges?.postMessage("changed");
-      scheduleLease();
-    }
+    if (verified && !prior) officeChanges?.postMessage("changed");
+    if (alternate && entry !== office) scheduleLease();
   });
 }
 let selectedOffice: Endpoint;
@@ -6290,8 +6364,6 @@ function showOffices(list: Office[], office: Office) {
     ...list.map((row) => new Option(row.url, row.key)),
   );
   officePicker.value = office.key;
-  urlField.value = office.url;
-  keyField.value = office.key;
   $("office-picker").hidden = list.length < 2;
 }
 officePicker.addEventListener("change", async () => {
@@ -6303,9 +6375,15 @@ $("office-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const office = { url: urlField.value.trim(), key: keyField.value.trim().toLowerCase() };
   const guide = $("office-guide");
+  const status = $("office-save-status");
+  const binding = linked;
+  const visit = detailsSession;
+  if (!binding || officePicker.disabled) return;
+  const current = () => binding === linked && visit === detailsSession && dialog.open &&
+    $("manual-office").open && !$("privacy-gate").open;
   guide.hidden = true;
   const submit = required($("office-form").querySelector("button"));
-  officeStatus.textContent = t("Verifying office…", "正在验证邮局…");
+  status.textContent = t("Verifying office…", "正在验证邮局…");
   officePicker.disabled =
     submit.disabled =
     urlField.readOnly =
@@ -6314,19 +6392,24 @@ $("office-form").addEventListener("submit", async (event) => {
   try {
     if (retiredOffice(office)) throw Error(t("This test office has closed.", "该测试邮局已下线。"));
     await checkOffice(office);
+    if (!current()) return;
+    office.url = new URL(office.url).origin;
     await selectOffice(office, true);
-    officeStatus.textContent =
+    if (!current()) return;
+    urlField.value = keyField.value = "";
+    status.textContent =
       t("Verified post office at ", "已验证邮局 ") + office.url;
   } catch (error) {
+    if (!current()) return;
     if (error instanceof ConnectionProblem) {
-      officeStatus.textContent = t(
+      status.textContent = t(
         "Post office verification failed.",
         "邮局验证未完成。",
       );
       connectionGuide(guide, error, t);
-    } else officeStatus.textContent = describe(error, true);
+    } else status.textContent = describe(error, true);
   } finally {
-    revealOfficeStatus();
+    if (current()) status.scrollIntoView({ block: "nearest" });
     officePicker.disabled =
       submit.disabled =
       urlField.readOnly =
@@ -6417,8 +6500,7 @@ for (const action of [
           request !== grantRequest ||
           target !== recipient ||
           !dialog.open ||
-          (!shortcut &&
-            (!$("manual-office").open || !$("office-settings").open))
+          (!shortcut && !$("office-settings").open)
         )
           return;
         button.after($("grant-panel"));

@@ -1503,12 +1503,23 @@ main[data-view="choose"] #title {
   border-radius: 12px;
 }
 #details #manual-office {
-  border-top: 1px solid var(--line);
-  margin-top: 14px;
+  background: var(--paper);
+  border-radius: 18px;
+  padding: 6px 14px;
+  margin-block: 10px;
 }
 #manual-office summary {
   color: var(--accent);
+  justify-content: flex-start;
 }
+#manual-office summary::after { margin-inline-start: auto; }
+#manual-office summary::before {
+  content: "+";
+  font-size: 1.15em;
+}
+#manual-office[open] summary::before { content: "−"; }
+#office-save-status:empty { display: none; }
+#office-save-status { overflow-wrap: anywhere; }
 #details #manual-office label {
   margin-top: 10px;
 }

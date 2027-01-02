@@ -171,7 +171,11 @@ Both paths use one leased index, signing identity, denial set and cursor.
 Keep the proxy allowlist separate. Require a current certified account and
 exclude enrollment, bridge operations and private gateway discovery. Treat
 alternate origins as paths to one office for automatic selection and
-revocation. See [proxy ingress](network/post-office-federation.md#offer-a-second-address-through-a-proxy).
+revocation. Allow office setup from installation settings and chat
+settings. Verify the alternate against the existing key without changing
+the selected chat or expanding account access. Keep mailbox grants and
+manual transfers scoped to the open chat.
+See [proxy ingress](network/post-office-federation.md#offer-a-second-address-through-a-proxy).
 
 ## Forward addressed custody directly between trusted public offices
 

@@ -968,3 +968,85 @@ async function verifyOfficeControls(page, office) {
   });
   console.log("Passed office pause, restart, cancellation, removal, cross-chat cleanup and resume.");
 }
+
+// Use dedicated keys and intercept both synthetic origins before any network
+// access. Exercise installation settings before selecting a conversation.
+export async function verifyOfficeEntry(page) {
+  const local = "https://entry.local:8878", remote = "https://entry.workers.dev";
+  // WebKit can dispatch preflights outside Playwright's route interceptor.
+  // Stub only the two fixture identities and verify real signed challenges.
+  const key = await page.evaluate(async ({local, remote}) => {
+    const keys = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+    const hex = data => [...new Uint8Array(data)].map(n => n.toString(16).padStart(2, "0")).join("");
+    const send = window.fetch;
+    window.restoreOfficeFetch = () => {
+      window.fetch = send;
+      delete window.restoreOfficeFetch;
+      delete window.acceptAlternate;
+    };
+    let mismatch = true;
+    window.acceptAlternate = () => { mismatch = false; };
+    window.fetch = async (input, init) => {
+      const url = String(input);
+      if (url !== local + "/v1/identity" && url !== remote + "/v1/identity")
+        return send(input, init);
+      const {client} = JSON.parse(init.body);
+      const nonce = mismatch && url.startsWith(remote) ? "wrong" : client;
+      const message = new TextEncoder().encode("mesh-talk-public-office-identity-v1\n" + nonce);
+      const signature = hex(await crypto.subtle.sign("Ed25519", keys.privateKey, message));
+      return Response.json({accountAccess: true, signature});
+    };
+    return hex(await crypto.subtle.exportKey("raw", keys.publicKey));
+  }, {local, remote});
+  const entries = () => page.evaluate(async key => {
+    const {localPreference} = await import("./message-storage.js");
+    return (await localPreference("office-list")).filter(o => o.key === key);
+  }, key);
+  const row = page.locator("#nodes li").filter({hasText: "entry.local:8878"});
+  const manage = () => row.locator("[data-manage-office]").click();
+  const settled = () => page.waitForFunction(() => !document.querySelector("#office-manager").open &&
+    history.state?.view === "details" && !history.state.sheet);
+  try {
+    const add = page.locator("#manual-office summary");
+    assert.ok(await add.isVisible(), "Global connection settings must offer Add post office");
+    await add.click();
+    for (const id of ["grant-info","history-grant","deposit","pull-mail","sync-access"])
+      assert.ok(await page.locator("#"+id).isHidden());
+    await page.locator("#office-url").fill(local);
+    await page.locator("#office-key").fill(key);
+    await page.locator("#office-form button").click();
+    await row.waitFor();
+    await add.click();
+    await manage();
+    await page.locator("#managed-alternate summary").click();
+    await page.locator("#alternate-url").fill(remote);
+    const save = page.locator("#alternate-form button");
+    await save.click();
+    await page.locator("#managed-error").waitFor();
+    assert.deepEqual(await entries(), [{url: local, key}]);
+    await page.evaluate(() => window.acceptAlternate());
+    await save.click();
+    await settled();
+    assert.deepEqual(await entries(), [{url: local, key, alternate: remote}]);
+    assert.equal(await row.count(), 1);
+    await manage();
+    assert.match(await page.locator("#managed-host").innerText(), /entry\.workers\.dev/);
+    await page.locator("#managed-toggle").click();
+    await settled();
+    await row.locator('[data-state="disabled"]').waitFor();
+    await manage();
+    assert.ok(await page.locator("#managed-alternate").isHidden());
+    await page.locator("#managed-toggle").click();
+    await settled();
+    await manage();
+    assert.match(await page.locator("#managed-host").innerText(), /entry\.workers\.dev/);
+    await page.locator("#managed-delete").click();
+    await page.locator("#managed-delete[data-confirm]").click();
+    await settled();
+    assert.deepEqual(await entries(), []);
+    assert.equal(await row.count(), 0);
+    console.log("Passed global office add, wrong-key rejection, alias, pause, resume and removal.");
+  } finally {
+    await page.evaluate(() => window.restoreOfficeFetch());
+  }
+}

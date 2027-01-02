@@ -2622,6 +2622,10 @@ main.split {
 }
 #office-manager p { font-size: .93rem; line-height: 1.5; margin: 14px 0; }
 #office-manager button { margin: 6px 0 0; width: 100%; min-height: 46px; }
+#managed-alternate { border-block: 1px solid var(--line); margin-block: 10px; }
+#managed-alternate summary { color: var(--accent); }
+#alternate-form { padding-block: 4px 14px; }
+#alternate-form small { display: block; line-height: 1.45; color: var(--muted); margin-bottom: 8px; }
 #managed-delete, #managed-error { color: var(--danger, #b83225); }
 #managed-delete { background: transparent; }
 #managed-delete[data-confirm] { background: #b83225; color: white; }

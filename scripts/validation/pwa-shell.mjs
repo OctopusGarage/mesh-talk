@@ -142,6 +142,14 @@ async function verifyFirstFrame(browser, options, home) {
       results.push(state());
       const before = Date.now;
       try {
+        Date.now = () => before() + 61000;
+        panel.refresh();
+        results.push(panel.desktopStale(), state());
+        // A live socket remains connected. Only an unconnected desktop
+        // with a successful HTTPS observation can go stale.
+        Date.now = before;
+        panel.live(undefined, false);
+        await panel.watch(undefined, async () => ({}));
         const old = panel.desktopRead();
         Date.now = () => before() + 61000;
         panel.refresh();
@@ -158,7 +166,8 @@ async function verifyFirstFrame(browser, options, home) {
       } finally { Date.now = before; }
       return results;
     });
-    assert.deepEqual(states, ["reachable", "error", "error", "reachable", true, "stale", "reachable", "denied"]);
+    assert.deepEqual(states, ["reachable", "error", "error", "reachable", false, "reachable",
+      true, "stale", "reachable", "denied"]);
     // An aborted request can leave a non-null sheet in both engines.
     // The repair link belongs to the inline launch UI, even when CSS fails.
     const failStyle = (route) => route.abort("failed");

@@ -237,16 +237,20 @@ through that same computer. It can use another computer for new requests.
 
 ### Manage a post office on this device
 
-Open **Settings → Connection settings → Forwarding nodes**. Choose **Manage**
+Open **Settings → Connection settings → Add post office**. Enter the HTTPS
+address and the signing key supplied by the operator, then choose
+**Verify and save post office**. You can also open **Connection settings**
+from the **…** menu in a chat. Under **Forwarding nodes**, choose **Manage**
 next to the office address. The paired computer has its own device controls.
 The hosted release and preview both offer the same shared public office.
 A saved address, a connected listener and delivery to a recipient are separate
 states.
 
 If your administrator provides a LAN address and a public proxy for the
-same office, verify both addresses with the same office key. A saved LAN
-address and a verified public Workers address can share one connection
-slot. The phone checks the other path when a connection fails and tries
+same office, choose **Manage → Add alternate address** on the existing
+office. Enter the other HTTPS address and choose **Verify and add address**.
+The phone checks the signature against the existing key. The two addresses
+share one connection slot. The phone checks the other path when a connection fails and tries
 the LAN again while connected remotely. Turning off or deleting that
 office affects both addresses. A second address does not create a second
 copy of your messages.
@@ -260,7 +264,7 @@ copy of your messages.
 - **Delete from this device** removes the saved route across chats after you
   confirm. The app remembers the office identity so a computer recommendation
   cannot silently add it back. To reconnect, verify the address and signing key
-  again under **Post-office access** in a chat.
+  again under **Add post office**.
 - Chats and pending messages stay on this device. A pending message with no
   other approved route waits. The office retains its existing copies under its
   own storage policy. Account access and other devices are unchanged.
@@ -709,7 +713,9 @@ If certificate setup is required, tap that office and follow the device
 instructions. After approval, repeat verification to include the office.
 If you see
 403, ask the operator to check account or restricted mailbox access, then tap the suggestion again.
-If there is no suggestion, open **Add an office manually** for setup details.
+If there is no suggestion, use **Add post office** above the node list.
+For a restricted mailbox, choose **Show mailbox grant details** in
+**Post-office access** in the relevant chat.
 Share mailbox grant details only with a trusted operator. Hide the details
 when done. Closing the sheet also clears the displayed grant.
 

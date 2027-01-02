@@ -889,7 +889,7 @@ before adding a route. The probe does not advance the chat cursor.
 1. Register the account public key once for account access. Only for
    restricted mailbox grants, start with a paired phone and a verified
    recipient. In the phone's
-   **Post-office access → Add an office manually** panel choose **Show mailbox grant details**. The grant
+   **Connection settings → Post-office access** panel choose **Show mailbox grant details**. The grant
    contains public keys, an account certificate, and the selected mailbox.
    Provide it privately to the operator. Keeping the selected recipient on the
    phone allows access while the desktop gateway is offline.
