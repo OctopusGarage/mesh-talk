@@ -40,6 +40,27 @@ mod png {
         use super::*;
 
         #[test]
+        fn icon_normalization_centers_both_portrait_and_landscape_images() {
+            for (w, h) in [(16, 32), (32, 16)] {
+                let mut source = Cursor::new(Vec::new());
+                DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+                    w,
+                    h,
+                    image::Rgba([1, 2, 3, 255]),
+                ))
+                .write_to(&mut source, ImageFormat::Png)
+                .unwrap();
+                let canvas = decode_png(&normalize(source.get_ref()).unwrap())
+                    .unwrap()
+                    .to_rgba8();
+                for (at, alpha) in [(127, 0), (128, 255), (383, 255), (384, 0)] {
+                    let (x, y) = if w < h { (at, 256) } else { (256, at) };
+                    assert_eq!(canvas.get_pixel(x, y)[3], alpha);
+                }
+            }
+        }
+
+        #[test]
         fn normalizes_png_and_rejects_invalid_or_oversized_data() {
             let valid = normalize(include_bytes!("../icons/32x32.png")).unwrap();
             let image = image::load_from_memory(&valid).unwrap();

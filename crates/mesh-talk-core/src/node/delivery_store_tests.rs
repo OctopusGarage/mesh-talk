@@ -872,6 +872,49 @@ fn outgoing_with_fanout_at(dir: &std::path::Path, n: u8, clock: u64) -> Delivery
 }
 
 #[test]
+fn completed_delivery_admits_exact_fanout_and_rejects_overflow() {
+    let dir = tempfile::tempdir().unwrap();
+    let DeliveryTransaction::Outgoing { message, .. } = outgoing_with_own_fanout(dir.path(), 7)
+    else {
+        unreachable!()
+    };
+    let completed = CompletedDelivery::from(&message);
+    let count = completed.remaining.len();
+    assert!(count > 0);
+    let record = OutboxRecord::Delivered(completed);
+    let mut store = DeliveryStore::open_with_limits(
+        dir.path(),
+        "pw",
+        DeliveryLimits {
+            destinations: count,
+            ..DeliveryLimits::default()
+        },
+    )
+    .unwrap();
+    store.validate_record(&record).unwrap();
+    store.limits.destinations = count - 1;
+    assert!(store.validate_record(&record).is_err());
+}
+
+#[test]
+fn file_progress_requires_the_same_active_destination() {
+    let event = EventId::new([1; 32]);
+    let mut dest = FileDestination {
+        binding: DeliveryReference {
+            device: DeviceIdentity::generate().public(),
+            account: None,
+            event_id: event,
+            receipt_eligible: false,
+        },
+        active: true,
+    };
+    assert!(dest.retains_progress(event));
+    assert!(!dest.retains_progress(EventId::new([2; 32])));
+    dest.active = false;
+    assert!(!dest.retains_progress(event));
+}
+
+#[test]
 fn confirmed_fanout_refs_reserve_bytes_and_work_slot_until_exact_retirement() {
     let dir = tempfile::tempdir().unwrap();
     let tx = outgoing_with_own_fanout(dir.path(), 7);

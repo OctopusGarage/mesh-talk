@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 
 const sha = /^[a-f0-9]{40}$/;
 const calledWorkflows = {
-  "ci.yml": ["dependency-acceptance.yml", "linux-workspace-consumer.yml", "windows-workspace.yml"],
+  "ci.yml": ["dependency-acceptance.yml", "linux-workspace-consumer.yml", "windows-build.yml", "windows-workspace.yml"],
   "e2e-backend.yml": ["ci-scope.yml", "hidden-contacts-native.yml", "verified-platform-results.yml"],
   "e2e-ui.yml": ["check-health.yml", "ui-shards.yml", "verified-platform-results.yml"],
   "sanitizers.yml": ["ci-scope.yml"],

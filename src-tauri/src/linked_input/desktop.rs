@@ -151,7 +151,7 @@ pub(crate) async fn saved_desktop(
             .lock()
             .map_err(|_| denied())?
             .as_ref()
-            .filter(|g| g.owner == owner)
+            .filter(|g| g.scope.owner == owner)
             .and_then(|g| g.panel.map(|p| p.generation));
         if let Some(id) = generation {
             retire_capture(id, true)
@@ -283,9 +283,11 @@ pub(crate) async fn open_desktop(
                     return Err(denied());
                 }
                 *grant = Some(Grant {
-                    token: token.clone(),
-                    owner: owner.clone(),
-                    peer,
+                    scope: InputGrantScope {
+                        token: token.clone(),
+                        owner: owner.clone(),
+                        peer,
+                    },
                     keys: policy.keys,
                     revision,
                     admission: admission.clone(),
@@ -359,14 +361,14 @@ pub(crate) async fn desktop_frame(
         let slot = GRANT.lock().map_err(|_| denied())?;
         let g = slot
             .as_ref()
-            .filter(|g| g.token == token)
+            .filter(|g| g.scope.token == token)
             .ok_or_else(denied)?;
         (
             g.admission.clone(),
             g.revision,
             g.panel.ok_or_else(denied)?,
-            g.owner.clone(),
-            g.peer.clone(),
+            g.scope.owner.clone(),
+            g.scope.peer.clone(),
             g.keys,
         )
     };
@@ -376,7 +378,9 @@ pub(crate) async fn desktop_frame(
         }
         app.app_lock().with_unchanged_revision(revision, || {
             let slot = GRANT.lock().map_err(|_| denied())?;
-            if slot.as_ref().is_none_or(|g| g.token != token)
+            if slot
+                .as_ref()
+                .is_none_or(|g| !g.scope.matches(&token, &peer, &owner))
                 || panel.version != VERSION.load(Ordering::SeqCst)
             {
                 return Err(denied());

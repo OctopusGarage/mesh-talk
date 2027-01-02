@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCommand, requireCommandStdout } from "../pr-platform/guest.mjs";
 import { inventory, verifyExecution, verifyTargets, versions } from "../ci/windows-coverage.mjs";
-import { createMutationPlan, evidenceDigest, mutationBudgets, mutationToolVersion, mutationShard, parseSelectedMutants, validateMutationReport, verifyBaselineReceipt, verifyMutationPlan, verifyMutationOutcomes } from "./mutation-evidence.mjs";
+import { createMutationPlan, evidenceDigest, mutationBudgets, mutationToolVersion, mutationShard, parseSelectedMutants, survivorSummary, validateMutationReport, verifyBaselineReceipt, verifyMutationPlan, verifyMutationOutcomes } from "./mutation-evidence.mjs";
 
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const read = filename => JSON.parse(readFileSync(filename, "utf8"));
@@ -225,6 +225,7 @@ export async function runMutationWorker(planDirectory, baselineDirectory, direct
   const record = { schema: 1, worker: index, identity, runnerImage: process.env.ImageVersion || "", producerAttempt: attempt(), selected, report, exitCode: result.code, summary,
     planDigest: evidenceDigest(plan), baselineDigest: evidenceDigest(baseline.externalBaseline) };
   write(path.join(directory, "worker.json"), record);
+  if (summary.missed && process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, survivorSummary(report));
   if (summary.missed) console.log(`::warning::${summary.missed} surviving mutations need review; see raw report`);
   return record;
 }

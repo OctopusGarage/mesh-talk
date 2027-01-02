@@ -73,13 +73,29 @@ impl Node {
                 .await
                 .ok()?;
             let response = channel.recv().await.ok()?;
-            if response.len() > 8192 || response == turn::DENIED || !permitted() {
-                return None;
-            }
-            String::from_utf8(response).ok()
+            decode_response(response, permitted)
         })
         .await
         .ok()
         .flatten()
     }
+}
+
+fn decode_response(response: Vec<u8>, permitted: impl FnOnce() -> bool) -> Option<String> {
+    if response.len() > 8192 || response == turn::DENIED || !permitted() {
+        return None;
+    }
+    String::from_utf8(response).ok()
+}
+
+#[test]
+fn turn_response_requires_permission_and_accepts_only_bounded_text() {
+    assert_eq!(
+        decode_response(vec![b'x'; 8192], || true).unwrap().len(),
+        8192
+    );
+    for response in [vec![b'x'; 8193], turn::DENIED.to_vec(), vec![0xff]] {
+        assert!(decode_response(response, || true).is_none());
+    }
+    assert!(decode_response(b"valid".to_vec(), || false).is_none());
 }

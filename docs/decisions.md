@@ -64,6 +64,12 @@ Keep provider-confirmed job timeouts visible even when the run was cancelled.
 Match main costs to the actual merge commits before declaring trial savings.
 Run historical ASan push comparisons on demand while no push producer exists.
 
+[Schedule archive builds](ci-maintenance.md#scheduling-full-verification) by
+their actual inputs. Windows compilation can overlap Linux compilation.
+Native selection still needs the authoritative Linux inventory. Live test
+annotations and mutation summaries are advisory. Neither authorizes a retry,
+a narrower test selection or an early merge.
+
 Keep Windows release and test-driver Cargo invocations separate. Verify
 the test-only feature boundary from the actual compiler records. Tune
 the example independently and [measure both commands](ci-maintenance.md#measure-the-bottleneck-before-choosing-the-optimization)

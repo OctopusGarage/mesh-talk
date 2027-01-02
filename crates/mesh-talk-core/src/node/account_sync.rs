@@ -131,6 +131,19 @@ fn defer_group_data_admission(
         .or_insert(now + Duration::from_millis(500));
 }
 
+fn retry_is_deferred(deadline: std::time::Instant, now: std::time::Instant) -> bool {
+    deadline > now
+}
+
+#[test]
+fn account_retries_become_ready_at_the_deadline() {
+    let at = std::time::Instant::now();
+    let next = at + Duration::from_millis(1);
+    assert!(retry_is_deferred(next, at));
+    assert!(!retry_is_deferred(at, at));
+    assert!(!retry_is_deferred(at, next));
+}
+
 /// Deferred synchronization peers retain their place until their retry deadline;
 /// another ready peer can proceed without consuming the deferred demand.
 pub(in crate::node) fn take_ready_mandatory_peer<K>(
@@ -140,7 +153,7 @@ pub(in crate::node) fn take_ready_mandatory_peer<K>(
 ) -> Option<(K, PeerRecord)> {
     let ready = queue
         .iter()
-        .position(|(id, _)| retry_at(id).is_none_or(|at| at <= now))?;
+        .position(|(id, _)| retry_at(id).is_none_or(|at| !retry_is_deferred(at, now)))?;
     queue.remove(ready)
 }
 
@@ -850,6 +863,17 @@ impl Node {
             .lock()
             .expect("account_devices mutex not poisoned")
             .is_certified_device(public, &account)
+    }
+
+    /// Recheck all three authorities on the connected peer after a wait.
+    /// The caller also checks the request's account and owns the privacy gate.
+    pub(in crate::node) fn sibling_channel_admitted(
+        &self,
+        channel: &SecureChannel<TcpStream>,
+    ) -> bool {
+        channel.io_admitted()
+            && self.certified_sibling(channel.peer_identity())
+            && self.account_allowed(channel.peer_identity(), channel.peer_announcement())
     }
 
     pub(in crate::node) fn device_sync_policy_snapshot(&self) -> (DeviceSyncPolicy, u64) {
@@ -1798,11 +1822,7 @@ impl Node {
         let (policy, revision) = self.device_sync_policy_snapshot();
         let manifest = {
             let _operation = self.privacy.gate.read().await;
-            if account_id != self.account_id()
-                || !channel.io_admitted()
-                || !self.certified_sibling(channel.peer_identity())
-                || !self.account_allowed(channel.peer_identity(), channel.peer_announcement())
-            {
+            if account_id != self.account_id() || !self.sibling_channel_admitted(channel) {
                 return false;
             }
             match self.attachment_for_sibling(file_conv, channel.peer_identity()) {
@@ -2578,9 +2598,7 @@ impl Node {
             let _operation = self.privacy.gate.read().await;
             if account_id != self.account_id()
                 || requests.len() > super::session::MAX_FILE_IDENTITIES
-                || !channel.io_admitted()
-                || !self.certified_sibling(channel.peer_identity())
-                || !self.account_allowed(channel.peer_identity(), channel.peer_announcement())
+                || !self.sibling_channel_admitted(channel)
             {
                 return false;
             }
@@ -3243,7 +3261,7 @@ impl Node {
                         || !self.sibling_sync_available(&peer.public)
                         || retry_attachment
                             .get(id)
-                            .is_some_and(|at| *at > std::time::Instant::now())
+                            .is_some_and(|at| retry_is_deferred(*at, std::time::Instant::now()))
                     {
                         continue;
                     }

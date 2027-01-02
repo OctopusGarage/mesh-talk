@@ -1436,6 +1436,26 @@ mod tests {
     }
 
     #[test]
+    fn wrapper_eviction_can_spend_the_exact_remaining_charge() {
+        let (_root, _profile, _device, _account, cache) = fixture();
+        let bucket = Bucket {
+            entries: 1,
+            ..WRAPPERS
+        };
+        assert!(bucket.put(&cache, b"a", b"first", Admission::Fifo).unwrap());
+        assert!(
+            bucket
+                .put(&cache, b"b", b"second", Admission::Fifo)
+                .unwrap()
+        );
+        assert_eq!(cache.get_wrapper_hint(b"a").unwrap(), None);
+        assert_eq!(
+            cache.get_wrapper_hint(b"b").unwrap().as_deref(),
+            Some(b"second".as_slice())
+        );
+    }
+
+    #[test]
     fn wrapper_writers_do_not_hide_prior_changes_or_learn_failed_evictions() {
         let (_root, profile, _device, _account, mut cache) = fixture();
         let db = profile.database();

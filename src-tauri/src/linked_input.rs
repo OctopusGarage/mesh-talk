@@ -296,12 +296,22 @@ pub(crate) fn unwatch_linked_display(generation: u32) {
     retire_capture(generation, false)
 }
 
-struct Grant {
-    panel: Option<desktop::Selected>,
-    limits: AccessLimits,
+struct InputGrantScope {
     token: String,
     peer: String,
     owner: String,
+}
+
+impl InputGrantScope {
+    fn matches(&self, token: &str, peer: &str, owner: &str) -> bool {
+        self.token == token && self.peer == peer && self.owner == owner
+    }
+}
+
+struct Grant {
+    panel: Option<desktop::Selected>,
+    limits: AccessLimits,
+    scope: InputGrantScope,
     keys: ([u8; 32], [u8; 32]),
     revision: u64,
     admission: RuntimeAdmission,
@@ -652,10 +662,12 @@ pub(crate) async fn authorize_linked_input(
                 }
                 *slot = Some(Grant {
                     panel: None,
-                    token: token.clone(),
-                    peer: peer.clone(),
+                    scope: InputGrantScope {
+                        token: token.clone(),
+                        peer: peer.clone(),
+                        owner: owner.clone(),
+                    },
                     keys,
-                    owner: owner.clone(),
                     revision,
                     admission: admission.clone(),
                     display: screen,
@@ -676,7 +688,7 @@ pub(crate) async fn authorize_linked_input(
 #[tauri::command]
 pub(crate) fn end_linked_input(token: String, session: Option<String>) {
     let Ok(mut slot) = GRANT.lock() else { return };
-    let Some(g) = slot.as_mut().filter(|g| g.token == token) else {
+    let Some(g) = slot.as_mut().filter(|g| g.scope.token == token) else {
         return;
     };
     if let Some(id) = session {
@@ -715,7 +727,7 @@ pub(crate) async fn linked_input(
         let slot = GRANT.lock().map_err(|_| denied())?;
         let g = slot
             .as_ref()
-            .filter(|g| g.token == token && g.peer == peer && g.owner == owner)
+            .filter(|g| g.scope.matches(&token, &peer, &owner))
             .ok_or_else(denied)?;
         (g.admission.clone(), g.revision, g.keys, g.panel)
     };
@@ -741,7 +753,7 @@ pub(crate) async fn linked_input(
                 let mut slot = GRANT.lock().map_err(|_| denied())?;
                 let g = slot
                     .as_mut()
-                    .filter(|g| g.token == token)
+                    .filter(|g| g.scope.matches(&token, &peer, &owner))
                     .ok_or_else(denied)?;
                 let now = TimeSample::now();
                 if g.started.remaining(now, g.limits.window).is_zero() {
@@ -779,7 +791,7 @@ pub(crate) async fn linked_input(
                     _=tokio::time::sleep(delay)=>{}
                 }
                 let Ok(mut slot) = GRANT.lock() else { return };
-                let Some(g) = slot.as_mut().filter(|g| g.token == token) else {
+                let Some(g) = slot.as_mut().filter(|g| g.scope.token == token) else {
                     return;
                 };
                 let Some(v) = g.visits.active.as_ref().filter(|v| v.id == session) else {
@@ -805,6 +817,18 @@ pub(crate) async fn linked_input(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn linked_input_grant_binds_token_peer_and_owner_independently() {
+        let scope = InputGrantScope {
+            token: "t".into(),
+            peer: "p".into(),
+            owner: "o".into(),
+        };
+        assert!(scope.matches("t", "p", "o"));
+        assert!(!scope.matches("other", "p", "o"));
+        assert!(!scope.matches("t", "other", "o"));
+        assert!(!scope.matches("t", "p", "other"));
+    }
     #[test]
     fn cancellation_before_begin_cannot_reserve_the_next_visit() {
         let mut visits = Visits::default();

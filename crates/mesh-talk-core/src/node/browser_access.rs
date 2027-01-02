@@ -791,11 +791,7 @@ impl BrowserAccess {
                 .lock()
                 .expect("roster")
                 .get(&target_id)
-                .filter(|p| {
-                    p.public == proof.public()
-                        && !p.post_office
-                        && p.account_id == proof.account_id()
-                })
+                .filter(|p| matches_browser_route(p, &proof))
                 .cloned()
                 .ok_or(NodeError::UnknownPeer(target_id))
         }
@@ -867,6 +863,36 @@ fn decode_event(bytes: &[u8]) -> Option<Event> {
         .deserialize(bytes)
         .ok()
 }
+fn matches_browser_route(peer: &crate::discovery::PeerRecord, proof: &Announce) -> bool {
+    peer.public == proof.public() && !peer.post_office && peer.account_id == proof.account_id()
+}
+
+#[test]
+fn browser_route_requires_a_matching_non_office_device_and_account() {
+    use crate::identity::{account::Account, device::DeviceIdentity};
+    let device = DeviceIdentity::generate();
+    let account = Account::generate();
+    let proof = Announce::new_with_account(&device, &account, "recipient", 1234);
+    let mut peer = crate::discovery::PeerRecord {
+        public: device.public(),
+        addr: "127.0.0.1:1234".parse().unwrap(),
+        routes: Vec::new(),
+        name: "recipient".into(),
+        post_office: false,
+        account_id: proof.account_id(),
+        last_seen: std::time::Instant::now(),
+    };
+    assert!(matches_browser_route(&peer, &proof));
+    peer.post_office = true;
+    assert!(!matches_browser_route(&peer, &proof));
+    peer.post_office = false;
+    peer.public = DeviceIdentity::generate().public();
+    assert!(!matches_browser_route(&peer, &proof));
+    peer.public = device.public();
+    peer.account_id = None;
+    assert!(!matches_browser_route(&peer, &proof));
+}
+
 fn valid_message(author: &Announce, recipient: &PublicIdentity, event: &Event) -> bool {
     author.name.len() <= 1024
         && author.tcp_port == 0

@@ -852,6 +852,10 @@ fn range_have_extension_rebinds_commit_boundary_and_rejects_cross_domain_or_scop
     let second = event(&signer, 2, vec![first.id], 2, EventKind::Message);
     repository.append(&second).unwrap();
     let current = repository.open_view(&first.conversation_id).unwrap();
+    assert!(matches!(
+        old.extend_have_cursor(&current.have_end_cursor()),
+        Err(LogError::StaleCursor)
+    ));
     let cursor = current.extend_have_cursor(&marker).unwrap();
     let page = repository
         .have_page(
