@@ -45,6 +45,10 @@
             "reference": "docs/architecture/android-client-design.md#set-up-calls-through-a-post-office"
           },
           {
+            "name": "Use one fresh system grant for a visible direct video call. Pause camera capture, preserve mute and retire the grant, video source and service together.",
+            "reference": "docs/architecture/android-client-design.md#share-an-app-or-screen-during-a-video-call"
+          },
+          {
             "name": "Display the rotated incoming video or shared window at fit or bounded actual size. Release its only renderer on exit.",
             "reference": "docs/architecture/android-client-design.md#read-a-shared-window"
           },

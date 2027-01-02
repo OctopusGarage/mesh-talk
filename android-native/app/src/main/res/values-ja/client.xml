@@ -299,6 +299,13 @@
     <string name="call_show_self">自分の映像を表示</string>
     <string name="call_hide_self">自分の映像を隠す</string>
     <string name="call_shared_content">相手の映像。ピンチで拡大縮小し、ドラッグで移動します。</string>
+    <string name="share_screen">アプリまたは画面を共有</string>
+    <string name="share_choose">共有する内容を選択</string>
+    <string name="share_explain">プライバシーのため、アプリを 1 つだけ選んでください。画面全体を選ぶと、通知や開いた内容がすべて相手に見えます。カメラは一時停止し、マイクの設定は変わりません。通話画面を表示したままにしてください。</string>
+    <string name="share_running">画面を共有中</string>
+    <string name="share_stop">共有を停止</string>
+    <string name="share_failed">共有を開始または継続できませんでした。もう一度お試しください。</string>
+    <string name="share_return">Mesh Talk に戻る</string>
     <string name="call_speaker">スピーカーを使う</string>
     <string name="call_auto_audio">標準の音声出力に戻す</string>
     <string name="call_stop_video">カメラをオフ</string>

@@ -1585,8 +1585,8 @@ gets eight seconds to recover. End capture and release tracks, audio focus,
 routing and graphics on hangup, denial, failure, lock or a session change.
 Retire stale permission and media callbacks. No call timer, worker job or
 capture runs at idle. [Background messaging](#stay-online-in-the-background)
-may surface an incoming offer without starting media. Group conferences and
-screen sharing remain outside this direct path.
+may surface an incoming offer without starting media. Group conferences remain
+outside this direct path.
 
 ### Set up calls through a post office
 
@@ -1648,6 +1648,46 @@ unsatisfied override without terminating the call. Ignore retired media
 callbacks. Unregister both listeners, cancel the deadline and release
 the call override before restoring audio mode and focus. Keep output names
 local to the call. No persisted preference, startup scan or idle poll.
+
+### Share an app or screen during a video call
+
+Android 14 or newer offers **Share app or screen** in a live video call.
+Choose **Choose what to share** and confirm the scope in the
+[Android system picker](https://developer.android.com/media/grow/media-projection).
+Prefer a single app. Android can also offer the entire screen, which
+includes other apps and notifications. The phone presents that choice
+explicitly. The desktop window-only picker remains unchanged. Mesh Talk
+keeps its own secure flag. Protected content can appear blank.
+
+The [call owner](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/ScreenSharing.kt)
+consumes one activity result per explicitly confirmed attempt. The system
+grant is memory-only. Send an opaque attempt identifier to a private,
+non-sticky foreground service. Start the service from a visible call with
+the media projection and microphone types. The service cannot open a
+profile, select a recipient or start another microphone. Its private
+notification stops only that attempt. Release a pending grant if startup
+does not complete within 15 seconds. Cancellation before activation
+does not change the camera or microphone.
+
+Replace the negotiated video track on the existing call worker. Pause the
+camera and preserve the microphone setting. Never capture system audio.
+Limit the larger dimension to 1280 pixels, adapt output to 15 fps and
+coalesce resize events. No frame history, recordings or persisted grants.
+Stop admitting frames before teardown. Release the virtual display, track,
+texture, source and service on stop, revocation, failure, lock or hangup.
+When returning to a visible call, restore an enabled camera. Never turn on
+the camera for a caller who had paused it or while the call is minimized.
+
+Keep the call visible while using another app. Before opening the system
+picker, start a [picture-in-picture indicator](https://developer.android.com/reference/android/app/ActivityOptions#makeLaunchIntoPip(android.app.PictureInPictureParams))
+with generic status and no preview. The single-app picker can bring the
+target forward before sending the result. Asking for consent alone cannot
+keep the session open in the background. A new grant can pass to the
+service only while a call window is visible. If the indicator cannot
+start within three seconds, sharing requires the main window to remain
+visible. Closing the last visible window retires the share and locks the
+same session. A late stop cannot lock a replacement account. Choose
+**Stop sharing**, use the notification or the system stop control.
 
 ### Read a shared window
 
@@ -2153,7 +2193,9 @@ No second cursor, periodic scan, separate inbox queue or wake lock is added.
 An incoming offer can post a local, private, 30-second call notice. Retire it
 on selection elsewhere, cancellation, hangup, timeout, network loss, unlock
 or lock. Keep microphone, camera and media startup behind foreground acceptance.
-Sensitive editors, pickers and an active media session still lock on leave.
+Sensitive editors, pickers and active media still lock on leave.
+An explicitly [shared screen](#share-an-app-or-screen-during-a-video-call)
+may keep a visible call window, with no exception to a background stop.
 
 Reconcile account access and check the current password before any required
 authenticator or recovery code. Discard results after another departure,

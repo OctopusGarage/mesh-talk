@@ -20,7 +20,7 @@ private const val CALL_ID = 3
 private const val START = "org.octopusgarage.meshtalk.START."
 private const val STOP = "org.octopusgarage.meshtalk.STOP."
 
-private fun privateNotice(context: Context, channel: String, text: Int): Notification.Builder {
+internal fun privateNotice(context: Context, channel: String, text: Int): Notification.Builder {
     val launch = Intent(context, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     return Notification.Builder(context, channel)

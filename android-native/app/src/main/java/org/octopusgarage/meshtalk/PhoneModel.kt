@@ -519,6 +519,13 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         stopDiscovery()
     }
 
+    // Only a still visible call indicator may retain this exact session.
+    // A delayed dismissal must never lock a new account or connection.
+    fun hiddenCallLock(): () -> Unit {
+        val owner = generation
+        return { if (generation == owner && foregroundLan == null) lock() }
+    }
+
     fun stopped() {
         if (live.covered) return
         if (live.enabled) return leaveApp()

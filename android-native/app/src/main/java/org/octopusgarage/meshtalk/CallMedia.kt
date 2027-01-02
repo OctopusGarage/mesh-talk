@@ -33,6 +33,7 @@ internal class CallMedia(
     private val onReleased: () -> Unit = {},
     private val onRoutes: (CallRoutes) -> Unit = {},
     private val onBoard: (BoardState) -> Unit = {},
+    private val onCameraPaused: () -> Unit = {},
 ) : PeerConnection.Observer {
     private val main = Handler(Looper.getMainLooper())
     private val closed = AtomicBoolean()
@@ -46,6 +47,10 @@ internal class CallMedia(
     private var helper: SurfaceTextureHelper? = null
     private var videoSource: VideoSource? = null
     private var cameraTrack: VideoTrack? = null
+    private var videoSender: RtpSender? = null
+    private var presentation: ScreenFeed? = null
+    val sharing = if (video && Build.VERSION.SDK_INT >= 34 && app is MeshTalkApplication)
+        ScreenSharing(app, this) else null
     private var micSource: AudioSource? = null
     private var mic: AudioTrack? = null
     private var remote: VideoTrack? = null
@@ -180,7 +185,7 @@ internal class CallMedia(
         val track = owner.createVideoTrack("camera", source)
         cameraTrack = track
         track.addSink(outgoing)
-        checkNotNull(peer.addTrack(track, listOf("mesh")))
+        videoSender = checkNotNull(peer.addTrack(track, listOf("mesh")))
         if (!closed.get()) lens.startCapture(640, 480, 24)
     }
 
@@ -280,7 +285,54 @@ internal class CallMedia(
 
     fun microphone(enabled: Boolean) = execute { mic?.setEnabled(enabled) }
 
+    fun beginCapture(capture: CaptureRun, data: android.content.Intent) = execute {
+        val access = sharing ?: return@execute
+        if (!capture.accepting.get()) return@execute
+        val feed = ScreenFeed(capture, resize = { target ->
+            execute {
+                if (presentation === target) {
+                    try {
+                        target.updateSize()
+                    } catch (_: RuntimeException) {
+                        capture.accepting.set(false)
+                        post { access.stop(capture.key, failed = true) }
+                    }
+                }
+            }
+        }, stopped = { ended -> post { access.stop(ended.key) } })
+        presentation = feed
+        try {
+            val sender = checkNotNull(videoSender)
+            check(sender.track() != null && connected)
+            check(checkNotNull(cameraTrack).setEnabled(false))
+            if (capture.camera) capturer?.stopCapture()
+            feed.start(app, data, checkNotNull(factory), checkNotNull(context), sender)
+            post { access.started(capture) }
+        } catch (_: Exception) {
+            capture.accepting.set(false)
+            post { access.stop(capture.key, failed = true) }
+        }
+    }
+
+    fun endCapture(capture: CaptureRun) = execute {
+        val feed = presentation
+        if (feed?.run === capture) {
+            presentation = null
+            val restored = runCatching { videoSender?.setTrack(cameraTrack, false) == true }.getOrDefault(false)
+            feed.close()
+            if (!restored) return@execute fail()
+            if (capture.camera && !closed.get()) {
+                if ((app as? MeshTalkApplication)?.callVisible == true) {
+                    capturer?.startCapture(640, 480, 24)
+                    cameraTrack?.setEnabled(true)
+                } else post(onCameraPaused)
+            }
+        }
+        post { sharing?.finished(capture) }
+    }
+
     fun camera(enabled: Boolean) = execute {
+        if (presentation != null) return@execute
         if (enabled) capturer?.startCapture(640, 480, 24) else capturer?.stopCapture()
         cameraTrack?.setEnabled(enabled)
     }
@@ -322,7 +374,12 @@ internal class CallMedia(
     @Suppress("DEPRECATION")
     fun close() {
         if (!closed.compareAndSet(false, true)) return
+        sharing?.let {
+            if (Looper.myLooper() == Looper.getMainLooper()) it.close() else main.post { it.close() }
+        }
         worker.launch {
+            presentation?.close()
+            presentation = null
             grace?.cancel()
             relayDeadline?.cancel()
             runCatching { mic?.setEnabled(false) }

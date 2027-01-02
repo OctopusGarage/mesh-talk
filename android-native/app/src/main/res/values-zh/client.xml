@@ -299,6 +299,13 @@
     <string name="call_show_self">显示我的预览</string>
     <string name="call_hide_self">隐藏我的预览</string>
     <string name="call_shared_content">对方的视频。双指缩放，拖动查看细节。</string>
+    <string name="share_screen">共享应用或屏幕</string>
+    <string name="share_choose">选择共享内容</string>
+    <string name="share_explain">建议只共享一个应用。若选择整个屏幕，对方可以看到通知和你打开的所有内容。共享时摄像头暂停，麦克风设置不变。请保持通话窗口可见。</string>
+    <string name="share_running">正在共享屏幕</string>
+    <string name="share_stop">停止共享</string>
+    <string name="share_failed">无法开始或继续共享，请重试。</string>
+    <string name="share_return">返回 Mesh Talk</string>
     <string name="call_speaker">使用扬声器</string>
     <string name="call_auto_audio">使用默认音频输出</string>
     <string name="call_stop_video">关闭摄像头</string>

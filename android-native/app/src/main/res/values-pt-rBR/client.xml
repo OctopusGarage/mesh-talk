@@ -299,6 +299,13 @@
     <string name="call_show_self">Mostrar minha prévia</string>
     <string name="call_hide_self">Ocultar minha prévia</string>
     <string name="call_shared_content">Vídeo recebido. Use dois dedos para ampliar e arraste para mover.</string>
+    <string name="share_screen">Compartilhar app ou tela</string>
+    <string name="share_choose">Escolher o que compartilhar</string>
+    <string name="share_explain">Para sua privacidade, escolha um único app. Ao compartilhar a tela inteira, a outra pessoa verá as notificações e tudo o que você abrir. A câmera será pausada e a configuração do microfone será mantida. Mantenha a chamada visível.</string>
+    <string name="share_running">Compartilhando a tela</string>
+    <string name="share_stop">Parar de compartilhar</string>
+    <string name="share_failed">Não foi possível iniciar ou manter o compartilhamento. Tente novamente.</string>
+    <string name="share_return">Voltar ao Mesh Talk</string>
     <string name="call_speaker">Usar viva-voz</string>
     <string name="call_auto_audio">Usar saída de áudio padrão</string>
     <string name="call_stop_video">Desativar câmera</string>

@@ -3272,6 +3272,13 @@ The [CI maintenance guide](ci-maintenance.md) owns eligibility and fallback.
 
 Offer outgoing window capture on Mac when the native system window picker is available (macOS 14 or later). Older embedded WebKit versions can expose the JavaScript capture method and reject every request. Keep receiving, enlarging and scrolling remote video available independently. Preserve the [single-window capture contract](help/topics/calls.md#share-a-window).
 
+[Android sharing](architecture/android-client-design.md#share-an-app-or-screen-during-a-video-call)
+uses a separate, explicit app-or-screen action on Android 14 and newer.
+Only the system picker selects that scope. Require fresh consent and
+a visible call. Establish the generic picture-in-picture indicator
+before opening the picker. Android can foreground the selected app
+before the grant returns. A fully hidden call still locks.
+
 ## Centralize desktop license notices
 
 Keep one secondary entry in About for the project license, shipped component

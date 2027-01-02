@@ -299,6 +299,13 @@
     <string name="call_show_self">내 미리보기 표시</string>
     <string name="call_hide_self">내 미리보기 숨기기</string>
     <string name="call_shared_content">상대방 영상입니다. 두 손가락으로 확대하거나 드래그하여 이동하세요.</string>
+    <string name="share_screen">앱 또는 화면 공유</string>
+    <string name="share_choose">공유할 내용 선택</string>
+    <string name="share_explain">개인정보 보호를 위해 앱 하나만 선택하세요. 전체 화면을 선택하면 알림과 여는 모든 내용이 상대방에게 보입니다. 공유 중 카메라는 일시 정지되고 마이크 설정은 유지됩니다. 통화 창을 계속 표시하세요.</string>
+    <string name="share_running">화면 공유 중</string>
+    <string name="share_stop">공유 중지</string>
+    <string name="share_failed">공유를 시작하거나 계속할 수 없습니다. 다시 시도하세요.</string>
+    <string name="share_return">Mesh Talk로 돌아가기</string>
     <string name="call_speaker">스피커 사용</string>
     <string name="call_auto_audio">기본 오디오 출력 사용</string>
     <string name="call_stop_video">카메라 끄기</string>

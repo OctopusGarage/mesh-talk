@@ -813,6 +813,31 @@ On separate phone and desktop networks, deny direct media and verify a
 selected relay pair and bidirectional audio and video. Then deny the
 issuer and verify direct operation on a shared LAN.
 
+### Outgoing presentations
+
+Run `CapturePermitTest`. Use a dedicated empty Android 14+ test device
+with a portrait screen wider than a 16:9 aspect ratio when rotated,
+an emulated 4:3 camera, no real microphone and no personal accounts.
+In the isolated media fixture, add `-e projectionFixture isolated`.
+Select **Share app or screen** and cancel the system dialog once.
+Repeat and share the emulator clock. Verify its window is foremost,
+with a separate picture-in-picture indicator over it. Return to the
+call and stop sharing. Repeat with the entire emulator display. Wait
+for the other endpoint to receive the new video dimensions on both paths. Require the
+original camera dimensions to return before the whiteboard and second
+voice call checks. The fixture neither grants projection access nor
+saves frames.
+
+On a phone, separately try selecting one app, the entire screen, a
+protected window, rotation, muted audio, a paused camera, a dismissed
+permission prompt, system and notification stops, a stale stop after
+starting another share, leaving a visible call, closing the floating
+window, lock and remote hangup. Check the generic notification and
+picture-in-picture surface. Verify the previous grant cannot start
+another capture and the camera never resumes while hidden. Check
+the receiver for stalled video or system audio and confirm the app
+releases the projection service after every stop.
+
 ### Incoming presentations
 
 Run `PresentationViewTest` and the isolated media fixture. Add

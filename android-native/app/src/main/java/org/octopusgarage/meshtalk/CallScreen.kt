@@ -23,6 +23,7 @@ import org.webrtc.SurfaceViewRenderer
 
 @Composable
 internal fun CallScreen(call: CallView, calls: DirectCalls, files: AttachmentController) {
+    val sharing = calls.media?.sharing
     var expanded by remember(call.lifetime) { mutableStateOf(false) }
     val engine = calls.media
     val graphics = engine?.context
@@ -53,10 +54,11 @@ internal fun CallScreen(call: CallView, calls: DirectCalls, files: AttachmentCon
         if (engine != null && graphics != null && call.video && call.phase == CallPhase.Live) {
             Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
                 VideoTile(graphics, engine.incoming, false, Modifier.fillMaxSize())
-                if (call.camera) VideoTile(graphics, engine.outgoing, true,
+                if (call.camera && sharing?.presenting != true) VideoTile(graphics, engine.outgoing, true,
                     Modifier.align(Alignment.BottomEnd).fillMaxWidth(0.30f).aspectRatio(3f / 4f))
             }
-            OutlinedButton(onClick = { expanded = true }) { Text(stringResource(R.string.call_expand)) }
+            if (sharing != null) CaptureControls(sharing, call.camera)
+            OutlinedButton(enabled = sharing?.busy != true, onClick = { expanded = true }) { Text(stringResource(R.string.call_expand)) }
         }
         if (call.phase == CallPhase.Incoming) {
             Button(onClick = calls::accept, modifier = Modifier.fillMaxWidth()) {
@@ -72,7 +74,7 @@ internal fun CallScreen(call: CallView, calls: DirectCalls, files: AttachmentCon
             else OutlinedButton(onClick = calls::toggleSpeaker) {
                 Text(stringResource(if (call.speaker) R.string.call_auto_audio else R.string.call_speaker))
             }
-            if (call.video) OutlinedButton(onClick = calls::toggleCamera) {
+            if (call.video) OutlinedButton(enabled = sharing?.busy != true, onClick = calls::toggleCamera) {
                 Text(stringResource(if (call.camera) R.string.call_stop_video else R.string.call_start_video))
             }
         }

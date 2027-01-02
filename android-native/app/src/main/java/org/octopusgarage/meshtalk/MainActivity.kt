@@ -27,8 +27,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 private const val LAN = "android.permission.ACCESS_LOCAL_NETWORK"
 
 class MainActivity : ComponentActivity() {
-    private val prompt = PermissionTransition()
+    internal val prompt = PermissionTransition()
     private val phone by viewModels<PhoneModel>()
+    private val client get() = application as MeshTalkApplication
     private val saveArchive = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
         phone.archives.receive(it, restoring = false)
     }
@@ -257,27 +258,41 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        client.callWindowStarted = true
+        client.screenShare?.uncovered()
+    }
+
     override fun onResume() {
         super.onResume()
         phone.alerts.recheck()
         phone.foregroundAccess(!needsPermission())
+        client.callVisible = true
+        client.screenShare?.resume()
     }
 
     override fun onUserLeaveHint() {
         // A fast Home / return can resume the Activity before onStop runs.
-        if (!prompt.consumeLeaveHint()) phone.leaveApp()
+        if (!prompt.consumeLeaveHint() && client.screenShare?.floating != true) phone.leaveApp()
         super.onUserLeaveHint()
     }
 
     override fun onPause() {
+        client.callVisible = false
         phone.foregroundAccess(null)
         prompt.end()
         super.onPause()
     }
 
     override fun onStop() {
+        client.callWindowStarted = false
         if (!isChangingConfigurations) {
-            if (isFinishing) phone.lock() else phone.stopped()
+            val share = client.screenShare
+            if (isFinishing || share?.covered(phone.hiddenCallLock()) != true) {
+                share?.key?.let { share.stop(it) }
+                if (isFinishing) phone.lock() else phone.stopped()
+            }
         }
         super.onStop()
     }

@@ -281,6 +281,8 @@ internal class DirectCalls(
                 attempt.history?.connected()
                 transition(attempt, CallPhase.Live)
             }
+        }, onCameraPaused = {
+            if (current === attempt) view = view?.copy(camera = false)
         }, onBoard = { value ->
             if (current === attempt) view = view?.copy(board = value)
         }, onRoutes = { value ->
@@ -440,6 +442,7 @@ internal class DirectCalls(
     }
 
     fun toggleCamera() {
+        if (media?.sharing?.busy == true) return
         val call = view ?: return
         media?.camera(!call.camera)
         view = call.copy(camera = !call.camera)

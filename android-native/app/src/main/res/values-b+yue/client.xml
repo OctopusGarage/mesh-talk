@@ -299,6 +299,13 @@
     <string name="call_show_self">顯示我嘅預覽</string>
     <string name="call_hide_self">隱藏我嘅預覽</string>
     <string name="call_shared_content">對方嘅視像。用兩隻手指縮放，拖動睇細節。</string>
+    <string name="share_screen">分享應用程式或螢幕</string>
+    <string name="share_choose">揀分享內容</string>
+    <string name="share_explain">建議淨係分享一個應用程式。如果揀成個螢幕，對方會睇到通知同你開嘅所有內容。分享時相機會暫停，咪高峰設定唔變。請保持通話視窗可見。</string>
+    <string name="share_running">分享緊螢幕</string>
+    <string name="share_stop">停止分享</string>
+    <string name="share_failed">無法開始或繼續分享，請再試。</string>
+    <string name="share_return">返去 Mesh Talk</string>
     <string name="call_speaker">用喇叭</string>
     <string name="call_auto_audio">用預設音訊輸出</string>
     <string name="call_stop_video">關閉鏡頭</string>

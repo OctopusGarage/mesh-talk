@@ -8,6 +8,8 @@ import android.media.AudioManager
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -34,7 +36,9 @@ class CallMediaDeviceTest {
         try {
             val sites = readLocalFixture(app)
             val preview = InstrumentationRegistry.getArguments().getString("screenFixture") == "isolated"
-            exercise(app, outgoingVideo = true, sites = sites, activity = if (preview) activity as MainActivity else null)
+            val capture = InstrumentationRegistry.getArguments().getString("projectionFixture") == "isolated"
+            exercise(app, outgoingVideo = true, sites = sites,
+                activity = if (preview || capture) activity as MainActivity else null, capture = capture)
             exercise(app, outgoingVideo = false)
             checkDiagnostics(sites.flatMap { it.urls + listOfNotNull(it.username, it.credential) })
         } finally {
@@ -81,7 +85,7 @@ class CallMediaDeviceTest {
 
     private fun exercise(
         app: Application, outgoingVideo: Boolean, sites: List<CallIceEndpoint> = emptyList(),
-        activity: MainActivity? = null,
+        activity: MainActivity? = null, capture: Boolean = false,
     ) {
         val audio = checkNotNull(app.getSystemService(AudioManager::class.java))
         val mode = audio.mode
@@ -128,7 +132,8 @@ class CallMediaDeviceTest {
                 assertTrue("Remote audio track", other.hasAudio)
                 if (outgoingVideo) {
                     assertTrue("Remote decoded video", other.frame.await(30, TimeUnit.SECONDS))
-                    if (activity != null) exercisePresentation(activity, media, other)
+                    if (capture) exerciseCapture(checkNotNull(activity), media, other)
+                    else if (activity != null) exercisePresentation(activity, media, other)
                     media.camera(false)
                     checkNotNull(other.board).exchange(media, boards)
                 }
@@ -141,6 +146,65 @@ class CallMediaDeviceTest {
             assertTrue("Native media release", released.await(30, TimeUnit.SECONDS))
             assertNull(media.context)
             assertEquals(mode, audio.mode)
+        }
+    }
+
+    // Opt in only on an empty test device. An operator uses the real system
+    // picker, cancels once, then shares and stops. The test never grants
+    // projection access, records pixels or retains the permission intent.
+    private fun exerciseCapture(activity: MainActivity, media: CallMedia, remote: Receiver) {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val sharing = checkNotNull(media.sharing)
+        val phases = ArrayBlockingQueue<CapturePhase>(24)
+        val output = CountDownLatch(1)
+        val returned = CountDownLatch(1)
+        val sink = VideoSink { frame ->
+            val ratio = maxOf(frame.rotatedWidth, frame.rotatedHeight).toDouble() /
+                minOf(frame.rotatedWidth, frame.rotatedHeight)
+            if (ratio > 1.6) output.countDown()
+            else if (output.count == 0L && ratio in 1.25..1.42) returned.countDown()
+        }
+        remote.renderTo(sink)
+        try {
+            runner.runOnMainSync {
+                activity.setContent {
+                    androidx.compose.material3.MaterialTheme {
+                        androidx.compose.runtime.CompositionLocalProvider(LocalPermissionTransition provides activity.prompt) {
+                            val phase = sharing.phase
+                            androidx.compose.runtime.LaunchedEffect(phase) { phases.offer(phase) }
+                            androidx.compose.foundation.layout.Column(
+                                androidx.compose.ui.Modifier.padding(32.dp),
+                            ) {
+                                CaptureControls(sharing, camera = true)
+                            }
+                        }
+                    }
+                }
+            }
+            fun expect(expected: CapturePhase) {
+                val until = android.os.SystemClock.elapsedRealtime() + 120_000
+                while (true) {
+                    val left = (until - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                    val next = phases.poll(left, TimeUnit.MILLISECONDS) ?: error("Missing transition to $expected")
+                    if (next == expected) return
+                    if (next == CapturePhase.Off && expected == CapturePhase.Live) error("Capture failed to start")
+                }
+            }
+            expect(CapturePhase.Off)
+            expect(CapturePhase.Asking)
+            expect(CapturePhase.Off)
+            assertFalse(sharing.failed)
+            assertEquals(1L, output.count)
+            expect(CapturePhase.Asking)
+            expect(CapturePhase.Live)
+            assertTrue("Remote presentation shape", output.await(40, TimeUnit.SECONDS))
+            expect(CapturePhase.Off)
+            assertFalse(sharing.failed)
+            assertNull((activity.application as MeshTalkApplication).screenShare)
+            assertTrue("Camera returned after sharing", returned.await(40, TimeUnit.SECONDS))
+        } finally {
+            remote.stopRendering(sink)
+            runner.runOnMainSync { activity.setContent {} }
         }
     }
 
