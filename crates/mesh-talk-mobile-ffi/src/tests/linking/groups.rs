@@ -1074,7 +1074,16 @@ fn group_on_a_linked_device_uses_the_owner_account_without_a_second_membership()
             .unwrap()
             .items
             .iter()
-            .any(|g| g.id == id && g.role == GroupRole::Owner)
+            // The account role can arrive before the initial capability
+            // exchange. Exercise a connected rename through a usable signer.
+            .any(|g| {
+                g.id == id
+                    && g.role == GroupRole::Owner
+                    && matches!(
+                        g.route,
+                        crate::GroupRoute::LinkedDevice | crate::GroupRoute::Local
+                    )
+            })
     });
     let op = phone.group_operation_id().unwrap();
     let result = phone

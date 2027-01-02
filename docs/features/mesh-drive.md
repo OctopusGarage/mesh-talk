@@ -138,6 +138,12 @@ read may finish. No resource list is persisted or polled while idle.
 
 ## Sharing
 
+On [Android](../architecture/android-client-design.md#share-files-across-devices),
+use **Network shares** to browse devices and **Serve shared files** to
+allow reads for this connection. Publishing starts off. Review existing
+grants before enabling it. Saving a copy requires a checksum and a file
+of at most 128 MiB.
+
 **Send to chat** queues an ordinary independent encrypted chat attachment.
 It follows [attachment delivery](../architecture/attachment-transfer.md) and cannot be
 withdrawn by changing drive permissions. **Grant online access** lets the owner choose one account, a current group,

@@ -29,6 +29,8 @@ internal data class DriveView(
     val location: DriveLocation = DriveLocation(),
     val page: PersonalDrive? = null,
     val moving: DriveItem? = null,
+    val pane: DrivePane? = null,
+    val serving: Boolean = false,
     val review: DriveReview? = null,
     val busy: Boolean = false,
     val error: Int? = null,
@@ -53,6 +55,8 @@ internal class DriveController(
     private val session: () -> MobileSession?,
     private val identity: () -> PhoneIdentity?,
 ) {
+    val sharing = DriveSharing(this, io)
+    val account: String? get() = identity()?.accountId
     private val resolver = app.contentResolver
     var view by mutableStateOf<DriveView?>(null, referentialEqualityPolicy())
         private set
@@ -73,7 +77,7 @@ internal class DriveController(
             owner.drivePage(location.parent, location.query, location.offset, location.trash)
         }
 
-    private fun run(
+    internal fun run(
         problem: Int = R.string.drive_failed,
         action: suspend (MobileSession, DriveView) -> DriveView,
     ) {
@@ -114,6 +118,10 @@ internal class DriveController(
         if (item != null) browse(DriveLocation())
     }
 
+    fun returnToFiles() = run { owner, state ->
+        reloaded(owner, state, null)
+    }
+
     fun edit(edit: DriveEdit) = run { owner, state ->
         check(state.review == null)
         withContext(io) { owner.driveChange(edit) }
@@ -122,7 +130,7 @@ internal class DriveController(
         reloaded(owner, state, R.string.drive_changed)
     }
 
-    private suspend fun reloaded(owner: MobileSession, state: DriveView, notice: Int): DriveView {
+    internal suspend fun reloaded(owner: MobileSession, state: DriveView, notice: Int?): DriveView {
         val target = state.location.copy(offset = 0u)
         val next = DriveView(location = target, notice = notice)
         return try {
@@ -130,7 +138,7 @@ internal class DriveController(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            next.copy(error = R.string.drive_refresh_error)
+            next.copy(error = if (notice != null) R.string.drive_refresh_error else R.string.drive_failed)
         }
     }
 
@@ -242,6 +250,7 @@ internal class DriveController(
     fun close(forgetPicker: Boolean = false) {
         if (forgetPicker) request = null
         view = null
+        sharing.cancel()
         transfer?.cancel()
         transfer = null
         work?.cancel()

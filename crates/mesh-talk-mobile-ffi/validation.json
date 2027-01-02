@@ -197,6 +197,10 @@
             "reference": "docs/architecture/android-client-design.md#manage-personal-files-on-the-phone"
           },
           {
+            "name": "Keep Drive publishing scoped to one connected session. Check each reader and approved file again before publishing a verified local copy.",
+            "reference": "docs/architecture/android-client-design.md#share-files-across-devices"
+          },
+          {
             "name": "Keep bounded voice messages on the encrypted media path. Revalidate the selected source before playback and preserve the unrelated chat draft.",
             "reference": "docs/architecture/android-client-design.md#record-and-play-voice-messages"
           },

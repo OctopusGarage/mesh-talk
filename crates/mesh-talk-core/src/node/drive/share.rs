@@ -12,6 +12,12 @@ pub(crate) const PREFIX: &[u8] = b"MTDR1";
 type Channel = SecureChannel<TcpStream>;
 const TIME: Duration = Duration::from_secs(300);
 const BLOCK: usize = 256 * 1024;
+
+#[derive(Clone, Copy)]
+pub(super) struct DownloadPin {
+    digest: [u8; 32],
+    size: Option<u64>,
+}
 static SERVERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 #[derive(Serialize, Deserialize, Clone)]
 pub(crate) enum Request {
@@ -340,6 +346,19 @@ impl Node {
         })
         .await;
     }
+    fn current_drive_sibling(&self, peer: &crate::discovery::PeerRecord) -> bool {
+        !self.runtime_work.is_closed()
+            && self.certified_sibling(&peer.public)
+            && self
+                .routing_peer(&peer.public.user_id())
+                .is_some_and(|current| {
+                    current.addr == peer.addr
+                        && current.public == peer.public
+                        && !current.post_office
+                        && current.account_id == peer.account_id
+                })
+    }
+
     pub(super) async fn drive_request(
         &self,
         source: &str,
@@ -373,10 +392,34 @@ impl Node {
                     }
                 })
                 .ok_or(FetchError::Source)?;
-            let ch = self
-                .privacy_dial(peer.addr, &peer.public)
-                .await
-                .map_err(|_| FetchError::Source)?;
+            let mut dial = self.privacy_dial(peer.addr, &peer.public).await;
+            // Linking can fill all sibling sockets with initial sync. Only
+            // wait after a local rejection, before sending any request. A
+            // wake does not reserve capacity or authorize a different route.
+            // Permit one turnover of the four sibling sockets. Competing
+            // initial transfers can reclaim a just-released slot. Every
+            // admission is still covered by the same request deadline.
+            for _ in 0..4 {
+                if peer.post_office
+                    || !dial
+                        .as_ref()
+                        .is_err_and(crate::node::session_pool::DialFailure::peer_busy)
+                    || source != self.account_id()
+                {
+                    break;
+                }
+                #[cfg(test)]
+                self.trace_account_client(&peer.public, || "drive_peer_capacity".into());
+                if !self.sessions.wait_for_peer_socket(&peer.public).await
+                    || !self.current_drive_sibling(&peer)
+                {
+                    return Err(FetchError::Source);
+                }
+                #[cfg(test)]
+                self.trace_account_client(&peer.public, || "drive_peer_released".into());
+                dial = self.privacy_dial(peer.addr, &peer.public).await;
+            }
+            let ch = dial.map_err(|_| FetchError::Source)?;
             if (!peer.post_office
                 && self.authenticated_peer_account(&ch).as_deref() != Some(source))
                 || (peer.post_office && !self.relay_allowed(ch.peer_identity()))
@@ -430,8 +473,44 @@ impl Node {
             None => Request::List(offset),
         };
         timeout(Duration::from_secs(10), async {
-            let mut ch = self.drive_request(source, device, request).await?;
-            let bytes = ch.recv().await.map_err(|_| unavailable())?;
+            // The responder admits sockets after authentication. Its initial
+            // sync may still own all slots just after one opens locally.
+            // Retry only an idempotent sibling listing lost before the first
+            // reply. Never replay a GET, a link, a protocol error or a denial.
+            let sibling = if source == self.account_id() && matches!(request, Request::List(_)) {
+                self.routing_peer(device)
+            } else {
+                None
+            };
+            let mut delays = [100, 300].into_iter();
+            let bytes = loop {
+                let mut ch = Box::pin(self.drive_request(source, device, request.clone())).await?;
+                match ch.recv().await {
+                    Ok(bytes) => break bytes,
+                    Err(crate::transport::TransportError::Io(error))
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::UnexpectedEof
+                                | std::io::ErrorKind::ConnectionReset
+                                | std::io::ErrorKind::ConnectionAborted
+                                | std::io::ErrorKind::BrokenPipe
+                        ) =>
+                    {
+                        let peer = sibling.as_ref().ok_or_else(unavailable)?;
+                        let delay = delays.next().ok_or_else(unavailable)?;
+                        drop(ch);
+                        #[cfg(test)]
+                        self.trace_account_client(&peer.public, || {
+                            "drive_listing_interrupted".into()
+                        });
+                        tokio::time::sleep(Duration::from_millis(delay)).await;
+                        if !self.current_drive_sibling(peer) {
+                            return Err(unavailable());
+                        }
+                    }
+                    Err(_) => return Err(unavailable()),
+                }
+            };
             if bytes.as_slice() == SHARING_OFF && source != "office" {
                 return Ok(DrivePage {
                     sharing_disabled: true,
@@ -488,6 +567,20 @@ impl Node {
         )
         .await
     }
+    /// Read one reviewed file. Reject a different length at the header,
+    /// before reserving storage or writing any body bytes.
+    pub async fn drive_fetch_exact(
+        &self,
+        source: DriveSource,
+        sha256: String,
+        size: u64,
+        path: &Path,
+        guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
+    ) -> Result<(), NodeError> {
+        self.drive_fetch_checked(source, Vec::new(), Some(sha256), Some(size), path, guard)
+            .await
+    }
+
     /// Each alternate must independently authorize the same content. Local IO
     /// and session failures stop the transfer instead of contacting another host.
     pub async fn drive_fetch(
@@ -495,6 +588,19 @@ impl Node {
         primary: DriveSource,
         alternatives: Vec<DriveSource>,
         sha256: Option<String>,
+        path: &Path,
+        guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
+    ) -> Result<(), NodeError> {
+        self.drive_fetch_checked(primary, alternatives, sha256, None, path, guard)
+            .await
+    }
+
+    async fn drive_fetch_checked(
+        &self,
+        primary: DriveSource,
+        alternatives: Vec<DriveSource>,
+        sha256: Option<String>,
+        size: Option<u64>,
         path: &Path,
         guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
     ) -> Result<(), NodeError> {
@@ -512,7 +618,13 @@ impl Node {
         let sources = std::iter::once(primary)
             .chain(alternatives)
             .map(|h| (h.source, h.device, Request::Get(h.id, h.revision)));
-        self.download_sources(sources, path, digest, guard).await
+        self.download_sources(
+            sources,
+            path,
+            digest.map(|digest| DownloadPin { digest, size }),
+            guard,
+        )
+        .await
     }
 
     // One activation and one deadline for all attempts. The host may revoke
@@ -521,7 +633,7 @@ impl Node {
         &self,
         sources: impl Iterator<Item = (String, String, Request)> + Send,
         path: &Path,
-        digest: Option<[u8; 32]>,
+        pin: Option<DownloadPin>,
         mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
     ) -> Result<(), NodeError> {
         let lease = self
@@ -540,7 +652,7 @@ impl Node {
         };
         for (source, device, request) in sources {
             guarded(&mut || Ok(()))?;
-            let work = self.download_request(&source, &device, request, path, digest, &mut guarded);
+            let work = self.download_request(&source, &device, request, path, pin, &mut guarded);
             // Once persist_noclobber succeeds the result is committed. Do not
             // turn it into a failure if the service closes on the same poll.
             let result = tokio::select! {
@@ -561,7 +673,7 @@ impl Node {
         device: &str,
         request: Request,
         path: &Path,
-        pinned: Option<[u8; 32]>,
+        pinned: Option<DownloadPin>,
         mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
     ) -> Result<(), FetchError> {
         timeout(TIME, async {
@@ -586,7 +698,9 @@ impl Node {
             .map_err(|_| FetchError::Source)?;
             let (left, expected): (u64, [u8; 32]) =
                 serde_json::from_slice(&header).map_err(|_| FetchError::Source)?;
-            if pinned.is_some_and(|digest| digest != expected) {
+            if pinned.is_some_and(|pin| {
+                pin.digest != expected || pin.size.is_some_and(|size| size != left)
+            }) {
                 return Err(FetchError::Source);
             }
             let parent = path.parent().ok_or_else(unavailable)?;

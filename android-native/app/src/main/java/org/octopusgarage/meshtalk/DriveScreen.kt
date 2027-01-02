@@ -33,6 +33,10 @@ internal fun DriveScreen(
     view: DriveView, drive: DriveController, pickFile: () -> Unit, pickFolder: () -> Unit,
     export: (String) -> Unit,
 ) {
+    if (view.pane != null && !view.busy) {
+        DriveSharingScreen(view, drive)
+        return
+    }
     val at = view.location
     val moving = view.moving
     val context = LocalContext.current
@@ -116,6 +120,9 @@ internal fun DriveScreen(
                                 Text(stringResource(R.string.drive_trash))
                             }
                         }
+                        if (at.parent.isEmpty()) TextButton(onClick = { drive.sharing.network() }) {
+                            Text(stringResource(R.string.drive_network))
+                        }
                     }
                 }
             }
@@ -158,7 +165,8 @@ private fun DriveRow(
         },
         headlineContent = { Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = { Text(if (entry.folder) stringResource(R.string.drive_folder)
-            else Formatter.formatFileSize(LocalContext.current, entry.size.toLong())) },
+            else Formatter.formatFileSize(LocalContext.current, entry.size.toLong()) +
+                if (entry.shared) " · " + stringResource(R.string.drive_shared) else "") },
         trailingContent = {
             if (!moving) Box {
                 IconButton(onClick = { menu = true }) {
@@ -174,6 +182,8 @@ private fun DriveRow(
                         if (!entry.folder) DropdownMenuItem({ Text(stringResource(R.string.file_save_as)) }, {
                             select { drive.pick(DrivePicker.Export, entry) { export(entry.name) } }
                         }, enabled = entry.size <= MAX_ATTACHMENT_BYTES.toULong())
+                        if (!entry.folder) DropdownMenuItem({ Text(stringResource(R.string.drive_access)) },
+                            { select { drive.sharing.details(entry) } })
                         DropdownMenuItem({ Text(stringResource(R.string.drive_rename)) },
                             { select { ask(DrivePrompt.Name(entry)) } })
                         DropdownMenuItem({ Text(stringResource(R.string.drive_move)) },

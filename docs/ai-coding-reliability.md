@@ -1509,6 +1509,11 @@ the old turn to retire. Close the connection after reading the query to
 check that no reply is inferred or query replayed. See
 `missing_sibling_custody_report_` in the
 [channel recovery tests](../crates/mesh-talk-core/src/node/channels.rs).
+A release can wake multiple readers without reserving a socket. Reclaim
+the slot before the reader resumes, then release another slot. Verify
+bounded progress under the original deadline and recheck the selected
+route after every wait. The [Drive test](../crates/mesh-talk-core/src/node/drive/tests.rs)
+covers this during initial account sync.
 
 For [device pairing](../crates/mesh-talk-core/src/node/pairing_selection_tests.rs),
 exercise the real endpoint gate before the first request. Hold it past

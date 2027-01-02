@@ -2937,6 +2937,9 @@ can supply complementary ranges. Publication still requires the ordered file dig
 [Android personal files](architecture/android-client-design.md#manage-personal-files-on-the-phone)
 use the same catalog and a typed destination on the single document stream.
 A rejected picker result must leave the catalog usable for another choice.
+[Phone sharing](architecture/android-client-design.md#share-files-across-devices)
+persists grants in the catalog. Activate serving for one connection only.
+Pin the selected length and digest before accepting the first file frame.
 See [Mesh Drive](features/mesh-drive.md).
 
 ## Keep release presentation independent of editorial assistance

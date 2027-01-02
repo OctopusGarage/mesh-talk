@@ -39,6 +39,7 @@ pub(super) struct State {
     pub conference: std::sync::Weak<super::MobileConference>,
     pub call_ice: std::sync::Weak<super::CallIceSetup>,
     pub group_creation: std::sync::Weak<std::sync::atomic::AtomicBool>,
+    pub drive_read: std::sync::Weak<super::DriveRead>,
     pub transfer: std::sync::Weak<super::MobileTransfer>,
     visibility: Option<Arc<DiscoveryVisibility>>,
     pub draft_base: Option<(String, Option<mesh_talk_core::node::DocumentVersion>)>,
@@ -211,6 +212,7 @@ impl State {
             conference: std::sync::Weak::new(),
             call_ice: std::sync::Weak::new(),
             group_creation: std::sync::Weak::new(),
+            drive_read: std::sync::Weak::new(),
             transfer: std::sync::Weak::new(),
             visibility: None,
             draft_base: None,
@@ -434,6 +436,9 @@ impl State {
     ) -> Result<(LocalProfile, Zeroizing<String>, Option<LocalLogin>)> {
         self.cancel_security_editor();
         self.retire_conference();
+        self.node
+            .set_optional_feature(OptionalFeature::DriveSharing, false);
+        self.retire_drive_read();
         self.retire_ice();
         if let Some(transfer) = self.transfer.upgrade() {
             transfer.retire();

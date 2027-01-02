@@ -457,6 +457,19 @@ paging across 100 entries, search, moving into folders, restoring after
 a conflict and confirmed permanent deletion. Measure provider latency,
 return to idle and peak staging space independently of APK size.
 
+### Sharing files
+
+Run `tests::linking::drive::` for private, group and linked-account
+grants. Run `node::drive::` and `postoffice::drive::` for original-lease
+cancellation, direct authentication, revocation and pinned file length.
+Run `DriveSharingDeviceTest` with `-e driveFixture isolated` on a test
+Wi-Fi network with multicast loopback. Discover two temporary profiles,
+grant one account, observe paused publishing, start serving, save a
+multi-chunk file, revoke access and compare the local bytes after reopen.
+Keep a rejected or canceled download out of the catalog. Repeat with a
+desktop and a physical phone, including disconnect, weak Wi-Fi, lock,
+the 128 MiB limit and idle power after serving stops.
+
 ### Attachment transfer
 
 Run `transfer_pages_keep_exact_boundaries_and_exclude_protected_material`,

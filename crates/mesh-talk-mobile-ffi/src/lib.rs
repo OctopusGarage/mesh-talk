@@ -35,8 +35,9 @@ mod tests;
 
 pub use appearance::{AppearanceField, PhoneAppearance};
 pub use chat::attachments::{
-    AttachmentStatus, DriveEdit, DriveFolder, DriveItem, DriveRevision, FileCard, FileConsent,
-    MobileStickerPack, MobileTransfer, PersonalDrive, SavedSticker, SavedStickerRef, StickerCard,
+    AttachmentStatus, DriveAccess, DriveEdit, DriveFolder, DriveGrant, DriveItem, DrivePeer,
+    DrivePeers, DriveRead, DriveRevision, FileCard, FileConsent, MobileStickerPack, MobileTransfer,
+    PersonalDrive, SavedSticker, SavedStickerRef, SharedDriveFile, SharedDrivePage, StickerCard,
     StickerFrame, StickerPackInfo, StickerPage, sticker_animation,
 };
 pub use chat::groups::{

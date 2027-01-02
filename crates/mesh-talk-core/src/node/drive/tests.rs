@@ -369,6 +369,31 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
             .is_err()
     );
     assert!(!target.exists());
+    let selected = &discovered.entries[0];
+    let expected = selected.sha256.clone().unwrap();
+    let exact = c.path().join("selected-copy");
+    // A listing with the correct digest but a smaller size cannot authorize
+    // staging more bytes than a reader reviewed.
+    assert!(
+        charlie
+            .drive_fetch_exact(
+                host.clone(),
+                expected.clone(),
+                selected.size - 1,
+                &exact,
+                |commit| commit()
+            )
+            .await
+            .is_err()
+    );
+    assert!(!exact.exists());
+    charlie
+        .drive_fetch_exact(host.clone(), expected, selected.size, &exact, |commit| {
+            commit()
+        })
+        .await
+        .unwrap();
+    assert_eq!(std::fs::metadata(&exact).unwrap().len(), selected.size);
     // A guard can return the same public message as an unavailable source.
     // Never fall through to a second network request on that basis.
     let mut calls = 0;
@@ -1302,6 +1327,95 @@ async fn sync_requires_both_certificates_and_imports_each_object_once() {
     certify(&linked, &alice);
     assert!(linked.drive_browse(&source, &device, 0).await.is_err());
     certify(&alice, &linked);
+    let public = alice.identity.public();
+    let mut held: Vec<_> = (0..4)
+        .map(|_| linked.sessions.peer_socket(&public, false).unwrap())
+        .collect();
+    let (wake, mut waiting) = tokio::sync::mpsc::channel(1);
+    let competitor = Arc::new(Mutex::new(None));
+    let claim = competitor.clone();
+    let client = Arc::downgrade(&linked);
+    *linked.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, phase| {
+        if phase == "drive_peer_capacity" {
+            wake.try_send(()).unwrap();
+        } else if phase == "drive_peer_released" {
+            let mut other = claim.lock().unwrap();
+            if other.is_none() {
+                *other = Some(
+                    client
+                        .upgrade()
+                        .unwrap()
+                        .sessions
+                        .peer_socket(&peer, false)
+                        .unwrap(),
+                );
+            }
+        }
+    }));
+    let bounded = async {
+        for replace in [true, false] {
+            let browse = linked.drive_browse(&source, &device, 0);
+            tokio::pin!(browse);
+            tokio::select! {
+                done = &mut browse => panic!("busy sibling must wait before listing: {}", done.is_ok()),
+                phase = waiting.recv() => phase.unwrap(),
+            }
+            let edge = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let announce = |port| {
+                linked.roster.lock().unwrap().update(
+                    &alice.signed_announce("device", port),
+                    "127.0.0.1".parse().unwrap(),
+                    &linked.user_id(),
+                )
+            };
+            if replace {
+                announce(edge.local_addr().unwrap().port());
+                assert_ne!(linked.routing_peer(&device).unwrap().addr.port(), port);
+            }
+            drop(held.pop().unwrap());
+            if !replace {
+                // A live sync can claim the released slot before our
+                // waiter is scheduled. No Drive request has been sent.
+                tokio::select! {
+                    done = &mut browse => panic!("lost wake must not terminate a read: {}", done.is_ok()),
+                    phase = waiting.recv() => phase.unwrap(),
+                }
+                drop(held.pop().unwrap());
+            }
+            let result = browse.await;
+            if replace {
+                assert!(result.is_err());
+                announce(port);
+                held.push(linked.sessions.peer_socket(&public, false).unwrap());
+            } else {
+                assert_eq!(result.unwrap().entries.len(), 1);
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), bounded)
+        .await
+        .unwrap();
+    drop(held);
+    drop(competitor.lock().unwrap().take());
+    // The remote end can deny inbound capacity after the client has
+    // authenticated. Release the remote slots only after observing EOF.
+    let incoming = (0..4)
+        .map(|_| {
+            alice
+                .sessions
+                .peer_socket(&linked.identity.public(), false)
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let incoming = Mutex::new(Some(incoming));
+    let interrupted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let observed = interrupted.clone();
+    *linked.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
+        if phase == "drive_listing_interrupted" {
+            observed.store(true, std::sync::atomic::Ordering::Release);
+            incoming.lock().unwrap().take();
+        }
+    }));
     assert_eq!(
         linked
             .drive_browse(&source, &device, 0)
@@ -1311,6 +1425,8 @@ async fn sync_requires_both_certificates_and_imports_each_object_once() {
             .len(),
         1
     );
+    assert!(interrupted.load(std::sync::atomic::Ordering::Acquire));
+    *linked.account_client_test_hook.lock().unwrap() = None;
     linked
         .drive_download(&source, &device, id.clone(), 1, &stage, |commit| commit())
         .await

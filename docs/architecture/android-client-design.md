@@ -1334,6 +1334,53 @@ the complete object with Core before writing. A nonempty destination is
 refused and leaves the page ready for another choice. Android document
 providers can retain an empty or partial destination after cancellation.
 
+### Share files across devices
+
+Open **Network shares** in My drive. Opening the catalog, choosing a
+reader and connecting to Wi-Fi leave publishing off. **Serve shared files**
+enables the current connection only. Explain that it also reactivates
+unexpired grants. Pausing keeps the grants and immediately retires the
+serving lease. Disconnecting or locking starts the next session with
+publishing off. Keep the [desktop sharing rules](../features/mesh-drive.md#sharing)
+and the same Core checks on the authenticated connection.
+
+Use **Sharing details** on a file for one contact, your other devices,
+a current permanent group or an explicit public scope. Recheck the
+account or group before granting. Show the scope and duration before
+confirmation. Default to seven days. A public grant replaces the previous
+public scope. Linked devices read only files specifically shared with
+their account. **My shares** lists files with active grants. Read up to
+50 permissions at a time. Revoke a specific grant by file revision,
+recipient and exact expiry, or revoke all. A downloaded copy survives.
+Do not present storage receipts as active permissions.
+
+List up to 50 discovered devices per page. Only selecting one requests
+its file names. Authenticate the selected account and device. Distinguish
+paused publishing from an empty page. Read 20 files at a time. Check
+the same listing before saving to the local drive, require a digest and
+at most 128 MiB, and bind the request to the selected ID and revision.
+Reject different lengths or digests before staging the response body.
+Use Core's verified stream, a private staging directory and a single
+transfer reservation. Never overwrite a same-name file. No remote browse,
+download or periodic refresh runs while idle.
+
+During initial device sync, all sibling sockets can be in use. If local
+capacity refuses a read before any request bytes are sent, wait on the
+session pool for up to four releases within the original deadline. Another
+transfer can claim a released slot first. Recheck the route and certificate
+before each fresh admission. A sibling can also run out of inbound slots
+after authentication. Only the idempotent listing may try again after a
+connection closes before its first reply. Release the socket first, wait
+100 then 300 ms at most within the original ten seconds, and check the
+same source again. Never retry a denied request, a malformed response,
+a file read or a link after sending.
+
+The participant owns one cancellable read. Wait on a blocking worker
+outside the session gate and the serialized profile dispatcher. Closing
+the screen cancels the worker. Recheck the handle, source, transfer and
+cancellation at import. Lock and disconnect retire outstanding requests.
+Only reads that committed to the personal catalog survive a new login.
+
 ### Send and save attachments
 
 Open the attachment action in a private chat, Message Yourself or an

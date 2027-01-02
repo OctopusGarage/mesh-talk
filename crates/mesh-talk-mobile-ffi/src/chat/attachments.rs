@@ -19,7 +19,11 @@ use std::{
 };
 
 mod drive;
+mod drive_grants;
+mod drive_read;
 pub use drive::{DriveEdit, DriveFolder, DriveItem, DriveRevision, PersonalDrive};
+pub use drive_grants::{DriveAccess, DriveGrant};
+pub use drive_read::{DrivePeer, DrivePeers, DriveRead, SharedDriveFile, SharedDrivePage};
 mod folders;
 mod overview;
 mod sticker_library;

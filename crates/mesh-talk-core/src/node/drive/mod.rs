@@ -232,6 +232,11 @@ fn io(error: std::io::Error) -> NodeError {
 fn reject(reason: &str) -> LogError {
     LogError::AdmissionRejected(reason.into())
 }
+impl DriveAction {
+    /// A permanent grant remains subject to explicit revocation.
+    pub const UNTIL_REVOKED: i64 = catalog::UNTIL_REVOKED;
+}
+
 impl DriveEntry {
     pub fn validate_name(name: &str) -> Result<(), NodeError> {
         Ok(name_ok(name)?)
