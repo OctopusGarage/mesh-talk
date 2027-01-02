@@ -378,6 +378,16 @@
     <string name="search_contacts">Search contacts</string>
     <string name="search_contacts_hint">Find a contact by name, private nickname or account ID. Nearby contacts can appear before your first chat.</string>
     <string name="sticker_replay">Replay sticker</string>
+    <string name="my_stickers">My stickers</string>
+    <string name="sticker_save">Save to my stickers</string>
+    <string name="sticker_saved">Saved to my stickers</string>
+    <string name="sticker_tag">Tag</string>
+    <string name="sticker_remove">Remove</string>
+    <string name="sticker_remove_confirm">Remove this sticker from your library? Copies in messages will stay.</string>
+    <string name="sticker_empty">Open a sticker in a chat to save it here.</string>
+    <string name="sticker_synced">Appearance sync is on. Changes are shared with your linked devices.</string>
+    <string name="sticker_local">Appearance sync is off. Changes stay here until you turn it on.</string>
+    <string name="sticker_retry">Sticker unavailable or changed. Tap to retry.</string>
     <string name="sticker">Sticker</string>
     <string name="send_sticker">Send as sticker</string>
     <string name="sticker_label">Sticker label (optional)</string>

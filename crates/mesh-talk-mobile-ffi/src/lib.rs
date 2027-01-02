@@ -29,8 +29,8 @@ mod tests;
 
 pub use appearance::{AppearanceField, PhoneAppearance};
 pub use chat::attachments::{
-    AttachmentStatus, FileCard, FileConsent, MobileTransfer, StickerCard, StickerFrame,
-    sticker_animation,
+    AttachmentStatus, FileCard, FileConsent, MobileTransfer, SavedSticker, SavedStickerRef,
+    StickerCard, StickerFrame, StickerPage, sticker_animation,
 };
 pub use chat::groups::{
     AnnouncementChange, GroupAction, GroupField, GroupInfo, GroupMember, GroupMetadata,

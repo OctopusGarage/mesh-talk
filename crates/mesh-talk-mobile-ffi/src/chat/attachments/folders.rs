@@ -78,6 +78,7 @@ impl MobileSession {
                     protection: None,
                     written: 0,
                     sticker: false,
+                    saved: None,
                     folder: Some(folder),
                 }),
             ))

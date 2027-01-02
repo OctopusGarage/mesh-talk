@@ -45,6 +45,12 @@ internal fun AttachmentScreen(
     save: (String) -> Unit,
     camera: (CaptureKind, android.net.Uri) -> Unit,
 ) {
+    var library by remember(page.target) { mutableStateOf(false) }
+    if (library && !page.busy && page.result == null && !page.receiving && !page.selected &&
+        page.target.imageProtection == null && page.protection == null) {
+        StickerLibraryScreen(page.target, files) { library = false }
+        return
+    }
     AccountScreen(stringResource(R.string.file_attach), files::close) {
         page.sharingAs?.let {
             IdentityText(stringResource(R.string.share_from, it), page.target.account)
@@ -126,6 +132,7 @@ internal fun AttachmentScreen(
                     if (files.voice.stage == VoiceStage.Idle && files.voice.take == null) {
                         if (protectedPhoto) Text(stringResource(R.string.image_limit))
                         else {
+                            OutlinedButton(onClick = { library = true }) { Text(stringResource(R.string.my_stickers)) }
                             CameraActions(page, files, camera)
                             Text(stringResource(R.string.file_limit))
                             Text(stringResource(R.string.file_picker))
@@ -197,6 +204,10 @@ private fun ReceiveFile(
                     Text(stringResource(R.string.file_save_as))
                 }
                 if (page.target.favorite == null && card?.favoritable == true) {
+                    if (card.sticker != null) {
+                        if (page.stickerSaved) Text(stringResource(R.string.sticker_saved))
+                        else OutlinedButton(onClick = files::saveSticker) { Text(stringResource(R.string.sticker_save)) }
+                    }
                     if (page.savedFavorite) Text(stringResource(R.string.favorite_saved))
                     else OutlinedButton(onClick = files::saveFavorite, enabled = files.voice.stage == VoiceStage.Idle) {
                         Text(stringResource(R.string.favorite_add))

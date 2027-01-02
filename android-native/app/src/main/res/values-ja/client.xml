@@ -378,6 +378,16 @@
     <string name="search_contacts">連絡先を検索</string>
     <string name="search_contacts_hint">名前、個人用のニックネーム、アカウント ID で検索できます。まだチャットしていない近くの人も見つかります。</string>
     <string name="sticker_replay">ステッカーをもう一度再生</string>
+    <string name="my_stickers">マイステッカー</string>
+    <string name="sticker_save">マイステッカーに保存</string>
+    <string name="sticker_saved">マイステッカーに保存しました</string>
+    <string name="sticker_tag">タグ</string>
+    <string name="sticker_remove">削除</string>
+    <string name="sticker_remove_confirm">マイステッカーから削除しますか？チャット内のステッカーは残ります。</string>
+    <string name="sticker_empty">チャットでステッカーを開くとここに保存できます。</string>
+    <string name="sticker_synced">外観の同期がオンです。変更はリンク済みの端末と共有されます。</string>
+    <string name="sticker_local">外観の同期をオンにするまで変更はこの端末にのみ保存されます。</string>
+    <string name="sticker_retry">ステッカーが利用できないか変更されました。タップして再試行してください。</string>
     <string name="sticker">スタンプ</string>
     <string name="send_sticker">スタンプとして送信</string>
     <string name="sticker_label">スタンプ名（任意）</string>

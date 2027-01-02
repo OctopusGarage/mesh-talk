@@ -60,6 +60,7 @@ internal data class AttachmentView(
     val photoText: String? = null,
     val voiceText: String? = null,
     val savedFavorite: Boolean = false,
+    val stickerSaved: Boolean = false,
     val sharingAs: String? = null,
     val protection: Protection? = target.imageProtection,
     val sticker: StickerDraft? = null,
@@ -109,6 +110,7 @@ internal class AttachmentController(
         private set
     var copied by mutableLongStateOf(0L)
         private set
+    val stickers = StickerLibrary(MessageAccess(io, session, changed))
     val voice = VoiceAudio(app)
     var video by mutableStateOf<VideoPlayback?>(null)
         private set
@@ -167,6 +169,36 @@ internal class AttachmentController(
         if (!availableForShare) return
         show(AttachmentTarget(me.accountId, me.deviceId, selection.version.id, label,
             selection.messageId, card, favorite = selection), owner)
+    }
+
+    fun saveSticker() = perform { owner, page ->
+        val target = page.target
+        check(target.favorite == null && page.status?.ready == true && !page.selected &&
+            target.card?.sticker != null && target.card.favoritable)
+        withContext(io) { owner.saveChatSticker(target.conversation, checkNotNull(target.message)) }
+        page.copy(stickerSaved = true)
+    }
+
+    fun sendSticker(target: AttachmentTarget, item: SavedStickerRef) = perform { owner, page ->
+        check(target === page.target && !page.receiving && !page.selected && target.imageProtection == null &&
+            page.protection == null && voice.take == null && voice.stage == VoiceStage.Idle)
+        useTransfer({ owner.beginSavedSticker(target.conversation, item) }) { handle ->
+            val status = try {
+                withContext(io) { owner.submitFile(handle) }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                return@useTransfer page.copy(result = R.string.file_interrupted)
+            }
+            if (owner === session()) changed(owner)
+            page.copy(result = admissionReceipt(status))
+        }
+    }
+
+    private fun admissionReceipt(status: GroupStatus?) = when {
+        status == null || status.state == OperationState.COMMITTED -> R.string.file_queued
+        status.state == OperationState.REJECTED || status.state == OperationState.CANCELLED ->
+            R.string.file_not_sent
+        else -> R.string.file_group_pending
     }
 
     fun saveFavorite() = perform { owner, page ->
@@ -670,13 +702,7 @@ internal class AttachmentController(
                 return@useTransfer page.copy(result = R.string.file_interrupted)
             }
             if (owner === session() && !page.receiving) changed(owner)
-            val receipt = when {
-                page.receiving -> R.string.file_saved
-                status == null || status.state == OperationState.COMMITTED -> R.string.file_queued
-                status.state == OperationState.REJECTED || status.state == OperationState.CANCELLED ->
-                    R.string.file_not_sent
-                else -> R.string.file_group_pending
-            }
+            val receipt = if (page.receiving) R.string.file_saved else admissionReceipt(status)
             if (take != null && voice.take === take) voice.clear()
             page.copy(result = receipt, bytes = count)
         }

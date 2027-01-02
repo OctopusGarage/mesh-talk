@@ -12,6 +12,7 @@ mod recovery;
 mod retention;
 mod routed;
 mod security;
+mod sticker_library;
 mod submissions;
 mod switching;
 use super::*;

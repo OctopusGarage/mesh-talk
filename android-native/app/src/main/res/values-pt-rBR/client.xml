@@ -378,6 +378,16 @@
     <string name="search_contacts">Buscar contatos</string>
     <string name="search_contacts_hint">Busque por nome, apelido particular ou ID da conta. É possível encontrar contatos por perto mesmo antes da primeira conversa.</string>
     <string name="sticker_replay">Reproduzir figurinha novamente</string>
+    <string name="my_stickers">Minhas figurinhas</string>
+    <string name="sticker_save">Salvar nas minhas figurinhas</string>
+    <string name="sticker_saved">Salvo nas minhas figurinhas</string>
+    <string name="sticker_tag">Etiqueta</string>
+    <string name="sticker_remove">Remover</string>
+    <string name="sticker_remove_confirm">Remover da coleção? A figurinha continuará nas mensagens.</string>
+    <string name="sticker_empty">Abra uma figurinha em uma conversa para salvá-la aqui.</string>
+    <string name="sticker_synced">A sincronização de aparência está ativa. As alterações são compartilhadas com os dispositivos vinculados.</string>
+    <string name="sticker_local">As alterações ficam aqui até você ativar a sincronização de aparência.</string>
+    <string name="sticker_retry">Figurinha indisponível ou alterada. Toque para tentar novamente.</string>
     <string name="sticker">Figurinha</string>
     <string name="send_sticker">Enviar como figurinha</string>
     <string name="sticker_label">Nome da figurinha (opcional)</string>

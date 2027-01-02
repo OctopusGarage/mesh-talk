@@ -244,6 +244,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                         continue
                     }
                     followUps.invalidate?.invoke()
+                    files.stickers.invalidate?.invoke()
                     if (inbox.favoriteRevision != ui.favoriteRevision) files.favoritesChanged(owner)
                     ui = if (directory === ui.directory) ui.copy(
                         people = inbox.people, me = identity, unreadFull = inbox.unreadFull,

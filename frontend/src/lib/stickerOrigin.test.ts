@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { it, expect } from "vitest";
 import { attachOrigin, splitOrigin } from "./stickerOrigin";
 import { STICKER_MEDIA_CAP } from "./stickerMedia";
@@ -8,6 +9,33 @@ const fixtures = {
   gif: "R0lGODlhAgACAPAAAP8AAAAAACH5BAAAAAAALAAAAAACAAIAAAIChFEAOw==",
   webp: "UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoCAAIAAgA0JaACdLoB+AADsAD+8MQL/yC5YXXI1/8gP+QH/ID/+PIAAAA=",
 };
+it("matches the Android personal sticker vectors, including a multi-block GIF comment", () => {
+  const vectors = JSON.parse(
+    readFileSync(
+      new URL(
+        "../../../crates/mesh-talk-mobile-ffi/src/tests/sticker_origin.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  for (const [format, body] of Object.entries(fixtures)) {
+    const art = Uint8Array.from(Buffer.from(body, "base64"));
+    const wire = attachOrigin(art, "image/" + format, {
+      url:
+        "https://example.org/" +
+        (format === "gif" ? "x".repeat(280) + "/" : "") +
+        "catalog.json",
+      sha256: "a".repeat(64),
+      version: "1.0.0",
+    });
+    expect(vectors[format]).toEqual([
+      Buffer.from(art).toString("hex"),
+      Buffer.from(wire).toString("hex"),
+    ]);
+  }
+});
+
 const origin = {
   url: "https://example.org/" + "x".repeat(2000) + "/catalog.json",
   sha256: "a".repeat(64),

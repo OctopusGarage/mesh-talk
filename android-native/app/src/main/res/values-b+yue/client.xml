@@ -378,6 +378,16 @@
     <string name="search_contacts">搜尋聯絡人</string>
     <string name="search_contacts_hint">可以用名、私人備註或者帳戶 ID 搵聯絡人，未傾過偈嘅附近聯絡人都搵到。</string>
     <string name="sticker_replay">重播貼圖</string>
+    <string name="my_stickers">我嘅貼圖</string>
+    <string name="sticker_save">加入我嘅貼圖</string>
+    <string name="sticker_saved">已加入我嘅貼圖</string>
+    <string name="sticker_tag">標籤</string>
+    <string name="sticker_remove">移除</string>
+    <string name="sticker_remove_confirm">從我嘅貼圖移除？對話入面嘅貼圖會保留。</string>
+    <string name="sticker_empty">打開對話入面嘅貼圖就可以加入嚟呢度。</string>
+    <string name="sticker_synced">已開啟外觀同步，更改會同步到連結咗嘅裝置。</string>
+    <string name="sticker_local">外觀同步已關閉，開啟之後先會同步更改。</string>
+    <string name="sticker_retry">貼圖用唔到或者已更改，撳一下再試。</string>
     <string name="sticker">貼圖</string>
     <string name="send_sticker">當貼圖傳送</string>
     <string name="sticker_label">貼圖名（可留空）</string>

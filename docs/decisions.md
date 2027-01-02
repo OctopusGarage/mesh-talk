@@ -3039,7 +3039,10 @@ before committing to the scoped library. See [installation from chat](features/c
 
 Preserve the original sticker ID and presentation on resend. Use the verified
 image checksum to deduplicate a user's saved items. Replacing or uninstalling
-a pack must preserve the saved bytes. Message Favorites, private sticker
+a pack must preserve the saved bytes. The [Android library](architecture/android-client-design.md#keep-personal-stickers)
+uses the existing account document as its local owner, with appearance
+replication gated separately from message history and attachment contents.
+Message Favorites, private sticker
 membership and delivery evidence have independent lifetimes. Keep search
 tags out of chat metadata. Share encoded ZIP payloads only when the original
 archive can be reconstructed byte for byte. See

@@ -40,6 +40,8 @@ internal object AvatarImage {
         return bytes
     }
 
+    fun stickerThumbnail(bytes: ByteArray) = preview(bytes, MAX_STICKER_BYTES.toInt(), 192)
+
     fun photoBitmap(bytes: ByteArray): Bitmap = preview(bytes, MAX_SOURCE, 1536)
 
     fun readQr(bytes: ByteArray): String? {

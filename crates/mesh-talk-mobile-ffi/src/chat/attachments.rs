@@ -20,6 +20,8 @@ use std::{
 
 mod folders;
 mod overview;
+mod sticker_library;
+pub use sticker_library::{SavedSticker, SavedStickerRef, StickerPage};
 
 const STAGE: &str = "mobile-transfer";
 const CHUNK: usize = 256 * 1024;
@@ -178,6 +180,7 @@ struct Upload {
     protection: Option<MessageProtection>,
     written: u64,
     sticker: bool,
+    saved: Option<SavedStickerRef>,
     folder: Option<folders::Folder>,
 }
 
@@ -241,7 +244,8 @@ impl MobileTransfer {
             MAX_BYTES
         };
         let next = upload.written.saturating_add(bytes.len() as u64);
-        if bytes.is_empty()
+        if upload.saved.is_some()
+            || bytes.is_empty()
             || bytes.len() > CHUNK
             || next > limit
             || upload
@@ -417,6 +421,36 @@ impl State {
             .ok_or(MobileError::Unavailable)
     }
 
+    fn verified_sticker(
+        &mut self,
+        source: &str,
+        message_id: &str,
+        file: &FileHistoryInfo,
+    ) -> Result<Vec<u8>> {
+        // Received chunks can be complete before the durable media
+        // copy is available. Both Core readers verify the checksum
+        // and sticker frames. Recheck the source and consent after IO.
+        if !self.file_available(file)? {
+            return Err(MobileError::Unavailable);
+        }
+        let bytes = match self
+            .node
+            .read_media_checked(file.file_conv)
+            .map_err(unavailable)?
+        {
+            Some(bytes) => bytes,
+            None => self.node.read_file(file.file_conv).map_err(unavailable)?,
+        };
+        let current = self.selected_file(source, message_id)?;
+        if &current != file
+            || current.size != bytes.len() as u64
+            || !self.file_available(&current)?
+        {
+            return Err(MobileError::Unavailable);
+        }
+        Ok(bytes)
+    }
+
     fn stage_dir(&self) -> Result<tempfile::TempDir> {
         if self.transfer.upgrade().is_some() {
             return Err(MobileError::Busy);
@@ -475,6 +509,7 @@ impl MobileSession {
                 Some(file),
                 Some(Upload {
                     folder: None,
+                    saved: None,
                     target: destination,
                     path,
                     sticker,
@@ -496,28 +531,7 @@ impl MobileSession {
                 return Err(MobileError::Unavailable);
             }
             if StickerCard::read(&file).is_some() {
-                // Received chunks can be complete before the durable media
-                // copy is available. Both Core readers verify the checksum
-                // and sticker frames. Recheck the source and consent after IO.
-                if !s.file_available(&file)? {
-                    return Err(MobileError::Unavailable);
-                }
-                let bytes = match s
-                    .node
-                    .read_media_checked(file.file_conv)
-                    .map_err(unavailable)?
-                {
-                    Some(bytes) => bytes,
-                    None => s.node.read_file(file.file_conv).map_err(unavailable)?,
-                };
-                let current = s.selected_file(&source, &message_id)?;
-                if current != file
-                    || current.size != bytes.len() as u64
-                    || !s.file_available(&current)?
-                {
-                    return Err(MobileError::Unavailable);
-                }
-                return Ok(bytes);
+                return s.verified_sticker(&source, &message_id, &file);
             }
             s.node
                 .read_media_preview(file.file_conv)
@@ -598,6 +612,9 @@ impl MobileSession {
                 return Err(MobileError::InvalidInput);
             }
             drop(stream.file);
+            if let Some(item) = &upload.saved {
+                item.current(s)?;
+            }
             let target = s.forward_target(upload.target)?;
             let kind = if upload.media {
                 FileKind::Media

@@ -541,6 +541,17 @@ over-budget sequence. Open a preview from chat and Favorites, stop midway
 and replay. Verify that an old completion cannot cancel a new playback,
 that locking drops frames and that export retains the original animation.
 
+For personal stickers, run `tests::sticker_library`,
+`linked_stickers_follow_appearance_independently_of_chat_history`,
+`StickerLibraryDeviceTest`, `stickerOrigin.test.ts` and
+`personalStickers.test.ts`. Save a received sticker twice, clear chat
+history, lock and reopen the library. Tag the item, verify the destination,
+resend and remove it. Check that stale previews, edits and sends fail.
+Compare the four desktop origin vectors with the retained message and the
+personal artwork. Disable both history and attachment sync to isolate a
+linked appearance change, including deletion. Verify that disabled
+appearance sync keeps local changes private until enabled.
+
 For protected photos, run
 `protected_image_staging_freezes_policy_and_never_falls_back_to_ordinary_media`,
 `protected_group_image_uses_the_same_reveal_gate_as_private_media` and

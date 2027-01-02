@@ -638,3 +638,86 @@ fn linked_participant_pulls_new_sign_in_even_when_history_is_off() {
             .connected
     );
 }
+
+#[test]
+fn linked_stickers_follow_appearance_independently_of_chat_history() {
+    use super::attachments::{SUN_STICKER, sticker_png};
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let desktop = create(&a, "Desktop");
+    let source = visible(&desktop);
+    let code = desktop
+        .start_linking_with_sync("alice".into(), PASSWORD.into(), true)
+        .unwrap();
+    join(&attempt(&b, &source), &source, &code, false).unwrap();
+    let phone = sign_in(&b, "alice", PASSWORD).unwrap();
+    // File cards transfer independently when attachment sync is on, even
+    // without history. Isolate the appearance document from both paths.
+    phone
+        .set_sync_category(SyncOption::Attachments, false)
+        .unwrap();
+    let account = desktop.identity().unwrap().account_id;
+    desktop
+        .send(
+            account.clone(),
+            "Private note".into(),
+            None,
+            "ec".repeat(32),
+        )
+        .unwrap();
+    let stream = desktop
+        .begin_file(account.clone(), SUN_STICKER.into(), true)
+        .unwrap();
+    stream.write_chunk(sticker_png()).unwrap();
+    desktop.submit_file(stream).unwrap();
+    let message = desktop.history(account.clone(), 1).unwrap().remove(0);
+    let saved = desktop
+        .save_chat_sticker(account.clone(), message.id)
+        .unwrap();
+    let await_document = |client: &MobileSession, present: bool| {
+        client
+            .access(|s, runtime| {
+                let mut changes = s.node.subscribe_account_documents();
+                let key = mesh_talk_core::node::AccountDocumentKey::CustomizationPack {
+                    pack_id: format!(".sticker-v1-{}", saved.hash),
+                };
+                runtime.block_on(async {
+                    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                        loop {
+                            if s.node
+                                .account_document_meta(&key)
+                                .is_some_and(|m| m.tombstone != present)
+                            {
+                                break;
+                            }
+                            changes.changed().await.unwrap();
+                        }
+                    })
+                    .await
+                    .expect("linked devices reconcile the exact sticker document");
+                });
+                Ok(())
+            })
+            .unwrap();
+    };
+    assert!(!phone.device_overview().unwrap().history_enabled);
+    assert!(!phone.device_overview().unwrap().attachments_enabled);
+    assert!(phone.saved_stickers(0).unwrap().sync_enabled);
+    visible(&phone);
+    personal::observe(&phone, &desktop);
+    personal::observe(&desktop, &phone);
+    await_document(&phone, true);
+    let item = phone.saved_stickers(0).unwrap().items.remove(0);
+    assert_eq!(item, saved);
+    assert_eq!(
+        phone.saved_sticker(item.clone()).unwrap().bytes,
+        sticker_png()
+    );
+    assert!(phone.history(account.clone(), 10).unwrap().is_empty());
+    phone.remove_sticker(item).unwrap();
+    await_document(&desktop, false);
+    assert!(phone.history(account, 10).unwrap().is_empty());
+    assert!(desktop.saved_stickers(0).unwrap().items.is_empty());
+    phone.lock().unwrap();
+    desktop.lock().unwrap();
+}

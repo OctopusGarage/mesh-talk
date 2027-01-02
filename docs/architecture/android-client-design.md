@@ -1443,6 +1443,43 @@ of playback, on stop, dismissal, loss of access or lock. No timer runs
 in the chat list or after playback. Measure process memory including
 temporary decoder and bridge copies, scrolling and lock latency on hardware.
 
+### Keep personal stickers
+
+Choose **Save to my stickers** on a ready sticker in a regular chat.
+Keep the original artwork, sticker identity, fallback and visible label.
+Remove only a canonical desktop release hint from the personal copy.
+Check the exact framing for PNG, JPEG, GIF or WebP, validate the remaining
+image and leave malformed hints untouched. Leave the chat bytes unchanged.
+A received origin never authorizes network access.
+
+Open **Attachment → My stickers** in a private chat, Message Yourself
+or an active group. Select a sticker and confirm the destination before
+sending. Use the existing staged encrypted media transfer and recheck the
+exact document at submission. A tag is private to the library. It never
+changes the visible label. Do not spend a text draft or combine a saved
+sticker with protected photo mode. Confirm removal separately. Existing
+messages, Favorites and installed packs keep their own lifetimes.
+
+The [phone library](../../crates/mesh-talk-mobile-ffi/src/chat/attachments/sticker_library.rs)
+uses the [desktop personal record](../features/customization-packs.md#personal-stickers)
+and the local encrypted account document store as its sole writer.
+Key each image by SHA-256. Reject invalid media, names, ranks, tags or a
+mismatched document before preview or send. Compare the full document
+version for edits and removal. Deletion publishes a tombstone. A stale
+selection cannot restore it. Explicitly saving the artwork again can.
+Preserve the desktop rank on edits. The phone shows recently edited entries
+first. Local changes remain on the device with appearance synchronization
+disabled. When enabled, Core can replicate them independently of history
+and attachment synchronization. Account document quotas still apply.
+Report a failed write without acknowledging a local save.
+
+On opening or a visible account change, page through metadata in batches
+of 64 up to the account limit of 4,096 keys. Skip archives and tombstones.
+Project 20 entries, decode only visible thumbnails one at a time with a
+192-pixel edge and never preload images at startup. A damaged entry remains
+removable. Discard the page and cancel queued reads on exit or lock.
+There is no timer, background publisher or independent image store.
+
 ### Record and play voice messages
 
 Start from the attachment action. Request microphone access only for a

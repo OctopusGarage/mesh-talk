@@ -378,6 +378,16 @@
     <string name="search_contacts">搜索联系人</string>
     <string name="search_contacts_hint">可按名字、私人备注或账号 ID 查找联系人，也能找到尚未聊过天的附近联系人。</string>
     <string name="sticker_replay">重播贴纸</string>
+    <string name="my_stickers">我的贴纸</string>
+    <string name="sticker_save">添加到我的贴纸</string>
+    <string name="sticker_saved">已添加到我的贴纸</string>
+    <string name="sticker_tag">标签</string>
+    <string name="sticker_remove">移除</string>
+    <string name="sticker_remove_confirm">从我的贴纸中移除？聊天里的贴纸会保留。</string>
+    <string name="sticker_empty">打开聊天里的贴纸，即可将它添加到这里。</string>
+    <string name="sticker_synced">已开启外观同步，修改会同步至关联设备。</string>
+    <string name="sticker_local">外观同步已关闭，开启后才会同步修改。</string>
+    <string name="sticker_retry">贴纸不可用或已更改，点按重试。</string>
     <string name="sticker">贴纸</string>
     <string name="send_sticker">作为贴纸发送</string>
     <string name="sticker_label">贴纸名称（选填）</string>
