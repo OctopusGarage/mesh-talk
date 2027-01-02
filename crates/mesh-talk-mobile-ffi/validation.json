@@ -109,6 +109,10 @@
             "reference": "docs/architecture/android-client-design.md#browse-file-transfers"
           },
           {
+            "name": "Play only an explicitly opened verified local video. Bound decoder reads, preserve the export cursor and revoke playback on close or lock.",
+            "reference": "docs/architecture/android-client-design.md#play-a-received-video"
+          },
+          {
             "name": "Reject unsafe, oversized or incomplete provider trees. Pack only a completed private staging tree through the existing directory attachment format and verify desktop extraction.",
             "reference": "docs/architecture/android-client-design.md#send-and-save-attachments"
           },

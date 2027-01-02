@@ -213,6 +213,38 @@ impl MobileTransfer {
         self.active()
     }
 
+    /// Random reads for the foreground media decoder. Keep the sequential
+    /// export cursor independent, including after a short final read.
+    pub fn read_range(&self, offset: u64, length: u32) -> Result<Vec<u8>> {
+        use std::io::{Seek, SeekFrom};
+
+        self.active()?;
+        let length = length as usize;
+        if !(1..=CHUNK).contains(&length) || offset > MAX_BYTES {
+            return Err(MobileError::InvalidInput);
+        }
+        let mut slot = self.stream.try_lock().map_err(|_| MobileError::Busy)?;
+        let stream = slot.as_mut().ok_or(MobileError::Locked)?;
+        if stream.upload.is_some() {
+            return Err(MobileError::InvalidInput);
+        }
+        let file = stream.file.as_mut().ok_or(MobileError::InvalidInput)?;
+        let mut bytes = vec![0; length];
+        let read = (|| {
+            let previous = file.stream_position()?;
+            file.seek(SeekFrom::Start(offset))?;
+            let copied = file.read(&mut bytes)?;
+            file.seek(SeekFrom::Start(previous))?;
+            std::io::Result::Ok(copied)
+        })();
+        bytes.truncate(read.map_err(|error| {
+            self.cancel();
+            unavailable(error)
+        })?);
+        self.active()?;
+        Ok(bytes)
+    }
+
     pub fn read_chunk(&self) -> Result<Vec<u8>> {
         self.active()?;
         let mut slot = self.stream.try_lock().map_err(|_| MobileError::Busy)?;

@@ -401,4 +401,7 @@
     <string name="file_pause">다운로드 일시 중지</string>
     <string name="file_resume">다운로드 재개</string>
     <string name="file_paused">이 기기에서 일시 중지했습니다. 받은 부분은 유지됩니다.</string>
+    <string name="video_play">동영상 재생</string>
+    <string name="video_pause">동영상 일시 정지</string>
+    <string name="video_error">이 기기에서 동영상을 재생할 수 없습니다.</string>
 </resources>

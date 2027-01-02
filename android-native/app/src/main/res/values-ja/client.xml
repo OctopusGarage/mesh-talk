@@ -401,4 +401,7 @@
     <string name="file_pause">ダウンロードを一時停止</string>
     <string name="file_resume">ダウンロードを再開</string>
     <string name="file_paused">この端末で一時停止しました。受信した部分は保持されます。</string>
+    <string name="video_play">動画を再生</string>
+    <string name="video_pause">動画を一時停止</string>
+    <string name="video_error">この端末で動画を再生できませんでした。</string>
 </resources>

@@ -460,6 +460,18 @@ Reconnect, resume, compare exported bytes and verify a single history entry.
 Repeat with decline, insufficient space and a completed transfer. Confirm
 that inline images, voice and outgoing files offer no receive controls.
 
+Run `verified_ranges_do_not_move_exports_or_outlive_the_phone`,
+`VideoPreviewTest` and `VideoPlaybackDeviceTest`. Open a camera MP4 and a
+received WebM offline. Check play, pause, seek, resume, end, stop and replay
+in portrait and landscape. Change audio focus, background the player,
+lock during startup, navigate back during a seek and reopen a different
+file. On a clip with keyframes 20 seconds apart, seek to 30 seconds while
+paused. Resuming must advance from there without jumping to an earlier
+keyframe. Audio, video, progress and the private stream must retire on exit. A renamed
+file, invalid header or unsupported codec leaves save available. Verify
+the [player limits](../architecture/android-client-design.md#play-a-received-video)
+and confirm no external player launches and no public copy appears.
+
 Run the mobile binding tests under `tests::attachments::`,
 `tests::linking::personal::file_offer_can_be_declined` and
 `tests::linking::groups::group_image_can_be_previewed`, plus the Android

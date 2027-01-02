@@ -99,6 +99,8 @@ internal class AttachmentController(
     var copied by mutableLongStateOf(0L)
         private set
     val voice = VoiceAudio(app)
+    var video by mutableStateOf<VideoPlayback?>(null)
+        private set
     private val updates = Channel<MobileSession>(Channel.CONFLATED)
     private var pending: FilePickerRequest? = null
     private var document: Uri? = null
@@ -114,7 +116,7 @@ internal class AttachmentController(
             for (owner in updates) {
                 val page = view ?: continue
                 val id = page.target.message ?: continue
-                if (owner !== session() || page.busy || page.result != null || page.selected) continue
+                if (owner !== session() || page.busy && video == null || page.result != null || page.selected) continue
                 val status = try {
                     withContext(io) { owner.attachmentStatus(page.target.conversation, id) }
                 } catch (error: Exception) {
@@ -122,6 +124,10 @@ internal class AttachmentController(
                     null
                 }
                 if (session() === owner && view === page) {
+                    if (page.busy) {
+                        if (status?.ready != true) video?.stop()
+                        continue
+                    }
                     if (status?.ready != true) voice.clear()
                     view = page.copy(voiceText = page.voiceText.takeIf { status?.ready == true },
                         status = status, preview = page.preview.takeIf { status?.ready == true },
@@ -406,6 +412,27 @@ internal class AttachmentController(
         if (granted) voice.record() else voice.permissionDenied()
     }
 
+    fun playVideo() = perform { owner, page ->
+        val card = checkNotNull(page.target.card)
+        check(page.status?.ready == true && card.previewableVideo() && !page.selected)
+        useTransfer({
+            owner.exportFile(page.target.conversation, checkNotNull(page.target.message))
+        }) { handle ->
+            val valid = withContext(Dispatchers.IO) { card.matchesVideo(handle.readRange(0uL, 12u)) }
+            if (!valid) return@useTransfer page.copy(error = R.string.video_error)
+            val playback = VideoPlayback(app, AttachmentVideoSource(handle, card.size.toLong()))
+            video = playback
+            filesChanged(owner)
+            try {
+                if (playback.awaitRelease()) page else page.copy(error = R.string.video_error)
+            } finally {
+                playback.stop()
+                if (video === playback) video = null
+                withContext(NonCancellable) { playback.awaitRelease() }
+            }
+        }
+    }
+
     fun playVoice() = perform { owner, page ->
         val card = checkNotNull(page.target.card)
         check(page.status?.ready == true && card.voiceSeconds() != null && !page.selected)
@@ -567,7 +594,7 @@ internal class AttachmentController(
                 if (view === waiting && session() === owner) {
                     view = result.copy(busy = false)
                     // A final chunk may arrive during a consent change.
-                    if (result.receiving && !result.selected) filesChanged(owner)
+                    if (result.receiving && !result.selected && result.error == null) filesChanged(owner)
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -580,6 +607,8 @@ internal class AttachmentController(
     }
 
     fun close() {
+        video?.stop()
+        video = null
         voice.clear()
         view = null
         document = null

@@ -401,4 +401,7 @@
     <string name="file_pause">Pause download</string>
     <string name="file_resume">Resume download</string>
     <string name="file_paused">Paused on this device. Received parts are kept.</string>
+    <string name="video_play">Play video</string>
+    <string name="video_pause">Pause video</string>
+    <string name="video_error">This video could not be played on this device.</string>
 </resources>

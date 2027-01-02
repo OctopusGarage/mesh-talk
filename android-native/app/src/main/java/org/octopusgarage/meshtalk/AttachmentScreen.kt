@@ -57,7 +57,9 @@ internal fun AttachmentScreen(
             Text(stringResource(R.string.file_plain), color = MaterialTheme.colorScheme.error)
         }
         page.error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+        val video = files.video
         when {
+            video != null -> VideoControls(video)
             page.batch != null -> FileBatchReview(page.batch, page.busy, files)
             page.result != null -> {
                 Text(stringResource(page.result))
@@ -153,6 +155,8 @@ private fun ReceiveFile(
                     VoicePlayback(files.voice, seconds, files::playVoice)
                     page.voiceText?.let { Text(it) }
                     files.voice.problem?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+                } else if (card?.previewableVideo() == true) {
+                    OutlinedButton(onClick = files::playVideo) { Text(stringResource(R.string.video_play)) }
                 } else if (card?.media == true && card.mime.startsWith("image/") &&
                     (page.bytes ?: Long.MAX_VALUE) <= 8 * 1024 * 1024) {
                     if (page.preview == null) {

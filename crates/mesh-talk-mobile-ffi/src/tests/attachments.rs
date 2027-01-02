@@ -452,3 +452,35 @@ fn transfer_pages_keep_exact_boundaries_and_exclude_protected_material() {
     phone.lock().unwrap();
     assert!(phone.transfer_page(own, None).is_err());
 }
+
+#[test]
+fn verified_ranges_do_not_move_exports_or_outlive_the_phone() {
+    let root = tempfile::tempdir().unwrap();
+    let phone = create(&root, "Reader");
+    let own = phone.identity().unwrap().account_id;
+    let input = phone
+        .begin_file(own.clone(), "clip.mp4".into(), false)
+        .unwrap();
+    assert!(input.read_range(0, 4).is_err());
+    let block = vec![41; 256 * 1024];
+    input.write_chunk(block.clone()).unwrap();
+    input.write_chunk(vec![31, 32, 33]).unwrap();
+    phone.submit_file(input).unwrap();
+    let row = phone.history(own.clone(), 1).unwrap().pop().unwrap();
+    assert_eq!(row.attachment.unwrap().mime, "video/mp4");
+    let stream = phone.export_file(own, row.id).unwrap();
+    let boundary = block.len() as u64;
+    assert!(stream.read_range(0, 0).is_err());
+    assert!(stream.read_range(0, 256 * 1024 + 1).is_err());
+    assert!(stream.read_range(u64::MAX, 1).is_err());
+    assert_eq!(
+        stream.read_range(boundary - 1, 6).unwrap(),
+        [41, 31, 32, 33]
+    );
+    assert!(stream.read_range(boundary + 3, 4).unwrap().is_empty());
+    assert_eq!(stream.read_chunk().unwrap(), block);
+    assert_eq!(stream.read_range(0, 2).unwrap(), [41; 2]);
+    assert_eq!(stream.read_chunk().unwrap(), [31, 32, 33]);
+    phone.lock().unwrap();
+    assert!(stream.read_range(0, 1).is_err());
+}

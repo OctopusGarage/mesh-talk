@@ -1120,6 +1120,25 @@ Refresh on entry, navigation or request. Discard the visible snapshot at
 the earliest local retention deadline, including query time. Only an open
 card observes file activity. The list schedules no recurring work.
 
+### Play a received video
+
+Open the attachment in a conversation or File transfers and choose **Play
+video**. Accept both ordinary file cards, including a phone recording, and
+inline video. Check the file extension, media type, byte length and container
+header. Reuse the existing verified private export for a complete local
+attachment up to 128 MiB. Never send a URI to a decoder, launch an external
+player, fetch remote ranges for this view or allocate the whole movie in
+the managed heap.
+
+The [Android player](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/VideoPlayback.kt)
+owns one foreground decoder and surface. A position read borrows up to
+256 KiB from the single transfer, keeps the export cursor unchanged and
+rechecks cancellation after I/O. Update progress twice a second only during
+play. Pause releases audio focus. Stop on focus loss, close, lock, loss of
+availability or surface destruction. Release the decoder off the main
+thread before disposing of its texture and returning the transfer lease.
+An unsupported codec leaves the ordinary save action available.
+
 ### Send and save attachments
 
 Open the attachment action in a private chat, Message Yourself or an

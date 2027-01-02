@@ -401,4 +401,7 @@
     <string name="file_pause">暫停接收</string>
     <string name="file_resume">繼續接收</string>
     <string name="file_paused">已在此裝置暫停，已接收的區塊會保留。</string>
+    <string name="video_play">播放影片</string>
+    <string name="video_pause">暫停影片</string>
+    <string name="video_error">此裝置無法播放這部影片。</string>
 </resources>
