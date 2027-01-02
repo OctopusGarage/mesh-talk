@@ -150,7 +150,9 @@ one private output and require review after the originating user returns.
 [Android stickers](architecture/android-client-design.md#send-and-display-stickers)
 use the existing encrypted media transfer and verified sticker reader.
 Only an explicit send choice may supply the versioned marker. Keep the
-original bytes independent of optional pack installation. Search visible
+original bytes independent of optional pack installation. The attachment
+preview plays one bounded cycle on request using Core's frame decoder.
+Conversation thumbnails stay still. Search visible
 labels and fallback emoji through [Core's selected conversation](ARCHITECTURE.md#recent-search-references)
 so the phone keeps the same exact message references without indexing media.
 Keep [incoming Android shares](architecture/android-client-design.md#receive-a-share-from-another-app)

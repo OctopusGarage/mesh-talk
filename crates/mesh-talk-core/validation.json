@@ -4000,6 +4000,10 @@
         "guide": "docs/features/customization-packs.md#sticker-message-delivery",
         "invariants": [
           {
+            "name": "Bound composited sticker preview frames and reject the whole animation if any frame is invalid. Never substitute sampled pixels for delivery media.",
+            "reference": "docs/architecture/android-client-design.md#send-and-display-stickers"
+          },
+          {
             "name": "Pending sticker metadata is a read-only keyset projection with bounded selected rows, continuation through filtered pages, current receive eligibility and re-demand after source-cache eviction; nested policy traversal retains its existing cost. Indexed sticker proof export rejects a mismatched chunk count before body reads",
             "reference": "docs/features/customization-packs.md#sticker-message-delivery"
           },

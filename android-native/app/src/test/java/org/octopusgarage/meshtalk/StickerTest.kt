@@ -5,6 +5,19 @@ import org.junit.Test
 import uniffi.mesh_talk_mobile.Protection
 
 class StickerTest {
+    @Test fun frameTimingAndStraightAlphaColorAreBounded() {
+        assertEquals(40L, stickerDelay(0u))
+        assertEquals(120L, stickerDelay(120u))
+        assertEquals(1000L, stickerDelay(UInt.MAX_VALUE))
+        assertArrayEquals(
+            intArrayOf(0x807fcc55.toInt(), 0xffff0000.toInt()),
+            stickerPixels(2, 1, byteArrayOf(127, -52, 85, -128, -1, 0, 0, -1)),
+        )
+        assertThrows(IllegalArgumentException::class.java) { stickerPixels(97, 1, ByteArray(388)) }
+        assertThrows(IllegalArgumentException::class.java) { stickerPixels(1, 1, ByteArray(3)) }
+        assertThrows(IllegalArgumentException::class.java) { stickerPixels(0, 1, byteArrayOf()) }
+    }
+
     @Test fun selectedArtworkMatchesTheSharedMediaFixture() {
         val image = "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082"
             .chunked(2).map { it.toInt(16).toByte() }.toByteArray()

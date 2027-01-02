@@ -377,6 +377,7 @@
     <string name="contact_none">この一覧に連絡先はありません</string>
     <string name="search_contacts">連絡先を検索</string>
     <string name="search_contacts_hint">名前、個人用のニックネーム、アカウント ID で検索できます。まだチャットしていない近くの人も見つかります。</string>
+    <string name="sticker_replay">ステッカーをもう一度再生</string>
     <string name="sticker">スタンプ</string>
     <string name="send_sticker">スタンプとして送信</string>
     <string name="sticker_label">スタンプ名（任意）</string>

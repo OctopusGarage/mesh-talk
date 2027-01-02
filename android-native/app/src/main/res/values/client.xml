@@ -377,6 +377,7 @@
     <string name="contact_none">No contacts in this list</string>
     <string name="search_contacts">Search contacts</string>
     <string name="search_contacts_hint">Find a contact by name, private nickname or account ID. Nearby contacts can appear before your first chat.</string>
+    <string name="sticker_replay">Replay sticker</string>
     <string name="sticker">Sticker</string>
     <string name="send_sticker">Send as sticker</string>
     <string name="sticker_label">Sticker label (optional)</string>

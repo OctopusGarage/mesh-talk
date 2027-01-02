@@ -1425,9 +1425,23 @@ messages and recalls. A match reads no image bytes, changes no download
 decision and returns only the logical ID to the phone. Keep text actions
 such as copying independent of sticker search.
 
-Measure first view, scrolling, search and lock latency with large animated
-images on hardware. Animated playback and sticker library management remain
-separate acceptance work.
+Keep chat scrolling still. **Preview image** opens a verified sticker in
+the attachment view and plays one cycle of a GIF, APNG or animated WebP.
+This also applies to a saved Favorite. Allow **Stop playback** and **Replay
+sticker**. Read and verify the original again for replay. Static images
+have no playback controls. Never replace a shared or exported file with
+a rendered frame.
+
+Use the [Core decoder](../../crates/mesh-talk-core/src/file/sticker.rs)
+and admission limits for both validation and composited frames. Emit no
+partial animation if a late frame fails. Keep at most 256 RGBA frames
+of 96 pixels per side (9 MiB total frame payload before bridge copies).
+One worker decodes a requested sequence outside the session dispatcher.
+Recheck readiness before display. Convert one frame at a time off the main
+thread and bound delays to 40–1,000 ms. Drop the sequence at the end
+of playback, on stop, dismissal, loss of access or lock. No timer runs
+in the chat list or after playback. Measure process memory including
+temporary decoder and bridge copies, scrolling and lock latency on hardware.
 
 ### Record and play voice messages
 

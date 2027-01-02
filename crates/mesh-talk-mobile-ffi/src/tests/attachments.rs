@@ -7,6 +7,19 @@ pub(super) fn sticker_png() -> Vec<u8> {
 }
 
 #[test]
+fn sticker_playback_returns_only_composited_frames_for_a_complete_image() {
+    let apng = hex::decode("89504e470d0a1a0a0000000d494844520000000200000002080600000072b60d2400000009704859730000000100000001004f25c4d6000000086163544c0000000200000001848aa3e60000001a6663544c0000000000000002000000020000000000000000000100050000e3089b3d0000001149444154789c63f8cfc0f01f8419600c0047ca07f967596eb70000001a6663544c0000000100000002000000020000000000000000000100050000787b71e9000000146664415400000002789c636060f8ff1f82a10c003fd207f9d600c14d0000000049454e44ae426082").unwrap();
+    let frames = crate::sticker_animation(apng.clone()).unwrap();
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0].delay_ms, 200);
+    assert_eq!(frames[1].width, 2);
+    assert_eq!(frames[1].height, 2);
+    assert_eq!(&frames[1].rgba[..4], &[0, 0, 255, 255]);
+    assert!(crate::sticker_animation(sticker_png()).unwrap().is_empty());
+    assert!(crate::sticker_animation(apng[..apng.len() - 28].to_vec()).is_err());
+}
+
+#[test]
 fn sticker_cards_use_compatible_labels_and_only_verified_media() {
     let dir = tempfile::tempdir().unwrap();
     let phone = create(&dir, "Phone");

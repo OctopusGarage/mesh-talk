@@ -52,6 +52,8 @@ internal data class AttachmentView(
     val result: Int? = null,
     val error: Int? = null,
     val preview: Bitmap? = null,
+    val film: StickerFilm? = null,
+    val canReplay: Boolean = false,
     val editor: Bitmap? = null,
     val edited: EditedPhoto? = null,
     val qrText: String? = null,
@@ -140,6 +142,8 @@ internal class AttachmentController(
                     if (status?.ready != true) voice.clear()
                     view = page.copy(voiceText = page.voiceText.takeIf { status?.ready == true },
                         status = status, preview = page.preview.takeIf { status?.ready == true },
+                        film = page.film.takeIf { status?.ready == true },
+                        canReplay = page.canReplay && status?.ready == true,
                         photoText = page.photoText.takeIf { status?.ready == true },
                         qrText = page.qrText.takeIf { status?.ready == true },
                         error = if (status == null) R.string.file_unavailable else null)
@@ -470,8 +474,17 @@ internal class AttachmentController(
     fun preview() = perform { owner, page ->
         val bytes = withContext(io) { page.target.preview(owner) }
         val image = withContext(Dispatchers.Default) { AvatarImage.preview(bytes) }
-        if (page.target.favorite != null) check(withContext(io) { page.target.status(owner).ready })
-        page.copy(preview = image)
+        val film = if (page.target.card?.sticker != null) StickerFilm.read(bytes) else null
+        if (!withContext(io) { page.target.status(owner).ready }) {
+            return@perform page.copy(status = null, preview = null, film = null, canReplay = false,
+                error = R.string.file_unavailable)
+        }
+        page.copy(preview = image, film = film, canReplay = film != null)
+    }
+
+    fun stopSticker(film: StickerFilm) {
+        val page = view ?: return
+        if (page.film === film) view = page.copy(film = null)
     }
 
     fun readQr() = readPhoto(null)
@@ -684,7 +697,7 @@ internal class AttachmentController(
     }
 
     private fun perform(action: suspend (MobileSession, AttachmentView) -> AttachmentView) {
-        val page = view?.takeIf { !it.busy && it.result == null } ?: return
+        val page = view?.takeIf { !it.busy && it.result == null }?.copy(film = null) ?: return
         val owner = session() ?: return
         val waiting = page.copy(busy = true, error = null)
         view = waiting

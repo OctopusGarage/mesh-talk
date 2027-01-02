@@ -377,6 +377,7 @@
     <string name="contact_none">呢個清單冇聯絡人</string>
     <string name="search_contacts">搜尋聯絡人</string>
     <string name="search_contacts_hint">可以用名、私人備註或者帳戶 ID 搵聯絡人，未傾過偈嘅附近聯絡人都搵到。</string>
+    <string name="sticker_replay">重播貼圖</string>
     <string name="sticker">貼圖</string>
     <string name="send_sticker">當貼圖傳送</string>
     <string name="sticker_label">貼圖名（可留空）</string>

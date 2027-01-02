@@ -533,6 +533,14 @@ selection cannot become a sticker. Lock during a read, reopen a different
 account and check for stale artwork. Measure peak memory while scrolling
 and confirm that decoding ends after the last visible row leaves.
 
+For playback, run `preview_checks_the_whole_animation_and_bounds_each_composited_frame`,
+`sticker_playback_returns_only_composited_frames_for_a_complete_image` and
+`StickerPlaybackDeviceTest`. Check color, timing and frame order on GIF,
+APNG and animated WebP. Include a still, a broken final frame and an
+over-budget sequence. Open a preview from chat and Favorites, stop midway
+and replay. Verify that an old completion cannot cancel a new playback,
+that locking drops frames and that export retains the original animation.
+
 For protected photos, run
 `protected_image_staging_freezes_policy_and_never_falls_back_to_ordinary_media`,
 `protected_group_image_uses_the_same_reveal_gate_as_private_media` and

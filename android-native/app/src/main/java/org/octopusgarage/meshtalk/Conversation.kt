@@ -490,7 +490,7 @@ internal fun MessageBubble(
                 showActions = false
                 reply()
             })
-            if (canFlag && followUps != null) {
+            if (canFlag) {
                 FollowUpAction(followUps, uniffi.mesh_talk_mobile.FollowUpRef(source, message.id), !saving) {
                     showActions = false
                 }

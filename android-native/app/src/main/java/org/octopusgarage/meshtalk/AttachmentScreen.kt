@@ -171,7 +171,22 @@ private fun ReceiveFile(
                     if (page.preview == null) {
                         OutlinedButton(onClick = files::preview) { Text(stringResource(R.string.file_preview)) }
                     } else {
-                        Image(page.preview.asImageBitmap(), page.name, Modifier.fillMaxWidth().heightIn(max = 400.dp))
+                        val film = page.film
+                        var image by remember(page.preview, film) { mutableStateOf(checkNotNull(page.preview)) }
+                        LaunchedEffect(film) {
+                            if (film != null) {
+                                film.play { image = it }
+                                files.stopSticker(film)
+                            }
+                        }
+                        Image(image.asImageBitmap(), page.name, Modifier.fillMaxWidth().heightIn(max = 400.dp))
+                        if (film != null) {
+                            OutlinedButton(onClick = { files.stopSticker(film) }) {
+                                Text(stringResource(R.string.voice_stop))
+                            }
+                        } else if (page.canReplay) {
+                            OutlinedButton(onClick = files::preview) { Text(stringResource(R.string.sticker_replay)) }
+                        }
                         if (card.forwardable && card.sticker == null) {
                             PhotoRecognition(page, files)
                         }

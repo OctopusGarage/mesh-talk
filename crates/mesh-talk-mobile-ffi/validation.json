@@ -145,6 +145,10 @@
             "reference": "docs/architecture/android-client-design.md#take-a-photo-or-record-a-video"
           },
           {
+            "name": "Play only a complete sticker sequence on explicit preview. Recheck access, discard on stop and preserve the original for replay or export.",
+            "reference": "docs/architecture/android-client-design.md#send-and-display-stickers"
+          },
+          {
             "name": "Recognize only canonical sticker media, search its label and fallback without opening files or matching wire names, enforce the 3 MiB limit and verify retained artwork before display.",
             "reference": "docs/architecture/android-client-design.md#send-and-display-stickers"
           },

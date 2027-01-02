@@ -377,6 +377,7 @@
     <string name="contact_none">Nenhum contato nesta lista</string>
     <string name="search_contacts">Buscar contatos</string>
     <string name="search_contacts_hint">Busque por nome, apelido particular ou ID da conta. É possível encontrar contatos por perto mesmo antes da primeira conversa.</string>
+    <string name="sticker_replay">Reproduzir figurinha novamente</string>
     <string name="sticker">Figurinha</string>
     <string name="send_sticker">Enviar como figurinha</string>
     <string name="sticker_label">Nome da figurinha (opcional)</string>

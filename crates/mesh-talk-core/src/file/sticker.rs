@@ -126,6 +126,66 @@ pub fn validate_image(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String
     if image::guess_format(bytes).map_err(|e| e.to_string())? != format {
         return Err("Sticker raster format does not match its media type".into());
     }
+    decode_image(bytes, format, &mut |_| {})
+}
+
+/// A composited RGBA thumbnail for explicit, bounded animation playback.
+/// Frames never become input to a subsequent send or a saved library entry.
+pub struct AnimationFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+    pub delay_ms: u32,
+}
+
+/// Call only for a verified sticker. Use the same frame, canvas and decode
+/// limits as admission. A still image yields no playback sequence. Invalid
+/// later frames discard the entire sequence, including any valid prefix.
+pub fn animation_preview(bytes: &[u8]) -> Result<Vec<AnimationFrame>, String> {
+    const EDGE: u32 = 96; // At most 9 MiB for all 256 frames.
+    if bytes.len() > MAX_STICKER_BYTES {
+        return Err("Sticker exceeds the encoded byte limit".into());
+    }
+    let format = image::guess_format(bytes).map_err(|e| e.to_string())?;
+    if !matches!(
+        format,
+        ImageFormat::Png | ImageFormat::Gif | ImageFormat::WebP | ImageFormat::Jpeg
+    ) {
+        return Err("Unsupported sticker image".into());
+    }
+    let mut frames = Vec::new();
+    decode_image(bytes, format, &mut |frame| {
+        let delay_ms = std::time::Duration::from(frame.delay())
+            .as_millis()
+            .try_into()
+            .unwrap_or(u32::MAX);
+        let image = frame.into_buffer();
+        let (w, h) = image.dimensions();
+        let edge = w.max(h);
+        let sample = if edge > EDGE {
+            let fit = |n: u32| (n * EDGE / edge).max(1);
+            image::imageops::thumbnail(&image, fit(w), fit(h))
+        } else {
+            image
+        };
+        frames.push(AnimationFrame {
+            width: sample.width(),
+            height: sample.height(),
+            delay_ms,
+            rgba: sample.into_raw(),
+        });
+    })?;
+    if frames.len() == 1 {
+        frames.clear();
+    }
+    Ok(frames)
+}
+
+fn decode_image(
+    bytes: &[u8],
+    format: ImageFormat,
+    on_frame: &mut dyn FnMut(image::Frame),
+) -> Result<(), String> {
     let cursor = Cursor::new(bytes);
     match format {
         ImageFormat::Png => {
@@ -134,7 +194,10 @@ pub fn validate_image(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String
             let pixels = check_dimensions(decoder.dimensions())?;
             if decoder.is_apng().map_err(|e| e.to_string())? {
                 check_animation_memory(pixels)?;
-                validate_frames(decoder.apng().map_err(|e| e.to_string())?.into_frames())
+                validate_frames(
+                    decoder.apng().map_err(|e| e.to_string())?.into_frames(),
+                    on_frame,
+                )
             } else {
                 validate_static(decoder)
             }
@@ -144,7 +207,7 @@ pub fn validate_image(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String
                 image::codecs::gif::GifDecoder::new(cursor).map_err(|e| e.to_string())?;
             decoder.set_limits(limits()).map_err(|e| e.to_string())?;
             check_animation_memory(check_dimensions(decoder.dimensions())?)?;
-            validate_frames(decoder.into_frames())
+            validate_frames(decoder.into_frames(), on_frame)
         }
         ImageFormat::WebP => {
             let mut decoder =
@@ -153,7 +216,7 @@ pub fn validate_image(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String
             let pixels = check_dimensions(decoder.dimensions())?;
             if decoder.has_animation() {
                 check_animation_memory(pixels)?;
-                validate_frames(decoder.into_frames())
+                validate_frames(decoder.into_frames(), on_frame)
             } else {
                 validate_static(decoder)
             }
@@ -182,7 +245,10 @@ fn check_animation_memory(pixels: u64) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_frames(frames: image::Frames<'_>) -> Result<(), String> {
+fn validate_frames(
+    frames: image::Frames<'_>,
+    on_frame: &mut dyn FnMut(image::Frame),
+) -> Result<(), String> {
     let mut count = 0;
     let mut pixels = 0;
     for frame in frames {
@@ -192,6 +258,7 @@ fn validate_frames(frames: image::Frames<'_>) -> Result<(), String> {
         if count > MAX_FRAMES || pixels > MAX_ANIMATION_PIXELS {
             return Err("Sticker animation exceeds 256 frames or 64 million decoded pixels".into());
         }
+        on_frame(frame);
     }
     if count == 0 {
         return Err("Sticker animation contains no frames".into());
@@ -439,6 +506,48 @@ mod tests {
     }
 
     #[test]
+    fn preview_checks_the_whole_animation_and_bounds_each_composited_frame() {
+        assert!(animation_preview(&png(30, 20)).unwrap().is_empty());
+        assert!(animation_preview(&gif(1)).unwrap().is_empty());
+        assert_eq!(animation_preview(&gif(256)).unwrap().len(), 256);
+        assert!(animation_preview(&gif(257)).is_err());
+        assert!(animation_preview(&animated_webp(257)).is_err());
+        assert_eq!(animation_preview(&animated_webp(2)).unwrap().len(), 2);
+        // Two 2x2 solid colors, 200 ms per frame, encoded as APNG.
+        let apng = base64::engine::general_purpose::STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAACXBIWXMAAAABAAAAAQBPJcTWAAAACGFjVEwAAAACAAAAAYSKo+YAAAAaZmNUTAAAAAAAAAACAAAAAgAAAAAAAAAAAAEABQAA4wibPQAAABFJREFUeJxj+M/A8B+EGWAMAEfKB/lnWW63AAAAGmZjVEwAAAABAAAAAgAAAAIAAAAAAAAAAAABAAUAAHh7cekAAAAUZmRBVAAAAAJ4nGNgYPj/H4KhDAA/0gf51gDBTQAAAABJRU5ErkJggg==").unwrap();
+        let frames = animation_preview(&apng).unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].delay_ms, 200);
+        assert_eq!(frames[0].rgba[..4], [255, 0, 0, 255]);
+        assert_eq!(frames[1].rgba[..4], [0, 0, 255, 255]);
+        assert!(animation_preview(b"not an animation").is_err());
+        assert!(animation_preview(&vec![0; MAX_STICKER_BYTES + 1]).is_err());
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = GifEncoder::new(&mut bytes);
+            for color in [[255, 0, 0, 255], [0, 0, 255, 255]] {
+                encoder
+                    .encode_frame(Frame::from_parts(
+                        RgbaImage::from_pixel(240, 120, image::Rgba(color)),
+                        0,
+                        0,
+                        image::Delay::from_saturating_duration(std::time::Duration::from_millis(
+                            120,
+                        )),
+                    ))
+                    .unwrap();
+            }
+        }
+        let frames = animation_preview(&bytes).unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].delay_ms, 120);
+        assert_eq!((frames[0].width, frames[0].height), (96, 48));
+        assert_eq!(frames[0].rgba.len(), 96 * 48 * 4);
+        assert_eq!(frames[0].rgba[..4], [255, 0, 0, 255]);
+        assert_eq!(frames[1].rgba[..4], [0, 0, 255, 255]);
+    }
+
+    #[test]
     fn validates_every_animated_webp_frame() {
         let value = name("x", "👋", "webp");
         assert!(validate_image(&value, "image/webp", &animated_webp(2)).is_ok());
@@ -450,7 +559,7 @@ mod tests {
         let frames = image::Frames::new(Box::new(
             (0..65).map(|_| Ok(Frame::new(RgbaImage::new(1000, 1000)))),
         ));
-        assert!(validate_frames(frames).is_err());
+        assert!(validate_frames(frames, &mut |_| {}).is_err());
         assert!(check_animation_memory(4096 * 4096).is_err());
         assert!(check_dimensions((4096, 4096)).is_err());
     }

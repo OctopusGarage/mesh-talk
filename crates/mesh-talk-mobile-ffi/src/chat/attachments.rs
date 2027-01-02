@@ -32,6 +32,30 @@ pub struct StickerCard {
     pub label: Option<String>,
 }
 
+#[derive(uniffi::Record)]
+pub struct StickerFrame {
+    pub width: u32,
+    pub height: u32,
+    pub delay_ms: u32,
+    pub rgba: Vec<u8>,
+}
+
+// No profile access or file opening here. The selected chat or Favorite
+// supplies verified bytes. Decode off the serialized session dispatcher.
+#[uniffi::export]
+pub fn sticker_animation(bytes: Vec<u8>) -> Result<Vec<StickerFrame>> {
+    let frames = sticker::animation_preview(&bytes).map_err(unavailable)?;
+    Ok(frames
+        .into_iter()
+        .map(|frame| StickerFrame {
+            width: frame.width,
+            height: frame.height,
+            delay_ms: frame.delay_ms,
+            rgba: frame.rgba,
+        })
+        .collect())
+}
+
 impl StickerCard {
     pub(super) fn read(file: &FileHistoryInfo) -> Option<Self> {
         Self::from_parts(&file.name, &file.mime, file.size, file.media)

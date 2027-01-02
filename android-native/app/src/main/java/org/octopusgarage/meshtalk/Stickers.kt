@@ -13,7 +13,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.security.MessageDigest
 import java.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import uniffi.mesh_talk_mobile.StickerCard
+import uniffi.mesh_talk_mobile.StickerFrame
+import uniffi.mesh_talk_mobile.stickerAnimation
 
 internal const val MAX_STICKER_BYTES = 3L * 1024 * 1024
 
@@ -68,6 +73,49 @@ internal fun ChatSticker(card: StickerCard, id: String, preview: suspend () -> B
         else {
             Text(card.fallback, fontSize = 32.sp, lineHeight = 40.sp, maxLines = 1)
             Text(summary)
+        }
+    }
+}
+
+internal fun stickerDelay(ms: UInt): Long = ms.toLong().coerceIn(40L, 1000L)
+
+// Core returns straight-alpha RGBA. Bitmap.createBitmap takes Android
+// color ints and does its own alpha premultiplication.
+internal fun stickerPixels(width: Int, height: Int, bytes: ByteArray): IntArray {
+    require(width in 1..96 && height in 1..96 && bytes.size == width * height * 4)
+    fun channel(at: Int) = bytes[at].toInt() and 255
+    return IntArray(width * height) { pixel ->
+        val start = pixel * 4
+        (channel(start + 3) shl 24) or (channel(start) shl 16) or
+            (channel(start + 1) shl 8) or channel(start + 2)
+    }
+}
+
+// Keep only one bounded sequence on the foreground attachment page.
+// Decoding never holds the session dispatcher or the UI thread.
+internal class StickerFilm private constructor(private val frames: List<StickerFrame>) {
+    companion object {
+        private val decoder = Dispatchers.Default.limitedParallelism(1)
+
+        suspend fun read(bytes: ByteArray): StickerFilm? = withContext(decoder) {
+            require(bytes.size.toLong() in 1L..MAX_STICKER_BYTES)
+            val frames = stickerAnimation(bytes)
+            if (frames.isEmpty()) null else {
+                require(frames.size in 2..256)
+                StickerFilm(frames)
+            }
+        }
+    }
+
+    suspend fun play(display: (Bitmap) -> Unit) {
+        for (frame in frames) {
+            val image = withContext(Dispatchers.Default) {
+                val w = frame.width.toInt()
+                val h = frame.height.toInt()
+                Bitmap.createBitmap(stickerPixels(w, h, frame.rgba), w, h, Bitmap.Config.ARGB_8888)
+            }
+            display(image)
+            delay(stickerDelay(frame.delayMs))
         }
     }
 }
