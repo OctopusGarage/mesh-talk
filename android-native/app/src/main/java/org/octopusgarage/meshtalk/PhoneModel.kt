@@ -238,6 +238,8 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                     }
                     if (session !== owner || revision != networkRevision || switching.busy) continue
                     calls.receive(owner, inbox.callSignals)
+                    calls.meetings.receive(owner, inbox.voiceSignals)
+                    if (session !== owner || revision != networkRevision || switching.busy) continue
                     alerts.receive(inbox, if (readable()) ui.peer?.accountId ?: groups.view?.id else null)
                     if (live.covered || away.covered || session !== owner) {
                         if (inbox.more) refreshes.trySend(owner)
@@ -476,7 +478,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         fun eligible() = readable() && foregroundLan == true && owner === session && selection == screen &&
             revision == networkRevision && alerts.mode == AlertMode.Enabled && ui.network == NetworkState.Active &&
             group === groups.view && group?.unsaved == null && ui.pendingSend == null && ordinaryChat() &&
-            calls.view == null && ui.peer?.accountId != destination && group?.id != destination
+            calls.view == null && calls.meetings.view == null && ui.peer?.accountId != destination && group?.id != destination
         if (!eligible()) return
         viewModelScope.launch {
             val target = try { withContext(io) { owner.notificationTarget(destination) } }
@@ -507,7 +509,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         reveals.foreground(false)
         foregroundLan = null
         history.reschedule()
-        if (!ordinaryChat()) return lock()
+        if (calls.meetings.view != null || !ordinaryChat()) return lock()
         if (live.enabled) {
             val incoming = calls.view?.phase == CallPhase.Incoming
             if ((calls.view != null && !incoming) || alerts.mode != AlertMode.Enabled ||

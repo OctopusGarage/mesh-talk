@@ -5,9 +5,6 @@ import android.os.SystemClock
 import androidx.compose.runtime.*
 import java.util.UUID
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import uniffi.mesh_talk_mobile.CallDispatch
 import uniffi.mesh_talk_mobile.CallIceEndpoint
 import uniffi.mesh_talk_mobile.CallIceSetup
 import uniffi.mesh_talk_mobile.CallDetails
@@ -49,7 +46,6 @@ internal class DirectCalls(
         var retry: Job? = null
         var answered = false
         var grants = 0
-        val sends = mutableMapOf<CallDispatch, String>()
     }
 
     private var shown by mutableStateOf<CallView?>(null)
@@ -89,13 +85,12 @@ internal class DirectCalls(
 
     private val retired = RecentCalls()
     private var generation = 0L
-    private var networkEpoch = 0L
-    private val lanes = Semaphore(6)
-    private var pending = 0
+    private val network = CallNetwork(scope, io, online)
+    val meetings = GroupMeetings(app, scope, io, online, network) { view == null && available() }
 
     fun dial(account: String, name: String, video: Boolean) {
         val owner = online() ?: return
-        if (view != null || !available()) return
+        if (view != null || meetings.view != null || !available()) return
         sketch = null
         val id = UUID.randomUUID().toString()
         val ticket = ++generation
@@ -133,7 +128,7 @@ internal class DirectCalls(
                 return
             }
             if (view?.phase == CallPhase.Ended) view = null
-            if (view != null || !available()) {
+            if (view != null || meetings.view != null || !available()) {
                 retired.retire(device, id, now)
                 sendDetached(owner, event.account, device, id, DirectSignal.Busy)
                 return
@@ -203,7 +198,7 @@ internal class DirectCalls(
         val others = attempt.peers.pick(device) ?: return
         attempt.retry?.cancel()
         transition(attempt, CallPhase.Connecting, 45_000)
-        cancelSends(attempt, others)
+        network.cancel(attempt, others)
         for (other in others) {
             retired.retire(other, attempt.peers.id, SystemClock.elapsedRealtime())
             sendDetached(attempt.owner, attempt.peers.account, other, attempt.peers.id, DirectSignal.Elsewhere)
@@ -243,33 +238,9 @@ internal class DirectCalls(
         if (!granted) return end(attempt, R.string.call_permission, DirectSignal.Decline)
         transition(attempt, CallPhase.Preparing, 25_000)
         attempt.preparing = scope.launch {
-            val sites = callSites(attempt)
+            val sites = network.sites(attempt.owner, { attempt.setup = it }) { current === attempt }
             if (current !== attempt || online() !== attempt.owner || view?.phase != CallPhase.Preparing) return@launch
             startMedia(attempt, request, sites)
-        }
-    }
-
-    private suspend fun callSites(attempt: Attempt): List<CallIceEndpoint> {
-        var opened: CallIceSetup? = null
-        return try {
-            val owner = attempt.owner
-            withContext(io) {
-                opened = owner.beginCallIce()
-            }
-            val setup = opened ?: return emptyList()
-            if (current !== attempt || online() !== owner) return emptyList()
-            attempt.setup = setup
-            withContext(Dispatchers.IO) { setup.waitForReply() }
-            if (current !== attempt || online() !== owner) return emptyList()
-            withContext(io) { owner.finishCallIce(setup) }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            // Site credentials are optional. Keep direct candidates usable.
-            emptyList()
-        } finally {
-            attempt.setup = null
-            opened?.close()
         }
     }
 
@@ -335,10 +306,7 @@ internal class DirectCalls(
         owner: MobileSession, account: String, device: String, id: String,
         signal: DirectSignal, attempt: Attempt?,
     ) {
-        if (pending >= 128) return
-        val network = networkEpoch
         fun relevant(): Boolean {
-            if (online() !== owner || network != networkEpoch) return false
             // A redial must not suppress the previous call's hangup.
             if (attempt == null) return true
             if (current !== attempt || !attempt.peers.accepts(account, device, id)) return false
@@ -348,41 +316,9 @@ internal class DirectCalls(
                 else -> true
             }
         }
-        pending++
-        scope.launch {
-            try {
-                lanes.withPermit {
-                    if (!relevant()) return@withPermit
-                    var opened: CallDispatch? = null
-                    try {
-                        withContext(io + NonCancellable) { opened = owner.beginCallSignal(account, device, id, signal) }
-                        val work = checkNotNull(opened)
-                        if (!relevant()) return@withPermit
-                        attempt?.sends?.put(work, device)
-                        withContext(Dispatchers.IO) { work.finish() }
-                    } finally {
-                        opened?.let { work ->
-                            attempt?.sends?.remove(work)
-                            withContext(Dispatchers.IO + NonCancellable) { work.close() }
-                        }
-                    }
-                }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                if (attempt != null && relevant() && signal is DirectSignal.Answer && view?.phase != CallPhase.Live) {
-                    end(attempt, R.string.call_failed, DirectSignal.Failed)
-                }
-            } finally {
-                pending--
-            }
-        }
-    }
-
-    private fun cancelSends(attempt: Attempt, devices: Set<String>? = null) {
-        for ((work, device) in attempt.sends) {
-            if (devices == null || device in devices) {
-                scope.launch(Dispatchers.IO + NonCancellable) { runCatching { work.cancel() } }
+        network.send(owner, attempt, device, ::relevant, { owner.beginCallSignal(account, device, id, signal) }) { sent ->
+            if (!sent && attempt != null && signal is DirectSignal.Answer && view?.phase != CallPhase.Live) {
+                end(attempt, R.string.call_failed, DirectSignal.Failed)
             }
         }
     }
@@ -408,7 +344,7 @@ internal class DirectCalls(
             interrupted = reset || outcome == R.string.call_failed || signal == DirectSignal.Failed,
             remoteCancelled = reset || remoteCancelled,
         )
-        cancelSends(attempt)
+        network.cancel(attempt)
         for (device in attempt.peers.targets) {
             retired.retire(device, attempt.peers.id, SystemClock.elapsedRealtime())
             if (signal != null) sendDetached(attempt.owner, attempt.peers.account, device, attempt.peers.id, signal)
@@ -427,7 +363,8 @@ internal class DirectCalls(
     }
 
     fun reset() {
-        networkEpoch++
+        network.reset()
+        meetings.reset()
         generation++
         current?.let { end(it, null, reset = true) }
         sketch = null

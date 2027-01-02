@@ -3818,6 +3818,12 @@ The group header has one voice action. Start automatically by device count,
 or join when invited. The start button’s context menu offers a one-call
 override for larger groups or older clients without changing future calls.
 
+[Android group voice](architecture/android-client-design.md#join-a-group-voice-call)
+shares device ownership, call dispatch and site consent with personal calls.
+Each pair has its own admission revision and recovery state. A simultaneous
+join shares one pending site credential request so a later peer cannot
+cancel an earlier one. Recheck membership before releasing queued signals.
+
 Distributed meetings use a separate signaling version and per-speaker encrypted
 audio. A site delegate can subscribe once and distribute that track to local
 listeners. Member forwarding starts off. An account may opt in on this installation

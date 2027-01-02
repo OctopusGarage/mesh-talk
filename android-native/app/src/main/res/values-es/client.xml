@@ -306,6 +306,14 @@
     <string name="share_stop">Dejar de compartir</string>
     <string name="share_failed">No se pudo iniciar o mantener el uso compartido. Inténtalo de nuevo.</string>
     <string name="share_return">Volver a Mesh Talk</string>
+    <string name="meeting_title">Llamada de voz grupal</string>
+    <string name="meeting_start">Iniciar llamada de voz grupal</string>
+    <string name="meeting_join">Unirse a la llamada de voz</string>
+    <string name="meeting_wait">Esperando a los demás…</string>
+    <string name="meeting_peer_failed">Se ha perdido la conexión de audio con un participante.</string>
+    <string name="meeting_remove">Quitar de la llamada</string>
+    <string name="meeting_leave">Salir de la llamada</string>
+    <string name="meeting_end">Finalizar para todos</string>
     <string name="call_speaker">Usar altavoz</string>
     <string name="call_auto_audio">Usar salida de audio predeterminada</string>
     <string name="call_stop_video">Desactivar cámara</string>

@@ -24,6 +24,7 @@ pub struct Inbox {
     pub new_alerts: Vec<String>,
     pub active_alerts: Vec<String>,
     pub call_signals: Vec<IncomingCallSignal>,
+    pub voice_signals: Vec<IncomingVoiceSignal>,
     pub favorite_revision: u64,
     pub more: bool,
 }
@@ -474,6 +475,7 @@ impl State {
             new_alerts: Vec::new(),
             active_alerts: Vec::new(),
             call_signals: Vec::new(),
+            voice_signals: Vec::new(),
             favorite_revision: *self.favorites.borrow(),
             more: false,
         })

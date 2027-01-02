@@ -306,6 +306,14 @@
     <string name="share_stop">Stop sharing</string>
     <string name="share_failed">Couldn’t start or continue sharing. Try again.</string>
     <string name="share_return">Return to Mesh Talk</string>
+    <string name="meeting_title">Group voice call</string>
+    <string name="meeting_start">Start a group voice call</string>
+    <string name="meeting_join">Join voice call</string>
+    <string name="meeting_wait">Waiting for others to join…</string>
+    <string name="meeting_peer_failed">Lost the audio connection to a participant.</string>
+    <string name="meeting_remove">Remove from call</string>
+    <string name="meeting_leave">Leave call</string>
+    <string name="meeting_end">End for everyone</string>
     <string name="call_speaker">Use speaker</string>
     <string name="call_auto_audio">Use default audio output</string>
     <string name="call_stop_video">Turn camera off</string>

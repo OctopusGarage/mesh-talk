@@ -467,6 +467,91 @@ fn joined_group(
 }
 
 #[test]
+fn group_voice_rechecks_membership_and_keeps_the_meeting_out_of_direct_calls() {
+    use crate::VoiceSignal;
+
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (owner, peer, group) = joined_group(&a, &b);
+    let sender = owner.identity().unwrap();
+    let member = peer.identity().unwrap();
+    let meeting = "group-call".to_owned();
+    let announce = || {
+        owner.begin_voice_signal(
+            group.clone(),
+            meeting.clone(),
+            member.device_id.clone(),
+            VoiceSignal::Announce,
+        )
+    };
+    wait_for(|| {
+        owner
+            .voice_targets(group.clone())
+            .is_ok_and(|targets| targets.contains(&member.device_id))
+    });
+    assert_eq!(
+        owner
+            .voice_member(group.clone(), member.device_id.clone())
+            .unwrap(),
+        Some(member.account_id.clone())
+    );
+    let cancelled = announce().unwrap();
+    cancelled.cancel();
+    assert!(cancelled.finish().is_err());
+    announce().unwrap().finish().unwrap();
+    let mut calls = Vec::new();
+    wait_for(|| {
+        let inbox = peer.inbox().unwrap();
+        assert!(inbox.call_signals.is_empty());
+        calls.extend(inbox.voice_signals);
+        !calls.is_empty()
+    });
+    assert_eq!(calls.len(), 1);
+    let incoming = calls.pop().unwrap();
+    assert_eq!(incoming.group, group);
+    assert_eq!(incoming.meeting, meeting);
+    assert_eq!(incoming.account, sender.account_id);
+    assert_eq!(incoming.device, sender.device_id);
+    assert_eq!(incoming.signal, VoiceSignal::Announce);
+    peer.begin_voice_signal(
+        group.clone(),
+        meeting.clone(),
+        sender.device_id.clone(),
+        VoiceSignal::Join,
+    )
+    .unwrap()
+    .finish()
+    .unwrap();
+    wait_for(|| {
+        owner
+            .inbox()
+            .unwrap()
+            .voice_signals
+            .iter()
+            .any(|frame| frame.device == member.device_id && frame.signal == VoiceSignal::Join)
+    });
+    let staged = announce().unwrap();
+    owner
+        .group_action(
+            group.clone(),
+            owner.group_operation_id().unwrap(),
+            GroupAction::Remove,
+            Some(member.account_id.clone()),
+        )
+        .unwrap();
+    wait_for(|| {
+        owner
+            .voice_member(group.clone(), member.device_id.clone())
+            .is_ok_and(|account| account.is_none())
+    });
+    assert!(staged.finish().is_err());
+    assert!(announce().is_err());
+    assert!(owner.voice_targets(group.clone()).unwrap().is_empty());
+    peer.lock().unwrap();
+    owner.lock().unwrap();
+}
+
+#[test]
 fn group_metadata_uses_owner_revisions_and_keeps_removal_after_unlock() {
     use crate::{GroupField, GroupMetadata, GroupRoute, GroupUpdate};
     let a = tempfile::tempdir().unwrap();

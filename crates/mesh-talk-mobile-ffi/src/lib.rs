@@ -6,7 +6,7 @@ mod appearance;
 mod chat;
 pub use chat::{
     CallCheckpoint, CallDetails, CallDispatch, CallLine, CallResult, DirectSignal, HistoryStorage,
-    IncomingCallSignal,
+    IncomingCallSignal, IncomingVoiceSignal, VoiceSignal,
 };
 mod call_ice;
 mod device_activity;

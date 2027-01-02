@@ -306,6 +306,14 @@
     <string name="share_stop">停止共享</string>
     <string name="share_failed">无法开始或继续共享，请重试。</string>
     <string name="share_return">返回 Mesh Talk</string>
+    <string name="meeting_title">群语音通话</string>
+    <string name="meeting_start">发起群语音通话</string>
+    <string name="meeting_join">加入语音通话</string>
+    <string name="meeting_wait">等待其他成员加入…</string>
+    <string name="meeting_peer_failed">与一位成员的语音连接已断开。</string>
+    <string name="meeting_remove">移出通话</string>
+    <string name="meeting_leave">离开通话</string>
+    <string name="meeting_end">结束所有人的通话</string>
     <string name="call_speaker">使用扬声器</string>
     <string name="call_auto_audio">使用默认音频输出</string>
     <string name="call_stop_video">关闭摄像头</string>

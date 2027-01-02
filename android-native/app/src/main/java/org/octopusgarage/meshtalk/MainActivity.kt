@@ -199,7 +199,8 @@ class MainActivity : ComponentActivity() {
                                 val identity = state.me
                                 val archive = phone.archives.view
                                 val call = phone.calls.view
-                                if (identity != null && attachment == null && (call == null ||
+                                val meeting = phone.calls.meetings.view
+                                if (identity != null && meeting == null && attachment == null && (call == null ||
                                     call.phase == CallPhase.Incoming || call.phase == CallPhase.Ended)) {
                                     phone.calls.sketch?.let { sketch ->
                                         key(sketch) { PreviousSketch(sketch, phone.calls, phone.files) }
@@ -208,6 +209,8 @@ class MainActivity : ComponentActivity() {
                                 val share = phone.shares.review
                                 if (identity != null && call != null) {
                                     key(call.lifetime) { CallScreen(call, phone.calls, phone.files) }
+                                } else if (identity != null && meeting != null) {
+                                    key(meeting.token) { MeetingScreen(meeting, phone.calls.meetings) }
                                 } else if (join != null) {
                                     JoinAccount(join, phone.linking, ::scanForDevices)
                                 } else if (identity == null && archive != null) {

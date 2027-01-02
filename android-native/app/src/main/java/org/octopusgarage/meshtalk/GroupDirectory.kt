@@ -31,7 +31,7 @@ internal fun GroupRole.label() = when (this) {
 }
 
 @Composable
-internal fun GroupDirectory(view: GroupView, groups: GroupController, online: Boolean, enable: () -> Unit) {
+internal fun GroupDirectory(view: GroupView, groups: GroupController, invitations: Set<String>, online: Boolean, enable: () -> Unit) {
     val colors = LocalMeshColors.current
     var create by remember { mutableStateOf(false) }
     BackHandler { groups.back() }
@@ -69,6 +69,10 @@ internal fun GroupDirectory(view: GroupView, groups: GroupController, online: Bo
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(stringResource(row.role.label()), style = MaterialTheme.typography.bodySmall,
                                     color = if (row.role == GroupRole.INVITED) colors.primary else colors.muted_foreground)
+                                if (row.id in invitations && row.role.active) {
+                                    Text(stringResource(R.string.meeting_join), color = colors.primary,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
                                 if (row.muted) {
                                     Text(stringResource(R.string.group_muted, row.unread.toInt()),
                                         style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground)

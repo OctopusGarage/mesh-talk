@@ -46,20 +46,28 @@ pub struct IncomingCallSignal {
     pub signal: DirectSignal,
 }
 
-fn valid_id(id: &str) -> bool {
+pub(super) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.encode_utf16().count() <= 128 && !id.chars().any(char::is_control)
 }
 
-fn valid_sdp(sdp: &str) -> bool {
+pub(super) fn valid_sdp(sdp: &str) -> bool {
     sdp.lines().next() == Some("v=0") && !sdp.contains('\0')
 }
 
+fn frame(bytes: &[u8]) -> Option<Value> {
+    if bytes.len() > MAX_BYTES {
+        return None;
+    }
+    serde_json::from_slice(bytes).ok()
+}
+
 impl DirectSignal {
+    #[cfg(test)]
     fn decode(bytes: &[u8]) -> Option<(String, Self)> {
-        if bytes.len() > MAX_BYTES {
-            return None;
-        }
-        let raw: Value = serde_json::from_slice(bytes).ok()?;
+        Self::parse(frame(bytes)?)
+    }
+
+    fn parse(raw: Value) -> Option<(String, Self)> {
         let id = raw["callId"].as_str()?;
         if !valid_id(id) || raw.get("protocol").is_some() {
             return None;
@@ -185,14 +193,23 @@ impl State {
         inbox.more |= page.len() == PAGE;
         // A roster race can discard transient signals, but must not fail
         // the durable inbox refresh or acknowledge a different sender.
-        let Ok(peers) = self.call_peers() else {
-            return Ok(());
-        };
+        let mut peers = None;
         for signal in page {
+            let Some(raw) = frame(&signal.payload) else {
+                continue;
+            };
+            if raw.get("protocol").is_some() {
+                if let Some(incoming) = self.incoming_voice(&signal.from, raw, signal.payload.len())
+                {
+                    inbox.voice_signals.push(incoming);
+                }
+                continue;
+            }
+            let peers = peers.get_or_insert_with(|| self.call_peers().unwrap_or_default());
             let Some((account, name)) = peers.get(&signal.from) else {
                 continue;
             };
-            if let Some((call_id, frame)) = DirectSignal::decode(&signal.payload) {
+            if let Some((call_id, frame)) = DirectSignal::parse(raw) {
                 inbox.call_signals.push(IncomingCallSignal {
                     account: account.clone(),
                     device: signal.from,
@@ -281,47 +298,66 @@ impl MobileSession {
                 return Err(MobileError::Unavailable);
             }
             let payload = signal.encode(&call_id, &s.name)?;
-            let permit = s
-                .call_slots
-                .clone()
-                .try_acquire_owned()
-                .map_err(|_| MobileError::Busy)?;
-            let participant = s.lan.as_mut().ok_or(MobileError::Network)?;
-            let node = s.node.clone();
-            let (start, ready) = tokio::sync::oneshot::channel();
-            let (send, result) = mpsc::sync_channel(1);
-            let live = Arc::new(Mutex::new(true));
-            let admission = live.clone();
-            let work = runtime.spawn(async move {
-                let _permit = permit;
-                if !matches!(
-                    tokio::time::timeout(Duration::from_secs(10), ready).await,
-                    Ok(Ok(()))
-                ) {
-                    return;
-                }
-                let delivery = node.send_call_signal_if(&device, &payload, |commit| {
-                    let retired = || NodeError::Authorization("call send retired".into());
-                    let active = admission.lock().map_err(|_| retired())?;
-                    if !*active {
-                        return Err(retired());
-                    }
-                    commit()
-                });
-                let outcome = tokio::time::timeout(Duration::from_secs(10), delivery)
-                    .await
-                    .map_err(|_| MobileError::Network)
-                    .and_then(|sent| sent.map_err(unavailable));
-                let _ = send.try_send(outcome);
-            });
-            let task = work.abort_handle();
-            participant.register_host_task(work);
-            Ok(Arc::new(CallDispatch {
-                task,
-                live,
-                wait: Mutex::new(Some(Wait { start, result })),
-            }))
+            s.dispatch_call(runtime, device, payload, None)
         })
+    }
+}
+
+impl State {
+    pub(super) fn dispatch_call(
+        &mut self,
+        runtime: &Runtime,
+        device: String,
+        payload: Vec<u8>,
+        voice: Option<(mesh_talk_core::eventlog::ConversationId, String)>,
+    ) -> Result<Arc<CallDispatch>> {
+        let permit = self
+            .call_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| MobileError::Busy)?;
+        let participant = self.lan.as_mut().ok_or(MobileError::Network)?;
+        let node = self.node.clone();
+        let (start, ready) = tokio::sync::oneshot::channel();
+        let (send, result) = mpsc::sync_channel(1);
+        let live = Arc::new(Mutex::new(true));
+        let admission = live.clone();
+        let work = runtime.spawn(async move {
+            let _permit = permit;
+            if !matches!(
+                tokio::time::timeout(Duration::from_secs(10), ready).await,
+                Ok(Ok(()))
+            ) {
+                return;
+            }
+            let delivery = node.send_call_signal_if(&device, &payload, |commit| {
+                let retired = || NodeError::Authorization("call send retired".into());
+                // Resolve membership again after waiting for the host and dial.
+                // Do not hold the cancellation lock across a Core lookup.
+                if let Some((group, account)) = &voice
+                    && node.group_voice_member(*group, &device)?.as_ref() != Some(account)
+                {
+                    return Err(retired());
+                }
+                let active = admission.lock().map_err(|_| retired())?;
+                if !*active {
+                    return Err(retired());
+                }
+                commit()
+            });
+            let outcome = tokio::time::timeout(Duration::from_secs(10), delivery)
+                .await
+                .map_err(|_| MobileError::Network)
+                .and_then(|sent| sent.map_err(unavailable));
+            let _ = send.try_send(outcome);
+        });
+        let task = work.abort_handle();
+        participant.register_host_task(work);
+        Ok(Arc::new(CallDispatch {
+            task,
+            live,
+            wait: Mutex::new(Some(Wait { start, result })),
+        }))
     }
 }
 

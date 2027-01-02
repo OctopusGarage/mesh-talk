@@ -1585,8 +1585,55 @@ gets eight seconds to recover. End capture and release tracks, audio focus,
 routing and graphics on hangup, denial, failure, lock or a session change.
 Retire stale permission and media callbacks. No call timer, worker job or
 capture runs at idle. [Background messaging](#stay-online-in-the-background)
-may surface an incoming offer without starting media. Group conferences remain
-outside this direct path.
+may surface an incoming offer without starting media.
+[Group voice](#join-a-group-voice-call) shares the device and network owners
+with direct calls.
+
+### Join a group voice call
+
+Open the menu in a connected group and choose **Start a group voice call**.
+An invitation adds a quiet **Join voice call** action to that group and a
+label in the group directory. There is no automatic pickup. An accepted
+member can enter from one device per account. Invitations expire after
+two minutes. Keep only the newest invitation per group and at most sixteen
+groups in the current foreground session. No microphone, durable message,
+history entry, wake service or periodic scan is needed to receive one.
+
+[Mobile signaling](../../crates/mesh-talk-mobile-ffi/src/chat/voice.rs)
+uses the desktop four-device `group-voice-1` meeting format. With desktop
+clients, choose the four-device mode for this path. Each of the up to
+three pairs on a phone exchanges one audio section over WebRTC. Reject
+unknown versions, parallel route probes and mixed direct-call packets.
+The distributed eight-device format, member-carried routes and adaptive
+route selection require independent negotiation.
+
+Use the Core sender proof, current local group access and
+`Node::group_voice_member` for the exact group. Limit announcements to
+64 eligible remote devices. Recheck after waiting for a send and on the
+existing inbox changes. Signaling uses one 16-frame, 256 KiB inbox page
+and one bounded queue shared with personal calls. Resolve readiness from
+the signed account binding, never a name supplied by the host. Lock,
+disconnect and account changes retire queued work and close all peers.
+
+[The host](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/MeetingRoster.kt)
+serializes admissions. Confirm a new roster revision with existing members
+within ten seconds before releasing it to the joining device. A cancellation,
+membership change or failed delivery rolls back with a newer revision.
+The newcomer alone offers to the existing devices. Keep each connection
+bound to its admission revision. The host may remove a participant from
+this call, leave the remaining peers connected or end the call for everyone.
+Removal does not modify group membership. An empty host room closes after
+two minutes. A joining device waits up to twenty seconds for its roster.
+
+Request audio access only after resolving targets or checking the chosen
+invitation. Keep one microphone, audio focus owner, output selection and
+WebRTC factory. An invitation can show waiting after a successful send.
+Only a connected peer shows connected. Share an in-flight TURN request
+across simultaneous connections. A pair gets eight seconds to recover
+a brief disconnection, then one negotiated repair with fresh ICE settings.
+A twenty-second connection deadline and a cooldown after replacement
+bound retries. Preserve healthy pairs. Release all tracks, callbacks and
+deadlines on retirement. Opening another app ends a foreground meeting.
 
 ### Set up calls through a post office
 

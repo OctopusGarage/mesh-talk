@@ -57,6 +57,10 @@
             "reference": "docs/architecture/android-client-design.md#sketch-during-a-call"
           },
           {
+            "name": "Recheck group membership at dispatch, admit one device per account and keep each audio connection bound to its admission revision. Release the shared microphone and every peer on lock.",
+            "reference": "docs/architecture/android-client-design.md#join-a-group-voice-call"
+          },
+          {
             "name": "Accept call signaling only from the verified peer device. Select one answering sibling before media, reject stale work and release capture on retirement.",
             "reference": "docs/architecture/android-client-design.md#make-and-answer-direct-calls"
           },

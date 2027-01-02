@@ -306,6 +306,14 @@
     <string name="share_stop">공유 중지</string>
     <string name="share_failed">공유를 시작하거나 계속할 수 없습니다. 다시 시도하세요.</string>
     <string name="share_return">Mesh Talk로 돌아가기</string>
+    <string name="meeting_title">그룹 음성 통화</string>
+    <string name="meeting_start">그룹 음성 통화 시작</string>
+    <string name="meeting_join">음성 통화 참여</string>
+    <string name="meeting_wait">다른 멤버가 참여하기를 기다리는 중…</string>
+    <string name="meeting_peer_failed">참여자 한 명과의 음성 연결이 끊어졌습니다.</string>
+    <string name="meeting_remove">통화에서 내보내기</string>
+    <string name="meeting_leave">통화 나가기</string>
+    <string name="meeting_end">모두의 통화 종료</string>
     <string name="call_speaker">스피커 사용</string>
     <string name="call_auto_audio">기본 오디오 출력 사용</string>
     <string name="call_stop_video">카메라 끄기</string>

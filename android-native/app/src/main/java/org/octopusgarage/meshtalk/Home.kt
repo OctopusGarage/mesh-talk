@@ -236,7 +236,7 @@ internal fun Home(
     if (groups?.id != null) {
         key(ui.lockGeneration, groups.id) {
             GroupChat(groups, phone.groups, phone.forwarding, phone.files, phone.clipboard, phone.timers,
-                phone.reveals, phone.localHistory, phone.followUps, ui.network == NetworkState.Active, chooseGroupPhoto)
+                phone.reveals, phone.localHistory, phone.followUps, phone.calls.meetings, ui.network == NetworkState.Active, chooseGroupPhoto)
         }
         return
     }
@@ -400,7 +400,7 @@ internal fun Home(
         Tab(selected = groups == null && showNearby, onClick = { phone.groups.reset(); phone.browse(true) }, text = { Text(stringResource(R.string.nearby)) })
     }
     if (groups != null) {
-        GroupDirectory(groups, phone.groups, ui.network == NetworkState.Active, nearby)
+        GroupDirectory(groups, phone.groups, phone.calls.meetings.invites.keys, ui.network == NetworkState.Active, nearby)
         return
     }
     if (showNearby || ui.network != NetworkState.Active && people.isNotEmpty()) {

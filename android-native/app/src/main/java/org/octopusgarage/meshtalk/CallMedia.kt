@@ -34,10 +34,11 @@ internal class CallMedia(
     private val onRoutes: (CallRoutes) -> Unit = {},
     private val onBoard: (BoardState) -> Unit = {},
     private val onCameraPaused: () -> Unit = {},
-) : PeerConnection.Observer {
+) {
     private val main = Handler(Looper.getMainLooper())
     private val closed = AtomicBoolean()
-    private var connection: PeerConnection? = null
+    private var direct: CallPeer? = null
+    private val voices = mutableMapOf<Any, CallPeer>()
     private var boardChannel: CallBoardChannel? = null
     @Volatile var offersBoard = false
         private set
@@ -54,12 +55,7 @@ internal class CallMedia(
     private var micSource: AudioSource? = null
     private var mic: AudioTrack? = null
     private var remote: VideoTrack? = null
-    private var connected = false
-    private val description = LocalCallDescription()
     private var stage = CallFault.Connection
-    private var grace: Job? = null
-    private var siteRelay = false
-    private var relayDeadline: Job? = null
     private var focus: AudioFocusRequest? = null
     private var previousMode: Int? = null
     private var routes: CommunicationRoutes? = null
@@ -91,9 +87,8 @@ internal class CallMedia(
         }
     }
 
-    fun start(
-        offer: String?, sites: List<CallIceEndpoint> = emptyList(), whiteboard: Boolean = false,
-    ) = execute {
+    private fun prepare() {
+        check(factory == null)
         if (!initialized) {
             PeerConnectionFactory.initialize(
                 PeerConnectionFactory.InitializationOptions.builder(app)
@@ -117,53 +112,65 @@ internal class CallMedia(
             builder.setVideoEncoderFactory(DefaultVideoEncoderFactory(context, false, true))
                 .setVideoDecoderFactory(DefaultVideoDecoderFactory(context))
         }
-        if (closed.get()) return@execute
+        if (closed.get()) return
         val owner = builder.createPeerConnectionFactory()
         factory = owner
-        // Only a local, connection-scoped grant can provide these endpoints.
-        // ICE chooses the actual path. Do not log credentials or candidates.
-        siteRelay = sites.any { site -> site.urls.any { it.startsWith("turn:") || it.startsWith("turns:") } }
-        val servers = sites.map { site ->
-            PeerConnection.IceServer.builder(site.urls).apply {
-                site.username?.let { setUsername(it) }
-                site.credential?.let { setPassword(it) }
-            }.createIceServer()
-        }
-        fun create(choices: List<PeerConnection.IceServer>): PeerConnection? {
-            val config = PeerConnection.RTCConfiguration(choices).apply {
-                sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-                continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
-            }
-            return owner.createPeerConnection(config, this)
-        }
-        // A syntactically valid office reply can name a transport this SDK
-        // cannot use. Retry initialization once with direct candidates.
-        val selected = if (servers.isEmpty()) null else runCatching { create(servers) }.getOrNull()
-        val peer = selected ?: run {
-            siteRelay = false
-            checkNotNull(create(emptyList()))
-        }
-        connection = peer
-        if (whiteboard) {
-            boardChannel = CallBoardChannel.open(peer, offer == null, worker, main) {
-                if (!closed.get() && offersBoard) onBoard(it)
-            }
-            offersBoard = boardChannel != null
-        }
         val source = owner.createAudioSource(MediaConstraints())
         micSource = source
-        val track = owner.createAudioTrack("microphone", source)
-        mic = track
-        checkNotNull(peer.addTrack(track, listOf("mesh")))
-        if (video && !closed.get()) {
-            stage = CallFault.Camera
-            addCamera(owner, peer)
-            stage = CallFault.Connection
-        }
-        if (closed.get()) return@execute
-        if (offer == null) createLocal(peer, true)
-        else setRemote(peer, SessionDescription.Type.OFFER, offer)
+        mic = owner.createAudioTrack("microphone", source)
     }
+
+    fun start(
+        offer: String?, sites: List<CallIceEndpoint> = emptyList(), whiteboard: Boolean = false,
+    ) = execute {
+        prepare()
+        if (closed.get()) return@execute
+        val owner = checkNotNull(factory)
+        val connection = CallPeer(worker, ::post, onLocal, onConnected, { fail() }) { peer ->
+            if (video) {
+                remote = peer.receivers.mapNotNull { it.track() as? VideoTrack }.firstOrNull()
+                remote?.addSink(incoming)
+            }
+        }
+        direct = connection
+        connection.start(owner, checkNotNull(mic), sites, offer) { peer ->
+            if (whiteboard) {
+                boardChannel = CallBoardChannel.open(peer, offer == null, worker, main) {
+                    if (!closed.get() && offersBoard) onBoard(it)
+                }
+                offersBoard = boardChannel != null
+            }
+            if (video && !closed.get()) {
+                stage = CallFault.Camera
+                addCamera(owner, peer)
+                stage = CallFault.Connection
+            }
+        }
+    }
+
+    fun startMeeting() = execute {
+        check(!video)
+        prepare()
+    }
+
+    fun voice(
+        key: Any, offer: String?, sites: List<CallIceEndpoint>, local: (String) -> Unit,
+        ready: () -> Unit, failed: () -> Unit,
+    ) = execute {
+        check(direct == null && !video && voices.size < 3 && key !in voices)
+        val peer = CallPeer(worker, ::post, local, ready, failed)
+        voices[key] = peer
+        try {
+            peer.start(checkNotNull(factory), checkNotNull(mic), sites, offer)
+        } catch (_: Exception) {
+            peer.close()
+            voices.remove(key)
+            post(failed)
+        }
+    }
+
+    fun voiceAnswer(key: Any, sdp: String) = execute { voices[key]?.answer(sdp) }
+    fun dropVoice(key: Any) = execute { voices.remove(key)?.close() }
 
     private fun addCamera(owner: PeerConnectionFactory, peer: PeerConnection) {
         val cameras = Camera2Enumerator(app)
@@ -189,49 +196,6 @@ internal class CallMedia(
         if (!closed.get()) lens.startCapture(640, 480, 24)
     }
 
-    private inner class Sdp(
-        val created: ((SessionDescription) -> Unit)? = null, val applied: (() -> Unit)? = null,
-    ) : SdpObserver {
-        override fun onCreateSuccess(description: SessionDescription) = execute { created?.invoke(description) }
-        override fun onSetSuccess() = execute { applied?.invoke() }
-        override fun onCreateFailure(error: String) = fail()
-        override fun onSetFailure(error: String) = fail()
-    }
-
-    private fun createLocal(peer: PeerConnection, offer: Boolean) {
-        val made = Sdp(created = { description ->
-            peer.setLocalDescription(Sdp(applied = {
-                val gate = this@CallMedia.description
-                publish(gate.applied(siteRelay, ::local))
-                if (siteRelay && !gate.published) relayDeadline = worker.launch {
-                    delay(4_000)
-                    if (!closed.get()) execute { publish(gate.relayDeadline(::local)) }
-                }
-            }), description)
-        })
-        if (offer) peer.createOffer(made, MediaConstraints()) else peer.createAnswer(made, MediaConstraints())
-    }
-
-    private fun local() = connection?.localDescription?.description
-
-    private fun publish(sdp: String?) {
-        if (sdp == null) return
-        relayDeadline?.cancel()
-        relayDeadline = null
-        post { onLocal(sdp) }
-        if (connected) post(onConnected)
-    }
-
-    private fun setRemote(peer: PeerConnection, type: SessionDescription.Type, sdp: String) {
-        peer.setRemoteDescription(Sdp(applied = {
-            if (video) {
-                remote = peer.receivers.mapNotNull { it.track() as? VideoTrack }.firstOrNull()
-                remote?.addSink(incoming)
-            }
-            if (type == SessionDescription.Type.OFFER) createLocal(peer, false)
-        }), SessionDescription(type, sdp))
-    }
-
     fun boardAction(action: CallBoard.() -> Unit) = execute {
         boardChannel?.change(action)
     }
@@ -244,44 +208,8 @@ internal class CallMedia(
 
     fun answer(sdp: String, whiteboard: Boolean = false) = execute {
         if (!whiteboard) releaseBoard()
-        setRemote(checkNotNull(connection), SessionDescription.Type.ANSWER, sdp)
+        direct?.answer(sdp)
     }
-
-    override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) = execute {
-        publish(description.gathering(state == PeerConnection.IceGatheringState.COMPLETE, ::local))
-    }
-
-    override fun onIceCandidate(candidate: IceCandidate) = execute {
-        publish(description.candidate(::local))
-    }
-
-    override fun onConnectionChange(state: PeerConnection.PeerConnectionState) = execute {
-        when (state) {
-            PeerConnection.PeerConnectionState.CONNECTED -> {
-                grace?.cancel()
-                connected = true
-                if (description.published) post(onConnected)
-            }
-            PeerConnection.PeerConnectionState.DISCONNECTED -> {
-                connected = false
-                if (grace?.isActive != true) grace = worker.launch {
-                    delay(8_000)
-                    if (!connected) fail()
-                }
-            }
-            PeerConnection.PeerConnectionState.FAILED, PeerConnection.PeerConnectionState.CLOSED -> fail()
-            else -> Unit
-        }
-    }
-
-    override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {}
-    override fun onIceConnectionReceivingChange(receiving: Boolean) {}
-    override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) {}
-    override fun onSignalingChange(state: PeerConnection.SignalingState) {}
-    override fun onAddStream(stream: MediaStream) {}
-    override fun onRemoveStream(stream: MediaStream) {}
-    override fun onRenegotiationNeeded() {}
-    override fun onDataChannel(channel: DataChannel) = execute { channel.dispose() }
 
     fun microphone(enabled: Boolean) = execute { mic?.setEnabled(enabled) }
 
@@ -303,7 +231,7 @@ internal class CallMedia(
         presentation = feed
         try {
             val sender = checkNotNull(videoSender)
-            check(sender.track() != null && connected)
+            check(sender.track() != null && direct?.connected == true)
             check(checkNotNull(cameraTrack).setEnabled(false))
             if (capture.camera) capturer?.stopCapture()
             feed.start(app, data, checkNotNull(factory), checkNotNull(context), sender)
@@ -380,14 +308,14 @@ internal class CallMedia(
         worker.launch {
             presentation?.close()
             presentation = null
-            grace?.cancel()
-            relayDeadline?.cancel()
             runCatching { mic?.setEnabled(false) }
             runCatching { capturer?.stopCapture() }
             runCatching { cameraTrack?.removeSink(outgoing) }
             runCatching { remote?.removeSink(incoming) }
             releaseBoard()
-            runCatching { connection?.dispose() }
+            direct?.close()
+            voices.values.forEach { it.close() }
+            voices.clear()
             runCatching { capturer?.dispose() }
             runCatching { helper?.dispose() }
             runCatching { cameraTrack?.dispose() }

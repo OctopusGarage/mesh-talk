@@ -784,6 +784,35 @@ Verify audible two-way audio, remote video, cleared privacy indicators,
 bounded recovery and return to idle. Check that no candidate, SDP, media
 or account secret appears in application logs or exports.
 
+### Group voice meetings
+
+Run `desktop_voice_envelopes_have_one_audio_track_and_a_bounded_unique_roster`,
+`group_voice_rechecks_membership_and_keeps_the_meeting_out_of_direct_calls`,
+`MeetingTest` and the desktop `src/store/groupVoice` tests. Require a
+fresh accepted member, one device per account, a unique four-device
+roster, matching acknowledgements, rollback on lost confirmation and
+no stale answer after repair. Remove a member while a send is reserved
+and require rejection at release. Check direct calling separately.
+
+On the isolated Wi-Fi emulator from the direct call check, enable multicast
+loopback and grant microphone access to the internal application. Run
+`am instrument -w -e meetingFixture isolated -e class org.octopusgarage.meshtalk.MeetingDeviceTest org.octopusgarage.meshtalk.internal.test/androidx.test.runner.AndroidJUnitRunner`.
+Revoke access after the check. Require two temporary native accounts to
+discover each other, create and accept the group, decline permission without
+announcing, then host and join through real signaling. Verify mute,
+removal, refusal of a competing direct call, audio release and lock reset.
+The media fixture above also opens three WebRTC connections, replaces
+one and restores the audio mode before a subsequent personal call. On
+each receiving peer check that both packet and decoded sample counters
+increase after connection.
+
+Across a phone and independent desktops, use the four-device meeting
+format. Verify bidirectional audio samples, a simultaneous join, a removed
+member, leave versus end, a broken pair, Wi-Fi replacement and a foreground
+lock. Repeat with an authorized office and an unreachable office. Inspect
+CPU, battery and granted resources during use and at idle. Loopback and
+emulated tracks cannot establish physical audio quality or power use.
+
 ### Office call setup
 
 Run the mobile `tests::offices::`, shared `call_ice::tests::`, desktop

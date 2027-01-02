@@ -39,6 +39,7 @@ class CallMediaDeviceTest {
             val capture = InstrumentationRegistry.getArguments().getString("projectionFixture") == "isolated"
             exercise(app, outgoingVideo = true, sites = sites,
                 activity = if (preview || capture) activity as MainActivity else null, capture = capture)
+            exerciseMeeting(app, sites)
             exercise(app, outgoingVideo = false)
             checkDiagnostics(sites.flatMap { it.urls + listOfNotNull(it.username, it.credential) })
         } finally {
@@ -146,6 +147,51 @@ class CallMediaDeviceTest {
             assertTrue("Native media release", released.await(30, TimeUnit.SECONDS))
             assertNull(media.context)
             assertEquals(mode, audio.mode)
+        }
+    }
+
+    private fun exerciseMeeting(app: Application, sites: List<CallIceEndpoint>) {
+        val mode = checkNotNull(app.getSystemService(AudioManager::class.java)).mode
+        val released = CountDownLatch(1)
+        val failures = ArrayBlockingQueue<String>(8)
+        val media = CallMedia(app, false, {}, {}, { failures.offer("focus") }, { released.countDown() })
+        val remotes = mutableListOf<Receiver>()
+        try {
+            media.startMeeting()
+            for (index in 0..3) {
+                if (index == 3) {
+                    media.dropVoice(1)
+                    remotes.removeAt(1).close()
+                    media.microphone(false)
+                }
+                val local = ArrayBlockingQueue<String>(1)
+                val ready = CountDownLatch(1)
+                val other = Receiver(if (sites.isEmpty()) emptyList() else sites, false)
+                remotes.add(other)
+                val offer = if (index == 1) other.description(true) else null
+                media.voice(index, offer, sites, { local.offer(it) },
+                    { ready.countDown() }, { failures.offer("peer $index") })
+                val sdp = checkNotNull(local.poll(35, TimeUnit.SECONDS)) { "Missing group SDP" }
+                assertEquals(1, sdp.lineSequence().count { it.startsWith("m=") })
+                assertTrue(sdp.contains("m=audio "))
+                if (offer == null) {
+                    other.remote(SessionDescription.Type.OFFER, sdp)
+                    media.voiceAnswer(index, other.description(false))
+                } else {
+                    other.remote(SessionDescription.Type.ANSWER, sdp)
+                }
+                assertTrue("Group audio did not connect", ready.await(35, TimeUnit.SECONDS))
+                assertTrue(other.hasAudio)
+                assertTrue(failures.isEmpty())
+            }
+            media.microphone(true)
+            assertEquals(3, remotes.count { it.connected() })
+            remotes.forEach { it.awaitAudio() }
+        } finally {
+            media.close()
+            remotes.forEach { it.close() }
+            assertTrue(released.await(30, TimeUnit.SECONDS))
+            assertEquals(mode, checkNotNull(app.getSystemService(AudioManager::class.java)).mode)
         }
     }
 
@@ -291,7 +337,7 @@ class CallMediaDeviceTest {
     // A second, receive-only endpoint on the same emulator uses a separate
     // connection and factory. No second microphone or Android focus owner.
     // The remote endpoint speaks the desktop wire format directly.
-    private class DesktopBoard(peer: PeerConnection) : DataChannel.Observer, AutoCloseable {
+    internal class DesktopBoard(peer: PeerConnection) : DataChannel.Observer, AutoCloseable {
         private val channel = checkNotNull(peer.createDataChannel("mesh-talk.whiteboard.v1", DataChannel.Init().apply {
             id = 2
             ordered = true
@@ -353,7 +399,7 @@ class CallMediaDeviceTest {
         }
     }
 
-    private class Receiver(private val relays: List<CallIceEndpoint>, whiteboard: Boolean) : PeerConnection.Observer, AutoCloseable {
+    internal class Receiver(private val relays: List<CallIceEndpoint>, whiteboard: Boolean) : PeerConnection.Observer, AutoCloseable {
         private val factory = PeerConnectionFactory.builder()
             .setVideoDecoderFactory(SoftwareVideoDecoderFactory()).createPeerConnectionFactory()
         private val complete = CountDownLatch(1)
@@ -373,6 +419,31 @@ class CallMediaDeviceTest {
         private val sink = VideoSink { frame.countDown() }
         private var video: VideoTrack? = null
 
+        // A negotiated track can exist on a completely silent network.
+        // Require both new RTP packets and advancing decoded audio samples.
+        fun awaitAudio() {
+            fun progress(): Pair<Long, Long> {
+                val measured = ArrayBlockingQueue<Pair<Long, Long>>(1)
+                peer.getStats { report ->
+                    val audio = report.statsMap.values.firstOrNull {
+                        it.type == "inbound-rtp" && it.members["kind"] == "audio"
+                    }?.members
+                    fun count(field: String) = (audio?.get(field) as? Number)?.toLong() ?: 0L
+                    measured.offer(count("packetsReceived") to count("totalSamplesReceived"))
+                }
+                return checkNotNull(measured.poll(5, TimeUnit.SECONDS)) { "Missing receiver statistics" }
+            }
+            val baseline = progress()
+            val until = android.os.SystemClock.elapsedRealtime() + 15_000L
+            do {
+                Thread.sleep(150)
+                val now = progress()
+                if (now.first > baseline.first && now.second > baseline.second) return
+            } while (android.os.SystemClock.elapsedRealtime() < until)
+            fail("Audio packets and decoded samples did not advance")
+        }
+
+        fun connected() = peer.connectionState() == PeerConnection.PeerConnectionState.CONNECTED
         fun renderTo(output: VideoSink) = checkNotNull(video).addSink(output)
         fun stopRendering(output: VideoSink) = checkNotNull(video).removeSink(output)
 

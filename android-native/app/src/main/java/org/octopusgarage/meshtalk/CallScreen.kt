@@ -32,7 +32,9 @@ internal fun CallScreen(call: CallView, calls: DirectCalls, files: AttachmentCon
         return
     }
     BackHandler(onBack = calls::hangUp)
-    if (call.phase == CallPhase.Permission) MediaPermission(call, calls)
+    if (call.phase == CallPhase.Permission) {
+        MediaPermission(call, call.video, { calls.cameraUnavailable(call) }) { calls.permission(call, it) }
+    }
     val status = when (call.phase) {
         CallPhase.Incoming -> R.string.call_incoming
         CallPhase.Calling -> R.string.call_calling
@@ -90,29 +92,31 @@ internal fun CallScreen(call: CallView, calls: DirectCalls, files: AttachmentCon
 }
 
 @Composable
-private fun MediaPermission(call: CallView, calls: DirectCalls) {
+internal fun MediaPermission(
+    call: Any, video: Boolean, cameraUnavailable: () -> Unit = {}, granted: (Boolean) -> Unit,
+) {
     val context = LocalContext.current
     val transition = LocalPermissionTransition.current
-    val required = remember(call.video) {
-        if (call.video) listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+    val required = remember(video) {
+        if (video) listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
         else listOf(Manifest.permission.RECORD_AUDIO)
     }
     fun missing() = required.filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         transition.end()
-        calls.permission(call, missing().isEmpty())
+        granted(missing().isEmpty())
     }
     LaunchedEffect(call) {
-        if (call.video && !context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
-            calls.cameraUnavailable(call)
+        if (video && !context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            cameraUnavailable()
             return@LaunchedEffect
         }
         val need = missing()
-        if (need.isEmpty()) calls.permission(call, true)
+        if (need.isEmpty()) granted(true)
         else try {
             transition.launch { permission.launch(need.toTypedArray()) }
         } catch (_: RuntimeException) {
-            calls.permission(call, false)
+            granted(false)
         }
     }
 }

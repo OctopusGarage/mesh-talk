@@ -59,7 +59,7 @@ internal fun GroupChat(
     ui: GroupView, groups: GroupController, forwarding: ForwardController,
     files: AttachmentController, clipboard: MessageClipboard, timers: TextTimers,
     reveals: ProtectedMessages, history: LocalHistory, followUps: FollowUpController,
-    online: Boolean, chooseGroupPhoto: () -> Unit,
+    meetings: GroupMeetings, online: Boolean, chooseGroupPhoto: () -> Unit,
 ) {
     val colors = LocalMeshColors.current
     val info = ui.info
@@ -181,6 +181,10 @@ internal fun GroupChat(
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     if (info.role.active) {
+                        if (online && info.id !in meetings.invites) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.meeting_start)) },
+                                onClick = { menu = false; meetings.enter(info.id, info.name, null) })
+                        }
                         DropdownMenuItem(text = { Text(stringResource(R.string.group_members)) },
                             onClick = { menu = false; members = true })
                         if (info.temporary == null) {
@@ -206,6 +210,12 @@ internal fun GroupChat(
             }
         }
         HorizontalDivider()
+        if (online && info?.role?.active == true) meetings.invites[info.id]?.let { invite ->
+            Button(onClick = { meetings.enter(info.id, info.name, invite) }, enabled = available,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                Text(stringResource(R.string.meeting_join))
+            }
+        }
         info?.temporary?.let { TemporaryNotice(it, info.role == GroupRole.INVITED) }
         if (!searching && shared != null) ui.metadata?.announcement?.content?.let { text ->
             TextButton(enabled = available, onClick = { details = true }, modifier = Modifier.fillMaxWidth()) {

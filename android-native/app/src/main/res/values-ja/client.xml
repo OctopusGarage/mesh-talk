@@ -306,6 +306,14 @@
     <string name="share_stop">共有を停止</string>
     <string name="share_failed">共有を開始または継続できませんでした。もう一度お試しください。</string>
     <string name="share_return">Mesh Talk に戻る</string>
+    <string name="meeting_title">グループ音声通話</string>
+    <string name="meeting_start">グループ音声通話を開始</string>
+    <string name="meeting_join">音声通話に参加</string>
+    <string name="meeting_wait">他のメンバーの参加を待っています…</string>
+    <string name="meeting_peer_failed">参加者の一人との音声接続が切れました。</string>
+    <string name="meeting_remove">通話から外す</string>
+    <string name="meeting_leave">通話から退出</string>
+    <string name="meeting_end">全員の通話を終了</string>
     <string name="call_speaker">スピーカーを使う</string>
     <string name="call_auto_audio">標準の音声出力に戻す</string>
     <string name="call_stop_video">カメラをオフ</string>
