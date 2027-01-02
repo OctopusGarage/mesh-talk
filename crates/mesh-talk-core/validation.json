@@ -279,6 +279,7 @@
       "id": "core-nearby-posts",
       "paths": [
         "scripts/forum-discussion-rehearsal.sh",
+        "scripts/e2e/forum-physical.py",
         "crates/mesh-talk-core/src/node/service_router.rs",
         "crates/mesh-talk-core/src/node/direct_service.rs",
         "crates/mesh-talk-core/src/node/feature_registry.rs",
@@ -327,6 +328,10 @@
         "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
         "guide": "docs/architecture/communication-channels.md#nearby-posts",
         "invariants": [
+          {
+            "name": "V6 manual pulls stream one live page under the existing turn budget. Exercise interruption before receipt, byte-limited continuation, unchanged scans and the unchanged four-item automatic schedule.",
+            "reference": "docs/performance-requirements.md#selective-relay-capacity-and-fairness"
+          },
           {
             "name": "Bound V5 inventory retries and position storage across sources. Retain removal precedence through empty filtered pages. Verify the quiet grant advances before catch-up and unchanged pulls return to idle without writes.",
             "reference": "docs/performance-requirements.md#selective-relay-capacity-and-fairness"

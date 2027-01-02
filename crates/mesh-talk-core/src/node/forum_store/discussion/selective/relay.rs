@@ -288,6 +288,7 @@ impl ForumStore {
         &self,
         grant: &SelectiveGrant,
         page: &Page,
+        batch: bool,
     ) -> Result<Vec<u8>> {
         current(page.ids.len() <= PAGE_IDS)?;
         self.read(|db| {
@@ -310,7 +311,7 @@ impl ForumStore {
                 if needed {
                     indices.push(index as u8)
                 }
-                if indices.len() == HISTORY_PAGE {
+                if indices.len() == page.request_limit(batch) {
                     break;
                 }
             }

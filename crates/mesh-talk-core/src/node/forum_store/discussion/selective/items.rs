@@ -225,7 +225,13 @@ impl ForumStore {
                     current(header.signer.account_ed25519_pub == self.account)?;
                     let deletion = issue(Action::Delete { target: *target })?;
                     replacing.set(Some(*target));
-                    (deletion.id(), Evidence::Removed { header, deletion })
+                    (
+                        deletion.id(),
+                        Evidence::Removed {
+                            header,
+                            deletion: Box::new(deletion),
+                        },
+                    )
                 }
                 DiscussionIntent::Vote { .. } => return Err(LogError::CorruptId),
             };

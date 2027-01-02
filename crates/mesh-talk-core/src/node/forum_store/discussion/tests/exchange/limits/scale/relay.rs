@@ -86,7 +86,7 @@ fn pressure(
     let start = Instant::now();
     for i in 1..1000 {
         let other = keys(10_000 + i).1.public().ed25519_pub;
-        assert!(s.relay_need(&g, &offer).unwrap().is_empty());
+        assert!(s.relay_need(&g, &offer, false).unwrap().is_empty());
         // Also exercise a duplicate already in flight when another source won.
         assert!(!s.import_selective(other, &first, || true).unwrap());
     }
@@ -132,7 +132,7 @@ fn pressure(
         kind: Kind::Live,
         ids: vec![rejected.header().id()],
     };
-    assert_eq!(s.relay_need(&g, &missing).unwrap(), [0]);
+    assert_eq!(s.relay_need(&g, &missing, false).unwrap(), [0]);
     assert_eq!(counts(s), full);
     println!(
         "forum_r5 phase=quota items={next} actors={} senders=1 charged_bytes={} used_bytes={} reserved_bytes={} db_peak={} wal_peak={} combined_peak={} elapsed_ms={} verification_samples={next} verification_us={}",
@@ -170,14 +170,14 @@ fn pressure(
         .unwrap();
     let proof = Evidence::Removed {
         header: first.header().clone(),
-        deletion,
+        deletion: Box::new(deletion),
     };
     assert!(s.import_selective(other, &proof, || true).unwrap());
     assert!(!s.import_selective(sender, &first, || true).unwrap());
     let freed = s.trim_selective(|| true).unwrap();
     assert_eq!(freed, PAGE_SIZE);
     assert!(s.import_selective(sender, &rejected, || true).unwrap());
-    assert!(s.relay_need(&g, &missing).unwrap().is_empty());
+    assert!(s.relay_need(&g, &missing, false).unwrap().is_empty());
     let final_counts = counts(s);
     assert_eq!(final_counts.items, next + 2 - freed as u32);
     assert_eq!(final_counts.senders, 2);

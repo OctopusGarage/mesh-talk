@@ -1392,8 +1392,8 @@ impl Node {
                         ServiceRequest::SelectiveHistory => {
                             Box::pin(self.serve_selective_history(&mut channel)).await
                         }
-                        ServiceRequest::SelectiveRelay => {
-                            Box::pin(self.serve_selective_relay(&mut channel)).await
+                        ServiceRequest::SelectiveRelay { batch } => {
+                            Box::pin(self.serve_selective_relay(&mut channel, batch)).await
                         }
                         ServiceRequest::ForumHint => {
                             self.receive_forum_catalog_hint(&channel);

@@ -184,12 +184,12 @@ fn known_live_targets_take_priority_and_terminal_targets_are_never_requested() {
     };
     s.import_selective([18; 32], &rows[0].1, || true).unwrap();
     s.import_selective([18; 32], &rows[6].0, || true).unwrap();
-    assert_eq!(s.relay_need(&g, &page).unwrap(), vec![6]);
+    assert_eq!(s.relay_need(&g, &page, false).unwrap(), vec![6]);
     s.import_selective([18; 32], &rows[6].1, || true).unwrap();
-    assert!(s.relay_need(&g, &page).unwrap().is_empty());
+    assert!(s.relay_need(&g, &page, false).unwrap().is_empty());
     for kind in [Kind::Removals, Kind::Live] {
         page.kind = kind;
-        assert_eq!(s.relay_need(&g, &page).unwrap(), vec![1, 2, 3, 4]);
+        assert_eq!(s.relay_need(&g, &page, false).unwrap(), vec![1, 2, 3, 4]);
     }
 }
 

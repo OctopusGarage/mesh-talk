@@ -2985,13 +2985,18 @@ and route or policy changes use the existing queue. No periodic work runs
 at idle. A private save, duplicate import or cache trim schedules no refill.
 V5 and legacy work alternate within one 256-turn limit per peer. Allow one
 delayed retry after a negotiated failure. Each V5 connection has 15 seconds,
-256 KiB of application frames and at most two matches. Inbound V5 work
-shares two forum reader slots. Keep frames within 32 KiB.
+256 KiB of application frames and at most two matches. V6 is limited
+to one receive-only match on manual fetch with the same deadline and byte
+cap. Both versions share two inbound forum reader slots. Keep frames
+within 32 KiB.
 
 Offer 32 grants at a time out of at most 256 advertised. Per match and
 direction, compare at most one page in each of three phases. Examine up to
 256 candidate targets plus one lookahead per page, disclose at most 128 IDs
-and request at most four objects. Retain at most 1,024 disposable supplier
+and transfer at most four objects per frame. V5 and removal passes have
+one object frame per page. A V6 live request may stream up to 32 frames
+for 128 positions without queuing a page of bodies. Keep 32 control bytes
+in reserve after each full frame. Retain at most 1,024 disposable supplier
 positions across peers and grants, with no durable delivery journal.
 With 4,096 private saves in one grant, the [SQL regression](../crates/mesh-talk-core/src/node/forum_store/discussion/selective/tests/transfer.rs)
 requires fewer than 500 VM steps and zero sorts per startup check, offer
@@ -3053,7 +3058,7 @@ storage. No background worker runs between explicit pulls.
 
 Run `./scripts/forum-discussion-rehearsal.sh relay` with normal quotas.
 Use the same Cargo build options for each comparison. This R5 workload
-exercises the [direct V5 path](architecture/forum-selective-relay.md#direct-selective-exchange).
+exercises the [direct selective path](architecture/forum-selective-relay.md#direct-selective-exchange).
 It shares the [encrypted chat fixture](requirements/forum-discussion-requirements.md#p5-release-limits)
 with P5. No startup job, idle timer, schema migration or post-office
 participation is required. Keep the release gate closed pending native
@@ -3064,7 +3069,7 @@ measurements on an isolated LAN and a release desktop.
   first and unchanged pulls, restart a carrier with 192 selected items,
   stop the author and fetch only those selections. Recover the other 68
   from the returning author. Replace 64 bodies, deliver those proofs to
-  an empty reader and reject stale copies. Count V5 application bytes in
+  an empty reader and reject stale copies. Count application bytes in
   both directions and receiver commits. Require zero commits for unchanged
   and stale pulls. A separate queue test requires progress on the quiet
   grant by turn two and no more turns or writes over 3.2 seconds.
@@ -3085,23 +3090,23 @@ measurements on an isolated LAN and a release desktop.
   memory. Include verification buffers, SQLite and transport in native
   peak memory measurements.
 
-One Apple M2 run on macOS 15.4.1 used a 24 GiB host with concurrent
-builds, the test KDF and an unoptimized core. Each row measures one
-manual pull through completion over authenticated loopback. Bytes cover
-V5 frames in both directions, including negotiation. The largest turn
-used 5,535 bytes. The fixed 128-ID schedule would send 6,336 live IDs
-alone (202,752 bytes) on the cold pull. This reference is calculated
-from the four-object request limit, excluding bodies and frame overhead.
+These authenticated loopback scans used a 24 GiB Apple M2 host on macOS
+15.4.1, the test KDF and an unoptimized core. Bytes cover both directions
+including negotiation. The largest turn rose from 5,535 to 47,385 bytes
+when the reader could request more short comments in one connection.
+The maximum-length regression interrupts a stream before receipt and
+requires all 64 comments of 4 KiB each to arrive across two bounded turns on
+retry. Keep the no-write assertion on unchanged and stale pulls.
 
-| Reader and source | New objects | Turns | Bytes | Receiver commits |
-| --- | ---: | ---: | ---: | ---: |
-| Empty carrier, original author | 260 | 66 | 105,394 | 260 |
-| Same pair, unchanged | 0 | 4 | 8,660 | 0 |
-| Empty reader, restarted carrier while author offline | 192 | 48 | 78,808 | 192 |
-| Same reader, returning author | 68 | 19 | 36,661 | 68 |
-| Existing bodies, 64 replacements | 64 | 19 | 55,289 | 64 |
-| Empty reader, 64 removals and 196 bodies | 260 | 66 | 129,210 | 260 |
-| Updated reader, stale carrier | 0 | 2 | 6,318 | 0 |
+| Reader and source | New objects | V5 turns | V5 bytes | V6 turns | V6 bytes | Receiver commits |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Empty carrier, original author | 260 | 66 | 105,394 | 4 | 96,404 | 260 |
+| Same pair, unchanged | 0 | 4 | 8,660 | 4 | 8,660 | 0 |
+| Empty reader, restarted carrier while author offline | 192 | 48 | 78,808 | 2 | 71,114 | 192 |
+| Same reader, returning author | 68 | 19 | 36,661 | 4 | 31,606 | 68 |
+| Existing bodies, 64 replacements | 64 | 19 | 55,289 | 19 | 55,289 | 64 |
+| Empty reader, 64 removals and 196 bodies | 260 | 66 | 129,210 | 19 | 121,435 | 260 |
+| Updated reader, stale carrier | 0 | 2 | 6,318 | 2 | 6,318 | 0 |
 
 The independent queue run served the quiet grant on turn two and
 observed zero turns and receiver commits for 3.2 seconds after drain.
@@ -3140,39 +3145,48 @@ burst it sends once every two seconds. Stop and join both activities before
 opening the next leg. Check that the author process has exited before the
 carrier reopens its profile and writes a reply to the privately saved parent.
 
-Two three-host runs of `physical_selective_capacity` used a fresh Windows
-11 reader. An Apple M2 on macOS 15.4.1 and an Intel Mac on macOS 12.7.6
-swapped the author and carrier roles. Both Macs used the same x86-64
-test binary, with Rosetta on the M2. Both runs produced the following
-totals over the LAN. The carrier retained 192 selections, one
+The V5 baseline used a Windows 11 reader. V6 also exercised Windows as
+a supplier. Both Macs (Apple M2 on macOS 15.4.1 and Intel on macOS 12.7.6)
+used the same x86-64 binary per revision, with Rosetta on the M2.
+In `physical_selective_capacity` the carrier retained 192 selections, one
 private save and 67 cached comments from the original 260. Its new reply
 accounts for the extra body on the second leg. The reader cleared its
 comment cache after the carrier stopped supplying one selected original.
 
-| Pull | New objects | Turns | V5 bytes | Receiver commits |
-| --- | ---: | ---: | ---: | ---: |
-| Carrier from author | 260 | 66 | 105,394 | 260 |
-| Repeat | 0 | 4 | 8,660 | 0 |
-| Reader from reopened carrier | 193 | 49 | 79,294 | 193 |
-| Repeat | 0 | 2 | 6,350 | 0 |
-| Reader after Stop and cache reclamation | 192 | 48 | 78,842 | 192 |
-| Repeat | 0 | 2 | 6,318 | 0 |
+| Pull | New objects | V5 turns | V5 bytes | V6 turns | V6 bytes | Receiver commits |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Carrier from author | 260 | 66 | 105,394 | 4 | 96,404 | 260 |
+| Repeat | 0 | 4 | 8,660 | 4 | 8,660 | 0 |
+| Reader from reopened carrier | 193 | 49 | 79,294 | 2 | 71,519 | 193 |
+| Repeat | 0 | 2 | 6,350 | 2 | 6,350 | 0 |
+| Reader after Stop and cache reclamation | 192 | 48 | 78,842 | 2 | 71,148 | 192 |
+| Repeat | 0 | 2 | 6,318 | 2 | 6,318 | 0 |
 
-| Carrier | Initial pull | Windows reader with author offline | After Stop and cache reclamation |
-| --- | ---: | ---: | ---: |
-| Apple M2 | 13.48 s | 23.96 s | 27.03 s |
-| Intel Mac | 15.92 s | 16.56 s | 19.00 s |
+| Protocol | Author | Carrier | Reader | Initial pull | Author offline | After Stop |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| V5 | Intel Mac | Apple M2 | Windows | 13.48 s | 23.96 s | 27.03 s |
+| V5 | Apple M2 | Intel Mac | Windows | 15.92 s | 16.56 s | 19.00 s |
+| V6 | Intel Mac | Apple M2 | Windows | 1.489 s | 2.868 s | 3.036 s |
+| V6 | Apple M2 | Intel Mac | Windows | 2.148 s | 2.793 s | 2.978 s |
+| V6 | Intel Mac | Windows | Apple M2 | 3.736 s | 1.578 s | 2.726 s |
+| V6 | Windows | Apple M2 | Intel Mac | 2.336 s | 1.291 s | 1.364 s |
 
-The largest turn used 5,535 V5 bytes. The smaller nine-comment scenario
-delivered four selections plus the reply, then three selections plus
-the reply after Stop. Neither scenario delivered the private parent.
-Counts exclude discovery, control, post retrieval, Noise and TCP/IP
-overhead. These are individual observations from test builds with the
-test KDF on a shared LAN. The reader initiated each pull. Check
-inbound TCP separately on each intended supplier. On the tested Windows
-host an independent LAN listener also timed out, while routed TCP worked.
-Windows serving on that LAN, multicast discovery, sustained chat under
-load, isolated-network timing and release desktop memory remain unqualified.
+The largest turn used 5,535 V5 or 47,419 V6 bytes. A V5 Windows carrier
+also served a V6-capable reader after the unsupported probe closed.
+The nine-comment scenario delivered four selections plus the reply,
+then three selections plus the reply after Stop. Neither scenario
+delivered the private parent. Counts exclude discovery, control,
+post retrieval, Noise and TCP/IP overhead. Treat individual timings
+from test builds with the test KDF on a shared LAN as observations.
+
+Check inbound TCP separately on each supplier. On the Windows Public
+LAN interface the same test listener timed out before and after an
+opt-in firewall rule and accepted TCP while that rule was active.
+The [controller](architecture/communication-channels.md#optional-redistribution)
+limits that exception to the fixture and paired host for one leg.
+Installed Windows desktop reachability, multicast discovery, sustained
+chat under load, isolated-network timing and release desktop memory
+remain unqualified.
 
 #### Adaptive relay inventories
 

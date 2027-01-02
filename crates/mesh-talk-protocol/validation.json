@@ -21,6 +21,10 @@
         "guide": "docs/architecture/communication-channels.md#nearby-posts",
         "invariants": [
           {
+            "name": "Only V6 live requests may name up to 128 ordered indices. Each Items frame stays bound to at most four expected positions. Reject repeated, out-of-order and out-of-page selections.",
+            "reference": "docs/architecture/forum-selective-relay.md#direct-selective-exchange"
+          },
+          {
             "name": "V5 pins the complete signed post for a grant request and bounds ordered inventories, current-page indices and typed evidence. A read-only request disables reverse offers.",
             "reference": "docs/architecture/forum-selective-relay.md#direct-selective-exchange"
           },

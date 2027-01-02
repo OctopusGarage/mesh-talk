@@ -30,7 +30,7 @@ pub(super) enum ServiceRequest<'a> {
     ForumHint,
     Discussion,
     SelectiveHistory,
-    SelectiveRelay,
+    SelectiveRelay { batch: bool },
     DiscussionExchange { carry: bool },
     Moments,
     Forum { v2: bool },
@@ -48,7 +48,9 @@ impl<'a> ServiceRequest<'a> {
     ) -> Option<Admission> {
         match self {
             Self::PersonalPull(_) | Self::LiveFile(_) => (!is_relay).then_some(Admission::Handler),
-            Self::DiscussionExchange { .. } | Self::SelectiveHistory | Self::SelectiveRelay
+            Self::DiscussionExchange { .. }
+            | Self::SelectiveHistory
+            | Self::SelectiveRelay { .. }
                 if is_relay =>
             {
                 None
@@ -56,7 +58,7 @@ impl<'a> ServiceRequest<'a> {
             Self::ForumHint
             | Self::Discussion
             | Self::SelectiveHistory
-            | Self::SelectiveRelay
+            | Self::SelectiveRelay { .. }
             | Self::DiscussionExchange { .. }
             | Self::Forum { .. } => lease(OptionalFeature::Forum).map(Admission::Leased),
             Self::Moments => lease(OptionalFeature::Moments).map(Admission::Leased),
@@ -97,7 +99,12 @@ impl<'a> ServiceRequest<'a> {
             }
             forum::discussion::PROBE => Some(Self::Discussion),
             forum::discussion::selective::PROBE => Some(Self::SelectiveHistory),
-            forum::discussion::selective::relay::PROBE => Some(Self::SelectiveRelay),
+            forum::discussion::selective::relay::PROBE => {
+                Some(Self::SelectiveRelay { batch: false })
+            }
+            forum::discussion::selective::relay::BATCH_PROBE => {
+                Some(Self::SelectiveRelay { batch: true })
+            }
             forum::INDEX_CHANGED => Some(Self::ForumHint),
             forum::MOMENTS_PROBE => Some(Self::Moments),
             forum::PROBE | forum::PROBE_V2 => Some(Self::Forum {
@@ -129,7 +136,8 @@ mod tests {
         for request in [
             Discussion,
             SelectiveHistory,
-            SelectiveRelay,
+            SelectiveRelay { batch: false },
+            SelectiveRelay { batch: true },
             DiscussionExchange { carry: false },
             DiscussionExchange { carry: true },
             ForumHint,
@@ -139,7 +147,7 @@ mod tests {
         ] {
             if matches!(
                 request,
-                DiscussionExchange { .. } | SelectiveHistory | SelectiveRelay
+                DiscussionExchange { .. } | SelectiveHistory | SelectiveRelay { .. }
             ) {
                 assert!(request.admit(true, lease).is_none());
             }
@@ -203,7 +211,14 @@ mod tests {
             ),
             (forum::discussion::PROBE, Discussion),
             (forum::discussion::selective::PROBE, SelectiveHistory),
-            (forum::discussion::selective::relay::PROBE, SelectiveRelay),
+            (
+                forum::discussion::selective::relay::PROBE,
+                SelectiveRelay { batch: false },
+            ),
+            (
+                forum::discussion::selective::relay::BATCH_PROBE,
+                SelectiveRelay { batch: true },
+            ),
             (forum::PROBE, Forum { v2: false }),
             (forum::PROBE_V2, Forum { v2: true }),
             (forum::INDEX_CHANGED, ForumHint),

@@ -1,5 +1,5 @@
 use super::*;
-use mesh_talk_protocol::forum::discussion::selective::relay::PAGE_IDS;
+use mesh_talk_protocol::forum::discussion::selective::relay::{PAGE_IDS, can_stream_more};
 
 impl Connection<'_, '_> {
     /// Only the supplier holds continuation keys. A new generation starts
@@ -30,6 +30,7 @@ impl Connection<'_, '_> {
         scan.finished = None;
         loop {
             let policy = grant.clone();
+            let stream = self.batch && scan.kind == Kind::Live;
             let RelayPage { page, next } = self
                 .profile(move |s, link, _| {
                     if !s.allows(policy.post.author) || !s.route(&link, policy.audience) {
@@ -39,38 +40,57 @@ impl Connection<'_, '_> {
                         &policy,
                         Some(scan.kind),
                         scan.after,
-                        if scan.dense { HISTORY_PAGE } else { PAGE_IDS },
+                        if scan.dense && !stream {
+                            HISTORY_PAGE
+                        } else {
+                            PAGE_IDS
+                        },
                         |actor| actor != recipient && s.allows(actor),
                     )?)
                 })
                 .await?;
             self.send(Frame::Page(page.clone()), epoch).await?;
-            let Frame::Need(indices) = self.recv().await? else {
-                return Err(unavailable());
+            let indices = match self.recv().await? {
+                Frame::BatchNeed(ids) if stream => ids,
+                Frame::Need(ids) if !stream => ids,
+                _ => return Err(unavailable()),
             };
-            if !page.accepts(&indices) || self.epoch() != epoch {
+            if !page.accepts_request(&indices, stream) || self.epoch() != epoch {
                 return Err(unavailable());
             }
-            let remaining = continuation(&page, &indices, next);
-            // If the reader needs the entire leading batch, avoid offering
-            // the same suffix up to 32 times. Widen again on the first gap.
-            let dense = indices.len() == HISTORY_PAGE
-                && indices[HISTORY_PAGE - 1] as usize == HISTORY_PAGE - 1;
             let offered = !page.ids.is_empty();
-            let policy = grant.clone();
-            let items = self
-                .profile(move |s, link, _| {
-                    if !s.allows(policy.post.author) || !s.route(&link, policy.audience) {
-                        return Err(unavailable());
-                    }
-                    Ok(s.node
-                        .forum_store
-                        .relay_items(&policy, &page, &indices, |actor| {
-                            actor != recipient && s.allows(actor)
-                        })?)
-                })
-                .await?;
-            self.send(Frame::Items(items), epoch).await?;
+            let page = Arc::new(page);
+            // Even an empty request has one empty Items reply. Never load
+            // more than four bodies or hold a database lease across I/O.
+            let mut sent = 0;
+            loop {
+                let end = (sent + HISTORY_PAGE).min(indices.len());
+                let chunk = indices[sent..end].to_vec();
+                let page = page.clone();
+                let policy = grant.clone();
+                let items = self
+                    .profile(move |s, link, _| {
+                        if !s.allows(policy.post.author) || !s.route(&link, policy.audience) {
+                            return Err(unavailable());
+                        }
+                        Ok(s.node
+                            .forum_store
+                            .relay_items(&policy, &page, &chunk, |actor| {
+                                actor != recipient && s.allows(actor)
+                            })?)
+                    })
+                    .await?;
+                self.send(Frame::Items(items), epoch).await?;
+                sent = end;
+                if sent == indices.len() || !can_stream_more(self.result.bytes) {
+                    break;
+                }
+            }
+            let remaining = continuation(&page, &indices, sent, next, stream);
+            // Narrow subsequent four-item offers only for dense, single-frame requests.
+            let dense = !stream
+                && indices.len() == HISTORY_PAGE
+                && indices[HISTORY_PAGE - 1] as usize == HISTORY_PAGE - 1;
             if self.recv().await? != Frame::Stored || self.epoch() != epoch {
                 return Err(unavailable());
             }
@@ -123,52 +143,71 @@ impl Connection<'_, '_> {
             last = Some(page.kind);
             let epoch = self.epoch();
             let policy = grant.clone();
+            let stream = self.batch && page.kind == Kind::Live;
             let (page, indices) = self
                 .profile(move |s, link, _| {
                     if s.match_access(&link, policy.id(), !automatic)?.is_none() {
                         return Err(unavailable());
                     }
-                    let indices = s.node.forum_store.relay_need(&policy, &page)?;
+                    let indices = s.node.forum_store.relay_need(&policy, &page, stream)?;
                     Ok((page, indices))
                 })
                 .await?;
-            self.send(Frame::Need(indices.clone()), epoch).await?;
-            let Frame::Items(items) = self.recv().await? else {
-                return Err(unavailable());
+            let request = if stream {
+                Frame::BatchNeed
+            } else {
+                Frame::Need
             };
-            let policy = grant.clone();
-            let count = self
-                .profile(move |s, link, current| {
-                    let store = &s.node.forum_store;
-                    let sender = link.direct.certificate().account_ed25519_pub;
-                    let allowed = || {
-                        current() && s.allows(policy.post.author) && s.route(&link, policy.audience)
-                    };
-                    if !allowed()
-                        || store.relay_epoch() != epoch
-                        || !page.matches(&policy, &indices, &items)
-                        || items.iter().any(|item| {
-                            let actor = item.header().signer.account_ed25519_pub;
-                            actor == s.node.account.public().ed25519_pub || !s.allows(actor)
-                        })
-                    {
-                        return Err(unavailable());
-                    }
-                    // One verified item per transaction. On failure retain
-                    // earlier commits but withhold the entire page receipt.
-                    let mut committed = 0;
-                    for item in items {
-                        let actor = item.header().signer.account_ed25519_pub;
-                        if store.import_selective_if(sender, &item, automatic, || {
-                            allowed() && s.allows(actor)
-                        })? {
-                            committed += 1;
+            self.send(request(indices.clone()), epoch).await?;
+            let page = Arc::new(page);
+            let mut received = 0;
+            loop {
+                let end = (received + HISTORY_PAGE).min(indices.len());
+                let chunk = indices[received..end].to_vec();
+                let page = page.clone();
+                let Frame::Items(items) = self.recv().await? else {
+                    return Err(unavailable());
+                };
+                let policy = grant.clone();
+                let count = self
+                    .profile(move |s, link, current| {
+                        let store = &s.node.forum_store;
+                        let sender = link.direct.certificate().account_ed25519_pub;
+                        let allowed = || {
+                            current()
+                                && s.allows(policy.post.author)
+                                && s.route(&link, policy.audience)
+                        };
+                        if !allowed()
+                            || store.relay_epoch() != epoch
+                            || !page.matches(&policy, &chunk, &items)
+                            || items.iter().any(|item| {
+                                let actor = item.header().signer.account_ed25519_pub;
+                                actor == s.node.account.public().ed25519_pub || !s.allows(actor)
+                            })
+                        {
+                            return Err(unavailable());
                         }
-                    }
-                    Ok(committed)
-                })
-                .await?;
-            self.result.received += count;
+                        // One verified item per transaction. On failure retain
+                        // earlier commits but withhold the entire page receipt.
+                        let mut committed = 0;
+                        for item in items {
+                            let actor = item.header().signer.account_ed25519_pub;
+                            if store.import_selective_if(sender, &item, automatic, || {
+                                allowed() && s.allows(actor)
+                            })? {
+                                committed += 1;
+                            }
+                        }
+                        Ok(committed)
+                    })
+                    .await?;
+                self.result.received += count;
+                received = end;
+                if received == indices.len() || !can_stream_more(self.result.bytes) {
+                    break;
+                }
+            }
             self.send(Frame::Stored, self.epoch()).await?;
         }
     }
@@ -176,9 +215,15 @@ impl Connection<'_, '_> {
 
 // A full request may have left other missing IDs in this page. The
 // supplier never accepts a caller-provided continuation key.
-fn continuation(page: &Page, indices: &[u8], next: Option<Id>) -> Option<Id> {
-    if indices.len() == HISTORY_PAGE {
-        let i = indices[HISTORY_PAGE - 1] as usize;
+fn continuation(
+    page: &Page,
+    indices: &[u8],
+    sent: usize,
+    next: Option<Id>,
+    stream: bool,
+) -> Option<Id> {
+    if sent < indices.len() || sent == page.request_limit(stream) {
+        let i = indices[sent - 1] as usize;
         if i + 1 < page.ids.len() {
             return Some(page.ids[i]);
         }

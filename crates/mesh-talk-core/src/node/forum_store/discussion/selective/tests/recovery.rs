@@ -207,7 +207,7 @@ fn blocked_history_does_not_restore_a_known_body_or_advance_progress() {
     let second = live(2);
     let proof = Evidence::Removed {
         header: first.header().clone(),
-        deletion: deletion.clone(),
+        deletion: Box::new(deletion.clone()),
     };
     let page = HistoryPage {
         grant: g.id(),

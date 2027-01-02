@@ -98,12 +98,20 @@ fn grants_and_actions_cannot_cross_policy_or_actor_boundaries() {
     };
     let removed = |deletion| Evidence::Removed {
         header: header.clone(),
-        deletion,
+        deletion: Box::new(deletion),
     };
     assert!(!removed(deletion(&Account::generate(), header.id())).valid(&grant));
     assert!(!removed(deletion(&account, [0; 32])).valid(&grant));
     let proof = removed(deletion(&account, header.id()));
     assert!(proof.valid(&grant));
+    // V4 history and V5 peers still see the original variant tag and two
+    // inline records. No pointer or length prefix may enter the wire format.
+    let previous = crate::forum::encode(&(1u32, &header, proof.deletion().unwrap())).unwrap();
+    assert_eq!(crate::forum::encode(&proof).unwrap(), previous);
+    assert_eq!(
+        crate::forum::decode::<Evidence>(&previous),
+        Some(proof.clone())
+    );
     post.digest = [8; 32];
     assert!(!grant.matches(&post));
     post.revision = 2;

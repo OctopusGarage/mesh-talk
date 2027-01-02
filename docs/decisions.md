@@ -4747,6 +4747,12 @@ pass. Reset them with the corresponding scan. Reuse the bounded supplier
 positions and evict before allocating another entry. Never infer durable
 possession, eligibility or a public count from these hints.
 
+Use [V6](architecture/forum-selective-relay.md#direct-selective-exchange)
+only for manual pulls. Amortize connection setup over one live inventory
+page. Retain the four-object frame, turn byte limit and deadline. Advance
+only the committed prefix at a byte cutoff. Keep the queue and proof
+passes at four objects to preserve fairness and removal ordering.
+
 For [physical forum acceptance](architecture/communication-channels.md#optional-redistribution),
 pair each LAN leg with signed announcements and renew presence through
 the discovery transport. Keep normal expiry in force across long scans.

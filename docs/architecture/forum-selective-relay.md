@@ -53,9 +53,12 @@ automatic detection of an offline rollback in this layer.
 
 ## Direct selective exchange
 
-R3 uses a separate [V5 probe and frames](../../crates/mesh-talk-protocol/src/forum/discussion/selective/relay.rs)
+Use the [selective probes and frames](../../crates/mesh-talk-protocol/src/forum/discussion/selective/relay.rs)
 on an authenticated direct connection between participant accounts.
-An unsupported peer ends that attempt. V4 stays exclusive to linked devices.
+Join and automatic exchange use V5. Manual pulls probe V6. Only an EOF
+while awaiting that probe reply permits a single V5 retry on a fresh
+authenticated connection within the original deadline. Reject a wrong
+reply or a failure after negotiation. V4 stays exclusive to linked devices.
 There is no post-office fallback or conversion of legacy consent.
 
 - On explicit join, [`join_selective_from`](../../crates/mesh-talk-core/src/node/forum/discussions/relay.rs)
@@ -79,14 +82,25 @@ There is no post-office fallback or conversion of legacy consent.
   page or an empty request alone cannot justify skipping it. Compare live
   targets last. A request indexes one offered page on this connection.
   Recheck selection, route, session and policy before releasing evidence.
-  Confirm the page only after all requested objects validate and commit.
+  Confirm only the delivered prefix after every object in it validates
+  and commits.
   An interrupted page may leave verified rows but no page confirmation.
 - A supplier keeps [scan positions](../../crates/mesh-talk-core/src/node/forum_catalog.rs)
   only in memory. A completed grant can skip repeated comparisons while
   other grants finish in this queue run. A new run, permission change or
   restart requires fresh checks. A scan position never grants access or
   proves delivery. A source can disappear or omit an object at any time.
-- Begin each phase with up to 128 visible IDs. After the receiver requests
+- V6 accepts only a receive-only Start and one match. On the live page,
+  request up to 128 missing positions in strictly increasing order with
+  BatchNeed. Exchange consecutive Items frames of four, with a possible
+  short last frame. An empty request gets one empty frame. After each
+  frame both endpoints count plaintext bytes in both directions including
+  negotiation. Stop when the request is complete or fewer than 32 KiB plus
+  32 control bytes remain in the 256 KiB turn. Send one Stored for that
+  prefix. If truncated, resume immediately after its last supplied ID.
+  A disconnect before Stored leaves the supplier position unchanged.
+- V5 and both V6 proof passes use Need for up to four items and one
+  Items frame. Begin with up to 128 visible IDs. After the receiver requests
   the first four and confirms storage, offer up to four on the next page
   in this phase. A gap or a short request restores the wide page. If a
   full request leaves an unchecked suffix, resume just after the last
@@ -112,7 +126,7 @@ work and network waits. Replacing the visit retires outstanding requests.
 
 Opening the [reader](../../frontend/src/features/chat/nearby/DiscussionPanel.tsx)
 reads a local page. Join contacts the known post source only on request.
-Fetch contacts the selected device for one receive-only V5 turn, including
+Fetch contacts the selected device for one receive-only turn, including
 when local sharing is off. Each continuation requires another click. A
 participant or carrier can separately request a queue refresh. Advertising,
 participation, a post selection and each comment selection stay independent.

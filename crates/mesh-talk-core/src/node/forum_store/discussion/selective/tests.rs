@@ -59,7 +59,10 @@ fn reply_pair(g: &SelectiveGrant, tag: u8, reply_to: Option<Id>) -> (Evidence, E
             header: header.clone(),
             text,
         },
-        Evidence::Removed { header, deletion },
+        Evidence::Removed {
+            header,
+            deletion: Box::new(deletion),
+        },
     )
 }
 

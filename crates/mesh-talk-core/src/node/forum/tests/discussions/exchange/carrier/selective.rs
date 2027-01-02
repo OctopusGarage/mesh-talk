@@ -107,16 +107,30 @@ async fn recv(channel: &mut Channel) -> Message {
 // Observe exactly what an untrusted matcher can name. Never infer
 // non-disclosure solely from the honest reader's final projection.
 async fn live_offer(reader: &Site, source: &Site, g: &SelectiveGrant) -> (Channel, Vec<Id>) {
+    offered_page(reader, source, g, false).await
+}
+
+async fn offered_page(
+    reader: &Site,
+    source: &Site,
+    g: &SelectiveGrant,
+    batch: bool,
+) -> (Channel, Vec<Id>) {
+    let (probe, supported) = if batch {
+        (v5::BATCH_PROBE, v5::BATCH_SUPPORTED)
+    } else {
+        (v5::PROBE, v5::SUPPORTED)
+    };
     reader.connect(source);
     let (link, mut channel) = reader
         .node
         .forum_open(&source.node.user_id(), false)
         .await
         .unwrap();
-    link.send(&reader.node, &mut channel, v5::PROBE, false)
+    link.send(&reader.node, &mut channel, probe, false)
         .await
         .unwrap();
-    assert_eq!(channel.recv().await.unwrap(), v5::SUPPORTED);
+    assert_eq!(channel.recv().await.unwrap(), supported);
     send(
         &mut channel,
         Message::Start {

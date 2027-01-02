@@ -1,4 +1,4 @@
-//! V5 has no fallback. It shares the direct connection owner, profile
+//! V5 and receive-only V6 share the direct connection owner, profile
 //! worker, send admission and participant queue with earlier discussions.
 use super::*;
 use crate::node::{
@@ -8,7 +8,7 @@ use crate::node::{
 use exchange::{MAX_OFFERS, Offers, Scan, TURN_BYTES};
 use mesh_talk_protocol::forum::discussion::selective::{
     SelectiveGrant,
-    relay::{Frame, GrantRequest, Kind, PROBE, Page, SUPPORTED},
+    relay::{BATCH_PROBE, BATCH_SUPPORTED, Frame, GrantRequest, Kind, PROBE, Page, SUPPORTED},
 };
 mod catalog;
 mod transfer;
@@ -42,8 +42,8 @@ impl DiscussionSession<'_> {
                 if !self.allows(post.author) {
                     return Err(unavailable());
                 }
-                let (link, mut channel) = self.open_relay(device, false).await?;
-                let mut conn = Connection::new(self, link, &mut channel, false)?;
+                let (link, mut channel, _) = self.open_relay(device, false, false).await?;
+                let mut conn = Connection::new(self, link, &mut channel, false, false)?;
                 let epoch = conn.epoch();
                 let request = conn
                     .profile(move |s, link, _| {
@@ -122,19 +122,38 @@ impl DiscussionSession<'_> {
         .await
     }
 
-    async fn open_relay(&self, device: &str, sharing: bool) -> Result<(ForumLink, Channel)> {
-        if !self.current() {
-            return Err(unavailable());
+    async fn open_relay(
+        &self,
+        device: &str,
+        sharing: bool,
+        mut batch: bool,
+    ) -> Result<(ForumLink, Channel, bool)> {
+        loop {
+            if !self.current() {
+                return Err(unavailable());
+            }
+            let (link, mut channel) = self.node.forum_open(device, sharing).await?;
+            if !self.relay_peer(&link) {
+                return Err(unavailable());
+            }
+            let (probe, expected) = if batch {
+                (BATCH_PROBE, BATCH_SUPPORTED)
+            } else {
+                (PROBE, SUPPORTED)
+            };
+            link.send(self.node, &mut channel, probe, sharing).await?;
+            match channel.recv().await {
+                Ok(reply) if reply == expected => return Ok((link, channel, batch)),
+                // Older routers close an unknown probe. Retry once on a fresh
+                // authenticated channel, before Start, within the same deadline.
+                Err(TransportError::Io(e))
+                    if batch && e.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    batch = false
+                }
+                _ => return Err(unavailable()),
+            }
         }
-        let (link, mut channel) = self.node.forum_open(device, sharing).await?;
-        if !self.relay_peer(&link) {
-            return Err(unavailable());
-        }
-        link.send(self.node, &mut channel, PROBE, sharing).await?;
-        if channel.recv().await.map_err(|_| unavailable())? != SUPPORTED {
-            return Err(unavailable());
-        }
-        Ok((link, channel))
     }
 
     fn relay_peer(&self, link: &ForumLink) -> bool {
@@ -162,9 +181,11 @@ impl DiscussionSession<'_> {
                 {
                     return Err(unavailable());
                 }
-                let (link, mut channel) = self.open_relay(device, manual.is_none()).await?;
+                let (link, mut channel, batch) = self
+                    .open_relay(device, manual.is_none(), manual.is_some())
+                    .await?;
                 *negotiated = true;
-                let mut conn = Connection::new(self, link, &mut channel, manual.is_none())?;
+                let mut conn = Connection::new(self, link, &mut channel, manual.is_none(), batch)?;
                 let filter = if let Some(post) = manual {
                     Some(
                         conn.profile(move |s, _, _| {
@@ -198,7 +219,11 @@ impl DiscussionSession<'_> {
 }
 
 impl Node {
-    pub(in crate::node) async fn serve_selective_relay(self: &Arc<Self>, channel: &mut Channel) {
+    pub(in crate::node) async fn serve_selective_relay(
+        self: &Arc<Self>,
+        channel: &mut Channel,
+        batch: bool,
+    ) {
         let Ok(_slot) = self.forum_readers.try_acquire() else {
             return;
         };
@@ -208,15 +233,21 @@ impl Node {
             if !session.relay_peer(&link) {
                 return Err(unavailable());
             }
-            link.send(self, channel, SUPPORTED, true).await?;
-            let mut conn = Connection::new(&session, link, channel, true)?;
+            link.send(
+                self,
+                channel,
+                if batch { BATCH_SUPPORTED } else { SUPPORTED },
+                true,
+            )
+            .await?;
+            let mut conn = Connection::new(&session, link, channel, true, batch)?;
             match conn.recv().await? {
-                Frame::RequestGrant(req) => conn.serve_grant(req).await,
+                Frame::RequestGrant(req) if !batch => conn.serve_grant(req).await,
                 Frame::Start {
                     scan,
                     read_only,
                     sweep,
-                } => conn
+                } if !batch || read_only => conn
                     .run(scan, false, read_only, None, sweep)
                     .await
                     .map(|_| ()),
@@ -233,6 +264,7 @@ struct Connection<'a, 'n> {
     channel: &'a mut Channel,
     scope: ForumSharingScope,
     result: DiscussionTurn,
+    batch: bool,
 }
 
 impl<'a, 'n> Connection<'a, 'n> {
@@ -241,6 +273,7 @@ impl<'a, 'n> Connection<'a, 'n> {
         link: ForumLink,
         channel: &'a mut Channel,
         sharing: bool,
+        batch: bool,
     ) -> Result<Self> {
         let scope = session.node.forum_effective_scope(sharing);
         if !session.relay_peer(&link) || !link.direct.permits_scope(session.node, scope) {
@@ -251,6 +284,7 @@ impl<'a, 'n> Connection<'a, 'n> {
             link,
             channel,
             scope,
+            batch,
             result: DiscussionTurn {
                 bytes: PROBE.len() + SUPPORTED.len(),
                 ..Default::default()

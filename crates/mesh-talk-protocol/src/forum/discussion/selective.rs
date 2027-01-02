@@ -103,8 +103,15 @@ impl SelectiveGrant {
 /// A complete unit of admission. A removal never needs to include the old text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Evidence {
-    Live { header: Record, text: String },
-    Removed { header: Record, deletion: Record },
+    Live {
+        header: Record,
+        text: String,
+    },
+    // Keep the second signed record out of the common live-frame allocation.
+    Removed {
+        header: Record,
+        deletion: Box<Record>,
+    },
 }
 impl Evidence {
     pub fn header(&self) -> &Record {

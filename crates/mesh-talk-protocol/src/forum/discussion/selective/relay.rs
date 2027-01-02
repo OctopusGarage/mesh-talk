@@ -1,4 +1,4 @@
-//! V5. Offers, matches and requests live on a single authenticated connection.
+//! V5 and V6. Offers, matches and requests live on a single authenticated connection.
 //! No arbitrary grant or object lookup, sender ledger or global coverage.
 use super::{Evidence, ForumSummary, Id, Post, SelectiveGrant};
 use crate::forum::{
@@ -14,6 +14,9 @@ use sha2::{Digest, Sha256};
 
 pub const PROBE: &[u8] = b"MTFD\x05?";
 pub const SUPPORTED: &[u8] = b"MTFD\x05!";
+/// V6 is only for explicit receive-only pulls. All V5 frame tags stay fixed.
+pub const BATCH_PROBE: &[u8] = b"MTFD\x06?";
+pub const BATCH_SUPPORTED: &[u8] = b"MTFD\x06!";
 pub const PAGE_IDS: usize = 128;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -53,11 +56,29 @@ pub struct Page {
     pub ids: Vec<Id>,
 }
 
+// The two endpoints count the same plaintext frames, including the probes.
+// Leave room for a full Items frame and the final Stored and Done controls.
+pub fn can_stream_more(charged: usize) -> bool {
+    charged <= crate::forum::discussion::exchange::TURN_BYTES - crate::forum::MAX_FRAME - 32
+}
+
 impl Page {
-    pub fn accepts(&self, indices: &[u8]) -> bool {
-        indices.len() <= HISTORY_PAGE
+    pub fn request_limit(&self, batch: bool) -> usize {
+        if batch && self.kind == Kind::Live {
+            PAGE_IDS
+        } else {
+            HISTORY_PAGE
+        }
+    }
+
+    pub fn accepts_request(&self, indices: &[u8], batch: bool) -> bool {
+        indices.len() <= self.request_limit(batch)
             && sorted(indices)
             && indices.iter().all(|i| (*i as usize) < self.ids.len())
+    }
+
+    pub fn accepts(&self, indices: &[u8]) -> bool {
+        self.accepts_request(indices, false)
     }
 
     pub fn matches(&self, grant: &SelectiveGrant, indices: &[u8], items: &[Evidence]) -> bool {
@@ -96,6 +117,7 @@ pub enum Frame {
     Done {
         pending: bool,
     },
+    BatchNeed(Vec<u8>),
 }
 
 impl Frame {
@@ -114,8 +136,13 @@ impl Frame {
             Self::Pick(i) => (*i as usize) < PAGE_SIZE,
             Self::Closed(s) => s.withdrawn,
             Self::Page(p) => p.ids.len() <= PAGE_IDS && sorted(&p.ids),
-            Self::Need(indices) => {
-                indices.len() <= HISTORY_PAGE
+            Self::Need(indices) | Self::BatchNeed(indices) => {
+                let limit = if matches!(self, Self::BatchNeed(_)) {
+                    PAGE_IDS
+                } else {
+                    HISTORY_PAGE
+                };
+                indices.len() <= limit
                     && sorted(indices)
                     && indices.iter().all(|i| (*i as usize) < PAGE_IDS)
             }
@@ -214,7 +241,30 @@ mod tests {
             ids: vec![[8; 32]],
         };
         assert!(!short.accepts(&[1]));
+        let all: Vec<_> = (0..PAGE_IDS as u8).collect();
+        assert!(page.accepts_request(&all, true));
+        assert!(!page.accepts_request(&all, false));
+        assert!(!short.accepts_request(&[1], true));
+        let proofs = Page {
+            kind: Kind::Removals,
+            ids: page.ids.clone(),
+        };
+        assert!(!proofs.accepts_request(&all, true));
+        let request = Frame::BatchNeed(all);
+        assert_eq!(Frame::decode(&request.encode().unwrap()), Some(request));
+        assert_eq!(
+            PROBE.len() + SUPPORTED.len(),
+            BATCH_PROBE.len() + BATCH_SUPPORTED.len()
+        );
+        assert!(
+            Frame::Stored.encode().unwrap().len()
+                + Frame::Done { pending: true }.encode().unwrap().len()
+                <= 32
+        );
         for bad in [
+            Frame::BatchNeed(vec![1, 1]),
+            Frame::BatchNeed(vec![1, 0]),
+            Frame::BatchNeed(vec![128]),
             Frame::Need(vec![1, 1]),
             Frame::Need(vec![127, 1]),
             Frame::Need(vec![0, 1, 2, 3, 4]),

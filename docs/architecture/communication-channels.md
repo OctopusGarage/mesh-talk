@@ -367,6 +367,30 @@ The stopped comment must remain saved on the carrier and absent from the
 fresh pull. Each unchanged scan must commit zero writes. See
 [measurement scope](../performance-requirements.md#selective-relay-capacity-and-fairness).
 
+The [LAN controller](../../scripts/e2e/forum-physical.py) sequences these
+checks and requires one passed test per role. Stage trusted core libtest
+executables on each machine. Use a disposable Windows build on D: with
+`temp`, `profile`, `appdata` and `localappdata` directories beside `target`.
+Supply each role's SSH alias (or `local`), actual LAN IPv4 and executable.
+For example, with the paths and addresses set in the shell, run
+
+```sh
+python3 scripts/e2e/forum-physical.py capacity \
+  --author local "$AUTHOR_IP" "$LOCAL_TEST" \
+  --carrier windows10 "$CARRIER_IP" "$WINDOWS_TEST" \
+  --reader mac2015 "$READER_IP" "$INTEL_TEST"
+```
+
+Use `relay` for the small case and `direct` without a carrier for the
+two-host LAN check. By default no firewall configuration changes. On an
+authorized Windows test host with a Public LAN profile, add
+`--allow-windows-inbound` to permit TCP only to the test supplier's
+executable, bound address and current listener port from its paired reader.
+This requires an elevated SSH account. The controller prints the unique
+rule name and removes and checks it on exit from that leg. After a lost
+control connection, verify removal by that name before removing the
+disposable build. Keep installed desktop reachability as a separate check.
+
 ### Native discussion sessions
 
 A trusted host opens a [discussion session](../../crates/mesh-talk-core/src/node/forum/discussions.rs)
@@ -401,7 +425,8 @@ independently. Never copy pins, third-party items or advertising consent.
 There is no fallback to V1–V3, post office, discovery or background polling.
 
 For [cross-account selective relay](forum-selective-relay.md#direct-selective-exchange),
-negotiate only `MTFD` V5 on a fresh direct connection. An explicit grant
+negotiate `MTFD` V5 for joins and automatic work and prefer V6 for
+manual pulls on a fresh direct connection. An explicit grant
 request names the verified post revision. A manual pull matches a supplier
 offer by index and works with local sharing off. Automatic exchange requires
 local sharing and current participation or a relay selection. A signed
@@ -419,7 +444,7 @@ The [desktop command](../../src-tauri/src/chat_commands/nearby/discussion.rs)
 uses the current board lease for local reads, consent changes and writes.
 Opening the [selective discussion panel](forum-selective-relay.md#desktop-relay-controls)
 does not send a probe. Only a user request may fetch a missing grant from
-the post source. A manual fetch spends one receive-only V5 turn on the
+the post source. A manual fetch spends one receive-only turn on the
 chosen device. Explicit refresh wakes the existing exchange queue.
 The desktop excludes V1–V3 public discussion exchange. The compatibility
 API below remains available for earlier core clients.
