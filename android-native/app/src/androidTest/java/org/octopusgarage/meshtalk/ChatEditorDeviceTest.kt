@@ -269,6 +269,54 @@ class ChatEditorDeviceTest {
         }
     }
 
+    @Test fun aTranscriptDoesNotReplaceTheRecordedNoteUntilReviewed() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("editorFixture") == "isolated")
+        assumeTrue(Build.VERSION.SDK_INT >= 33)
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val activity = runner.startActivitySync(
+            Intent(runner.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val clip = VoiceClip.recorded("0000ftypfake".toByteArray(), 3000)
+        val transcript = TakeTranscript(TakeTranscriber { submitted, language ->
+            assertSame(clip, submitted)
+            assertEquals("auto", language)
+            "Recorded words"
+        })
+        val writes = AtomicInteger()
+        try {
+            runner.runOnMainSync {
+                activity.setContent {
+                    MaterialTheme {
+                        var note by remember { mutableStateOf("Typed note") }
+                        Column(Modifier.safeDrawingPadding()) {
+                            Text("Note = $note")
+                            TranscriptionReview(transcript, clip, note, { true }) {
+                                writes.incrementAndGet()
+                                note = it
+                            }
+                        }
+                    }
+                }
+            }
+            val ui = runner.uiAutomation
+            fun click(label: Int) {
+                val item = node(ui) { it.text?.toString() == activity.getString(label) }
+                val button = generateSequence(item) { it.parent }.first { it.isClickable && it.isEnabled }
+                assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            }
+            click(R.string.speech_transcribe)
+            node(ui) { it.text?.toString() == "Recorded words" }
+            node(ui) { it.text?.toString() == "Note = Typed note" }
+            assertEquals(0, writes.get())
+            click(R.string.speech_replace)
+            node(ui) { it.text?.toString() == "Note = Recorded words" }
+            assertNull(transcript.text)
+            assertEquals(1, writes.get())
+        } finally {
+            runner.runOnMainSync { activity.finish() }
+        }
+    }
+
     private fun type(ui: UiAutomation, value: String) {
         val input = node(ui) { it.isEditable }
         val args = Bundle().apply {

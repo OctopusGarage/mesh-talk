@@ -239,6 +239,14 @@
     <string name="voice_finish">停止錄音</string>
     <string name="voice_play">播放語音 · %1$d 秒</string>
     <string name="voice_stop">停止播放</string>
+    <string name="speech_transcribe">喺本機轉做文字</string>
+    <string name="speech_language">錄音語言 · %1$s</string>
+    <string name="speech_detect">自動辨識</string>
+    <string name="speech_running">正將錄音轉做文字…</string>
+    <string name="speech_caption">加做附註</string>
+    <string name="speech_replace">取代附註</string>
+    <string name="speech_failed">呢段錄音轉唔到做文字。請揀語言再試，或者手動輸入附註。</string>
+    <string name="speech_review">用之前請核對轉錄內容。</string>
     <string name="voice_caption">加文字說明（可選）</string>
     <string name="voice_denied">請允許使用咪高峰錄語音訊息。</string>
     <string name="voice_error">錄唔到音，請檢查咪高峰再試。</string>

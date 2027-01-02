@@ -5191,6 +5191,11 @@ media path and desktop caption format. Keep the microphone, playback and
 temporary file descriptor local to the foreground phone. Closing the
 page discards unsent audio and leaves the conversation draft intact.
 
+[Android transcription](architecture/android-client-design.md#transcribe-the-current-recording)
+uses a bundled offline model on the completed take. A recognizer that
+ignores a supplied audio source can reopen the microphone. Keep decoding
+inside the app and require explicit review before adding a note.
+
 On macOS, offer device-local transcription from the recorder's existing microphone
 stream. Keep interim words out of draft storage and translation. Commit only a
 final result to the unchanged originating selection. The composer sends text

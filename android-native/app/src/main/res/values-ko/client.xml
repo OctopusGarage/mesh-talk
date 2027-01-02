@@ -239,6 +239,14 @@
     <string name="voice_finish">녹음 중지</string>
     <string name="voice_play">음성 메시지 재생 · %1$d초</string>
     <string name="voice_stop">재생 중지</string>
+    <string name="speech_transcribe">이 기기에서 텍스트로 변환</string>
+    <string name="speech_language">녹음 언어 · %1$s</string>
+    <string name="speech_detect">자동 감지</string>
+    <string name="speech_running">녹음 변환 중…</string>
+    <string name="speech_caption">설명로 추가</string>
+    <string name="speech_replace">설명 바꾸기</string>
+    <string name="speech_failed">이 녹음을 변환할 수 없습니다. 언어를 선택한 후 다시 시도하거나 직접 설명를 입력하세요.</string>
+    <string name="speech_review">사용하기 전에 변환한 내용을 확인하세요.</string>
     <string name="voice_caption">설명 추가(선택 사항)</string>
     <string name="voice_denied">음성 메시지를 녹음하려면 마이크 사용을 허용하세요.</string>
     <string name="voice_error">녹음할 수 없습니다. 마이크를 확인하고 다시 시도하세요.</string>

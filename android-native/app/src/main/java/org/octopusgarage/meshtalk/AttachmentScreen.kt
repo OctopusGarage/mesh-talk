@@ -323,12 +323,15 @@ private fun VoiceCapture(target: AttachmentTarget, files: AttachmentController) 
         }
         clip != null -> {
             VoicePlayback(voice, clip.seconds) { voice.play(clip) }
+            TranscriptionReview(voice.transcript, clip, voice.caption, {
+                voice.take === clip && voice.stage == VoiceStage.Idle
+            }, voice::editCaption)
             OutlinedTextField(
                 value = voice.caption, onValueChange = voice::editCaption,
                 modifier = Modifier.fillMaxWidth(), maxLines = 5,
                 label = { Text(stringResource(R.string.voice_caption)) },
             )
-            Button(onClick = files::sendVoice, enabled = voice.stage == VoiceStage.Idle) {
+            Button(onClick = files::sendVoice, enabled = voice.canSend) {
                 Text(stringResource(R.string.send_message))
             }
             TextButton(onClick = voice::clear) { Text(stringResource(R.string.discard)) }
@@ -359,7 +362,9 @@ private fun VoicePlayback(voice: VoiceAudio, seconds: Int, play: () -> Unit) {
     if (voice.stage == VoiceStage.Playing) {
         OutlinedButton(onClick = voice::stopPlayback) { Text(stringResource(R.string.voice_stop)) }
     } else {
-        OutlinedButton(onClick = play) { Text(stringResource(R.string.voice_play, seconds)) }
+        OutlinedButton(onClick = play, enabled = !voice.transcript.busy) {
+            Text(stringResource(R.string.voice_play, seconds))
+        }
     }
 }
 

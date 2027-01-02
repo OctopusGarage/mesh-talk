@@ -16,6 +16,7 @@ test("Android SDK, NDK and packaging checks follow the application build", () =>
   for (const input of [
     `platforms;android-${sdk}`,
     `ndk;${ndk}`,
+    `cmake;${project.match(/externalNativeBuild\.cmake\s*\{[^}]*version = "([^"]+)"/)[1]}`,
     `build-tools;${tools}`,
     "rustup target add aarch64-linux-android",
     ":app:assembleDebugAndroidTest",

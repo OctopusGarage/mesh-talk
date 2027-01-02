@@ -197,6 +197,10 @@
             "reference": "docs/architecture/android-client-design.md#record-and-play-voice-messages"
           },
           {
+            "name": "Recognize only the current unsent take after an explicit action. Keep speech offline, cancel on close and require review before changing the note.",
+            "reference": "docs/architecture/android-client-design.md#transcribe-the-current-recording"
+          },
+          {
             "name": "Re-key only the selected offline account with fresh credentials. Recover the login from the durable keystore and preserve local device and factor state.",
             "reference": "docs/architecture/android-client-design.md#device-loss"
           },

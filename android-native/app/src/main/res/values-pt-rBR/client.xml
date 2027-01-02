@@ -239,6 +239,14 @@
     <string name="voice_finish">Parar gravação</string>
     <string name="voice_play">Ouvir mensagem de voz · %1$d s</string>
     <string name="voice_stop">Parar reprodução</string>
+    <string name="speech_transcribe">Transcrever neste dispositivo</string>
+    <string name="speech_language">Idioma da gravação · %1$s</string>
+    <string name="speech_detect">Detectar automaticamente</string>
+    <string name="speech_running">Transcrevendo a gravação…</string>
+    <string name="speech_caption">Adicionar como nota</string>
+    <string name="speech_replace">Substituir nota</string>
+    <string name="speech_failed">Não foi possível transcrever a gravação. Escolha um idioma e tente de novo ou digite uma nota.</string>
+    <string name="speech_review">Confira a transcrição antes de usá-la.</string>
     <string name="voice_caption">Adicionar uma nota (opcional)</string>
     <string name="voice_denied">Permita o acesso ao microfone para gravar uma mensagem de voz.</string>
     <string name="voice_error">Não foi possível gravar. Verifique o microfone e tente de novo.</string>

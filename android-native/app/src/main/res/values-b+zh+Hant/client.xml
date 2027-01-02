@@ -239,6 +239,14 @@
     <string name="voice_finish">結束錄音</string>
     <string name="voice_play">播放語音 · %1$d 秒</string>
     <string name="voice_stop">停止播放</string>
+    <string name="speech_transcribe">在本機轉成文字</string>
+    <string name="speech_language">錄音語言 · %1$s</string>
+    <string name="speech_detect">自動偵測</string>
+    <string name="speech_running">正在將錄音轉成文字…</string>
+    <string name="speech_caption">加為文字說明</string>
+    <string name="speech_replace">取代文字說明</string>
+    <string name="speech_failed">無法將這段錄音轉成文字。請選擇語言後重試，或手動輸入文字說明。</string>
+    <string name="speech_review">使用前請核對轉錄內容。</string>
     <string name="voice_caption">加入文字說明（選填）</string>
     <string name="voice_denied">請允許使用麥克風以錄製語音訊息。</string>
     <string name="voice_error">無法錄音，請檢查麥克風後再試。</string>

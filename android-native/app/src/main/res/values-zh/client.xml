@@ -239,6 +239,14 @@
     <string name="voice_finish">结束录音</string>
     <string name="voice_play">播放语音 · %1$d 秒</string>
     <string name="voice_stop">停止播放</string>
+    <string name="speech_transcribe">在本机转文字</string>
+    <string name="speech_language">录音语言 · %1$s</string>
+    <string name="speech_detect">自动识别</string>
+    <string name="speech_running">正在将录音转为文字…</string>
+    <string name="speech_caption">添加为文字说明</string>
+    <string name="speech_replace">替换文字说明</string>
+    <string name="speech_failed">这段录音无法转为文字。请选择语言重试，或手动输入文字说明。</string>
+    <string name="speech_review">使用前请核对转写内容。</string>
     <string name="voice_caption">添加文字说明（可选）</string>
     <string name="voice_denied">请允许使用麦克风来录制语音消息。</string>
     <string name="voice_error">无法录音，请检查麦克风后重试。</string>

@@ -702,7 +702,7 @@ internal class AttachmentController(
 
     fun sendVoice() {
         val take = voice.take ?: return
-        if (voice.stage == VoiceStage.Idle) submit(take)
+        if (voice.canSend) submit(take)
     }
 
     private fun submit(take: VoiceClip?) = perform { owner, page ->
@@ -733,7 +733,7 @@ internal class AttachmentController(
             if (page.edited == null || page.sharingAs != null) checkNotNull(selectedUri) else null
         } else {
             check(!page.receiving && !page.selected && page.protection == null &&
-                voice.take === take && voice.stage == VoiceStage.Idle)
+                voice.take === take && voice.canSend)
             null
         }
         val caption = voice.caption

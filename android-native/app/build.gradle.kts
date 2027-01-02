@@ -125,6 +125,77 @@ val packageOcrModels = tasks.register("packageOcrModels") {
 android.sourceSets["main"].assets.srcDir(ocrAssets)
 tasks.named("preBuild") { dependsOn(packageOcrModels) }
 
+// Only the local recorder can request speech recognition. Build a CPU-only
+// library from reviewed source and package one multilingual model.
+val speechRevision = "96ec4d9823e9d0211944172da35f9f29134af990"
+val speechSource by configurations.creating { isCanBeConsumed = false; isTransitive = false }
+val speechModel by configurations.creating { isCanBeConsumed = false; isTransitive = false }
+dependencies.add(speechSource.name, "org.ggml:whisper.cpp:$speechRevision@tar.gz")
+dependencies.add(speechModel.name, "org.ggml.models:ggml-tiny-q5_1:5359861c739e955e79d9a303bcbc70fb988958b1@bin")
+
+fun File.checkSpeechArtifact(bytes: Long, expected: String) {
+    check(length() == bytes)
+    val digest = MessageDigest.getInstance("SHA-256")
+    inputStream().buffered().use { stream ->
+        val chunk = ByteArray(65536)
+        while (true) {
+            val n = stream.read(chunk)
+            if (n < 0) break
+            digest.update(chunk, 0, n)
+        }
+    }
+    check(HexFormat.of().formatHex(digest.digest()) == expected) { "Unexpected speech artifact" }
+}
+
+val speechSources = layout.buildDirectory.dir("generated/speechSource")
+interface SpeechFileServices {
+    @get:javax.inject.Inject val fs: FileSystemOperations
+    @get:javax.inject.Inject val archives: ArchiveOperations
+}
+val speechFiles = objects.newInstance<SpeechFileServices>()
+val prepareSpeech by tasks.registering {
+    inputs.files(speechSource)
+    outputs.dir(speechSources)
+    doLast {
+        val source = speechSource.singleFile
+        source.checkSpeechArtifact(10070481, "4d46e659151f31535b3947e322a58b0c604d3cbe93dfb284294e989a19d25ad7")
+        speechFiles.fs.sync {
+            from(speechFiles.archives.tarTree(source))
+            include("*/CMakeLists.txt", "*/LICENSE", "*/cmake/**", "*/src/**", "*/include/**", "*/ggml/**")
+            into(speechSources)
+        }
+    }
+}
+val speechAssets = layout.buildDirectory.dir("generated/speechAssets")
+val speechDigest = providers.fileContents(rootProject.layout.projectDirectory.file("speech-model.sha256"))
+    .asText.get().trim().substringBefore(' ')
+val packageSpeech by tasks.registering {
+    inputs.files(speechModel)
+    inputs.property("digest", speechDigest)
+    outputs.dir(speechAssets)
+    doLast {
+        val file = speechModel.singleFile
+        file.checkSpeechArtifact(32152673L, speechDigest)
+        file.copyTo(speechAssets.get().file("speech/tiny.bin").asFile, overwrite = true)
+    }
+}
+
+android {
+    sourceSets["main"].assets.srcDir(speechAssets)
+    androidResources.noCompress += "bin"
+    defaultConfig.externalNativeBuild.cmake {
+        arguments += listOf("-DWHISPER_ROOT=${speechSources.get().asFile}/whisper.cpp-$speechRevision",
+            "-DANDROID_STL=c++_static")
+        targets += "mesh_speech"
+    }
+    externalNativeBuild.cmake {
+        path = file("src/main/cpp/CMakeLists.txt")
+        version = "3.31.6"
+    }
+}
+tasks.matching { it.name.startsWith("configureCMake") }.configureEach { dependsOn(prepareSpeech) }
+tasks.named("preBuild") { dependsOn(prepareSpeech, packageSpeech) }
+
 // The desktop CSS remains the single palette source. Fail on missing roles
 // instead of silently drifting to Material defaults.
 val themeDir = layout.buildDirectory.dir("generated/meshTheme")

@@ -41,7 +41,7 @@ def native_entries(entries):
     prefix = "lib/arm64-v8a/"
     required = {prefix + name for name in [
         "libjpeg.so", "libleptonica.so", "libpngx.so", "libtesseract.so",
-        "libmesh_talk_mobile.so", "libjnidispatch.so", "libjingle_peerconnection_so.so",
+        "libmesh_speech.so", "libmesh_talk_mobile.so", "libjnidispatch.so", "libjingle_peerconnection_so.so",
     ]}
     libs = [name for name in entries if name.endswith(".so")]
     if len(libs) != len(set(libs)) or not required.issubset(libs) or any(
@@ -59,6 +59,17 @@ def check_models(archive, hashes):
         with archive.open("assets/tessdata/" + name) as model:
             if hashlib.file_digest(model, "sha256").hexdigest() != expected:
                 raise ValueError(f"Unexpected OCR model {name}")
+
+
+def check_speech(archive, expected):
+    name = "assets/speech/tiny.bin"
+    if [f for f in archive.namelist() if f.startswith("assets/speech/")] != [name]:
+        raise ValueError("Expected exactly one speech model")
+    if archive.getinfo(name).compress_type != zipfile.ZIP_STORED:
+        raise ValueError("Speech model must be memory mappable")
+    with archive.open(name) as model:
+        if hashlib.file_digest(model, "sha256").hexdigest() != expected:
+            raise ValueError("Unexpected speech model")
 
 
 def check_elf(header, *, stripped=False):
@@ -116,10 +127,12 @@ def verify(args):
         lock = Path(__file__).with_name("ocr-models.sha256")
         hashes = {name: digest for digest, name in (line.split() for line in lock.read_text().splitlines())}
         check_models(archive, hashes)
+        speech_hash = Path(__file__).with_name("speech-model.sha256").read_text().split()[0]
+        check_speech(archive, speech_hash)
         for lib in libs:
             try:
                 header = run(readelf, "-h", "-l", "-S", "-W", "-", data=archive.read(lib))
-                check_elf(header, stripped=not debug and lib.endswith("/libmesh_talk_mobile.so"))
+                check_elf(header, stripped=not debug and lib.endswith(("/libmesh_talk_mobile.so", "/libmesh_speech.so")))
             except ValueError as error:
                 raise ValueError(f"{lib} {error}") from error
         native_bytes = sum(archive.getinfo(lib).file_size for lib in libs)

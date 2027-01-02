@@ -14,7 +14,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -148,20 +147,5 @@ internal fun TranslationDialog(
                 }) { Text(stringResource(R.string.translate_replace)) }
             }
         },
-    )
-}
-
-@Composable
-private fun LanguageChoice(
-    label: Int, choices: List<String>, current: String, locale: Locale, enabled: Boolean, choose: (String) -> Unit,
-) {
-    fun language(code: String) = Locale.forLanguageTag(code).getDisplayName(locale).ifBlank { code }
-    var expanded by remember { mutableStateOf(false) }
-    OutlinedButton(onClick = { expanded = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-        Text(stringResource(label, language(current)))
-    }
-    if (expanded) SingleChoiceDialog(
-        stringResource(R.string.language), stringResource(label, language(current)), enabled,
-        choices.distinct().sortedBy(::language), current, { language(it) }, { expanded = false }, choose,
     )
 }

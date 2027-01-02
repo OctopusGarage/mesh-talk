@@ -1584,6 +1584,46 @@ forward a voice message or fetch an external URL. Take transient
 [audio focus](https://developer.android.com/media/optimize/audio-focus)
 only for playback and stop on focus loss.
 
+#### Transcribe the current recording
+
+On the attachment page, stop recording, choose the spoken language or
+automatic detection and tap **Transcribe on this device**. Review the
+proposed text. Copy it or explicitly add it to the recording as a note.
+If a note already exists, **Replace note** is a separate action. Edit or
+remove that note before sending. **Send** uses only the note field. A
+recognition error, language change or cancellation preserves the original
+take and any manual edits.
+
+Only the finished unsent recording can enter this path. Decode its mono
+AAC on a worker using [MediaCodec](https://developer.android.com/reference/android/media/MediaCodec).
+Reject non-mono, malformed or silent input. Convert the actual decoder
+sample rate to 16 kHz and allow one second of padding beyond the 60-second
+take. Keep at most 976,000 samples in each of the managed and native
+buffers. Never write PCM to disk. Never reopen the microphone, hand audio
+to another app, recognize incoming files or use a cloud fallback.
+
+[One process-wide slot](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/OfflineTranscriber.kt)
+admits work without queueing. Check for at least 256 MiB of available
+memory above the system low-memory threshold. Use at most two CPU threads,
+a 5-second codec progress limit and a 90-second request deadline. On
+cancellation invalidate the proposal first. Ask the native decoder to stop
+and retain the slot until the worker releases the model. The deadline
+cannot forcibly interrupt a blocked platform codec. Check the job and take
+identity before showing text. Bound the result by the existing 1,024 UTF-16
+unit note limit. A failed or cancelled request never removes a take or
+replaces a note. Discard all recognition state on page exit. The model
+is never loaded at launch or kept active between requests.
+
+Package [whisper.cpp](https://github.com/ggml-org/whisper.cpp/tree/v1.9.6)
+as a CPU-only library and one multilingual
+[tiny Q5_1 model](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny-q5_1.bin).
+Verify the pinned source archive and model before use. Check the uncompressed
+asset again in the signed APK against the [model digest](../../android-native/speech-model.sha256).
+Preserve the [license notices](../../android-native/app/src/main/assets/speech-notices.txt).
+A build host needs the two artifacts on first build. The installed app
+needs no model download, speech permission, Play Services or new network
+access. Keep the model separate from account data and backups.
+
 ### Make and answer direct calls
 
 Open a personal conversation while the foreground participant is online.
@@ -2553,7 +2593,7 @@ enabled and LAN permission still available. Keep other network grants off.
 ## Build the Rust library into the APK
 
 For a local development build install a JDK (17 or 21), the Android SDK
-with platform 36, build tools 35.0.0, platform tools and NDK 28.2.13676358,
+with platform 36, build tools 35.0.0, platform tools, CMake 3.31.6 and NDK 28.2.13676358,
 and the workspace Rust toolchain. Set `JAVA_HOME` and `ANDROID_HOME`.
 The build host needs Cargo, Perl and Make for vendored native dependencies.
 Run these commands from the repository root.

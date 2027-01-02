@@ -239,6 +239,14 @@
     <string name="voice_finish">Stop recording</string>
     <string name="voice_play">Play voice message · %1$d s</string>
     <string name="voice_stop">Stop playback</string>
+    <string name="speech_transcribe">Transcribe on this device</string>
+    <string name="speech_language">Spoken language · %1$s</string>
+    <string name="speech_detect">Detect automatically</string>
+    <string name="speech_running">Transcribing recording…</string>
+    <string name="speech_caption">Add as note</string>
+    <string name="speech_replace">Replace note</string>
+    <string name="speech_failed">Could not transcribe this recording. Choose a language and try again, or type a note.</string>
+    <string name="speech_review">Check the transcript before using it.</string>
     <string name="voice_caption">Add a note (optional)</string>
     <string name="voice_denied">Allow microphone access to record a voice message.</string>
     <string name="voice_error">Could not record. Check the microphone and try again.</string>

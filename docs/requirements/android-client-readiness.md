@@ -742,6 +742,43 @@ the direct LAN path. Keep unsupported content intact and label it accurately.
   lock and cancellation. Confirm the microphone indicator clears and no
   named plaintext recording or audio worker remains after close.
 
+### Offline transcription
+
+Run `SpeechSamplesTest`, `VoiceAudioTest` and `TranscriptionDeviceTest`.
+Check weighted resampling across AAC frames, invalid audio, cancellation,
+replacement and stale completion. For the explicit inference check, use
+only a disposable internal app on an isolated phone. Place a synthetic
+5.0–5.6 second mono 44.1 kHz AAC recording of “Hello world. This is a
+test message. Please send me the meeting notes tomorrow morning.” in the
+app cache as `synthetic-speech-test.m4a`. Disable networking and deny
+microphone permission. Run
+`TranscriptionDeviceTest.transcribesAnIsolatedRecordingWithoutMicrophonePermission`
+with `-e speechFixture synthetic`. Require words near both ends, verify
+caption round-trip, then remove the sample. Repeat the spoken sentence eleven times
+in a single take of about 59 seconds. Use the same filename and
+`-e speechFixture long` for
+`TranscriptionDeviceTest.aCancelledLongTakeReleasesTheSameOfflineEngineForRetry`.
+Run the isolated `ChatEditorDeviceTest` review case with a typed note.
+Verify that applying a proposal changes the note once, only on confirmation.
+
+On hardware, review a real recording with the spoken language set and
+with automatic detection. Confirm that typing and cancellation preserve
+the note and the separate message draft. Check playback, edit, discard,
+retry, send with and without text, lock, account switch and the longest
+take. Measure inference time and peak memory on each device class. Confirm
+no additional microphone indicator, model worker or idle audio traffic.
+Report low-memory refusals and retained memory after returning to idle
+separately from the [APK size check](../updates.md#manual-package-size-budgets).
+
+For sizing, the ARM64 internal debug APK grew from 103,666,830 to
+138,302,158 bytes. The model accounts for 32,152,673 bytes and the
+native payload grew by 2,445,080 bytes. Installed base APK allocation
+grew from 101,172 to 134,984 KiB. On an isolated API 36 ARM64 emulator
+the 59-second cancellation and retry fixture took 6.19 seconds in total.
+The instrumented process reported an RSS high-water mark of 354,056 KiB.
+This includes the test runtime. Release download size, device peak memory,
+battery use and accuracy on real speech require separate measurements.
+
 ### Direct voice and video calls
 
 Run `live_calls_bind_each_signal_to_the_verified_device_without_chat_history`,

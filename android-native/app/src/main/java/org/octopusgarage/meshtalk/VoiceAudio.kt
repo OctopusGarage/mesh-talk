@@ -21,6 +21,8 @@ internal enum class VoiceStage { Idle, Starting, Recording, Stopping, Playing }
 // One selected attachment owns both the microphone and preview. All UI
 // changes run on main. Only the worker touches the codecs and file handles.
 internal class VoiceAudio(private val app: Application) {
+    val transcript = TakeTranscript(OfflineTranscriber(app))
+    val canSend get() = take != null && stage == VoiceStage.Idle && !transcript.busy
     var stage by mutableStateOf(VoiceStage.Idle)
         private set
     var take by mutableStateOf<VoiceClip?>(null)
@@ -64,7 +66,7 @@ internal class VoiceAudio(private val app: Application) {
     }
 
     fun play(clip: VoiceClip) {
-        if (current != null) return
+        if (current != null || transcript.busy) return
         val job = AudioOperation(app)
         current = job
         stage = VoiceStage.Playing
@@ -89,6 +91,7 @@ internal class VoiceAudio(private val app: Application) {
     }
 
     fun clear() {
+        transcript.clear()
         stop()
         problem = null
         caption = ""

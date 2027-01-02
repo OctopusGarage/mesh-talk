@@ -239,6 +239,14 @@
     <string name="voice_finish">録音を停止</string>
     <string name="voice_play">音声を再生 · %1$d 秒</string>
     <string name="voice_stop">再生を停止</string>
+    <string name="speech_transcribe">この端末で文字起こし</string>
+    <string name="speech_language">録音の言語 · %1$s</string>
+    <string name="speech_detect">自動検出</string>
+    <string name="speech_running">文字起こし中…</string>
+    <string name="speech_caption">説明として追加</string>
+    <string name="speech_replace">説明を置き換える</string>
+    <string name="speech_failed">文字起こしができませんでした。言語を選んで再試行するか、説明を入力してください。</string>
+    <string name="speech_review">使う前に内容を確認してください。</string>
     <string name="voice_caption">説明を追加（任意）</string>
     <string name="voice_denied">録音するにはマイクの使用を許可してください。</string>
     <string name="voice_error">録音できません。マイクを確認して再試行してください。</string>

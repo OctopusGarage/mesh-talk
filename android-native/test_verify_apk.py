@@ -5,7 +5,7 @@ import io
 import unittest
 import zipfile
 
-from verify_apk import check_models, check_elf, check_package, check_signer, native_entries
+from verify_apk import check_speech, check_models, check_elf, check_package, check_signer, native_entries
 
 
 def badging(code=1):
@@ -19,6 +19,7 @@ native-code: 'arm64-v8a'
 
 CERT = "Signer #1 certificate SHA-256 digest: " + "ab" * 32 + "\n"
 NATIVE = [
+    "lib/arm64-v8a/libmesh_speech.so",
     "lib/arm64-v8a/libmesh_talk_mobile.so",
     "lib/arm64-v8a/libjnidispatch.so",
     "lib/arm64-v8a/libjingle_peerconnection_so.so",
@@ -61,10 +62,28 @@ class InternalPackageTest(unittest.TestCase):
 
     def test_require_complete_payload_and_no_other_abi(self):
         self.assertEqual(native_entries(["classes.dex", *NATIVE]), NATIVE)
-        for entries in (NATIVE[1:], NATIVE[:-1], NATIVE * 2, [*NATIVE, "lib/x86/libx.so"],
+        for entries in (NATIVE[1:], NATIVE[:1] + NATIVE[2:], NATIVE[:-1], NATIVE * 2, [*NATIVE, "lib/x86/libx.so"],
                         [*NATIVE, "assets/other.so"]):
             with self.subTest(entries=entries), self.assertRaises(ValueError):
                 native_entries(entries)
+
+    def test_requires_uncompressed_pinned_local_speech_model(self):
+        expected = hashlib.sha256(b"tiny").hexdigest()
+        name = "assets/speech/tiny.bin"
+        with zipfile.ZipFile(io.BytesIO(), "w") as archive:
+            with self.assertRaises(ValueError):
+                check_speech(archive, expected)
+            archive.writestr(name, b"tiny")
+            check_speech(archive, expected)
+            with self.assertRaises(ValueError):
+                check_speech(archive, "aa" * 32)
+            archive.writestr("assets/speech/other.bin", b"extra")
+            with self.assertRaises(ValueError):
+                check_speech(archive, expected)
+        with zipfile.ZipFile(io.BytesIO(), "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(name, b"tiny")
+            with self.assertRaises(ValueError):
+                check_speech(archive, expected)
 
     def test_require_pinned_offline_ocr_payload(self):
         filename = "eng.traineddata"
