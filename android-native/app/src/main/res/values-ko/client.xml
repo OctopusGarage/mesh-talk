@@ -410,4 +410,21 @@
     <string name="image_read">오프라인 텍스트 인식</string>
     <string name="image_read_result">인식된 텍스트</string>
     <string name="image_read_empty">텍스트를 인식할 수 없습니다. 더 선명한 이미지나 다른 언어를 사용해 보세요.</string>
+    <string name="photo_edit">사진 편집</string>
+    <string name="photo_crop">자르기</string>
+    <string name="photo_rotate">90° 회전</string>
+    <string name="photo_cover">가리기</string>
+    <string name="photo_pen">펜</string>
+    <string name="photo_arrow">화살표</string>
+    <string name="photo_box">사각형</string>
+    <string name="photo_ellipse">타원</string>
+    <string name="photo_text">텍스트</string>
+    <string name="photo_undo">실행 취소</string>
+    <string name="photo_color">색 변경</string>
+    <string name="photo_tap_text">텍스트를 입력한 후 사진을 탭하세요</string>
+    <string name="photo_hint">사진을 드래그하여 편집하세요. 결과는 한 변이 최대 1536픽셀인 정지 JPEG입니다.</string>
+    <string name="photo_limit">새로 편집하려면 이전 작업을 하나 취소하세요.</string>
+    <string name="photo_apply">편집 적용</string>
+    <string name="photo_review">전송하기 전에 편집된 JPEG를 확인하세요. 원본은 그대로 유지됩니다.</string>
+    <string name="photo_failed">사진을 편집할 수 없습니다. 다른 사진을 사용해 보세요.</string>
 </resources>

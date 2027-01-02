@@ -410,4 +410,21 @@
     <string name="image_read">Reconhecer texto offline</string>
     <string name="image_read_result">Texto reconhecido</string>
     <string name="image_read_empty">Não foi possível ler o texto. Tente uma imagem mais nítida ou outro idioma.</string>
+    <string name="photo_edit">Editar foto</string>
+    <string name="photo_crop">Cortar</string>
+    <string name="photo_rotate">Girar 90°</string>
+    <string name="photo_cover">Cobrir</string>
+    <string name="photo_pen">Caneta</string>
+    <string name="photo_arrow">Seta</string>
+    <string name="photo_box">Retângulo</string>
+    <string name="photo_ellipse">Elipse</string>
+    <string name="photo_text">Texto</string>
+    <string name="photo_undo">Desfazer</string>
+    <string name="photo_color">Mudar cor</string>
+    <string name="photo_tap_text">Digite o texto e toque na foto</string>
+    <string name="photo_hint">Arraste na foto para editar. O resultado será um JPEG estático de até 1536 pixels por lado.</string>
+    <string name="photo_limit">Desfaça uma edição antes de adicionar outra.</string>
+    <string name="photo_apply">Aplicar</string>
+    <string name="photo_review">Confira o JPEG editado antes de enviar. O original é mantido.</string>
+    <string name="photo_failed">Não foi possível editar. Tente outra foto.</string>
 </resources>

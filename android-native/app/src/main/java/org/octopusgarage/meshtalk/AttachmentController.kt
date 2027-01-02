@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.withLock
 import uniffi.mesh_talk_mobile.*
 
 internal const val MAX_ATTACHMENT_BYTES = 128L * 1024 * 1024
+private const val MAX_PHOTO_EDIT = 8 * 1024 * 1024
 private const val MAX_PROTECTED_BYTES = 16L * 1024 * 1024
 internal const val ATTACHMENT_CHUNK = 256 * 1024
 
@@ -50,6 +51,8 @@ internal data class AttachmentView(
     val result: Int? = null,
     val error: Int? = null,
     val preview: Bitmap? = null,
+    val editor: Bitmap? = null,
+    val edited: EditedPhoto? = null,
     val qrText: String? = null,
     val photoText: String? = null,
     val voiceText: String? = null,
@@ -61,14 +64,16 @@ internal data class AttachmentView(
 ) {
     val receiving get() = target.message != null
     val outgoingPhoto get() = selected && media && !receiving
-    val canChooseSticker get() = outgoingPhoto && protection == null && target.imageProtection == null
+    val canEditPhoto get() = outgoingPhoto && sticker == null && edited == null && editor == null &&
+        (bytes == null || bytes in 1L..MAX_PHOTO_EDIT.toLong())
+    val canChooseSticker get() = outgoingPhoto && edited == null && editor == null && protection == null && target.imageProtection == null
     private val limit get() = when {
         sticker != null -> MAX_STICKER_BYTES
         protection != null -> MAX_PROTECTED_BYTES
         else -> MAX_ATTACHMENT_BYTES
     }
     val oversized get() = bytes?.let { it < 0 || it > limit } == true
-    val canConfirm get() = selected && !oversized && (folder != null || bytes != 0L) && (!receiving || status?.ready == true) &&
+    val canConfirm get() = selected && editor == null && !oversized && (folder != null || bytes != 0L) && (!receiving || status?.ready == true) &&
         (protection == null || outgoingPhoto) &&
         (sticker == null || canChooseSticker && validStickerLabel(sticker.label))
 
@@ -164,6 +169,37 @@ internal class AttachmentController(
     private fun show(target: AttachmentTarget, owner: MobileSession) {
         view = AttachmentView(target)
         if (target.message != null) filesChanged(owner)
+    }
+
+    fun startEdit() = perform { _, page ->
+        val source = checkNotNull(document)
+        check(page.canEditPhoto)
+        try {
+            val bytes = withContext(Dispatchers.IO) {
+                if (page.sharingAs != null) check(hasReadGrant(app, source))
+                AvatarImage.readBytes(app.contentResolver, source, MAX_PHOTO_EDIT)
+            }
+            val image = withContext(Dispatchers.Default) { AvatarImage.photoBitmap(bytes) }
+            page.copy(editor = image)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            page.copy(error = R.string.photo_failed)
+        }
+    }
+
+    fun cancelEdit(page: AttachmentView) {
+        if (view === page && !page.busy && page.editor != null) view = page.copy(editor = null)
+    }
+
+    fun applyEdit(edit: PhotoEdit) = perform { _, page ->
+        check(page.outgoingPhoto && edit.source === page.editor && page.sticker == null)
+        try {
+            val photo = withContext(Dispatchers.Default) { edit.finish() }
+            page.copy(editor = null, edited = photo, name = "edited.jpg", bytes = photo.bytes.size.toLong())
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            page.copy(error = R.string.photo_failed)
+        }
     }
 
     fun protect(page: AttachmentView, mode: Protection?) {
@@ -538,7 +574,14 @@ internal class AttachmentController(
                 return page.copy(error = R.string.sticker_limit)
             }
         }
-        val payload = sticker?.second ?: audio
+        val edited = page.edited
+        if (edited != null) {
+            check(page.outgoingPhoto && sticker == null && take == null)
+            if (page.sharingAs != null) withContext(Dispatchers.IO) {
+                check(hasReadGrant(app, checkNotNull(uri)))
+            }
+        }
+        val payload = edited?.bytes ?: sticker?.second ?: audio
         return useTransfer({
             if (page.receiving) {
                 owner.exportFile(page.target.conversation, checkNotNull(page.target.message))

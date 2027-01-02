@@ -1137,6 +1137,31 @@ compute dispatcher. Try regular and inverted contrast with one luminance
 buffer. Keep one operation per card. Recheck availability after decoding
 and discard a stale completion before publication.
 
+### Edit an outgoing photo
+
+On the review screen for a single selected or captured image, choose
+**Edit photo**. Keep editing optional and explicit. A single frame up to
+1,536 pixels per side is decoded on demand with the existing 8 MiB encoded
+cap, original orientation and 16,384 pixel source-side bound. Keep the
+original URI grant scoped to the same account and device. Stickers, batches,
+incoming messages, recordings and ordinary file sends bypass this editor.
+
+Use the [same renderer](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/PhotoEdit.kt)
+for the canvas and the final pixels. Apply crop, quarter turns, opaque covers,
+pen strokes, arrows, boxes, ellipses and short text in the order drawn. Undo
+removes the last action. Keep at most 32 steps, 256 points per stroke and 120
+UTF-16 units per label. Refuse a further step instead of evicting older
+actions. Crop to at least 16 pixels on each side. Retain one source bitmap
+and a bounded list of actions. Encode on a worker only on **Apply edits**.
+The JPEG uses a white background and drops source metadata and animation.
+
+Return to review with the exact encoded copy. Only a separate send action
+can submit it. Never reopen the provider to reconstruct this edited version.
+Recheck external share permission, preserve the original target and protection
+mode, and reject failures without sending the unedited original. No editor
+image or undo log enters storage. Cancel leaves the document untouched.
+Closing the attachment or locking discards editor state.
+
 ### Recognize text in a photo
 
 From the same verified preview choose **Recognize text offline**, then the

@@ -25,7 +25,7 @@ internal object ImageText {
                 }
             }
             currentCoroutineContext().ensureActive()
-            val bitmap = AvatarImage.recognitionBitmap(bytes)
+            val bitmap = AvatarImage.photoBitmap(bytes)
             try {
                 val api = TessBaseAPI()
                 try {

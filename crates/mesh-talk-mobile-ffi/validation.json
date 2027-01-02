@@ -109,6 +109,10 @@
             "reference": "docs/architecture/android-client-design.md#browse-file-transfers"
           },
           {
+            "name": "Apply bounded photo edits off the main thread and send only the reviewed JPEG to the selected target with its original protection.",
+            "reference": "docs/architecture/android-client-design.md#edit-an-outgoing-photo"
+          },
+          {
             "name": "Read text only on demand from ordinary verified photos using bundled offline models. Discard results at lock or loss of access.",
             "reference": "docs/architecture/android-client-design.md#recognize-text-in-a-photo"
           },

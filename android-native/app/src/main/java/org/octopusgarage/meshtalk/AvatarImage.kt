@@ -40,10 +40,10 @@ internal object AvatarImage {
         return bytes
     }
 
-    fun recognitionBitmap(bytes: ByteArray): Bitmap = preview(bytes, MAX_SOURCE, 1536)
+    fun photoBitmap(bytes: ByteArray): Bitmap = preview(bytes, MAX_SOURCE, 1536)
 
     fun readQr(bytes: ByteArray): String? {
-        val image = recognitionBitmap(bytes)
+        val image = photoBitmap(bytes)
         return try {
             val width = image.width
             val height = image.height

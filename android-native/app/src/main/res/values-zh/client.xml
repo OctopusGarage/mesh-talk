@@ -410,4 +410,21 @@
     <string name="image_read">离线识别文字</string>
     <string name="image_read_result">识别出的文字</string>
     <string name="image_read_empty">未能识别文字，请换一张更清晰的图片或选择其他语言。</string>
+    <string name="photo_edit">编辑照片</string>
+    <string name="photo_crop">裁剪</string>
+    <string name="photo_rotate">旋转 90°</string>
+    <string name="photo_cover">遮盖</string>
+    <string name="photo_pen">画笔</string>
+    <string name="photo_arrow">箭头</string>
+    <string name="photo_box">矩形</string>
+    <string name="photo_ellipse">椭圆</string>
+    <string name="photo_text">文字</string>
+    <string name="photo_undo">撤销</string>
+    <string name="photo_color">切换颜色</string>
+    <string name="photo_tap_text">输入文字后点按照片</string>
+    <string name="photo_hint">在照片上拖动进行编辑。结果为静态 JPEG 图片，最长边不超过 1536 像素。</string>
+    <string name="photo_limit">请先撤销一步再继续编辑。</string>
+    <string name="photo_apply">应用编辑</string>
+    <string name="photo_review">发送前请确认编辑后的 JPEG 图片。原图保持不变。</string>
+    <string name="photo_failed">无法编辑该照片，请换一张图片。</string>
 </resources>

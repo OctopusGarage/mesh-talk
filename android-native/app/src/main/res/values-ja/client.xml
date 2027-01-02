@@ -410,4 +410,21 @@
     <string name="image_read">オフラインで文字を認識</string>
     <string name="image_read_result">認識した文字</string>
     <string name="image_read_empty">文字を認識できませんでした。鮮明な画像または別の言語をお試しください。</string>
+    <string name="photo_edit">写真を編集</string>
+    <string name="photo_crop">切り抜き</string>
+    <string name="photo_rotate">90° 回転</string>
+    <string name="photo_cover">塗りつぶし</string>
+    <string name="photo_pen">ペン</string>
+    <string name="photo_arrow">矢印</string>
+    <string name="photo_box">四角形</string>
+    <string name="photo_ellipse">楕円</string>
+    <string name="photo_text">文字</string>
+    <string name="photo_undo">元に戻す</string>
+    <string name="photo_color">色を変更</string>
+    <string name="photo_tap_text">文字を入力して写真をタップ</string>
+    <string name="photo_hint">写真をドラッグして編集します。長辺が最大 1536 ピクセルの静止 JPEG になります。</string>
+    <string name="photo_limit">編集を一つ元に戻すと追加できます。</string>
+    <string name="photo_apply">編集を適用</string>
+    <string name="photo_review">送信前に編集後の JPEG を確認してください。元の写真は変更されません。</string>
+    <string name="photo_failed">編集できませんでした。別の写真をお試しください。</string>
 </resources>

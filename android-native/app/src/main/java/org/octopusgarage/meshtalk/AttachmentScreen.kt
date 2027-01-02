@@ -60,6 +60,7 @@ internal fun AttachmentScreen(
         val video = files.video
         when {
             video != null -> VideoControls(video)
+            page.editor != null && !page.busy -> PhotoEditor(page.editor, { files.cancelEdit(page) }, files::applyEdit)
             page.batch != null -> FileBatchReview(page.batch, page.busy, files)
             page.result != null -> {
                 Text(stringResource(page.result))
@@ -89,7 +90,14 @@ internal fun AttachmentScreen(
                             }
                         }
                     }
-                    if (page.media) Text(stringResource(R.string.file_metadata))
+                    if (page.edited != null) {
+                        Image(page.edited.preview.asImageBitmap(), page.name,
+                            Modifier.fillMaxWidth().heightIn(max = 320.dp))
+                        Text(stringResource(R.string.photo_review))
+                    } else if (page.media) Text(stringResource(R.string.file_metadata))
+                    if (page.canEditPhoto) {
+                        OutlinedButton(onClick = files::startEdit) { Text(stringResource(R.string.photo_edit)) }
+                    }
                     if (page.outgoingPhoto && page.sticker == null) PhotoProtection(page, files)
                     if (page.canChooseSticker) {
                         val draft = page.sticker

@@ -410,4 +410,21 @@
     <string name="image_read">離線辨識文字</string>
     <string name="image_read_result">辨識到嘅文字</string>
     <string name="image_read_empty">認唔到文字，請試吓用清楚啲嘅圖片或者揀其他語言。</string>
+    <string name="photo_edit">編輯相片</string>
+    <string name="photo_crop">裁剪</string>
+    <string name="photo_rotate">旋轉 90°</string>
+    <string name="photo_cover">遮蓋</string>
+    <string name="photo_pen">畫筆</string>
+    <string name="photo_arrow">箭嘴</string>
+    <string name="photo_box">矩形</string>
+    <string name="photo_ellipse">橢圓</string>
+    <string name="photo_text">文字</string>
+    <string name="photo_undo">復原</string>
+    <string name="photo_color">轉顏色</string>
+    <string name="photo_tap_text">輸入文字之後撳相片</string>
+    <string name="photo_hint">喺相片上拖曳嚟編輯。結果係靜態 JPEG 圖片，最長邊唔超過 1536 像素。</string>
+    <string name="photo_limit">請先復原一步再繼續編輯。</string>
+    <string name="photo_apply">套用編輯</string>
+    <string name="photo_review">傳送前請確認編輯後嘅 JPEG 圖片。原圖唔會改。</string>
+    <string name="photo_failed">編輯唔到呢張相，請試吓另一張。</string>
 </resources>

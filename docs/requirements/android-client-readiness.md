@@ -460,6 +460,13 @@ Reconnect, resume, compare exported bytes and verify a single history entry.
 Repeat with decline, insufficient space and a completed transfer. Confirm
 that inline images, voice and outgoing files offer no receive controls.
 
+Run `PhotoDraftTest` and `PhotoEditDeviceTest`. Select and capture a photo,
+edit, undo, rotate and crop. Cancel and confirm no history entry. Apply a
+cover and review the exact JPEG to send. Replace the original before
+confirmation. Compare the received bytes, orientation, crop dimensions and
+covered pixels. Check a protected send, lost grant, close and lock. Inspect
+large photos and long labels at phone font scales.
+
 Run `OcrLanguageTest` and `ImageTextDeviceTest` with data and Wi-Fi off.
 Exercise each language on first use, a malformed image, mixed-language
 text and a blank image. Confirm that the model directory is reclaimed,

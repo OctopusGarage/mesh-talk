@@ -410,4 +410,21 @@
     <string name="image_read">Recognize text offline</string>
     <string name="image_read_result">Recognized text</string>
     <string name="image_read_empty">Could not read text. Try a clearer image or another language.</string>
+    <string name="photo_edit">Edit photo</string>
+    <string name="photo_crop">Crop</string>
+    <string name="photo_rotate">Rotate 90°</string>
+    <string name="photo_cover">Cover</string>
+    <string name="photo_pen">Pen</string>
+    <string name="photo_arrow">Arrow</string>
+    <string name="photo_box">Rectangle</string>
+    <string name="photo_ellipse">Ellipse</string>
+    <string name="photo_text">Text</string>
+    <string name="photo_undo">Undo</string>
+    <string name="photo_color">Change color</string>
+    <string name="photo_tap_text">Enter text, then tap the photo</string>
+    <string name="photo_hint">Drag on the photo to edit. The result is a still JPEG, up to 1536 pixels per side.</string>
+    <string name="photo_limit">Undo an edit to add another.</string>
+    <string name="photo_apply">Apply edits</string>
+    <string name="photo_review">Review the edited JPEG before sending. The original stays unchanged.</string>
+    <string name="photo_failed">Could not edit this photo. Try another image.</string>
 </resources>

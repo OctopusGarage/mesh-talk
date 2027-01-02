@@ -132,6 +132,9 @@ the receiving device's durable consent policy. Send the existing pending
 response and retain verified ranges. Recheck capacity on resume.
 [Photo QR recognition](architecture/android-client-design.md#read-a-qr-code-in-a-photo)
 uses an on-demand, local decoder. Treat decoded instructions as untrusted text.
+[Photo edits](architecture/android-client-design.md#edit-an-outgoing-photo)
+produce a new in-memory still image. The phone submits only the reviewed
+bytes after a separate send action and keeps any selected protection.
 [Photo text recognition](architecture/android-client-design.md#recognize-text-in-a-photo)
 uses bundled language models. First use works without connectivity and the
 recognizer has no remote service or persistent user data.
