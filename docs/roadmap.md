@@ -68,10 +68,10 @@ process. A GPUI prototype can test that boundary before a framework decision.
 
 ## Cross-network forum sharing
 
-**Status:** Future product design. Define the audience, explicit sharing
-consent and eligible sources for cross-network exchange in Mesh Forum. Decide
-how retained copies expire and what happens when an author withdraws a post.
-Use two isolated LANs to verify sharing, deduplication, reconnect and withdrawal.
+The current [redistribution rules](architecture/communication-channels.md#optional-redistribution)
+cover signed post revisions and withdrawals. Verify sharing, deduplication,
+reconnect and withdrawal across two isolated LANs. A grant for a revision
+does not give permission to redistribute readers’ interactions.
 
 **Open question: Contributor-provided cloud storage.** Explore whether users
 can opt in to contribute cloud storage as a forum sync node, and whether other
@@ -127,9 +127,39 @@ for deployment options, disclosure controls and acceptance scenarios.
 
 ## Forum post and comment forwarding
 
-**Status:** Future work after the [cross-network sharing rules](#cross-network-forum-sharing).
-Define forwarding permission, provenance and withdrawal behavior. Set a
-bounded comment selection and retention policy before choosing an algorithm.
+**Native direct and indirect exchange.** Readers who opt into a public discussion can
+exchange likes, cancellations, comments, replies and deletions directly
+while all devices of the original author remain offline. Keep [post redistribution](#cross-network-forum-sharing)
+and discussion participation independent. Upgrading grants no discussion
+rights to existing posts.
+
+The [discussion requirements](requirements/forum-discussion-requirements.md)
+own the permission model, local state, synchronization and acceptance gates.
+Native [discussion sessions](architecture/communication-channels.md#native-discussion-sessions)
+support discovery, local interaction, explicit linked-device pulls and
+[direct exchange](architecture/communication-channels.md#direct-discussion-exchange).
+An opted-in [carrier](requirements/forum-discussion-requirements.md#p3-indirect-exchange)
+can bring signed evidence between readers who never connect, including
+after a profile restart. The [desktop discussion panel](requirements/forum-discussion-requirements.md#p4-desktop-discussions)
+shows comments and independent replies. The
+[P5 rehearsal](requirements/forum-discussion-requirements.md#p5-release-limits)
+compares concentrated and distributed writes, disk pressure, concurrent
+chat latency, fair progress and return to idle. Physical LAN, native
+desktop and sustained release performance remain separate gates.
+
+**Selective relay.** The [R1 post path](architecture/communication-channels.md#optional-redistribution)
+binds a reader's choice to one signed revision. [R2](architecture/forum-selective-relay.md#native-selective-discussions)
+adds signed comment policies, per-device selection and linked history in core.
+[R3](architecture/forum-selective-relay.md#direct-selective-exchange) adds a
+direct selective exchange between participant accounts.
+[R4](architecture/forum-selective-relay.md#desktop-relay-controls) exposes
+per-object choices and local management in development builds.
+[R5](performance-requirements.md#selective-relay-capacity-and-fairness)
+exercises native capacity, duplicate sources, fair progress and recovery.
+Qualify the two-carrier path under the [native release gates](architecture/forum-selective-relay.md#release-gates)
+before enabling release desktops. Measure continued
+access after the first carrier departs. Keep existing votes, private
+saves and forwarding settings out of the new permission model.
 
 ## Forum starter content
 

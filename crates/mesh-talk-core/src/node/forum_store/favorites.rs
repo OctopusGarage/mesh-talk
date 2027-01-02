@@ -19,32 +19,65 @@ impl ForumStore {
         let entry = self
             .entry(device, id)?
             .ok_or_else(|| reject("Post unavailable"))?;
-        self.write(|db| {
-            // Re-read inside the write transaction. A concurrent withdrawal or cache clear wins.
-            let source = if entry.owned {
-                db.query_row(
+        self.write(|db| self.bookmark_on(db, device, &entry))
+    }
+
+    pub(super) fn bookmark_on(
+        &self,
+        db: &Connection,
+        device: &str,
+        entry: &ForumEntry,
+    ) -> Result<()> {
+        let id = entry.summary.post_id;
+        // Re-read inside the write transaction. A concurrent withdrawal or cache clear wins.
+        let source = if entry.owned {
+            db.query_row(
                     "SELECT summary,body,revision FROM nearby_forum_original WHERE account=?1 AND device=?2 AND id=?3 AND body IS NOT NULL",
                     params![self.account,self.device,id],
                     |r| Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Option<i64>>(2)?))
                 ).optional()?
-            } else {
-                db.query_row(
+        } else {
+            db.query_row(
                     "SELECT summary,body,body_revision FROM nearby_forum_reader WHERE account=?1 AND device_id=?2 AND id=?3 AND withdrawn=0",
                     params![self.account,device,id],
                     |r| Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,Option<i64>>(2)?))
                 ).optional()?
-            };
-            let (raw,body,revision)=source.ok_or_else(||reject("Post unavailable"))?;
-            let summary=decode(&raw)?;
-            let author=summary.certificate.account_ed25519_pub;
-            let count:i64=db.query_row("SELECT COUNT(*) FROM nearby_forum_favorite WHERE account=?1 AND NOT (author=?2 AND id=?3)",params![self.account,author,id],|r|r.get(0))?;
-            if count>=MAX_FAVORITES as i64 {return Err(reject("Saved post limit reached"));}
-            db.execute("INSERT INTO nearby_forum_favorite
+        };
+        let (raw, body, revision) = source.ok_or_else(|| reject("Post unavailable"))?;
+        if raw != encode(&entry.summary)? {
+            return Err(reject("Post changed"));
+        }
+        let summary = &entry.summary;
+        let author = summary.certificate.account_ed25519_pub;
+        let count: i64 = db.query_row(
+            "SELECT COUNT(*) FROM nearby_forum_favorite
+             WHERE account=?1 AND NOT (author=?2 AND id=?3)",
+            params![self.account, author, id],
+            |r| r.get(0),
+        )?;
+        if count >= MAX_FAVORITES as i64 {
+            return Err(reject("Saved post limit reached"));
+        }
+        db.execute(
+            "INSERT INTO nearby_forum_favorite
                 (account,author,id,source,device_id,latest,revision,withdrawn)
                 VALUES (?1,?2,?3,?4,?5,?6,?7,0) ON CONFLICT(account,author,id) DO NOTHING",
-                params![self.account,author,id,summary.certificate.device_ed25519_pub,device,raw,summary.revision as i64])?;
-            self.observe_saved(db,&summary,body.as_deref().filter(|_|revision==Some(summary.revision as i64)))
-        })
+            params![
+                self.account,
+                author,
+                id,
+                summary.certificate.device_ed25519_pub,
+                device,
+                raw,
+                summary.revision as i64
+            ],
+        )?;
+        self.observe_saved(
+            db,
+            summary,
+            body.as_deref()
+                .filter(|_| revision == Some(summary.revision as i64)),
+        )
     }
 
     /// Background status and body fetches may update an existing cache row. A
@@ -83,6 +116,12 @@ impl ForumStore {
         summary: &ForumSummary,
         body: Option<&str>,
     ) -> Result<()> {
+        if summary.certificate.account_ed25519_pub == self.account {
+            self.invalidate_relay();
+        }
+        if summary.withdrawn {
+            self.close_discussion(db, summary)?;
+        }
         let previous: Option<Vec<u8>> = db
             .query_row(
                 "SELECT latest FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND id=?3",
@@ -97,15 +136,18 @@ impl ForumStore {
         let Some(previous) = previous else {
             return Ok(());
         };
-        let previous = decode(&previous)?;
-        if previous.withdrawn
-            || previous.created_at_ms != summary.created_at_ms
+        let old = decode(&previous)?;
+        if old.withdrawn
+            || old.created_at_ms != summary.created_at_ms
             || (!summary.withdrawn
-                && (previous.revision, previous.digest) > (summary.revision, summary.digest))
+                && (old.revision, old.digest) > (summary.revision, summary.digest))
         {
             return Ok(());
         }
         let raw = encode(summary)?;
+        if previous != raw {
+            self.invalidate_relay();
+        }
         db.execute(
             "UPDATE nearby_forum_favorite SET latest=?4,revision=?5,withdrawn=?6,
                     saved=CASE WHEN ?7 IS NULL THEN saved ELSE ?4 END,
@@ -134,9 +176,9 @@ impl ForumStore {
             // Match saved_carry_enabled for other authors without loading bodies
             // or opening a separate read for each entry on the page.
             let mut stmt = db.prepare_cached(
-                "SELECT f.latest, f.saved, f.device_id, coalesce(c.enabled, 0)
+                "SELECT f.latest, f.saved, f.device_id, c.id IS NOT NULL
                  FROM nearby_forum_favorite f
-                 LEFT JOIN nearby_forum_carry c
+                 LEFT JOIN nearby_forum_selected c
                    ON c.account=f.account AND c.device=?3 AND c.author=f.author
                    AND c.id=f.id AND f.author<>f.account
                  WHERE f.account=?1 ORDER BY f.rowid DESC LIMIT 33 OFFSET ?2",
@@ -242,6 +284,9 @@ impl ForumStore {
                     saved
                 ],
             )?;
+            if removed == 1 {
+                self.invalidate_relay();
+            }
             Ok(removed == 1)
         })
     }
