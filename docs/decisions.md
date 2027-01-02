@@ -164,6 +164,15 @@ has already confirmed. With one public upload in flight, use the remaining
 initial LAN slot for a fresh zero-hop introduction. Reuse existing limits
 and the [delivery owner](network-design-reference.md#delivery-clocks).
 
+## Give an approved native office a second address
+
+A loopback proxy can expose a restricted subset of the existing LAN office.
+Both paths use one leased index, signing identity, denial set and cursor.
+Keep the proxy allowlist separate. Require a current certified account and
+exclude enrollment, bridge operations and private gateway discovery. Treat
+alternate origins as paths to one office for automatic selection and
+revocation. See [proxy ingress](network/post-office-federation.md#offer-a-second-address-through-a-proxy).
+
 ## Forward addressed custody directly between trusted public offices
 
 A phone can use a different public office from its contact even when every

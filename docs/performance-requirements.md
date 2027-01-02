@@ -2250,6 +2250,15 @@ office fixture. Measure physical phone battery and directory load separately.
 
 ## Headless post-office nodes
 
+An opt-in proxy listener shares the LAN office's shutdown owner and
+mailbox work. Each listener admits up to 16 HTTP connections with a
+30-second connection deadline. Upgraded sessions share the existing
+office permit pool. Do no proxy polling. The phone keeps at most one
+alternate address and one identity probe per paired office. Use foreground
+connection failure and existing heartbeat evidence. Bound the probe to
+3.5 seconds and space attempts by five seconds after failure or one minute
+when checking a healthy remote route. Retire pending work on removal.
+
 Share the existing signed discovery announcement across dedicated TCP
 handshakes. The bounded presence extension adds no round trip, background
 task, per-drain storage lookup on the relay or idle refresh. Release it

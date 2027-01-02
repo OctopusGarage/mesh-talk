@@ -818,6 +818,42 @@ another request or change grants. A pending request grants no access. Tap
 **Connect** again after approval. Omit `request_account` to stop applications.
 The computer need not stay online once the phone has saved the route.
 
+### Offer a second address through a proxy
+
+For a dedicated native LAN office, place a private `proxy.json` alongside
+the existing LAN `config.json`, then restart the same process. Example:
+
+```json
+{"port":18879,"accounts":["<approved lowercase 64-hex account public key>"]}
+```
+
+Use a separate unprivileged port and one to 32 explicitly selected accounts.
+The policy can narrow existing account grants only. A missing, malformed
+or occupied proxy endpoint leaves the LAN service and upstreams available.
+Terminate public HTTPS and WSS at a trusted reverse proxy. Forward only to
+the dedicated IPv4 loopback socket. Never publish the LAN TLS listener,
+native relay port, multicast or management services. Keep credentials,
+proofs, request bodies and upgrade headers out of logs.
+
+The example in `services/public-post-office/proxy-worker.mjs` binds
+`MINI` to one HTTP VPC service on the connector host. Use a named tunnel,
+a fixed loopback destination and an HTTPS origin trusted by the phone.
+The proxy forwards the browser origin and WebSocket subprotocol. It
+exposes identity, signed mailbox operations and device events. It denies
+application, administrative and bridge operations. The relay checks account
+membership, certificates and revocation, including before socket admission.
+LAN gateway inventory stays private. A deployment must verify a real signed
+upgrade, read a LAN deposit through the proxy, reverse the direction,
+check deduplication and refuse an account outside the proxy policy.
+
+Both addresses present one mailbox with the same ordered LAN index and
+retention policy. Use the existing authenticated uplinks for forwarding.
+Do not configure a proxy alias as another public federation peer. The
+[account-partitioned preview](#native-public-custody-preview) remains a
+separate operating mode. To withdraw access, disable the edge route, remove
+the proxy policy and restart. Confirm the local listener and upstreams
+still work and the public address no longer serves requests.
+
 ### Provision an office
 
 A signed-in desktop suggests the HTTPS origins and signing keys from its

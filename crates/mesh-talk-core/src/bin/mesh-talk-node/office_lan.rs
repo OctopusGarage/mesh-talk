@@ -25,6 +25,43 @@ struct Settings {
     upstreams: Vec<String>,
 }
 
+// The optional exposure policy is separate from LAN configuration. A bad
+// policy or busy proxy port disables only the extra endpoint.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Proxy {
+    port: u16,
+    accounts: Vec<String>,
+}
+
+async fn proxy_listener(
+    base: &Path,
+    router: &axum::Router,
+) -> Option<(tokio::net::TcpListener, axum::Router)> {
+    let path = base.join("proxy.json");
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut data = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(4097)
+        .read_to_end(&mut data)
+        .ok()?;
+    if data.len() > 4096 {
+        return None;
+    }
+    let config: Proxy = serde_json::from_slice(&data).ok()?;
+    if config.port < 1024 {
+        return None;
+    }
+    let gate = office_http::ProxyAccess::new(config.accounts)?;
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, config.port))
+        .await
+        .ok()?;
+    Some((listener, router.clone().layer(axum::Extension(gate))))
+}
+
 pub(super) struct Inbox {
     require_approval: bool,
     account: String,
@@ -143,14 +180,23 @@ pub(super) async fn attach(
     )?;
     let listener = lan_https::bind_lan(config.port).await?;
     let (tls, root) = lan_https::identity(&base.join(&config.host), &config.host)?;
+    let proxy = proxy_listener(&base, &router).await;
     let (stop, mut receiver) = watch::channel(false);
     background.office_http = Some((
         stop,
         tokio::spawn(async move {
-            lan_https::serve(listener, tls, router, async move {
+            let mut proxy_stop = receiver.clone();
+            let lan = lan_https::serve(listener, tls, router, async move {
                 let _ = receiver.changed().await;
-            })
-            .await;
+            });
+            if let Some((listener, router)) = proxy {
+                let remote = lan_https::serve_loopback(listener, router, async move {
+                    let _ = proxy_stop.changed().await;
+                });
+                tokio::join!(lan, remote);
+            } else {
+                lan.await;
+            }
         }),
     ));
     Ok(Some((

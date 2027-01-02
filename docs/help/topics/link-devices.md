@@ -243,6 +243,14 @@ The hosted release and preview both offer the same shared public office.
 A saved address, a connected listener and delivery to a recipient are separate
 states.
 
+If your administrator provides a LAN address and a public proxy for the
+same office, verify both addresses with the same office key. A saved LAN
+address and a verified public Workers address can share one connection
+slot. The phone checks the other path when a connection fails and tries
+the LAN again while connected remotely. Turning off or deleting that
+office affects both addresses. A second address does not create a second
+copy of your messages.
+
 - **Saved only** means the address is stored on this device. Choose
   **Verify access and connect** to check your account and include the office
   in automatic routing. The office can then see when you are online.

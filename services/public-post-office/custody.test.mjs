@@ -4848,6 +4848,61 @@ test("foreground desktops compete by latency without evicting LAN and public mai
   assert.ok(sockets.slice(4,8).every(s => !s.closed));
 });
 
+test("office aliases change only after verification and retire pending probes", async () => {
+  const { officeEndpoints } = await import("../../pwa/src/office.ts");
+  const lan = "https://office.local:8878", remote = "https://office.workers.dev";
+  const local = {key:"k",url:lan}, outside = {...local,url:remote};
+  const choices = new Map([["k", {lan,remote}]]);
+  const probes = [], changes = [];
+  const routes = officeEndpoints(o => new Promise(resolve => probes.push({o,resolve})), k=>changes.push(k));
+  routes.configure(choices);
+  assert.equal(routes.resolve(outside).url,lan);
+  const turn = routes.probe(local,true);
+  await routes.probe(local,true);
+  assert.equal(probes.length,1);
+  assert.equal(routes.resolve(local).url,lan);
+  assert.equal(probes[0].o.url,remote);
+  probes[0].resolve(true);
+  await turn;
+  assert.equal(routes.resolve(local).url,remote);
+  assert.equal(routes.resolve({...local,key:"other"}).url,lan);
+  routes.reset();
+  const home = routes.probe(outside);
+  assert.equal(probes[1].o.url,lan);
+  probes[1].resolve(true);
+  await home;
+  assert.equal(routes.resolve(outside).url,lan);
+  routes.reset();
+  const late = routes.probe(local,true);
+  routes.configure(new Map());
+  assert(probes[2].o.signal.aborted);
+  probes[2].resolve(true);
+  await late;
+  assert.deepEqual(changes,["k","k"]);
+  assert.equal(routes.resolve(local).url,lan);
+});
+
+test("office proxy fixes its upstream and omits credentials and management paths", async () => {
+  const {default: edge}=await import("./proxy-worker.mjs");
+  const sent=[];
+  const env={MINI:{async fetch(url,opts){sent.push({url,opts}); return new Response("ok");}}};
+  const send=(path,method="POST")=>edge.fetch(new Request("https://edge.example/v1/"+path,
+    {method,headers:{Cookie:"secret",Authorization:"secret",Origin:"https://pwa.example"}}),env);
+  for(const p of ["grant","deny","apply","presence-bridge","read?host=other","federate"])
+    assert.equal((await send(p)).status,404);
+  const landing=await edge.fetch(new Request("https://edge.example/"),env);
+  assert.match(await landing.text(),/verify the office key/);
+  assert.equal((await send("events","GET")).status,404);
+  assert.equal(sent.length,0);
+  const response=await send("read");
+  assert.equal(response.headers.get("Cache-Control"),"no-store");
+  assert.equal(sent[0].url,"http://localhost/v1/read");
+  assert.equal(sent[0].opts.redirect,"manual");
+  assert.equal(sent[0].opts.headers.get("origin"),"https://pwa.example");
+  assert.equal(sent[0].opts.headers.get("cookie"),null);
+  assert.equal(sent[0].opts.headers.get("authorization"),null);
+});
+
 test("foreground public offices fail over on socket loss and recover without reapproval", async t => {
   const { officeListener } = await import("../../pwa/src/office.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -4894,7 +4949,27 @@ test("foreground public offices fail over on socket loss and recover without rea
 
 test("office sampling reaches late approvals without dropping the sender or waking disabled routes", async t => {
   const { officeListener } = await import("../../pwa/src/office.ts");
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  // Keep heartbeat deadlines separate from unrelated HTTP timers. A
+  // stale cancellation must not clear the first connection's ping.
+  const timers = new Map();
+  let tick = 0;
+  t.mock.method(globalThis, "setTimeout", (run, delay) => {
+    const handle = {};
+    timers.set(handle, { run, due: tick + delay });
+    return handle;
+  });
+  t.mock.method(globalThis, "clearTimeout", handle => timers.delete(handle));
+  function advance(ms) {
+    const end = tick + ms;
+    for (;;) {
+      const next = [...timers].sort((a,b) => a[1].due - b[1].due)[0];
+      if (!next || next[1].due > end) break;
+      timers.delete(next[0]);
+      tick = next[1].due;
+      next[1].run();
+    }
+    tick = end;
+  }
   let now = 0;
   t.mock.method(performance, "now", () => now);
   const sockets = [];
@@ -4931,13 +5006,13 @@ test("office sampling reaches late approvals without dropping the sender or waki
       socket.onmessage({data:"heartbeat-v1"});
     }
     now += 30000;
-    t.mock.timers.tick(30000);
+    advance(30000);
     for (const socket of current().sort((a,b) => Number(b.url.hostname === "office24.example") - Number(a.url.hostname === "office24.example"))) {
       now += socket.url.hostname === "office24.example" ? 1 : 100;
       socket.onmessage({data:"pong"});
     }
     await flush();
-    assert.ok(pool.ready(routes[0].office));
+    assert.ok(pool.ready(routes[0].office), JSON.stringify({pass, seen:seen.size,hosts:current().map(s=>s.url.hostname)}));
   }
   assert.equal(seen.size, 25);
   assert.ok(!seen.has("17"));
@@ -4979,7 +5054,8 @@ test("office sampling reaches late approvals without dropping the sender or waki
   for (let i = 0; i < 10; i++) pool.result(choices[24], true, undefined, 1);
   assert.equal(pool.rank(choices)[0].key, "24");
   pool.reset();
-  t.mock.timers.tick(120000);
+  assert.equal(timers.size, 0);
+  advance(120000);
   assert.equal(current().length, 0);
 });
 

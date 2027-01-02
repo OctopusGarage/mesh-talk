@@ -7,6 +7,58 @@ import { hex, unhex, utf8, verify } from "./wire.js";
 import type { PublicDevice } from "./device.js";
 import type { Permission } from "./availability.js";
 
+// One approved office owns custody, cursors and the socket slot. Only the
+// transport address can move, and only between explicitly verified origins.
+export function officeEndpoints(
+  verify: (office: Office) => Promise<boolean>,
+  changed: (key: string) => void,
+) {
+  type Pair = { lan: string; remote: string; url: string; checking?: AbortController; next: number };
+  const pairs = new Map<string, Pair>();
+  function configure(entries: Map<string, {lan: string; remote: string}>) {
+    for (const [key, pair] of pairs) {
+      const next = entries.get(key);
+      if (next?.lan === pair.lan && next.remote === pair.remote) continue;
+      pair.checking?.abort();
+      pairs.delete(key);
+    }
+    for (const [key, entry] of entries)
+      if (!pairs.has(key)) pairs.set(key, { ...entry, url: entry.lan, next: 0 });
+  }
+  function resolve(office: Office) {
+    const pair = pairs.get(office.key);
+    return pair && (office.url === pair.lan || office.url === pair.remote) && pair.url !== office.url
+      ? { ...office, url: pair.url } : office;
+  }
+  // Triggered by an existing foreground connection attempt. Never replay a
+  // deposit, reopen a disabled office or promote an unverified identity.
+  async function probe(office: Office, failed = false) {
+    const pair = pairs.get(office.key);
+    if (!pair || office.url !== pair.url || pair.checking || performance.now() < pair.next ||
+        (!failed && pair.url === pair.lan)) return;
+    pair.next = performance.now() + (failed ? 5000 : 60000);
+    const controller = pair.checking = new AbortController();
+    const url = pair.url === pair.lan ? pair.remote : pair.lan;
+    try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(3500)]);
+      if (await verify({ key: office.key, url, signal }) && !signal.aborted &&
+          pair.checking === controller && pairs.get(office.key) === pair) {
+        pair.url = url;
+        changed(office.key);
+      }
+    } catch { /* Keep the current endpoint until a verified alternative exists. */ }
+    finally { if (pair.checking === controller) pair.checking = undefined; }
+  }
+  function reset() {
+    for (const pair of pairs.values()) {
+      pair.checking?.abort();
+      pair.checking = undefined;
+      pair.next = 0;
+    }
+  }
+  return { configure, resolve, probe, reset };
+}
+
 // The signed gateway projection has independent configured and live LAN budgets.
 export const directoryOfficeLimit = 8 + 8;
 // Three stable watches and one slot to learn about the rest of the approved pool.
@@ -177,7 +229,7 @@ export function officeListener(
     mailbox?: string,
     tail?: number,
   ) => void,
-  status: (office: Endpoint, ready: boolean, rtt?: number) => void,
+  status: (office: Endpoint, ready: boolean, rtt?: number, failure?: unknown) => void,
   fresh?: (projection: object, expires: number) => void,
 ) {
   const links = new Map<string, Link>();
@@ -231,12 +283,13 @@ export function officeListener(
       ? links.get(key(office))
       : (desktop() ?? links.get(key(undefined)));
   }
-  function publish(link: Link) {
+  function publish(link: Link, failure?: unknown) {
     const current = link.office ? link : desktop();
     status(
       link.office,
       !!current?.ready,
       current?.samples ? current.rtt : undefined,
+      failure,
     );
   }
   function stop(link: Link) {
@@ -324,7 +377,7 @@ export function officeListener(
       queue.delete(nextId);
       start(nextId, route, link.failures);
     }
-    function fail() {
+    function fail(reason?: unknown) {
       if (!current()) return;
       const dropped = link.ready;
       stop(link);
@@ -340,7 +393,7 @@ export function officeListener(
       if (!pause && link.failures > 1)
         link.backoff = { until: performance.now() + delay, resume };
       link.timer = setTimeout(resume, delay);
-      publish(link);
+      publish(link, reason);
     }
     function supersede() {
       if (!current()) return;
@@ -355,7 +408,7 @@ export function officeListener(
         if (current()) link.live = enabled;
       });
       if (!current()) return;
-      if (performance.now() - started >= timeoutMs) return fail();
+      if (performance.now() - started >= timeoutMs) return fail("disconnected");
       if (!proof) {
         // An HTTPS-only host does not own a socket or a reconnect timer.
         stop(link);
@@ -396,7 +449,7 @@ export function officeListener(
         socket.onopen = () => {
           if (current()) socket.send(frame);
         };
-      socket.onclose = socket.onerror = fail;
+      socket.onclose = socket.onerror = () => fail("disconnected");
       // A suspended socket or a late verification must never renew a
       // replacement directory. Bound work to one pending verification.
       let verifying = false;
@@ -499,7 +552,7 @@ export function officeListener(
         link.timer = setTimeout(() => {
           if (!current() || socket.readyState !== 1) return fail();
           ping = performance.now();
-          link.timer = setTimeout(fail, timeoutMs);
+          link.timer = setTimeout(() => fail("disconnected"), timeoutMs);
           socket.send("ping");
         }, 30000);
         if (data === "pong" && link.retry?.size) {
@@ -524,7 +577,7 @@ export function officeListener(
         }
       };
     }
-    link.timer = setTimeout(fail, timeoutMs);
+    link.timer = setTimeout(() => fail("disconnected"), timeoutMs);
     void listen().catch(fail);
   }
   function start(id: string, route: Route, failures = 0) {

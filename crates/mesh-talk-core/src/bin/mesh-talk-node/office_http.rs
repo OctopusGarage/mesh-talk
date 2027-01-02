@@ -152,6 +152,45 @@ impl Accounts {
             && !self.revoked(scope)
     }
 }
+/// Restrict the proxy to explicitly listed, currently authorized accounts.
+/// A LAN grant alone must never publish a mailbox or a bridge on the Internet.
+#[derive(Clone)]
+pub(super) struct ProxyAccess(Arc<HashSet<String>>);
+impl ProxyAccess {
+    pub(super) fn new(keys: Vec<String>) -> Option<Self> {
+        if keys.is_empty()
+            || keys.len() > 32
+            || keys
+                .iter()
+                .any(|k| decode::<32>(k).is_err() || k.to_ascii_lowercase() != *k)
+        {
+            return None;
+        }
+        Some(Self(Arc::new(keys.into_iter().collect())))
+    }
+
+    fn check(&self, office: &Office, body: &Value) -> Result<(), Error> {
+        let scope = request_scope(body)?;
+        if !self.0.contains(&scope.account)
+            || !office.accounts.admits(&scope)
+            || office.bridge_allowed(&scope)
+            || body.get("apply").is_some()
+            || !valid_certificate(&scope, body["certificate"].as_str())
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        Ok(())
+    }
+}
+
+fn local_directory_request(action: &str, body: &Value) -> bool {
+    action == "directory"
+        && body["packet"]
+            .as_str()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .is_some_and(|v| v.get("gateways").is_some())
+}
+
 pub(super) struct Office {
     pub(super) lan_directory: std::sync::OnceLock<mesh_talk_core::node::LanOfficeDirectory>,
     exclusions: std::path::PathBuf,
@@ -623,6 +662,7 @@ fn decode_inbox(raw: &[u8], primary: &Scope, limit: usize) -> Result<Vec<Convers
 async fn events<const DESKTOP: bool>(
     State(office): State<Arc<Office>>,
     origin: Option<axum::Extension<HeaderValue>>,
+    proxy: Option<axum::Extension<ProxyAccess>>,
     lifetime: Option<axum::Extension<mesh_talk_core::lan_https::SocketLifetime>>,
     headers: axum::http::HeaderMap,
     ws: axum::extract::ws::WebSocketUpgrade,
@@ -634,6 +674,9 @@ async fn events<const DESKTOP: bool>(
     } else {
         protocol_proof(&headers, &origin.ok_or(StatusCode::FORBIDDEN)?.0, protocol)?
     };
+    if let Some(gate) = &proxy {
+        gate.check(&office, &proof)?;
+    }
     let primary = request_scope(&proof)?;
     let more = proof
         .as_object_mut()
@@ -764,10 +807,10 @@ async fn events<const DESKTOP: bool>(
                 }
             };
             let exchange = |message| {
-                mail_frame(&session, &primary, &permitted, Some(live.clone()), message)
+                mail_frame(&session, &primary, &permitted, Some(live.clone()), message,proxy.is_some())
             };
             let topology = async {
-                if !DESKTOP && office.accounts.admits(&primary)
+                if proxy.is_none() && !DESKTOP && office.accounts.admits(&primary)
                     && let Some(directory) = office.lan_directory.get() {
                     directory.notify(&tx).await;
                 }
@@ -786,6 +829,7 @@ async fn mail_frame(
     permitted: &[ConversationId],
     live: Option<tokio::sync::mpsc::Sender<String>>,
     message: String,
+    proxied: bool,
 ) -> Option<String> {
     #[derive(Deserialize)]
     struct Request {
@@ -794,6 +838,9 @@ async fn mail_frame(
         body: Value,
     }
     let Request { action, id, body } = serde_json::from_str(&message).ok()?;
+    if proxied && local_directory_request(&action, &body) {
+        return None;
+    }
     let scope = request_scope(&body).ok()?;
     let inventory = permitted.is_empty() && public_wake::control(primary);
     let phone = live.is_some() && !office.bridge_allowed(&scope) && office.phone_allowed(&scope);
@@ -857,9 +904,22 @@ async fn http_response(
     office: State<Arc<Office>>,
     action: Path<String>,
     origin: Option<axum::Extension<HeaderValue>>,
+    proxy: Option<axum::Extension<ProxyAccess>>,
     body: Json<Value>,
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
+    if let Some(gate) = proxy
+        && action.0 != "identity"
+    {
+        if !matches!(
+            action.0.as_str(),
+            "challenge" | "deposit" | "read" | "watch" | "directory" | "presence"
+        ) || local_directory_request(&action.0, &body)
+            || gate.check(&office, &body).is_err()
+        {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+    }
     let challenge = action.0 == "challenge";
     let mut response = handler(office, action, origin, body).await.into_response();
     if challenge && response.status() == StatusCode::TOO_MANY_REQUESTS {
@@ -2646,6 +2706,108 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn proxy_loopback_requires_separate_account_consent_and_rejects_lan_controls() {
+        use mesh_talk_core::{identity::account::Account, storage::profile::ProfileStorageLease};
+        let root = tempfile::tempdir().unwrap();
+        let identity = DeviceIdentity::generate();
+
+        let (ed, x) = identity.secret_bytes();
+        let store = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(root.path()).unwrap(),
+            &root.path().join("relay.log"),
+            "test-password",
+            identity,
+        )
+        .unwrap();
+        let phone = DeviceIdentity::generate();
+        let cert = Account::generate().certify(&phone.public().ed25519_pub);
+        let account = hex::encode(cert.account_ed25519_pub);
+        let device = hex::encode(cert.device_ed25519_pub);
+        let grants = root.path().join("grants.json");
+        std::fs::write(
+            &grants,
+            json!([{"role":"account","account":account}]).to_string(),
+        )
+        .unwrap();
+        let (endpoint, office) = router(
+            store,
+            DeviceIdentity::from_secret_bytes(ed, x),
+            &grants,
+            None,
+            "https://example.org".parse().unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
+        let mailbox = format!("4d544633{}", "02".repeat(28));
+        let body = json!({"account":account,"device":device,"mailbox":mailbox,"certificate":hex::encode(cert.signature)});
+        assert!(ProxyAccess::new(vec![]).is_none());
+        assert!(ProxyAccess::new(vec!["01".into()]).is_none());
+        assert!(
+            ProxyAccess::new(vec!["01".repeat(32)])
+                .unwrap()
+                .check(&office, &body)
+                .is_err()
+        );
+        let gate = ProxyAccess::new(vec![account]).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/v1/", listener.local_addr().unwrap());
+        let (stop, done) = tokio::sync::oneshot::channel::<()>();
+        let service = tokio::spawn(mesh_talk_core::lan_https::serve_loopback(
+            listener,
+            endpoint.layer(axum::Extension(gate)),
+            done,
+        ));
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let post = |action: &str, body: &Value| {
+            client
+                .post(format!("{base}{action}"))
+                .header("Content-Type", "application/json")
+                .body(body.to_string())
+        };
+        assert_eq!(post("challenge", &body).send().await.unwrap().status(), 200);
+        assert_eq!(
+            post("challenge", &body)
+                .header("origin", "https://other.example")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            403
+        );
+        let mut restricted = body.clone();
+        restricted["packet"] = json!(json!({"gateways":"00".repeat(32)}).to_string());
+        for action in ["directory", "presence-bridge", "apply", "deny"] {
+            assert_eq!(
+                post(action, &restricted).send().await.unwrap().status(),
+                403
+            );
+        }
+        restricted["certificate"] = json!("ff".repeat(64));
+        assert_eq!(
+            post("challenge", &restricted)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            403
+        );
+        office
+            .accounts
+            .denied
+            .lock()
+            .unwrap()
+            .insert((body["account"].as_str().unwrap().into(), device));
+        assert_eq!(post("challenge", &body).send().await.unwrap().status(), 403);
+        stop.send(()).unwrap();
+        service.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn lan_directory_requires_a_certified_account_and_fresh_proof() {
         use mesh_talk_core::{identity::account::Account, storage::profile::ProfileStorageLease};
         let root = tempfile::tempdir().unwrap();
@@ -2729,6 +2891,7 @@ mod tests {
                 &allowed,
                 phone.then(|| tx.clone()),
                 request.to_string(),
+                false,
             )
         };
         let mut probe = json!({"account":account,"device":device,"mailbox":mailbox,

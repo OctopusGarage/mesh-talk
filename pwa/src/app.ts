@@ -57,6 +57,7 @@ import {
   presencePermissions,
   inboxQueue,
   officeListener,
+  officeEndpoints,
   longPollListener,
 } from "./office.js";
 import { federatedMailbox } from "./mailbox.js";
@@ -447,11 +448,36 @@ const dialog = $("details"),
 const retry = $("deliver"),
   refresh = $("refresh");
 const panel = routePanel(t, locale);
-let savedOffices: Office[] = [];
+type SavedOffice = Office & { alternate?: string };
+let savedOffices: SavedOffice[] = [];
+const endpoints = officeEndpoints(checkOffice, key => {
+  if (officeRoute?.key === key) officeRoute = endpoints.resolve(officeRoute);
+  backups = backups.map(endpoints.resolve);
+  backupOffice = backups[0];
+  longPoll.reset();
+  updateNodes(false);
+  scheduleLease();
+});
+function configureEndpoints() {
+  const pairs = new Map<string, {lan: string; remote: string}>();
+  for (const o of savedOffices) {
+    if (!o.alternate || !allowedOffice(o)) continue;
+    const lan = addressScope(o.url) === "lan" ? o.url : o.alternate;
+    const remote = lan === o.url ? o.alternate : o.url;
+    if (addressScope(lan) === "lan" && addressScope(remote) === "public")
+      pairs.set(o.key, {lan, remote});
+  }
+  endpoints.configure(pairs);
+  if (officeRoute) officeRoute = endpoints.resolve(officeRoute);
+  backups = backups.map(endpoints.resolve);
+  backupOffice = backups[0];
+}
+
 let restrictions: Awaited<ReturnType<typeof readRestrictions>> = [];
 const allowedOffice = (office: Office) => !retiredOffice(office) && !restrictions.some(r => r.key === office.key);
 const officeLives = new Map<string, AbortController>();
 function activeOffice(office: Office) {
+  office = endpoints.resolve(office);
   let life = officeLives.get(office.key);
   if (!life) officeLives.set(office.key, life = new AbortController());
   if (office.lifetimeSignal === life.signal) return office;
@@ -470,6 +496,7 @@ function availableChoice(choice?: OfficeChoice) {
 }
 function applyRestrictions(rows: typeof restrictions) {
   restrictions = rows;
+  configureEndpoints();
   for (const { key } of rows) {
     officeLives.get(key)?.abort();
     officeLives.delete(key);
@@ -486,7 +513,7 @@ function updateNodes(report = true) {
     peer && officeRoute,
     peer && backupOffice,
     [...new Map([...savedOffices, ...backups, ...accountOffices]
-      .filter(allowedOffice).map(o => [o.key, o])).values()],
+      .filter(allowedOffice).map(o => [o.key, endpoints.resolve(o)])).values()],
     listener.desktopStates(),
     restrictions.flatMap(r => r.url ? [{ key: r.key, url: r.url }] : []),
     manageOffice,
@@ -1185,6 +1212,9 @@ async function bind(binding: Binding, fresh = false) {
     ...access.flatMap(r => r.url ? [{key:r.key, url:r.url}] : [])].find(retiredOffice);
   applyRestrictions(legacy ? await changeAccess(legacy, "delete") : access);
   accountOffices = (account ?? []).filter(allowedOffice);
+  endpoints.configure(new Map());
+  savedOffices = (list ?? []).filter(allowedOffice);
+  configureEndpoints();
   backups = orderedOffices(accountOffices);
   backupOffice = backups[0];
   directoryRead = undefined;
@@ -2249,7 +2279,8 @@ function scheduleLease() {
     peer === (recipient ?? accountEndpoint)).catch(() => {});
   const nodes = directoryNodes().map(o => ({
     ...o,
-    participantOnly: accountOffices.some(route => route.presence && route.key === o.key && route.url === o.url) ? true as const : undefined,
+    participantOnly: accountOffices.some(route => route.presence && route.key === o.key &&
+      endpoints.resolve(route).url === o.url) ? true as const : undefined,
   }));
   if (!nodes.length) return stopLease();
   const target = leasePeer(
@@ -4763,9 +4794,13 @@ const listener = officeListener(
     if (office?.key === officeRoute?.key) longPoll.reset();
     invalidate(office);
   },
-  (office, ready, rtt) => {
+  (office, ready, rtt, failure) => {
     if (!office && desktops.length) updateNodes(false);
     if (office && !ready && nearby.delete(office.key)) setBaseHints(baseHints);
+    if (office && !document.hidden && navigator.onLine && linked && !$("privacy-gate").open &&
+        allowedOffice(office) && (ready || failure === "disconnected" ||
+          (failure instanceof ConnectionProblem && (!failure.status || [502,503,504].includes(failure.status)))))
+      void endpoints.probe(office, !ready);
     const dropped = panel.live(office, ready, rtt);
     // A revoked device may never get another ready event. Revalidate the
     // visible projection once on disconnect, not on every reconnect attempt.
@@ -5444,6 +5479,7 @@ refresh.onclick = () => {
 document.addEventListener("visibilitychange", () => {
   historyCheck = undefined;
   if (document.hidden) {
+    endpoints.reset();
     resetEdge();
     tools.cancelInteraction();
     discovery = undefined;
@@ -5485,6 +5521,7 @@ window.addEventListener("online", () => {
   notices?.resume();
   void resumeSentHistory(linked).catch(() => {});
   panel.reset();
+  endpoints.reset();
   listener.networkChanged();
   listener.report();
   if (!directoryTimer) flushDirectoryChange();
@@ -5740,6 +5777,7 @@ async function restoreOfficePicker() {
   const current = list.find(o => o.key === selected?.key) ?? list[0];
   if (current) return showOffices(list, current);
   savedOffices = [];
+  configureEndpoints();
   selectedOffice = undefined;
   officePicker.replaceChildren();
   $("office-picker").hidden = $("office-actions").hidden = true;
@@ -5806,7 +5844,11 @@ function manageOffice(office: Office, anchor: HTMLButtonElement) {
   const heading = $("managed-title");
   error.hidden = result.hidden = true;
   heading.textContent = t("Manage post office", "管理邮局");
-  $("managed-host").textContent = host;
+  const saved = savedOffices.find(o => o.key === office.key);
+  const other = saved?.alternate && (saved.url === office.url ? saved.alternate : saved.url);
+  $("managed-host").textContent = other
+    ? host + " · " + t("Alternate address", "备用地址") + " " + new URL(other).host
+    : host;
   const kind = $("managed-kind");
   kind.hidden = !sharedOffice(office);
   kind.textContent = t("The standard and preview apps share this public office.", "正式版和开发版共用此公网邮局。");
@@ -5932,8 +5974,17 @@ async function selectOffice(office: Office, verified = false) {
     const limits = await readRestrictions();
     const prior = limits.find(r => r.key === office.key);
     if (prior && (!verified || prior.url)) throw Error(t("Office is off on this device.", "本机已停用该邮局。"));
-    const list = (await localPreference<Office[]>("office-list")) ?? [];
-    const next = [office, ...list.filter((o) => o.key !== office.key)];
+    const list = (await localPreference<SavedOffice[]>("office-list")) ?? [];
+    const previous = list.find(o => o.key === office.key);
+    const candidates = [previous?.url, previous?.alternate,
+      ...accountOffices.filter(o => o.key === office.key && o.presence).map(o => o.url)];
+    const scope = addressScope(office.url);
+    const alternate = candidates.find(url => url && (
+      (scope === "lan" && addressScope(url) === "public") ||
+      (scope === "public" && addressScope(url) === "lan")));
+    const entry = alternate && (verified || previous?.url === office.url || previous?.alternate === office.url)
+      ? { ...office, alternate } : office;
+    const next = [entry, ...list.filter((o) => o.key !== office.key)];
     await localPreference("office-list", next);
     await localPreference("post-office", office);
     if (prior) {
@@ -5941,7 +5992,11 @@ async function selectOffice(office: Office, verified = false) {
       setBaseHints(baseHints);
       officeChanges?.postMessage("changed");
     }
-    showOffices(next.filter(allowedOffice), office);
+    showOffices(next.filter(allowedOffice), entry);
+    if (alternate && entry !== office) {
+      officeChanges?.postMessage("changed");
+      scheduleLease();
+    }
   });
 }
 let selectedOffice: Endpoint;
@@ -6222,6 +6277,7 @@ function showTransit() {
 }
 function showOffices(list: Office[], office: Office) {
   savedOffices = list;
+  configureEndpoints();
   updateNodes();
   $("office-guide").hidden = true;
   officeStatus.textContent = "";
