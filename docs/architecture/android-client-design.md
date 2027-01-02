@@ -826,8 +826,8 @@ the earliest deadline. Hide due rows using elapsed time before requesting
 another projection. A window without deadlines schedules no work.
 
 Submit a [conversation search](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/ConversationSearch.kt)
-explicitly. Search the selected account's latest 2,000 canonical rows,
-including Message Yourself, with Core's case-insensitive matcher. Apply the
+explicitly. Search the latest 2,000 canonical rows in the selected private
+chat, Message Yourself or group with Core's case-insensitive matcher. Apply the
 phone's visibility rules before matching or counting. Retain at most 200
 logical IDs, signal further matches with a plus sign and never cache bodies.
 Each jump resolves the current window again. A new query, closing search
@@ -1197,9 +1197,17 @@ status and a new preview attempt once ready. Do not poll or decode again
 for each received chunk. Release the thumbnail when the row leaves the
 composition. Save and forward the original file, including animation.
 
-Measure first view, scrolling and lock latency with large animated images
-on hardware. Animated playback, sticker library management and sticker
-label search remain separate acceptance work.
+Use the same [recent search](../ARCHITECTURE.md#recent-search-references)
+for visible sticker labels and fallback emoji. A v1 sticker has only the
+fallback. A v2 sticker can also match a label from an uninstalled pack.
+Exclude the encoded filename, pack ID, suggested save name, protected
+messages and recalls. A match reads no image bytes, changes no download
+decision and returns only the logical ID to the phone. Keep text actions
+such as copying independent of sticker search.
+
+Measure first view, scrolling, search and lock latency with large animated
+images on hardware. Animated playback and sticker library management remain
+separate acceptance work.
 
 ### Record and play voice messages
 

@@ -870,6 +870,44 @@ fn clear_local_history_only_removes_this_members_rows_and_still_accepts_new_mess
 }
 
 #[test]
+fn group_sticker_search_uses_the_visible_label_and_exact_received_id() {
+    use crate::tests::attachments::{SUN_STICKER, sticker_png};
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (owner, phone, group) = joined_group(&a, &b);
+    let upload = owner
+        .begin_file(group.clone(), SUN_STICKER.into(), true)
+        .unwrap();
+    upload.write_chunk(sticker_png()).unwrap();
+    owner.submit_file(upload).unwrap().unwrap();
+    let received = || {
+        phone
+            .group_history(group.clone(), None)
+            .ok()?
+            .messages
+            .into_iter()
+            .find(|row| {
+                row.attachment
+                    .as_ref()
+                    .is_some_and(|card| card.sticker.is_some())
+            })
+    };
+    wait_for(|| received().is_some());
+    let row = received().unwrap();
+    let find = |query: &str| {
+        phone
+            .find_group_messages(group.clone(), query.into())
+            .unwrap()
+            .ids
+    };
+    assert_eq!(find("早安"), std::slice::from_ref(&row.id));
+    assert_eq!(find("🖼️"), [row.id]);
+    assert!(find("mt-sticker").is_empty());
+    phone.lock().unwrap();
+    owner.lock().unwrap();
+}
+
+#[test]
 fn group_image_can_be_previewed_and_forwarded_once_to_self() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();

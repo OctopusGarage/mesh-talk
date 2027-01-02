@@ -267,6 +267,13 @@ fn sticker_media_crosses_a_live_private_route_without_an_installed_pack() {
     let card = row.attachment.unwrap();
     assert_eq!(card.name, "早安.png");
     assert_eq!(card.sticker.unwrap().label.as_deref(), Some("早安"));
+    assert_eq!(
+        reader
+            .find_messages(first.clone(), "早安".into())
+            .unwrap()
+            .ids,
+        std::slice::from_ref(&row.id)
+    );
     let status = || {
         reader
             .attachment_status(first.clone(), row.id.clone())

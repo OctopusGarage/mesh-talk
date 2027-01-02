@@ -1683,6 +1683,14 @@ traverse broader history to establish identity deduplication and causal order.
 This is a recent-window search. Its cost depends on the number of eligible
 conversations, selected bodies and whether their ranks are ready.
 
+`Node::search_recent_conversation` lets a host choose the visible text of
+each row in one authorized conversation. It may omit a row, use the body
+or supply a display label derived from the row's existing metadata. Core
+skips recalls before the callback and matches the chosen text before
+counting results. The same window, ordering, deadlines and references
+apply. The callback has no reason to read attachment bytes. Global search
+and the existing text filters keep their body-only semantics.
+
 `Node::search_context` resolves an exact reference through the same conversation
 eligibility and canonical history owners. Missing, zero, expired or recalled
 targets are unavailable. A found context contains the target and up to 25

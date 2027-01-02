@@ -66,6 +66,15 @@ fn sticker_cards_use_compatible_labels_and_only_verified_media() {
         assert_eq!(sticker.label.as_deref(), label);
         assert_eq!(card.name, suggested);
         assert!(card.media && card.encrypted);
+        let matches = phone.find_messages(own.clone(), fallback.into()).unwrap();
+        assert_eq!(matches.ids.first(), Some(&row.id));
+        if let Some(label) = label {
+            let query = format!(" {} {fallback} ", label.to_uppercase());
+            assert_eq!(
+                phone.find_messages(own.clone(), query).unwrap().ids,
+                std::slice::from_ref(&row.id)
+            );
+        }
         assert_eq!(
             phone
                 .attachment_preview(own.clone(), row.id.clone())
@@ -80,17 +89,18 @@ fn sticker_cards_use_compatible_labels_and_only_verified_media() {
     }
     assert_eq!(phone.draft(own.clone()).unwrap().text, "still editing");
     let card = phone.history(own.clone(), 1).unwrap().pop().unwrap();
-    assert!(
-        phone
-            .find_messages(own.clone(), "mt-sticker".into())
-            .unwrap()
-            .ids
-            .is_empty()
-    );
+    let find = |query: &str| phone.find_messages(own.clone(), query.into()).unwrap().ids;
+    assert_eq!(find("⭐").len(), 2);
+    assert_eq!(find("MoRNI").len(), 1);
+    for hidden in ["mt-sticker", ".png", "pack:sky", "still editing"] {
+        assert!(find(hidden).is_empty());
+    }
     let page = phone.message_window(own.clone(), None).unwrap();
     phone
         .clear_local_history(own.clone(), page.history_revision, card.id.clone())
         .unwrap();
+    assert!(find("早安").is_empty());
+    assert!(find("⭐").is_empty());
     assert!(phone.attachment_preview(own.clone(), card.id).is_err());
     phone.lock().unwrap();
 }

@@ -2,12 +2,19 @@
 //! uses verified peer proofs and durable account history; routing remains separate.
 
 use super::conversation::{account_conversation_id, dm_conversation_id};
-use super::{Node, SearchHit};
+use super::{HistoryEntry, MessageDestination, Node, SearchHit};
 use crate::eventlog::event::{ConversationId, EventId};
 use crate::identity::device::PublicIdentity;
 use crate::node::NodeError;
 
 const RECENT_HISTORY_LIMIT: usize = 2000;
+
+/// The text a host currently displays for a canonical history row. Selecting
+/// the body moves the existing bytes into a hit without making another copy.
+pub enum SearchText {
+    Body,
+    Label(String),
+}
 
 /// Exact history identity, kept distinct from a result's display/account binding.
 /// A missing ID is explicitly unavailable; it must never be resolved by text/time.
@@ -107,7 +114,12 @@ impl Node {
         query: &str,
         limit: usize,
     ) -> Result<RecentSearchResults, super::NodeError> {
-        self.search_recent_in(query, limit, || self.search_conversations(), |_| true)
+        self.search_recent_in(
+            query,
+            limit,
+            || self.search_conversations(),
+            |_| Some(SearchText::Body),
+        )
     }
 
     /// Search a single account conversation, including Message Yourself.
@@ -122,19 +134,11 @@ impl Node {
         limit: usize,
         visible: impl Fn(&super::HistoryEntry) -> bool,
     ) -> Result<RecentSearchResults, super::NodeError> {
-        self.search_recent_in(
+        self.search_recent_conversation(
+            &MessageDestination::Account(account.to_owned()),
             query,
             limit,
-            || {
-                Ok(vec![SearchConversation {
-                    id: account_conversation_id(&self.account_id(), account),
-                    target: account.to_owned(),
-                    account_id: Some(account.to_owned()),
-                    label: account.to_owned(),
-                    source: SearchSource::Account(account.to_owned()),
-                }])
-            },
-            visible,
+            |entry| visible(entry).then_some(SearchText::Body),
         )
     }
 
@@ -147,20 +151,50 @@ impl Node {
         limit: usize,
         visible: impl Fn(&super::HistoryEntry) -> bool,
     ) -> Result<RecentSearchResults, NodeError> {
+        self.search_recent_conversation(
+            &MessageDestination::Channel(channel),
+            query,
+            limit,
+            |entry| visible(entry).then_some(SearchText::Body),
+        )
+    }
+
+    /// Search one authorized conversation using its current presentation.
+    /// Omit hidden rows with `None`. Derive labels from the supplied metadata
+    /// only, without fetching attachments or consulting another transcript.
+    /// The projection changes neither the selected window nor hit identity.
+    pub fn search_recent_conversation(
+        &self,
+        destination: &MessageDestination,
+        query: &str,
+        limit: usize,
+        project: impl Fn(&HistoryEntry) -> Option<SearchText>,
+    ) -> Result<RecentSearchResults, NodeError> {
         self.search_recent_in(
             query,
             limit,
             || {
-                let target = hex::encode(channel.as_bytes());
-                Ok(vec![SearchConversation {
-                    id: channel,
-                    label: target.clone(),
-                    target,
-                    account_id: None,
-                    source: SearchSource::Channel,
+                Ok(vec![match destination {
+                    MessageDestination::Account(account) => SearchConversation {
+                        id: account_conversation_id(&self.account_id(), account),
+                        target: account.clone(),
+                        account_id: Some(account.clone()),
+                        label: account.clone(),
+                        source: SearchSource::Account(account.clone()),
+                    },
+                    MessageDestination::Channel(channel) => {
+                        let target = hex::encode(channel.as_bytes());
+                        SearchConversation {
+                            id: *channel,
+                            label: target.clone(),
+                            target,
+                            account_id: None,
+                            source: SearchSource::Channel,
+                        }
+                    }
                 }])
             },
-            visible,
+            project,
         )
     }
 
@@ -169,7 +203,7 @@ impl Node {
         query: &str,
         limit: usize,
         conversations: impl FnOnce() -> Result<Vec<SearchConversation>, NodeError>,
-        visible: impl Fn(&super::HistoryEntry) -> bool,
+        project: impl Fn(&HistoryEntry) -> Option<SearchText>,
     ) -> Result<RecentSearchResults, NodeError> {
         let q = query.trim().to_lowercase();
         let mut response = RecentSearchResults {
@@ -211,12 +245,15 @@ impl Node {
                 }) {
                     continue;
                 }
-                if entry.recalled
-                    || !visible(&entry)
-                    || !String::from_utf8_lossy(&entry.text)
-                        .to_lowercase()
-                        .contains(&q)
-                {
+                if entry.recalled {
+                    continue;
+                }
+                let text = match project(&entry) {
+                    Some(SearchText::Body) => entry.text,
+                    Some(SearchText::Label(label)) => label.into_bytes(),
+                    None => continue,
+                };
+                if !String::from_utf8_lossy(&text).to_lowercase().contains(&q) {
                     continue;
                 }
                 let message_id = (entry.id != EventId::new([0; 32])).then_some(entry.id);
@@ -235,7 +272,7 @@ impl Node {
                     },
                 };
                 let hit = ReferencedSearchHit {
-                    hit: conversation.hit(entry.from_me, entry.who, entry.text, entry.wall_clock),
+                    hit: conversation.hit(entry.from_me, entry.who, text, entry.wall_clock),
                     reference,
                     expires_at_ms: entry.expires_at_ms.into_iter().chain(chat_deadline).min(),
                 };

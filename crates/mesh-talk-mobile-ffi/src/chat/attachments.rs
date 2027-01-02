@@ -29,7 +29,7 @@ pub struct StickerCard {
 }
 
 impl StickerCard {
-    fn read(file: &FileHistoryInfo) -> Option<Self> {
+    pub(super) fn read(file: &FileHistoryInfo) -> Option<Self> {
         if !sticker::valid_manifest(&file.name, &file.mime, file.size, file.media) {
             return None;
         }

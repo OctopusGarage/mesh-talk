@@ -921,6 +921,21 @@ async fn search_context_channel_uses_canonical_exact_identity() {
             message_id: Some(history[0].id),
         }
     );
+    let projected = node
+        .search_recent_conversation(
+            &MessageDestination::Channel(channel),
+            "SuNrIsE",
+            1,
+            |entry| {
+                assert!(!entry.recalled);
+                (entry.id == history[0].id).then(|| SearchText::Label("Sunrise 🌅".into()))
+            },
+        )
+        .unwrap();
+    assert_eq!(projected.hits.len(), 1);
+    assert_eq!(projected.hits[0].reference, selected.hits[0].reference);
+    assert_eq!(projected.hits[0].hit.text, "Sunrise 🌅".as_bytes());
+    assert!(node.search_recent("Sunrise").unwrap().hits.is_empty());
     // Sent rows and equal text in another group never prove a local arrival.
     assert_eq!(
         node.retained_message_arrivals(&[

@@ -260,7 +260,9 @@ pub use runtime::{
     NodeRuntime, RetiredNode, RuntimeConfig, RuntimeError, RuntimeEvents, RuntimeIdentity,
     RuntimeNetworkOptions,
 };
-pub use search::{RecentSearchResults, ReferencedSearchHit, SearchContext, SearchReference};
+pub use search::{
+    RecentSearchResults, ReferencedSearchHit, SearchContext, SearchReference, SearchText,
+};
 pub use session::request_round;
 pub use ui_state::DesktopUiRevisions;
 

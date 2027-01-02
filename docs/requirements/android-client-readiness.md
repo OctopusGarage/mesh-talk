@@ -460,7 +460,12 @@ Verify the first edit keeps every character and the new field starts empty.
 Send a labelled photo from the phone, then v1 and v2 media from desktop
 without installing the pack. Read the first ready transfer immediately,
 before a durable copy is guaranteed. Check the fallback before download, the
-thumbnail, quote, accessible label and safe save name. Compare the saved
+thumbnail, quote, accessible label and safe save name. Run
+`group_sticker_search_uses_the_visible_label_and_exact_received_id`.
+Search by label and fallback before opening the image in a private chat,
+Message Yourself and a group. Check duplicate matches, an uninstalled
+pack, hidden contacts and local history clearing. Confirm a jump selects
+the right message and search alone cannot accept a transfer. Compare the saved
 bytes to the original. Try a provider-supplied reserved name, an invalid
 label, a renamed file and 3 MiB plus one byte with unknown size. A protected
 selection cannot become a sticker. Lock during a read, reopen a different

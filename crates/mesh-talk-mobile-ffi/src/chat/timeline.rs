@@ -2,7 +2,7 @@
 //! or time-based cursor. A missing message never resolves to a nearby one.
 use super::*;
 use crate::MobileSession;
-use mesh_talk_core::node::{HistoryEntry, SearchContext, SearchReference};
+use mesh_talk_core::node::{HistoryEntry, SearchContext, SearchReference, SearchText};
 
 const RECENT: usize = 40;
 const MATCH_LIMIT: usize = 200;
@@ -32,6 +32,25 @@ pub(super) fn visible_text(entry: &HistoryEntry) -> bool {
         && entry.file.is_none()
         && entry.forwarded.is_none()
         && entry.text.len() <= MAX_TEXT
+}
+
+// Search may match the visible metadata of a sticker. It does not make the
+// attachment a text message for copying, quoting or forwarding.
+fn searchable_text(entry: &HistoryEntry) -> Option<SearchText> {
+    if entry.id == EventId::new([0; 32]) {
+        return None;
+    }
+    if visible_text(entry) {
+        return Some(SearchText::Body);
+    }
+    if entry.recalled || entry.protection.is_some() || entry.forwarded.is_some() {
+        return None;
+    }
+    let card = attachments::StickerCard::read(entry.file.as_ref()?)?;
+    Some(SearchText::Label(match card.label {
+        Some(label) => format!("{label} {}", card.fallback),
+        None => card.fallback,
+    }))
 }
 
 impl State {
@@ -344,19 +363,10 @@ impl State {
         if query.len() > 4096 || query.trim().is_empty() {
             return Err(MobileError::InvalidInput);
         }
-        let visible =
-            |entry: &HistoryEntry| entry.id != EventId::new([0; 32]) && visible_text(entry);
-        let matches = match &target {
-            MessageDestination::Account(peer) => {
-                self.node
-                    .search_recent_account_where(peer, query, MATCH_LIMIT + 1, visible)
-            }
-            MessageDestination::Channel(id) => {
-                self.node
-                    .search_recent_channel_where(*id, query, MATCH_LIMIT + 1, visible)
-            }
-        }
-        .map_err(unavailable)?;
+        let matches = self
+            .node
+            .search_recent_conversation(&target, query, MATCH_LIMIT + 1, searchable_text)
+            .map_err(unavailable)?;
         let truncated = matches.hits.len() > MATCH_LIMIT;
         let ids = matches
             .hits

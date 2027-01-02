@@ -2533,6 +2533,10 @@
             "reference": "docs/ARCHITECTURE.md#recent-search-references"
           },
           {
+            "name": "A selected conversation can match visible metadata before counting results. The projection skips recalls, preserves exact references and leaves global body search unchanged.",
+            "reference": "docs/ARCHITECTURE.md#recent-search-references"
+          },
+          {
             "name": "Exact context remains namespace-scoped, caps output at 51 canonical rows and omits recalled re-edit plaintext. Search excludes recalled and expired targets. History navigation retains the exact redacted recall anchor.",
             "reference": "docs/ARCHITECTURE.md#recent-search-references"
           },

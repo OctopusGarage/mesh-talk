@@ -105,7 +105,7 @@
             "reference": "docs/architecture/android-client-design.md#take-a-photo-or-record-a-video"
           },
           {
-            "name": "Recognize only canonical sticker media, preserve its label and fallback, enforce the 3 MiB limit and verify the current retained artwork before display.",
+            "name": "Recognize only canonical sticker media, search its label and fallback without opening files or matching wire names, enforce the 3 MiB limit and verify retained artwork before display.",
             "reference": "docs/architecture/android-client-design.md#send-and-display-stickers"
           },
           {
