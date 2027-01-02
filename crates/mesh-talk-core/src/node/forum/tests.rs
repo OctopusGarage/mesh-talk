@@ -615,68 +615,31 @@ fn moments_reject_invalid_bodies_and_reclaim_a_full_page_slot_after_deletion() {
     assert!(node.nearby_page(0).unwrap().0.is_empty());
 }
 
+mod physical;
+
 /// Pair two isolated test processes via a trusted control channel carrying only
 /// signed public announcements. Set MESH_FORUM_TEST_LOCAL and MESH_FORUM_TEST_PEER
 /// to the host IPs, and MESH_FORUM_TEST_ROLE to author or reader.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires two physical hosts and a public announcement exchange"]
 async fn physical_forum_exchange() {
-    use crate::discovery::announce::{decode, encode};
-    use std::io::Write;
-    let line = || {
-        let mut text = String::new();
-        std::io::stdin().read_line(&mut text).unwrap();
-        text.trim().to_string()
-    };
-    let signal = |s: &str| {
-        println!("FORUM_TEST {s}");
-        std::io::stdout().flush().unwrap();
-    };
-    let local = std::env::var("MESH_FORUM_TEST_LOCAL")
-        .unwrap()
-        .parse::<Ipv4Addr>()
-        .unwrap();
-    let peer = std::env::var("MESH_FORUM_TEST_PEER")
-        .unwrap()
-        .parse::<Ipv4Addr>()
-        .unwrap();
+    use physical::{Host, Presence, connect, line, signal};
     let role = std::env::var("MESH_FORUM_TEST_ROLE").unwrap();
-    let socket = TcpListener::bind((local, 0)).await.unwrap();
-    let key = DeviceIdentity::generate();
-    let account = Account::generate();
-    let own = Announce::new_with_account(
-        &key,
-        &account,
-        "forum-test",
-        socket.local_addr().unwrap().port(),
-    );
-    signal(&hex::encode(encode(&own)));
-    let other = decode(&hex::decode(line()).unwrap()).unwrap();
     let temp = tempfile::tempdir().unwrap();
-    let (node, _, _) = node_with_files(temp.path(), key, account, &other);
-    node.set_forum_host_guard(|| true);
-    node.configure_privacy(
+    let Host {
+        node,
+        other,
+        physical,
+        server,
+    } = connect(
         temp.path(),
-        "pw",
-        &own,
-        Arc::new(DiscoveryVisibility::new(true)),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        "MESH_FORUM_TEST_PEER",
+        Presence::Seeded,
     )
-    .unwrap();
-    let physical = node.direct_physical_link(
-        socket.local_addr().unwrap(),
-        SocketAddr::from((peer, other.tcp_port)),
-    );
-    {
-        let mut roster = node.roster.lock().unwrap();
-        roster.forget(&other.public());
-        if physical {
-            roster.update(&other, peer.into(), &node.user_id());
-        } else {
-            roster.update_routed(&other, peer.into(), &node.user_id());
-        }
-    }
+    .await;
     let id = [83; 16];
-    let server = tokio::spawn(node.clone().run_inbound_connections_for_test(socket));
     if role == "author" {
         node.nearby_write(Some(id), Some(0), Some("physical forum fixture"))
             .unwrap();

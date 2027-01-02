@@ -12,15 +12,29 @@ async fn scan(
     expected: usize,
 ) -> (usize, usize) {
     reader.connect(source);
-    let peer = source.node.user_id();
-    let commits = || reader.node.storage.database().successful_write_commits();
+    scan_peer(&reader.node, &source.node.user_id(), post, phase, expected).await
+}
+
+pub(super) async fn scan_peer(
+    reader: &Arc<Node>,
+    peer: &str,
+    post: Post,
+    phase: &str,
+    expected: usize,
+) -> (usize, usize) {
+    let commits = || reader.storage.database().successful_write_commits();
     let before = commits();
     let start = Instant::now();
     let mut bytes = 0;
     let mut received = 0;
     let mut peak = 0;
     for turns in 1..=256 {
-        let turn = reader.api().pull_selective(&peer, post, 0).await.unwrap();
+        let turn = reader
+            .discussion_session()
+            .unwrap()
+            .pull_selective(peer, post, 0)
+            .await
+            .unwrap();
         assert!(turn.bytes <= wire::TURN_BYTES && turn.received <= 3 * HISTORY_PAGE);
         assert_eq!(turn.matched, 1);
         bytes += turn.bytes;

@@ -334,13 +334,46 @@ must pass. This seeds signed discovery observations and exercises live
 transport, changes of scope and offline favorites. It does not test automatic
 discovery. Record whether the participants reported `lan` or `routed`.
 
+For [selective relay on a physical LAN](../../crates/mesh-talk-core/src/node/forum/tests/discussions/exchange/carrier/selective/physical.rs),
+run the same ignored test on all three hosts. Select
+`physical_selective_relay` for 9 comments with 4 selected or
+`physical_selective_capacity` for 260 with 192 selected. Use the same
+flags, role and address variables as above. Each profile is disposable.
+Keep the control channel open through both legs and bound each wait.
+For these two selective scenarios forward each complete pairing payload
+(`<decimal UDP port> <hex signed announcement>`) and the phase markers.
+The trusted channel pins the UDP endpoint and expected identity. The
+signed announcement supplies the TCP port. Allow both independently
+allocated ports, as operating systems can reserve different ranges.
+Only a matching signed datagram received over the physical interface
+establishes presence. The normal discovery sender targets that peer
+every two seconds after its initial burst. The listener and sender retire
+together on profile close. This checks ongoing unicast discovery and
+leaves multicast discovery untested.
+
+1. Start `author` and `carrier` as peers. Set `MESH_FORUM_TEST_NEXT` on
+   the carrier to the reader's address. Exchange announcements, forward
+   `published` to the carrier and `stored` to the author. The carrier has
+   closed its listener and profile. Require a successful author process exit.
+2. Send `restart` to the carrier. Start a fresh `reader` whose only peer
+   is the carrier. Exchange their new announcements. The carrier reopens
+   its profile and replies to a privately saved comment. Forward
+   `reopened` to the reader, `stop` to the carrier, `stopped` to the reader
+   and `finish` to the carrier. Require both processes to pass.
+
+The reader checks the exact selected set and the new reply with its
+parent unavailable. After Stop it clears cached comments and pulls again.
+The stopped comment must remain saved on the carrier and absent from the
+fresh pull. Each unchanged scan must commit zero writes. See
+[measurement scope](../performance-requirements.md#selective-relay-capacity-and-fairness).
+
 ### Native discussion sessions
 
 A trusted host opens a [discussion session](../../crates/mesh-talk-core/src/node/forum/discussions.rs)
 for one unlocked node. Local calls belong on its profile worker. Publishing
 with an explicit policy creates the original and signed discussion grant
 atomically. Existing publishing callers keep discussions disabled. The
-[discussion grant](../../GLOSSARY.md#forum-discussions) does not permit serving
+[discussion grant](../glossary.md#forum-discussions) does not permit serving
 a revision. Joining requires a verified live post, an exact revision request
 to an eligible provider and a matching author grant.
 

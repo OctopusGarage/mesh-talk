@@ -382,6 +382,7 @@
         ]
       },
       "escalation": [
+        "Run physical_selective_relay and physical_selective_capacity on three LAN hosts using the optional redistribution guide. Require author process exit, carrier profile reopen, private parent exclusion, no unchanged writes and a fresh pull after Stop.",
         "Run scripts/forum-discussion-rehearsal.sh relay for selective relay changes. Repeat capacity, chat and churn measurements on an isolated LAN and a release desktop before rollout.",
         "Run scripts/forum-discussion-rehearsal.sh scale for the 100,000-account layouts and disk-full on macOS for isolated filesystem exhaustion. Record separate release latency, storage and physical device evidence.",
         "Stop the post author before interaction. Verify reader exchange on physical devices with third-party carrying off, including interrupted progress and scope changes.",

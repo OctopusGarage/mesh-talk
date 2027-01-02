@@ -3130,6 +3130,50 @@ traffic on otherwise idle hosts. Measure physical LAN traffic and release
 desktop memory separately. The 1,000 keys exercise duplicate handling
 in the store, without creating 1,000 network connections.
 
+##### Physical LAN acceptance
+
+Run both [paired LAN scenarios](architecture/communication-channels.md#optional-redistribution)
+with disposable profiles. Leave the 15-second public presence lease in
+force. Each live leg owns one UDP socket alongside its TCP listener. The
+existing discovery sender unicasts to one pinned peer. After its startup
+burst it sends once every two seconds. Stop and join both activities before
+opening the next leg. Check that the author process has exited before the
+carrier reopens its profile and writes a reply to the privately saved parent.
+
+Two three-host runs of `physical_selective_capacity` used a fresh Windows
+11 reader. An Apple M2 on macOS 15.4.1 and an Intel Mac on macOS 12.7.6
+swapped the author and carrier roles. Both Macs used the same x86-64
+test binary, with Rosetta on the M2. Both runs produced the following
+totals over the LAN. The carrier retained 192 selections, one
+private save and 67 cached comments from the original 260. Its new reply
+accounts for the extra body on the second leg. The reader cleared its
+comment cache after the carrier stopped supplying one selected original.
+
+| Pull | New objects | Turns | V5 bytes | Receiver commits |
+| --- | ---: | ---: | ---: | ---: |
+| Carrier from author | 260 | 66 | 105,394 | 260 |
+| Repeat | 0 | 4 | 8,660 | 0 |
+| Reader from reopened carrier | 193 | 49 | 79,294 | 193 |
+| Repeat | 0 | 2 | 6,350 | 0 |
+| Reader after Stop and cache reclamation | 192 | 48 | 78,842 | 192 |
+| Repeat | 0 | 2 | 6,318 | 0 |
+
+| Carrier | Initial pull | Windows reader with author offline | After Stop and cache reclamation |
+| --- | ---: | ---: | ---: |
+| Apple M2 | 13.48 s | 23.96 s | 27.03 s |
+| Intel Mac | 15.92 s | 16.56 s | 19.00 s |
+
+The largest turn used 5,535 V5 bytes. The smaller nine-comment scenario
+delivered four selections plus the reply, then three selections plus
+the reply after Stop. Neither scenario delivered the private parent.
+Counts exclude discovery, control, post retrieval, Noise and TCP/IP
+overhead. These are individual observations from test builds with the
+test KDF on a shared LAN. The reader initiated each pull. Check
+inbound TCP separately on each intended supplier. On the tested Windows
+host an independent LAN listener also timed out, while routed TCP worked.
+Windows serving on that LAN, multicast discovery, sustained chat under
+load, isolated-network timing and release desktop memory remain unqualified.
+
 #### Adaptive relay inventories
 
 The [third-stage experiment](../tools/forum-prototype/README.md#restart-and-adaptive-partitions)

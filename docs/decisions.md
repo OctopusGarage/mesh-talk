@@ -4747,6 +4747,12 @@ pass. Reset them with the corresponding scan. Reuse the bounded supplier
 positions and evict before allocating another entry. Never infer durable
 possession, eligibility or a public count from these hints.
 
+For [physical forum acceptance](architecture/communication-channels.md#optional-redistribution),
+pair each LAN leg with signed announcements and renew presence through
+the discovery transport. Keep normal expiry in force across long scans.
+Require author process exit before the carrier reopens its profile and
+the fresh reader joins. Count protocol bytes separately from discovery.
+
 ## Keep local GUI validation off the developer’s foreground desktop
 
 Local automation shares the developer’s keyboard and pointer. Select background-safe

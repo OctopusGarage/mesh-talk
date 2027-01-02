@@ -199,7 +199,7 @@ See [Message forwarding](features/message-forwarding.md).
 **Message follow-up**:
 A private, device-local marker pointing to an exact original message until the
 local user marks it done. It creates no saved copy, reminder or read receipt.
-See [Follow-ups](docs/help/topics/history.md#flag-a-message-for-follow-up).
+See [Follow-ups](help/topics/history.md#flag-a-message-for-follow-up).
 
 **Message favorite**:
 An account-owned saved item containing one or more ordered message snapshots and
@@ -223,7 +223,7 @@ _Avoid_: device clone, device revocation, live synchronization.
 A **post relay selection** is a reader's choice on one device to save and
 serve one signed post revision with the author's permission. A new revision
 requires another choice. Stopping relay keeps the private save. See
-[optional redistribution](docs/architecture/communication-channels.md#optional-redistribution).
+[optional redistribution](architecture/communication-channels.md#optional-redistribution).
 
 **Discussion grant** binds a post's author account and post ID to an explicit
 signed policy for public interactions. It survives ordinary edits. A post
@@ -233,12 +233,12 @@ A **selective grant** permits comments, replies and deletion. It cannot
 authorize votes. A **comment relay selection** keeps one other author's
 signed comment or reply on this device and allows it to supply the object
 or its later removal proof. It grants no permission for the parent, other
-comments or the post. See [selective discussions](docs/architecture/forum-selective-relay.md#native-selective-discussions).
+comments or the post. See [selective discussions](architecture/forum-selective-relay.md#native-selective-discussions).
 
 A **private comment save** keeps the signed object on one device across
 ordinary cache clearing. It creates no public offer. Stopping a comment
 relay leaves this save in place unless the comment has been deleted.
-See [desktop relay controls](docs/architecture/forum-selective-relay.md#desktop-relay-controls).
+See [desktop relay controls](architecture/forum-selective-relay.md#desktop-relay-controls).
 
 **Discussion offer** is a device's voluntary announcement of a grant ID to
 an eligible peer. It carries no reading list, vote count or delivery receipt.
@@ -251,7 +251,7 @@ without becoming its actor.
 
 In the earlier development format, **vote heads** are the verified actions for one discussion and reacting
 account that have no admitted successors. An unresolved predecessor prevents
-a confirmed local vote. See [native discussion sessions](docs/architecture/communication-channels.md#native-discussion-sessions).
+a confirmed local vote. See [native discussion sessions](architecture/communication-channels.md#native-discussion-sessions).
 
 ## Mesh Drive
 

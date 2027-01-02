@@ -6273,6 +6273,14 @@ Retain the ordinary lease and business deadlines. Start publication only for liv
 hosts, capture no Node/profile owners, and stop and join it before host/profile
 retirement on success or panic. The linked-device reconnect fixture and private
 availability policy/reannouncement control own this boundary.
+For multi-page physical transfers, keep the control-channel announcement as
+the expected peer identity. Require fresh datagrams on the data network.
+The [forum LAN fixture](../crates/mesh-talk-core/src/node/forum/tests/physical.rs)
+uses the discovery sender on each live leg of `physical_selective_capacity`
+and retires it with the paired listener before reopening the carrier.
+Allocate the ephemeral TCP and UDP ports independently and exchange the
+bound endpoints. A TCP allocation can fall in a UDP exclusion range on
+Windows. Exercise both the initial pairing and a second pairing on reopen.
 For manually driven recovery without discovery, renew signed presence on the
 original live edges before each bounded recovery window. Exclude stopped bridges
 and outsiders. The three-LAN group chain tests check exact message arrival, a
