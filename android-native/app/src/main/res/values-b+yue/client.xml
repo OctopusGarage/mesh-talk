@@ -404,4 +404,7 @@
     <string name="video_play">播放影片</string>
     <string name="video_pause">暫停影片</string>
     <string name="video_error">呢部裝置播唔到呢段影片。</string>
+    <string name="image_qr">辨認二維碼</string>
+    <string name="image_qr_empty">搵唔到可辨認嘅二維碼。</string>
+    <string name="image_qr_result">二維碼內容</string>
 </resources>

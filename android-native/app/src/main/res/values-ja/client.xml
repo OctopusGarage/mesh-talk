@@ -404,4 +404,7 @@
     <string name="video_play">動画を再生</string>
     <string name="video_pause">動画を一時停止</string>
     <string name="video_error">この端末で動画を再生できませんでした。</string>
+    <string name="image_qr">QR コードを読み取る</string>
+    <string name="image_qr_empty">読み取れる QR コードがありません。</string>
+    <string name="image_qr_result">QR コードの内容</string>
 </resources>

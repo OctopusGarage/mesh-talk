@@ -130,6 +130,8 @@ location under Android's control. Do not maintain a second download journal.
 [Pause](architecture/attachment-transfer.md#shared-lifecycle) belongs to
 the receiving device's durable consent policy. Send the existing pending
 response and retain verified ranges. Recheck capacity on resume.
+[Photo QR recognition](architecture/android-client-design.md#read-a-qr-code-in-a-photo)
+uses an on-demand, local decoder. Treat decoded instructions as untrusted text.
 The [foreground video player](architecture/android-client-design.md#play-a-received-video)
 borrows the verified local attachment lease. Decoder reads are bounded and
 seekable. Stopping playback releases the lease without a public export.

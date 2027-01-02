@@ -404,4 +404,7 @@
     <string name="video_play">播放影片</string>
     <string name="video_pause">暫停影片</string>
     <string name="video_error">此裝置無法播放這部影片。</string>
+    <string name="image_qr">辨識 QR Code</string>
+    <string name="image_qr_empty">找不到可辨識的 QR Code。</string>
+    <string name="image_qr_result">QR Code 內容</string>
 </resources>

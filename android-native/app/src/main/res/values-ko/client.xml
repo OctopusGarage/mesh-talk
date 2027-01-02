@@ -404,4 +404,7 @@
     <string name="video_play">동영상 재생</string>
     <string name="video_pause">동영상 일시 정지</string>
     <string name="video_error">이 기기에서 동영상을 재생할 수 없습니다.</string>
+    <string name="image_qr">QR 코드 읽기</string>
+    <string name="image_qr_empty">읽을 수 있는 QR 코드를 찾지 못했습니다.</string>
+    <string name="image_qr_result">QR 코드 내용</string>
 </resources>

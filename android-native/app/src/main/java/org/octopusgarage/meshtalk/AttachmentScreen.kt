@@ -163,6 +163,15 @@ private fun ReceiveFile(
                         OutlinedButton(onClick = files::preview) { Text(stringResource(R.string.file_preview)) }
                     } else {
                         Image(page.preview.asImageBitmap(), page.name, Modifier.fillMaxWidth().heightIn(max = 400.dp))
+                        if (card.forwardable && card.sticker == null) {
+                            val text = page.qrText
+                            if (text == null) {
+                                OutlinedButton(onClick = files::readQr) { Text(stringResource(R.string.image_qr)) }
+                            } else {
+                                Text(stringResource(R.string.image_qr_result), style = MaterialTheme.typography.titleSmall)
+                                androidx.compose.foundation.text.selection.SelectionContainer { Text(text) }
+                            }
+                        }
                     }
                 }
                 Text(stringResource(R.string.file_picker))

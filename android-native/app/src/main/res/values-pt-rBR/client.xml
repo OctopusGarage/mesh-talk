@@ -404,4 +404,7 @@
     <string name="video_play">Reproduzir vídeo</string>
     <string name="video_pause">Pausar vídeo</string>
     <string name="video_error">Não foi possível reproduzir este vídeo neste dispositivo.</string>
+    <string name="image_qr">Ler código QR</string>
+    <string name="image_qr_empty">Nenhum código QR legível foi encontrado.</string>
+    <string name="image_qr_result">Conteúdo do código QR</string>
 </resources>

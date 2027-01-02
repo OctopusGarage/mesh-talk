@@ -1120,6 +1120,23 @@ Refresh on entry, navigation or request. Discard the visible snapshot at
 the earliest local retention deadline, including query time. Only an open
 card observes file activity. The list schedules no recurring work.
 
+### Read a QR code in a photo
+
+Open a regular inline photo and its preview before requesting recognition.
+Reopen the verified bytes for that exact message. Exclude expired, timed,
+protected and sticker content. Decode one QR code locally with ZXing Core.
+Treat the result as untrusted plain text, including payment links, invitations
+and Wi-Fi credentials. No automatic navigation, connection, copy, notification,
+analytics or persistence follows recognition. Discard results when the card
+closes, access changes or the user locks.
+
+The [decoder](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/ImageQr.kt)
+works only on request. Keep the existing 8 MiB encoded bound and 16,384
+pixel input side limit. Sample to at most 1,536 pixels per side on the
+compute dispatcher. Try regular and inverted contrast with one luminance
+buffer. Keep one operation per card. Recheck availability after decoding
+and discard a stale completion before publication.
+
 ### Play a received video
 
 Open the attachment in a conversation or File transfers and choose **Play

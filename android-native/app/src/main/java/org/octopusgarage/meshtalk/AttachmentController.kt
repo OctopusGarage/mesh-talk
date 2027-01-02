@@ -50,6 +50,7 @@ internal data class AttachmentView(
     val result: Int? = null,
     val error: Int? = null,
     val preview: Bitmap? = null,
+    val qrText: String? = null,
     val voiceText: String? = null,
     val sharingAs: String? = null,
     val protection: Protection? = target.imageProtection,
@@ -131,6 +132,7 @@ internal class AttachmentController(
                     if (status?.ready != true) voice.clear()
                     view = page.copy(voiceText = page.voiceText.takeIf { status?.ready == true },
                         status = status, preview = page.preview.takeIf { status?.ready == true },
+                        qrText = page.qrText.takeIf { status?.ready == true },
                         error = if (status == null) R.string.file_unavailable else null)
                 }
             }
@@ -401,6 +403,20 @@ internal class AttachmentController(
             checkNotNull(page.target.message)) }
         val image = withContext(Dispatchers.Default) { AvatarImage.preview(bytes) }
         page.copy(preview = image)
+    }
+
+    fun readQr() = perform { owner, page ->
+        val target = page.target
+        val card = checkNotNull(target.card)
+        val id = checkNotNull(target.message)
+        check(page.preview != null && page.status?.ready == true && card.media &&
+            card.forwardable && card.sticker == null && card.mime.startsWith("image/"))
+        val bytes = withContext(io) { owner.attachmentPreview(target.conversation, id) }
+        val result = withContext(Dispatchers.Default) { AvatarImage.readQr(bytes) }
+        val allowed = withContext(io) { owner.attachmentStatus(target.conversation, id).ready }
+        if (!allowed) page.copy(status = null, preview = null, qrText = null, error = R.string.file_unavailable)
+        else if (result == null) page.copy(error = R.string.image_qr_empty)
+        else page.copy(qrText = result)
     }
 
     fun refresh() { session()?.let(::filesChanged) }

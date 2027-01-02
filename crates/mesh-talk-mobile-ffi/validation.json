@@ -109,6 +109,10 @@
             "reference": "docs/architecture/android-client-design.md#browse-file-transfers"
           },
           {
+            "name": "Read a QR code from a selected ordinary photo offline and show the result as untrusted text only after checking visibility again.",
+            "reference": "docs/architecture/android-client-design.md#read-a-qr-code-in-a-photo"
+          },
+          {
             "name": "Play only an explicitly opened verified local video. Bound decoder reads, preserve the export cursor and revoke playback on close or lock.",
             "reference": "docs/architecture/android-client-design.md#play-a-received-video"
           },

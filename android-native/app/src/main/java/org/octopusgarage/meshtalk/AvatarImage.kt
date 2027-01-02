@@ -40,13 +40,28 @@ internal object AvatarImage {
         return bytes
     }
 
-    private fun sampled(bytes: ByteArray): Bitmap {
+    fun readQr(bytes: ByteArray): String? {
+        require(bytes.size in 1..MAX_SOURCE)
+        val image = sampled(bytes, 1536)
+        return try {
+            val width = image.width
+            val height = image.height
+            require(width in 1..1536 && height in 1..1536)
+            val pixels = IntArray(width * height)
+            image.getPixels(pixels, 0, width, 0, 0, width, height)
+            decodeImageQr(width, height, pixels)
+        } finally {
+            image.recycle()
+        }
+    }
+
+    private fun sampled(bytes: ByteArray, side: Int = 2 * MAX_SIDE): Bitmap {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         require(options.outWidth in 1..16384 && options.outHeight in 1..16384)
         options.inJustDecodeBounds = false
         options.inSampleSize = 1
-        while (maxOf(options.outWidth, options.outHeight) > 2 * MAX_SIDE * options.inSampleSize) {
+        while (maxOf(options.outWidth, options.outHeight) > side * options.inSampleSize) {
             options.inSampleSize *= 2
         }
         return checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options))

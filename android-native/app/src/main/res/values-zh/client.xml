@@ -404,4 +404,7 @@
     <string name="video_play">播放视频</string>
     <string name="video_pause">暂停视频</string>
     <string name="video_error">此设备无法播放该视频。</string>
+    <string name="image_qr">识别二维码</string>
+    <string name="image_qr_empty">未找到可识别的二维码。</string>
+    <string name="image_qr_result">二维码内容</string>
 </resources>

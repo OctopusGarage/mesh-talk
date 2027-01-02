@@ -460,6 +460,12 @@ Reconnect, resume, compare exported bytes and verify a single history entry.
 Repeat with decline, insufficient space and a completed transfer. Confirm
 that inline images, voice and outgoing files offer no receive controls.
 
+Run `ImageQrTest` and `ImageQrDeviceTest`. Open an ordinary image offline
+and explicitly read a QR code. Verify UTF-8 text, reverse contrast, a blank
+image and a QR code with a URL. No browser, pairing flow or clipboard write
+should occur. Close, lock and change accounts during recognition. Verify
+timed images, protected photos and stickers offer no recognition action.
+
 Run `verified_ranges_do_not_move_exports_or_outlive_the_phone`,
 `VideoPreviewTest` and `VideoPlaybackDeviceTest`. Open a camera MP4 and a
 received WebM offline. Check play, pause, seek, resume, end, stop and replay
