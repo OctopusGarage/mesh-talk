@@ -127,13 +127,55 @@ async fn phone_mailbox_without_presence_imports_once_after_restart() {
     let pc = open();
     assert!(pc.historical_author(&other.ed25519_pub).is_none());
     assert!(pc.certified_sibling(&other));
+    // A local overrun before the GET must leave the entry for the next
+    // connection, without doing network work on an expired turn.
+    pc.set_device_sync_category(SyncCategory::History, true)
+        .unwrap();
+    let before = office.state.body_read_counts();
+    let (mut stalled, task) = connect(&pc, &relay, office.clone()).await;
+    let allowance = std::time::Duration::from_secs(5);
+    // The first incremental turn yields before any bytes leave the socket.
+    // Expiring while parked here must not cool down the relay.
+    {
+        let budget = DrainBudget::new(allowance);
+        budget.set_phase(DrainPhase::History);
+        let mut attempt =
+            std::pin::pin!(budget.run(pc.receive_sibling_history(&mut stalled, &other, &budget)));
+        assert!(futures_util::poll!(&mut attempt).is_pending());
+        assert_eq!(budget.phase(), DrainPhase::Turn);
+        tokio::time::pause();
+        tokio::time::advance(allowance).await;
+        tokio::time::resume();
+        assert!(matches!(attempt.await, Err(DrainExpiry::LocalTurn)));
+    }
+    let budget = DrainBudget::new(allowance);
+    incremental::EXPIRE_PREPARATION.set(Some(DrainPhase::Entry));
+    let result = pc
+        .receive_sibling_history(&mut stalled, &other, &budget)
+        .await;
+    drop(stalled);
+    join(task).await;
+    assert_eq!(incremental::EXPIRE_PREPARATION.get(), None);
+    assert_eq!(budget.phase(), DrainPhase::Entry);
+    assert_eq!(
+        office.state.body_read_counts(),
+        before,
+        "expired sibling GET"
+    );
+    assert!(matches!(
+        result,
+        Err(crate::node::session::SessionError::ResourceUnavailable)
+    ));
     let (mut client, server) = connect(&pc, &relay, office).await;
     for enabled in [false, true, true] {
         pc.set_device_sync_category(SyncCategory::History, enabled)
             .unwrap();
-        pc.receive_sibling_history(&mut client, &other)
+        let budget = DrainBudget::new(allowance);
+        let initial = *budget.idle.lock().unwrap();
+        pc.receive_sibling_history(&mut client, &other, &budget)
             .await
             .unwrap();
+        assert_eq!(*budget.idle.lock().unwrap(), initial);
         let history = pc.account_history(&contact, 10).unwrap();
         assert_eq!(history.len(), usize::from(enabled));
     }
@@ -250,7 +292,7 @@ async fn incremental_unfinished_upload_survives_fifth_scope_pressure() {
         join(task).await;
         assert!(received.is_ok(), "protected uploads must not starve receive-only GET: {received:?}");
         assert_ne!(office.state.body_read_counts(), reads, "receive-only round must perform actual GET");
-        assert!(node.consent_transport_seen(receive_mailbox_id, outer_id).unwrap(),
+        assert!(node.consent_transport_seen(receive_mailbox_id, outer_id, &remote.public()).unwrap(),
             "receive-only GET must authenticate and process its Decision");
         assert!(!node.log.lock().unwrap().has(&consent.id).unwrap(),
             "transport classification must not manufacture retained custody");
@@ -553,26 +595,60 @@ async fn incremental_receive_imported_identity_cursor_survives_reopen() {
 
 #[tokio::test]
 async fn incremental_receive_exact_consent_mapping_survives_reopen() {
-    assert_consent_mapping_survives_reopen(false, false, false).await;
+    assert_consent_mapping_survives_reopen(ConsentCase::Peer).await;
 }
 
 #[tokio::test]
 async fn incremental_receive_own_consent_mapping_survives_reopen() {
-    assert_consent_mapping_survives_reopen(true, false, false).await;
+    assert_consent_mapping_survives_reopen(ConsentCase::Own).await;
 }
 
 #[tokio::test]
 async fn incremental_receive_mixed_unknown_control_keeps_restart_repair() {
-    assert_consent_mapping_survives_reopen(true, true, false).await;
+    assert_consent_mapping_survives_reopen(ConsentCase::Mixed).await;
 }
 
 #[tokio::test]
 async fn incremental_receive_failed_consent_hint_keeps_restart_repair() {
-    assert_consent_mapping_survives_reopen(true, false, true).await;
+    assert_consent_mapping_survives_reopen(ConsentCase::FailedHint).await;
 }
 
-async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_failure: bool) {
+#[tokio::test]
+async fn incremental_receive_shared_manifest_reuses_only_the_exact_device_decision() {
+    assert_consent_mapping_survives_reopen(ConsentCase::SharedManifest).await;
+}
+
+#[derive(Clone, Copy)]
+enum ConsentCase {
+    Peer,
+    Own,
+    Mixed,
+    FailedHint,
+    SharedManifest,
+}
+
+async fn assert_consent_mapping_survives_reopen(case: ConsentCase) {
+    let own = matches!(
+        case,
+        ConsentCase::Own | ConsentCase::Mixed | ConsentCase::FailedHint
+    );
+    let unknown = matches!(case, ConsentCase::Mixed);
+    let cache_failure = matches!(case, ConsentCase::FailedHint);
     use crate::eventlog::sync::network::NetworkSyncStore;
+    use crate::node::work_observation::{OrderWorkObserver, RetainedOrigin};
+    let observe = |node: &mut std::sync::Arc<Node>| {
+        std::sync::Arc::get_mut(node)
+            .unwrap()
+            .order_work_observation = Some(OrderWorkObserver::for_test());
+    };
+    let hits = |node: &Node, origin| {
+        node.order_work_observation
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .retained_hits(origin)
+    };
     let directory = tempfile::tempdir().unwrap();
     let relay_directory = tempfile::tempdir().unwrap();
     let identity = DeviceIdentity::generate();
@@ -583,8 +659,9 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
     let remote_account = Account::generate();
     let proof =
         crate::discovery::Announce::new_with_account(&remote, &remote_account, "Remote", 47475);
-    let (node, _, _) =
+    let (mut node, _, _) =
         super::super::test_support::node_with_files(directory.path(), identity, account, &proof);
+    observe(&mut node);
     node.cached_peer_snapshot_async().await.unwrap();
     node.set_post_office_permissions(false, true);
     let relay = DeviceIdentity::generate();
@@ -633,9 +710,30 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
             .receive_control(event.clone())
             .unwrap();
     }
+    let other_recipient = if matches!(case, ConsentCase::SharedManifest) {
+        let other = DeviceIdentity::generate();
+        let mut decision = payload.clone();
+        decision.recipient = other.public();
+        decision.recipient_account = Account::generate().account_id();
+        decision.decision = crate::node::ReceiveDecision::Declined;
+        let mut store = node.file_consent.lock().unwrap();
+        assert!(
+            store
+                .receive_control(decision.event(&other, 1).unwrap())
+                .unwrap()
+        );
+        assert!(
+            store.received_control(payload.manifest).unwrap().is_none(),
+            "the manifest alone cannot identify either signed decision"
+        );
+        Some(other.public())
+    } else {
+        None
+    };
     let outer = mailbox.wrap(&event).unwrap();
     let outer_id = outer.id;
     office.ingest(outer).unwrap();
+    let mut unqualified = None;
     if unknown {
         let mut missing = payload.clone();
         missing.sender = node.identity.public();
@@ -643,9 +741,37 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
         missing.sender_account = Some(node.account_id());
         missing.recipient_account = remote_account.account_id();
         missing.manifest = EventId::new([184; 32]);
-        office
-            .ingest(mailbox.wrap(&missing.event(&remote, 1).unwrap()).unwrap())
-            .unwrap();
+        let wrapper = mailbox.wrap(&missing.event(&remote, 1).unwrap()).unwrap();
+        unqualified = Some(wrapper.id);
+        office.ingest(wrapper).unwrap();
+        // An unqualified control followed by two fully retained batches.
+        let conv = super::super::conversation::dm_conversation_id(
+            &node.identity.public(),
+            &remote.public(),
+        );
+        let mut previous = None;
+        let mut hints = Vec::new();
+        for sequence in 1..=32 {
+            let event = Event::new(
+                &remote,
+                conv,
+                sequence,
+                previous.into_iter().collect(),
+                sequence,
+                0,
+                EventKind::Message,
+                vec![7; 128],
+            );
+            previous = Some(event.id);
+            let wrapper = mailbox.wrap(&event).unwrap();
+            hints.push((wrapper.id, event.id));
+            office.ingest(wrapper).unwrap();
+            node.log.lock().unwrap().append_durable(event).unwrap();
+        }
+        node.opaque_receive_cache
+            .lock()
+            .unwrap()
+            .remember(mailbox.id(), &hints);
     }
     let key = bincode::serialize(&(
         relay.public(),
@@ -662,6 +788,9 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
     }
     let before = office.state.body_read_counts();
     exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
+    if unknown {
+        assert_eq!(hits(&node, RetainedOrigin::Missing), (32, 32));
+    }
     let classified = office.state.body_read_counts();
     assert_ne!(
         classified, before,
@@ -685,32 +814,68 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
             })
             .unwrap();
     }
+    if unknown {
+        node.write_legacy_session_receipt_for_test(&key, mailbox.id());
+    }
     drop(node);
-    let (node, _, _) = super::super::test_support::node_with_files(
-        directory.path(),
-        DeviceIdentity::from_secret_bytes(keys.0, keys.1),
-        Account::from_secret_bytes(account_key),
-        &proof,
-    );
+    let reopen = || {
+        super::super::test_support::node_with_files(
+            directory.path(),
+            DeviceIdentity::from_secret_bytes(keys.0, keys.1),
+            Account::from_secret_bytes(account_key),
+            &proof,
+        )
+        .0
+    };
+    if unknown {
+        let mut legacy = reopen();
+        observe(&mut legacy);
+        legacy.cached_peer_snapshot_async().await.unwrap();
+        legacy.set_post_office_permissions(false, true);
+        exchange_receive_only(&legacy, office.clone(), &relay, &remote.public()).await;
+        assert_eq!(
+            hits(&legacy, RetainedOrigin::SessionExpired),
+            (32, 32),
+            "legacy fallback must recover the full prefix"
+        );
+        assert_eq!(office.state.body_read_counts().0, classified.0 + 1);
+    }
+    let classified = office.state.body_read_counts();
+    let mut node = reopen();
+    observe(&mut node);
     node.cached_peer_snapshot_async().await.unwrap();
     node.set_post_office_permissions(false, true);
-    assert_eq!(
-        node.mailbox_receive_cursor_for_test(&key, mailbox.id()),
-        if unknown || cache_failure {
-            None
-        } else {
+    let reopened = node.mailbox_receive_cursor_for_test(&key, mailbox.id());
+    if let Some(id) = unqualified {
+        let held = node.opaque_body_requests.hold_body(mailbox.id(), id);
+        let interrupted =
+            exchange_receive_result(&node, office.clone(), &relay, &remote.public()).await;
+        assert!(matches!(
+            interrupted,
+            Err(super::super::session::SessionError::ResourceUnavailable)
+        ));
+        assert_eq!(office.state.body_read_counts(), classified);
+        assert_eq!(
+            node.mailbox_receive_cursor_for_test(&key, mailbox.id()),
             cursor
-        },
-        "only an unqualified control may invalidate the persisted receive cursor at reopen"
+        );
+        drop(held);
+    }
+    exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
+    assert_eq!(
+        hits(&node, RetainedOrigin::Delta),
+        (0, 0),
+        "one session-only control must not replay the retained history on restart"
+    );
+    assert_eq!(reopened, cursor);
+    let after = office.state.body_read_counts();
+    assert_eq!(
+        after.0 - classified.0,
+        usize::from(unknown || cache_failure),
+        "only unqualified or unrecorded controls require a new authenticated GET"
     );
     exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
-    if !unknown && !cache_failure {
-        assert_eq!(
-            office.state.body_read_counts(),
-            classified,
-            "reopen must reuse current durable consent evidence"
-        );
-    }
+    assert_eq!(office.state.body_read_counts(), after, "no hot replay");
     assert!(!node.log.lock().unwrap().has(&event.id).unwrap());
     assert!(
         node.opaque_receive_cache
@@ -721,6 +886,14 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
             .is_empty(),
         "consent classification must never grant retained custody"
     );
+    if let Some(other) = other_recipient {
+        assert!(
+            !node
+                .consent_transport_seen(mailbox.id(), outer_id, &other)
+                .unwrap(),
+            "a different recipient's current decision must not cover this wrapper"
+        );
+    }
     let database = node.storage.database();
     let changes = database.read(|c| Ok(c.total_changes())).unwrap();
     let commits = database.successful_write_commits();
@@ -732,7 +905,10 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
         .unwrap()
         .body_read_counts();
     for _ in 0..8 {
-        assert!(node.consent_transport_seen(mailbox.id(), outer_id).unwrap());
+        assert!(
+            node.consent_transport_seen(mailbox.id(), outer_id, &remote.public())
+                .unwrap()
+        );
     }
     assert_eq!(database.read(|c| Ok(c.total_changes())).unwrap(), changes);
     assert_eq!(database.successful_write_commits(), commits);
@@ -772,7 +948,10 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
                 .unwrap()
                 > before
         );
-        assert!(node.consent_transport_seen(mailbox.id(), outer_id).unwrap());
+        assert!(
+            node.consent_transport_seen(mailbox.id(), outer_id, &remote.public())
+                .unwrap()
+        );
     }
     if !unknown {
         exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
@@ -798,7 +977,11 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
         .unwrap()
         .put_wrapper_hint(&hint_key, b"corrupt")
         .unwrap();
-    assert!(!node.consent_transport_seen(mailbox.id(), outer_id).unwrap());
+    assert!(
+        !node
+            .consent_transport_seen(mailbox.id(), outer_id, &remote.public())
+            .unwrap()
+    );
     node.opaque_receive_cache
         .lock()
         .unwrap()
@@ -814,7 +997,7 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
         })
         .unwrap();
     assert!(matches!(
-        node.consent_transport_seen(mailbox.id(), outer_id),
+        node.consent_transport_seen(mailbox.id(), outer_id, &remote.public()),
         Err(LogError::StaleCursor)
     ));
     database
@@ -835,7 +1018,8 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
         })
         .unwrap();
     assert!(
-        node.consent_transport_seen(mailbox.id(), outer_id).is_err(),
+        node.consent_transport_seen(mailbox.id(), outer_id, &remote.public())
+            .is_err(),
         "authoritative failure cannot acknowledge an own echo either"
     );
     database
@@ -852,11 +1036,11 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
         malformed_identity.recipient.x25519_pub[0] ^= 1;
         let other = malformed_identity.event(&node.identity, 1).unwrap();
         let other_outer = EventId::new([183; 32]);
-        node.remember_consent_transport(mailbox.id(), other_outer, &other)
+        node.remember_consent_transport(mailbox.id(), other_outer, &other, &remote.public())
             .unwrap();
         assert!(
             !node
-                .consent_transport_seen(mailbox.id(), other_outer)
+                .consent_transport_seen(mailbox.id(), other_outer, &remote.public())
                 .unwrap(),
             "same Ed key with a different recipient X key is not an own echo"
         );
@@ -867,7 +1051,9 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
             .receive_control(payload.event(&remote, 2).unwrap())
             .unwrap();
         assert!(
-            !node.consent_transport_seen(mailbox.id(), outer_id).unwrap(),
+            !node
+                .consent_transport_seen(mailbox.id(), outer_id, &remote.public())
+                .unwrap(),
             "supersession is not exact evidence"
         );
         database
@@ -879,7 +1065,11 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
                 Ok(())
             })
             .unwrap();
-        assert!(!node.consent_transport_seen(mailbox.id(), outer_id).unwrap());
+        assert!(
+            !node
+                .consent_transport_seen(mailbox.id(), outer_id, &remote.public())
+                .unwrap()
+        );
     }
     let ordinary = ConversationId::new([184; 32]);
     node.append_event(ordinary, EventKind::Message, vec![0; 64])
@@ -892,7 +1082,9 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
         .drop_conversation(&ordinary)
         .unwrap();
     assert!(
-        !node.consent_transport_seen(mailbox.id(), outer_id).unwrap(),
+        !node
+            .consent_transport_seen(mailbox.id(), outer_id, &remote.public())
+            .unwrap(),
         "real destruction invalidates own classifications too"
     );
 }
@@ -1969,8 +2161,27 @@ async fn assert_semantic_transport_mapping_reuse(own: bool) {
     let database = node.storage.database();
     let changes = database.read(|c| Ok(c.total_changes())).unwrap();
     let commits = database.successful_write_commits();
+    let processed_steps = || {
+        node.profile_receive_work
+            .lock()
+            .unwrap()
+            .processed_statement_steps()
+    };
+    let before = processed_steps();
     for _ in 0..8 {
         assert!(node.semantic_profile_seen(mailbox.id(), outer_id).unwrap());
+    }
+    if own {
+        assert_eq!(
+            processed_steps(),
+            before,
+            "a local echo has no receive fact"
+        );
+    } else {
+        assert!(
+            processed_steps() > before,
+            "a foreign profile needs its exact fact"
+        );
     }
     assert_eq!(database.read(|c| Ok(c.total_changes())).unwrap(), changes);
     assert_eq!(database.successful_write_commits(), commits);
@@ -2790,7 +3001,7 @@ async fn incremental_receive_skips_only_exact_recent_direct_wrappers() {
     assert!(node.log.lock().unwrap().has(&direct.id).unwrap());
 }
 
-async fn assert_expired_get(
+async fn assert_expired_preparation(
     node: &Node,
     relay: &DeviceIdentity,
     office: &IndexedPostOffice,
@@ -2798,10 +3009,10 @@ async fn assert_expired_get(
     expected: DrainPhase,
 ) {
     let before = office.state.body_read_counts();
-    // Exhaust the idle budget after local checks, before the first body GET.
+    // Exhaust the idle budget during local work, before a body GET.
     let (mut channel, task) = connect(node, relay, office.clone()).await;
     let budget = DrainBudget::new(std::time::Duration::from_secs(5));
-    incremental::EXPIRE_BODY_PREPARATION.with(|flag| flag.set(true));
+    incremental::EXPIRE_PREPARATION.set(Some(expected));
     let result = node
         .opaque_mailbox_round_confirmed_observing(
             &mut channel,
@@ -2810,7 +3021,7 @@ async fn assert_expired_get(
             RelayMailbox::federated(&node.identity, remote).unwrap(),
             None,
             MailboxIntent::Duplex,
-            RoundObservation::Drain(&budget),
+            RoundObservation::Drain(&budget, None),
         )
         .await;
     drop(channel);
@@ -2827,14 +3038,83 @@ async fn assert_expired_get(
     assert_eq!(budget.phase(), expected);
 }
 
-#[tokio::test]
-async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
-    retained_prefix_exchange(true).await;
-    retained_prefix_exchange(false).await;
+async fn assert_completed_drain_expiry(
+    node: &Node,
+    channel: &mut SecureChannel<tokio::net::TcpStream>,
+    remote: &PublicIdentity,
+) {
+    // Use the already drained mailbox. Arm the hook after admission so
+    // Receipt exercises the final save, not the initial checkpoint load.
+    for phase in [DrainPhase::Control, DrainPhase::Receipt, DrainPhase::Delta] {
+        let mut progress = OpaqueMailboxProgress::new(
+            channel.peer_identity(),
+            remote,
+            None,
+            RelayMailbox::federated(&node.identity, remote).unwrap(),
+        );
+        let budget = DrainBudget::new(std::time::Duration::from_secs(5));
+        let observe = RoundObservation::Drain(&budget, None);
+        assert_eq!(
+            node.advance_incremental_mailbox(channel, &mut progress, &|| true, observe)
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        incremental::EXPIRE_PREPARATION.set(Some(phase));
+        assert_eq!(
+            node.advance_incremental_mailbox(channel, &mut progress, &|| true, observe)
+                .await
+                .unwrap(),
+            Some(true),
+            "a completed mailbox must not be retried"
+        );
+        assert_eq!(incremental::EXPIRE_PREPARATION.get(), None);
+        // Only a continuation observes expiry. An overdue delta response
+        // must not become local pressure during the subsequent empty turn.
+        budget.begin_turn();
+        let expected = if phase == DrainPhase::Delta {
+            DrainExpiry::Stalled
+        } else {
+            DrainExpiry::LocalTurn
+        };
+        assert_eq!(budget.run(async {}).await, Err(expected));
+    }
 }
 
-async fn retained_prefix_exchange(new_tail: bool) {
+#[tokio::test]
+async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
+    retained_prefix_exchange(32, Tail::StaleHint).await;
+}
+
+// Each forced expiry advances the runtime clock past its original value.
+// The relay computes first-frame deadlines from std::time, so start a fresh
+// clock for the empty mailbox and advance it only after the last connection.
+#[tokio::test]
+async fn incremental_receive_batches_retained_prefix_and_preserves_completed_drain() {
+    retained_prefix_exchange(32, Tail::None).await;
+    retained_prefix_exchange(2, Tail::None).await;
+}
+
+#[tokio::test]
+async fn incremental_receive_reuses_probed_miss_only_under_exact_body_claim() {
+    retained_prefix_exchange(15, Tail::StaleHint).await;
+    retained_prefix_exchange(1, Tail::MissingHints(1)).await;
+    retained_prefix_exchange(0, Tail::MissingHints(2)).await;
+}
+
+enum Tail {
+    None,
+    MissingHints(usize),
+    StaleHint,
+}
+
+async fn retained_prefix_exchange(retained: u64, tail: Tail) {
     use crate::eventlog::sync::network::NetworkSyncStore;
+    let missing = match tail {
+        Tail::None => 0,
+        Tail::MissingHints(n) => n,
+        Tail::StaleHint => 1,
+    };
     let directory = tempfile::tempdir().unwrap();
     let relay_directory = tempfile::tempdir().unwrap();
     let remote = DeviceIdentity::generate();
@@ -2865,7 +3145,8 @@ async fn retained_prefix_exchange(new_tail: bool) {
     let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
     let mut previous = None;
     let mut hints = Vec::new();
-    for sequence in 1..=if new_tail { 33 } else { 2 } {
+    let mut tail_id = None;
+    for sequence in 1..=retained + missing as u64 {
         let event = Event::new(
             &remote,
             conversation,
@@ -2878,10 +3159,14 @@ async fn retained_prefix_exchange(new_tail: bool) {
         );
         previous = Some(event.id);
         let wrapper = mailbox.wrap(&event).unwrap();
-        // The tail even has a stale hint, but its inner event is absent.
-        hints.push((wrapper.id, event.id));
+        if sequence == retained + 1 {
+            tail_id = Some(wrapper.id);
+        }
+        if sequence <= retained || matches!(tail, Tail::StaleHint) {
+            hints.push((wrapper.id, event.id));
+        }
         office.ingest(wrapper).unwrap();
-        if sequence <= 32 {
+        if sequence <= retained {
             node.log.lock().unwrap().append_durable(event).unwrap();
         }
     }
@@ -2891,7 +3176,7 @@ async fn retained_prefix_exchange(new_tail: bool) {
         .remember(mailbox.id(), &hints);
     let before = office.state.body_read_counts();
     incremental::RECEIVE_ENTRY_CALLS.with(|calls| calls.set(0));
-    if !new_tail {
+    if missing == 0 {
         // A whole page can advance through retained hints, without a body GET.
         // Repeating the same drain with an empty delta must not renew it.
         for (changed, send) in [(true, false), (false, false), (false, true)] {
@@ -2908,7 +3193,7 @@ async fn retained_prefix_exchange(new_tail: bool) {
                 RelayMailbox::federated(&node.identity, &remote.public()).unwrap(),
                 None,
                 MailboxIntent::Duplex,
-                RoundObservation::Drain(&budget),
+                RoundObservation::Drain(&budget, None),
             )
             .await
             .unwrap();
@@ -2918,6 +3203,9 @@ async fn retained_prefix_exchange(new_tail: bool) {
                 DrainPhase::Control
             };
             assert_eq!(budget.phase(), expected);
+            if send && retained == 2 {
+                assert_completed_drain_expiry(&node, &mut channel, &remote.public()).await;
+            }
             drop(channel);
             join(task).await;
             assert_eq!(
@@ -2927,22 +3215,55 @@ async fn retained_prefix_exchange(new_tail: bool) {
             );
         }
         assert_eq!(office.state.body_read_counts(), before);
+        assert_eq!(
+            incremental::RECEIVE_ENTRY_CALLS.with(std::cell::Cell::get),
+            0,
+            "retained batches must not fall through to individual receipt processing"
+        );
         return;
     }
-    assert_expired_get(&node, &relay, &office, &remote.public(), DrainPhase::Entry).await;
+    if retained < 16 {
+        let owner = node
+            .opaque_body_requests
+            .hold_body(mailbox.id(), tail_id.unwrap());
+        let result = exchange_receive_result(&node, office.clone(), &relay, &remote.public()).await;
+        assert!(matches!(
+            result,
+            Err(super::super::session::SessionError::ResourceUnavailable)
+        ));
+        assert_eq!(office.state.body_read_counts(), before);
+        drop(owner);
+    }
+    if retained == 32 {
+        for phase in [DrainPhase::Lease, DrainPhase::Receipt, DrainPhase::Control] {
+            assert_expired_preparation(&node, &relay, &office, &remote.public(), phase).await;
+        }
+    }
+    assert_expired_preparation(&node, &relay, &office, &remote.public(), DrainPhase::Entry).await;
     assert!(!node.log.lock().unwrap().has(&previous.unwrap()).unwrap());
     incremental::RECEIVE_ENTRY_CALLS.with(|calls| calls.set(0));
+    incremental::SCALAR_RETAINED_READS.set(0);
     exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
+    assert_eq!(
+        incremental::SCALAR_RETAINED_READS.get(),
+        match tail {
+            Tail::StaleHint if retained == 32 => 2,
+            Tail::MissingHints(2) => 1,
+            _ => 0,
+        },
+        "only an unprobed singleton needs a fresh hint and retained-log read"
+    );
     assert!(node.log.lock().unwrap().has(&previous.unwrap()).unwrap());
     let after = office.state.body_read_counts();
     assert_eq!(
         after.0 - before.0,
-        1,
-        "only the new tail needs a relay body"
+        missing,
+        "only missing events need relay bodies"
     );
-    assert!(
-        incremental::RECEIVE_ENTRY_CALLS.with(std::cell::Cell::get) <= 3,
-        "a retained page prefix must not enter the per-event receive path"
+    assert_eq!(
+        incremental::RECEIVE_ENTRY_CALLS.with(std::cell::Cell::get),
+        missing,
+        "only missing events need individual receipt processing"
     );
     exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
     assert_eq!(office.state.body_read_counts(), after);
@@ -3001,7 +3322,7 @@ async fn incremental_receive_paces_unchanged_rejection_without_consuming_pending
     assert!(!node.log.lock().unwrap().has(&rejected.id).unwrap());
     node.set_post_office_permissions(false, false);
     node.set_post_office_permissions(false, true);
-    assert_expired_get(&node, &relay, &office, &proof_public, DrainPhase::Retry).await;
+    assert_expired_preparation(&node, &relay, &office, &proof_public, DrainPhase::Retry).await;
     drain().await;
     assert!(
         office.state.body_read_counts().0 > first,
@@ -3059,6 +3380,128 @@ async fn incremental_receive_paces_unchanged_rejection_without_consuming_pending
     drain().await;
     assert!(office.state.body_read_counts().0 > fresh);
     assert!(!node.log.lock().unwrap().has(&rejected.id).unwrap());
+}
+
+#[tokio::test]
+async fn incremental_receive_repair_skips_retained_prefix_and_keeps_pending_child_across_restart() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let relay_directory = tempfile::tempdir().unwrap();
+    let remote = DeviceIdentity::generate();
+    let peer = remote.public();
+    let proof = crate::discovery::Announce::new_with_account(
+        &remote,
+        &Account::generate(),
+        "Remote",
+        47475,
+    );
+    let keys = DeviceIdentity::generate().secret_bytes();
+    let account = Account::generate().secret_bytes();
+    let reopen = || {
+        super::super::test_support::node_with_files(
+            directory.path(),
+            DeviceIdentity::from_secret_bytes(keys.0, keys.1),
+            Account::from_secret_bytes(account),
+            &proof,
+        )
+        .0
+    };
+    let node = reopen();
+    node.cached_peer_snapshot_async().await.unwrap();
+    node.set_post_office_permissions(false, true);
+    let relay = DeviceIdentity::generate();
+    let mut office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(relay_directory.path()).unwrap(),
+        &relay_directory.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let conversation =
+        super::super::conversation::dm_conversation_id(&node.identity.public(), &peer);
+    let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
+    let message = |seq, parents| {
+        Event::new(
+            &remote,
+            conversation,
+            seq,
+            parents,
+            seq,
+            0,
+            EventKind::Message,
+            vec![7; 128],
+        )
+    };
+    let gap = message(18, vec![]);
+    let late = message(19, vec![]);
+    let child = message(20, vec![gap.id, late.id]);
+    // The child starts repair before ordinary receipt processing reaches the gap.
+    office.ingest(mailbox.wrap(&child).unwrap()).unwrap();
+    let mut hints = Vec::new();
+    for seq in 1..=17 {
+        let event = message(seq, vec![]);
+        let outer = mailbox.wrap(&event).unwrap();
+        hints.push((outer.id, event.id));
+        node.log.lock().unwrap().append_durable(event).unwrap();
+        office.ingest(outer).unwrap();
+    }
+    // The second prefix has one retained event followed by a stale mapping.
+    let outer = mailbox.wrap(&gap).unwrap();
+    hints.push((outer.id, gap.id));
+    office.ingest(outer).unwrap();
+    node.opaque_receive_cache
+        .lock()
+        .unwrap()
+        .remember(mailbox.id(), &hints);
+    let recovered = Arc::new(AtomicBool::new(false));
+    let observed = recovered.clone();
+    *node.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, stage| {
+        if stage == "mailbox_parent_recovered" {
+            observed.store(true, Ordering::Relaxed);
+        }
+    }));
+    let before = office.state.body_read_counts().0;
+    exchange_receive_only(&node, office.clone(), &relay, &peer).await;
+    let reads = office.state.body_read_counts().0 - before;
+    eprintln!("repair body reads: {reads}");
+    assert!(
+        recovered.load(Ordering::Relaxed),
+        "repair itself must recover the gap"
+    );
+    // Allow the incoming child, its scan and retry, a scalar tail and the gap.
+    assert!(
+        (2..=5).contains(&reads),
+        "unexpected body fetches during repair: {reads}"
+    );
+    assert!(node.log.lock().unwrap().has(&gap.id).unwrap());
+    assert!(!node.log.lock().unwrap().has(&child.id).unwrap());
+    drop(node);
+
+    let node = reopen();
+    node.cached_peer_snapshot_async().await.unwrap();
+    node.set_post_office_permissions(false, true);
+    let before = office.state.body_read_counts().0;
+    exchange_receive_only(&node, office.clone(), &relay, &peer).await;
+    let reads = office.state.body_read_counts().0 - before;
+    eprintln!("repair body reads: {reads}");
+    assert!(
+        (1..=2).contains(&reads),
+        "only the pending child needs rechecking: {reads}"
+    );
+    assert!(!node.log.lock().unwrap().has(&child.id).unwrap());
+    let quiet = office.state.body_read_counts();
+    exchange_receive_only(&node, office.clone(), &relay, &peer).await;
+    assert_eq!(office.state.body_read_counts(), quiet);
+
+    office.ingest(mailbox.wrap(&late).unwrap()).unwrap();
+    exchange_receive_only(&node, office, &relay, &peer).await;
+    assert!(node.log.lock().unwrap().has(&late.id).unwrap());
+    assert!(node.log.lock().unwrap().has(&child.id).unwrap());
 }
 
 #[tokio::test]

@@ -33,7 +33,7 @@ export function buildStaticChecks(plan) {
       checks.at(-1).kind = "policy";
     }
   }
-  const shells = plan.files.filter(file => !plan.deleted?.includes(file) && /^(?:scripts\/.*\.sh|hooks\/[^/]+)$/u.test(file));
+  const shells = plan.files.filter(file => !plan.deleted?.includes(file) && syntaxKind(file) === "bash");
   if (shells.length) add("shell-lint", ["shellcheck", "--severity=warning", "--", ...shells]);
   if (plan.files.some(file => ["scripts/limit-rustc.py", "scripts/build-retention.py", "scripts/test_build_retention.py"].includes(file))) {
     add("build-retention-tests", ["python3", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_build_retention.py", "-v"]);
@@ -61,8 +61,20 @@ export function buildStaticChecks(plan) {
   return checks;
 }
 
+// These metadata-only diagnostics use no Cargo, package installation or GUI.
+// Retain the normal TAP inventory checks when moving them before a heavy lease.
+const earlyDiagnostics = new Set([
+  "scripts/diagnostics/ci-timing-report.test.mjs",
+  "scripts/diagnostics/pr-first-failure.test.mjs",
+  "scripts/diagnostics/validation-feedback.test.mjs",
+]);
+
 export function phasePlan(plan, phase) {
   if (!["static", "tests"].includes(phase)) throw Error(`Unknown validation phase: ${phase}`);
   const checks = (plan.checks ?? []).filter(check => (check.resource === "heavy") === (phase === "tests"));
-  return phase === "static" ? { ...plan, checks, rust: [], node: [], frontend: [] } : { ...plan, checks, node: pendingNodeTests(plan) };
+  const split = plan.checks?.some(check => check.resource === "heavy") &&
+    plan.checks.some(check => check.resource !== "heavy");
+  const node = pendingNodeTests(plan).filter(file =>
+    (phase === "static") === Boolean(split && earlyDiagnostics.has(file)));
+  return phase === "static" ? { ...plan, checks, rust: [], node, frontend: [] } : { ...plan, checks, node };
 }

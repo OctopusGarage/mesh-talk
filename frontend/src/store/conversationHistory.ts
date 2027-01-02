@@ -2,10 +2,13 @@ import { mentionIndex, mentionsName } from "@/lib/mentions";
 import { useAuth } from "./auth";
 import { chat } from "@/lib/api/chat";
 import { errorKind } from "@/lib/error";
-import { scheduleRefreshDeadline } from "@/lib/recoveryRefresh";
+import {
+  isRefreshVisible,
+  scheduleRefreshDeadline,
+} from "@/lib/recoveryRefresh";
 import { NativeReadUnavailable, readWithDeadline } from "@/lib/readDeadline";
 import type { HistoryItem } from "@/lib/types";
-import { captureChatOwner } from "./ownership";
+import { captureChatOwner, captureOwner } from "./ownership";
 import { requestConversationReactions } from "./conversationReactions";
 import {
   emptyReception,
@@ -157,6 +160,7 @@ function historyFor(
 type AutomaticReloadRequest = {
   set: Set;
   unrestricted: boolean;
+  liveOnly: boolean;
   current: () => boolean;
   discoverChanges: boolean;
   promise: Promise<boolean>;
@@ -166,6 +170,53 @@ type AutomaticReloadRequest = {
 };
 type AutomaticReload = { queued: AutomaticReloadRequest | null };
 const automaticReloads = new WeakMap<Get, AutomaticReload>();
+const deferredLiveHistory = new WeakMap<Get, () => boolean>();
+
+/** Reception has already recorded the event. Retain only the selected
+ * conversation's scope until the existing visible activation, never its rows. */
+function deferLiveHistory(get: Get) {
+  if (isRefreshVisible()) return false;
+  const { active, activeRequest, runEpoch, identityEpoch, intents } = get();
+  if (!active) return false;
+  const key = convKey(active);
+  // A push can supply the first authoritative identity for an outstanding send.
+  if (
+    Object.values(intents).some(
+      (intent) =>
+        (!intent.message.failed || intent.operationId) &&
+        convKey(intent.conversation) === key,
+    )
+  )
+    return false;
+  if (!deferredLiveHistory.get(get)?.()) {
+    const owner = captureOwner();
+    deferredLiveHistory.set(get, () => {
+      const state = get();
+      return (
+        owner.current() &&
+        state.runEpoch === runEpoch &&
+        state.identityEpoch === identityEpoch &&
+        state.activeRequest === activeRequest &&
+        !!state.active &&
+        convKey(state.active) === key
+      );
+    });
+  }
+  return true;
+}
+
+export function resumeLiveHistory(set: Set, get: Get) {
+  const pending = deferredLiveHistory.get(get);
+  if (!pending || !isRefreshVisible()) return;
+  deferredLiveHistory.delete(get);
+  if (pending()) void requestLiveHistory(set, get);
+}
+
+export function requestLiveHistory(set: Set, get: Get) {
+  if (deferLiveHistory(get)) return;
+  deferredLiveHistory.delete(get);
+  return requestConversationReload(set, get, true, undefined, "live");
+}
 
 /** Live invalidations retain one running bundle and one shared dirty request.
  * UI deadlines release presentation waiters, but only actual native settlement
@@ -176,6 +227,7 @@ export function requestConversationReload(
   get: Get,
   discoverChanges = true,
   stillCurrent?: () => boolean,
+  source: "live" | "recovery" = "recovery",
 ): Promise<boolean> {
   const lease = captureChatOwner(get);
   const current = () => lease.current() && (stillCurrent?.() ?? true);
@@ -189,6 +241,7 @@ export function requestConversationReload(
         running.queued.set = rawSet;
       }
       running.queued.unrestricted ||= stillCurrent === undefined;
+      running.queued.liveOnly &&= source === "live";
       running.queued.discoverChanges ||= discoverChanges;
       return running.queued.promise;
     }
@@ -211,6 +264,7 @@ export function requestConversationReload(
   const request = {
     set: rawSet,
     unrestricted: stillCurrent === undefined,
+    liveOnly: source === "live",
     current,
     discoverChanges,
     promise,
@@ -237,6 +291,12 @@ function startAutomaticReload(
   request: AutomaticReloadRequest,
 ) {
   request.stopWaiting();
+  // A live update can wait behind a native read while the window hides.
+  if (request.liveOnly && deferLiveHistory(get)) {
+    automaticReloads.delete(get);
+    request.resolve(false);
+    return;
+  }
   // Snapshot submission is synchronous before its first await. Retain only
   // settlement signals, not successful native payloads, while another read waits.
   const nativeReads: Promise<void>[] = [];
@@ -270,6 +330,7 @@ export function reloadConversation(
   // Preserve the caller's coverage policy: expanding an archive is a baseline,
   // while receipt identities already observed live remain unread independently.
   const automatic = automaticReloads.get(get);
+  deferredLiveHistory.delete(get);
   const queued = automatic?.queued;
   if (automatic) automatic.queued = null;
   const validQueued = queued?.current();

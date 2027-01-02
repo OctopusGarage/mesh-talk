@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { eligibleAsanInputs, verifyAsanResults } from "./verified-asan-results.mjs";
-import { archivePair, compareMacArchives, finalTailMinutes, runnerImage, shardEvidence } from "./asan-reuse-audit.mjs";
+import { archivePair, compareMacArchives, finalTailMinutes, historicalPushSummary, runnerImage, shardEvidence } from "./asan-reuse-audit.mjs";
+
+test("the manual metadata audit discloses empty and historical main push comparisons", () => {
+  assert.match(historicalPushSummary([]), /no .*push comparisons/i);
+  assert.match(historicalPushSummary(["a".repeat(40)]), /historical only/i);
+});
 
 function fixture() {
   const candidate = "a".repeat(40);
@@ -92,13 +97,15 @@ test("matched observations cannot promote a PR executable into the main trust do
 });
 
 test("ASan accepts unrelated application inputs, preserving independent execution on uncertain changes", () => {
-  const files = ["site/locales/en.json", "src-tauri/src/tray.rs", "frontend/e2e/chat.spec.ts", "docs/README.md"]
+  const files = ["site/locales/en.json", "src-tauri/src/tray.rs", "frontend/e2e/chat.spec.ts", "docs/README.md",
+    "docs/glossary.md", ".github/CONTRIBUTING.md", ".github/CODE_OF_CONDUCT.md"]
     .map(filename => ({ filename, status: "modified" }));
   assert.ok(eligibleAsanInputs(files));
   assert.ok(eligibleAsanInputs([".github/workflows/pages.yml", ".github/workflows/e2e-ui.yml",
     "scripts/diagnostics/ui-shard-orchestration.test.mjs"].map(filename => ({ filename, status: "modified" }))));
   for (const filename of ["crates/mesh-talk-protocol/src/lib.rs", "crates/mesh-talk-core/src/lib.rs",
     ".github/workflows/sanitizers.yml", "scripts/ci/asan.mjs", ".cargo/config.toml", "Cargo.lock",
+    ".github/renovate.json", ".github/codecov.yml",
     ".config/nextest.toml", "src-tauri/Cargo.toml", ".gitleaks.toml", "new-config", "frontend/../Cargo.toml"]) {
     assert.equal(eligibleAsanInputs([...files, { filename, status: "modified" }]), false, filename);
     assert.equal(eligibleAsanInputs([{ filename: files[0].filename, status: "renamed", previous_filename: filename }]), false);

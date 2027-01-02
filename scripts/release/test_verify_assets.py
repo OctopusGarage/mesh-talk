@@ -348,7 +348,8 @@ class ReleaseAssetsTests(unittest.TestCase):
         command = ["bash", str(script), str(input_dir), str(evidence), "v0.1.5"]
         subprocess.run(command, cwd=self.root, check=True, capture_output=True)
         for platform, arch in (("linux_x86_64", "amd64"), ("linux_aarch64", "arm64")):
-            binary = self.root / "docker" / "post-office" / "binaries" / arch / "mesh-talk-node"
+            binary = (self.root / "services" / "native-post-office" / "container"
+                      / "binaries" / arch / "mesh-talk-node")
             self.assertEqual(binary.read_bytes(), platform.encode())
         with (input_dir / self.post_office_name("linux_aarch64")).open("ab") as output:
             output.write(b"tampered")

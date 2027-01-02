@@ -53,7 +53,12 @@ create_dmg() (
 )
 
 collect_dmg() (
-  local source="$1" output="$2" format=ULFO staging original_size compressed_size
+  local source="$1" output="$2" format staging original_size compressed_size
+  case "$TARGET" in
+    aarch64-apple-darwin) format=ULMO ;;
+    x86_64-apple-darwin) format=ULFO ;;
+    *) echo "Expected a macOS target" >&2; return 1 ;;
+  esac
   staging=$(mktemp -d release/.dmg.XXXXXX)
   trap 'rm -rf -- "$staging"' EXIT
   hdiutil convert "$source" -format "$format" -o "$staging/installer.dmg"

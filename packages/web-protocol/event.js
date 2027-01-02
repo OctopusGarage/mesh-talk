@@ -33,6 +33,8 @@ export async function verify(publicKey, signature, message) {
 }
 
 export const buckets = Object.freeze([512, 2048, 8192, 32768, 57344, 61440]);
+// Signed MTF3 envelope disposition. The other fixed outer fields remain zero.
+export const quietHeader = join(text("MTQ1"), new Uint8Array(4));
 const eventDomain = text("mesh-talk-event-v1");
 
 export function u64(value) {

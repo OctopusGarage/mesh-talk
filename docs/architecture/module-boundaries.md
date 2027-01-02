@@ -6,10 +6,39 @@ implementation. Network semantics and configuration belong to the
 [communication architecture](../network-design-reference.md); this document defines
 where those decisions live in code and how to change them safely.
 
-The [canonical glossary](../../GLOSSARY.md) defines domain concepts;
+The [canonical glossary](../glossary.md) defines domain concepts;
 [DDD conventions](domain-design.md) define modeling terms and identifier mappings.
 The layers and owners below are implementation responsibilities, not declarations
 that every module or crate is a separate DDD bounded context.
+
+## One typed adapter per IPC command
+
+Before adding a public entry point, locate the existing decision and migrate
+internal callers together when they share the same semantics. Keep distinct
+authority, lifetime and completion guarantees explicit. Review compatibility
+for published SDKs, external integrations, wire identifiers and stored data
+before removing any surface. `make standards-check` checks literal Tauri
+commands across production modules under `frontend/src/lib/api/`, including
+named import aliases and namespace calls. Dynamic dispatch, wrappers and
+semantic overlap still require review.
+
+## Review compiler-resolved Rust exports
+
+For a changed public library, generate a fresh rustdoc JSON file in the same
+checkout. Substitute the affected package and its library name as needed.
+
+```bash
+cargo +nightly rustdoc --locked -p mesh-talk-protocol --lib -- -Z unstable-options --output-format json
+node scripts/validation/standards.mjs --rustdoc target/doc/mesh_talk_protocol.json
+```
+
+Repeat the flag for multiple libraries. This opt-in review reports multiple
+names for one resolved target in the same module and matching public function
+signatures with version, new, legacy, compatibility or optimization suffixes.
+Parameter names do not distinguish signatures. Inherent methods are grouped
+by receiver type. Review intent before merging or retiring an API. Different
+feature sets, glob exports, trait methods and arbitrary semantic equivalence
+need separate review. The normal structural gate requires no nightly compiler.
 
 ## 1. Dependency direction
 
@@ -165,15 +194,15 @@ Paths below are relative to the repository root. `core/` abbreviates
 | Transport/session reuse                        | `core/transport/`, `core/node/transport.rs`, `session_pool.rs`, `session.rs`, `account_session.rs`                                                                                | Reuse authenticated bounded sessions; `session_pool.rs` also owns exact-endpoint authentication admission before TCP permits. Feature modules do not open ad hoc sockets or create their own retry loops.                                                                                           |
 | Files/folders                                  | `core/file/`, `core/node/files.rs`, `sticker_media.rs`, `filebook.rs`, `file_consent.rs`, `file_completion.rs`, `file_message_identity.rs`, `group_file_delivery.rs`              | Consent, chunk integrity and recipient completion remain distinct transitions. Presentation intake belongs to `ui/features/chat/attachments/useAttachmentIntake.ts`; the store retains intent acceptance/retry.                                                                                     |
 | History/search/recall/reactions                | `core/node/queries.rs`, `search.rs`, `recall.rs`, `reactions.rs`                                                                                                                  | Query through core; [recent-search references](../ARCHITECTURE.md#recent-search-references) reuse canonical history identity and coverage. Frontend uses verified account bindings and centralized contact visibility.                                                                                 |
-| Linking and sibling replay                     | `core/node/pairing.rs`, `linking.rs`, `enrollment.rs`, `account_sync*.rs`, `account_preferences.rs`, `account_access.rs`                                                          | Pairing authority and replay policy stay separate from the dialog. Host adoption belongs to `src-tauri/src/linked_account.rs`; signed-out enrollment belongs to `device_enrollment.rs` and reuses the recovery publication journal; private login application belongs to `shared_account_login.rs`. |
-| Calls                                          | `core/node/call.rs`, `ui/store/calls.ts`, `ui/lib/mediaDeviceCheck.ts`, `ui/features/chat/settings/MediaDeviceCheck.tsx`                                                          | Core owns authenticated signaling; the call store owns call lifecycle and WebRTC media; the settings device-check runner owns local media diagnostics. Do not reuse mailbox custody as live signaling.                                                                                              |
+| Linking and sibling replay                     | `core/node/pairing.rs`, `linking.rs`, `enrollment.rs`, `account_sync*.rs`, `account_preferences.rs`, `account_access.rs`, `ui/lib/linkedDevices/`                                 | Pairing authority and replay policy stay separate from the dialog. Host adoption belongs to `src-tauri/src/linked_account.rs`; signed-out enrollment belongs to `device_enrollment.rs` and reuses the recovery publication journal; private login application belongs to `shared_account_login.rs`. |
+| Calls                                          | `core/node/call.rs`, `ui/store/calls.ts`, `ui/lib/mediaDeviceCheck.ts`, `ui/features/chat/settings/MediaDeviceCheck.tsx`, `ui/store/groupVoice/`                                  | Core owns authenticated signaling; the call store owns call lifecycle and WebRTC media; the settings device-check runner owns local media diagnostics. Do not reuse mailbox custody as live signaling.                                                                                              |
 | Auth/runtime ownership                         | `src-tauri/src/state.rs`, `chat_commands/state.rs`, `runtime_bootstrap.rs`, `runtime_admission.rs`, `linked_account.rs`, `owner_commands.rs`, `owner_commands/search.rs`          | Reuse session leases and runtime installation checks. `runtime_bootstrap/publication.rs` owns producer registration before installation and releases producers after installation succeeds. Commands adapt inputs and errors. Frontend work uses `ui/store/ownership.ts`.                                                                                                                                                                 |
 | Message UI transitions                         | `ui/store/chat.ts`, `outgoingIntent.ts`, `conversationState.ts`, `chatRuntimeEffects.ts`                                                                                          | Intents own acceptance, conversation state owns cache transitions, effects bridge feature stores. Do not settle messages independently in components.                                                                                                                                               |
 | Settings/privacy                               | `src-tauri/src/settings.rs`, `privacy_commands.rs`, `ui/store/settings.ts`, `privacy.ts`                                                                                          | `ui/lib/privacySettings.ts` owns presentation defaults/projection; `settingsDialogSession.ts` owns load/save generations. Network admission remains in core.                                                                                                                                        |
 | Contact presentation                           | `src-tauri/src/contact_policy.rs`, `src-tauri/src/contact_policy/expiry.rs`, `ui/store/contactPolicy.ts`, `ui/store/rosterRefresh.ts`, `ui/lib/contactVisibility.ts`              | Hiding and [never-chatted expiry](../features/privacy-controls.md#discovered-contacts-without-chat-history) filter presentation, not communication. Each observed disconnect starts a persisted 24-hour grace period; Online cancels it. Expiry reclaims never-chatted contact metadata without tombstones, preserving attributable history, routing, shared groups, delivery and explicit personal controls. Reuse existing roster and deadline owners.         |
 | Personal conversation removal                  | `core/node/account_documents/personal.rs`, `core/node/lifecycle.rs`, `src-tauri/src/contact_policy/deletion.rs`, `owner_commands/group_operations.rs`                             | Core owns durable account-scoped intent, deletion floors and retryable local cleanup. Host adapts exact-runtime commands; UI offers history choices and clears projections only after actual cleanup. Personal removal never dissolves a group or recalls other accounts' copies.                   |
 | Backup/recovery                                | `core/recovery/`, `core/node/recovery.rs`, `src-tauri/src/recovery.rs`                                                                                                            | Core validates archive/snapshot; host owns staging/publication and runtime barriers; UI presents inspection and confirmation.                                                                                                                                                                       |
-| Appearance/avatars/packs                       | `ui/store/avatars.ts`, `packs.ts`, `ui/lib/theme.ts`, `pack.ts`, `ui/components/identity/`                                                                                        | Reuse identity rendering and pack validation. Do not create feature-specific avatar stores or variant parsers.                                                                                                                                                                                      |
+| Appearance/avatars/packs                       | `ui/store/avatars.ts`, `packs.ts`, `ui/lib/theme.ts`, `pack.ts`, `ui/components/identity/`, `ui/features/chat/stickers/`                                                          | Reuse identity rendering and pack validation. Do not create feature-specific avatar stores or variant parsers.                                                                                                                                                                                      |
 | Diagnostics/updates/native controls            | `src-tauri/src/diagnostics.rs`, `updates.rs`, `window_geometry.rs`, `window_visibility.rs`, `ui/features/chat/DiagnosticsDialog.tsx`, `diagnostics/useDiagnosticsController.ts`   | Keep OS operations in host. Live views reuse `useSerialPoll.ts`; diagnostic observations are not policy authority.                                                                                                                                                                                  |
 
 These owners already exist. Adding a new abstraction is justified by a shared
@@ -297,15 +326,23 @@ anchor and live-edge correction when a previously unknown image changes height.
 Its existing observer tracks both the scroller and current item list; image load
 capture preserves the stationary reader anchor before geometry publication. Active
 wheel/touch gestures retain virtualizer compensation authority. When virtual rows
-mount or unmount between scroll events, the viewport corrects only a reversal
-of the retained row during an active wheel gesture. A new input awaiting its
-scroll event takes priority. The virtualizer
+mount, unmount or publish a measured size between scroll events, the viewport
+corrects only a reversal of the retained row during an active wheel gesture.
+After settlement, recheck the retained offset once per batch when Virtuoso
+adds or removes direct list items or publishes their `data-known-size`.
+An unmounted image can leave its old padding estimate in place after the
+viewport has already compensated for the decoded height. New input
+awaiting its scroll event takes priority. Touch momentum retains control
+while recent scroll events extend the interaction window. The virtualizer
 scrolling context defers corrections to provisional legacy frames until the
 gesture ends, when the viewport restores the retained reader anchor before publication.
 A delayed stop notification must not adopt an already shifted layout. Restore
 the retained position before selecting the current first visible row, including
 a predecessor mounted after scrolling stops. Each image load rechecks this before
-decode; a previous stop capture cannot suppress it. Layout-owned corrections end
+decode. Keep the original fractional offset while the same message stays first.
+Round only the scroll target so a WebView that truncates writes cannot accumulate
+position errors across loads. New reader movement can update the offset even
+within the same message. Layout-owned corrections end
 the previous gesture window so their scroll events cannot replace that anchor;
 pending new reader input retains priority. Input immediately defers legacy
 geometry before the virtualizer reports movement. One replaceable 250ms quiet
@@ -624,7 +661,12 @@ publication owner's durability check and transaction-time rechecks; failed
 synchronization leaves the mutation retryable. Empty receive-hint batches do no
 work, and duplicate checks remain bounded to each admitted page.
 Nonempty session-only hints compare both the run and nullable inner-event
-reference before updating. Usage counters change only for real insertions or
+reference before updating. Only this owner writes session rows through
+the transport hint transaction. After old-session cleanup, one open run
+can reuse up to 128 exact positive comparisons of mailbox, outer ID and
+nullable inner ID. An owner change, source change, transport hint write,
+fault or exhausted counter requires a fresh check. A full set rotates
+on admission of a new page. A hit can only suppress a duplicate write. Usage counters change only for real insertions or
 bounded retirement; duplicate retries neither rewrite rows nor invent receipt
 evidence.
 
@@ -1763,7 +1805,7 @@ admitted operations settle. Unchanged linked versions stay outside read-write
 admission; atomic mutations retain fresh scope/version checks. Local edit
 revisions trigger publication after edit ownership is released; selected-theme
 changes and remote projection do not restart it. See
-[pack loading](../features/CUSTOMIZATION_PACKS.md#runtime-loading).
+[pack loading](../features/customization-packs.md#runtime-loading).
 `settings/shared.rs` owns the allowlist mapping of portable settings onto existing
 per-key account preferences. Device paths, system permissions, autostart and
 local-agent grants stay outside the replicated allowlist.
@@ -1823,7 +1865,9 @@ owners. The frontend distinguishes this read-only reference from a backup archiv
 and removes its explanation when real validated group state arrives.
 
 `node/account_documents/device_hostname.rs` owns bounded private per-device hostname
-publication and certified-roster projection. The desktop runtime bootstrap reads the local
+publication and certified-roster projection. Its sibling `device_info.rs` owns
+validated installation reports and the combined account directory, including
+grant-scoped PWA entries. The desktop runtime bootstrap reads the local
 device label from the device policy store. Admitted sync IPC scopes label
 edits to the current installation and directory reads to the expected account.
 `PersonalDevices` renders them without changing identity, account nicknames or

@@ -432,6 +432,57 @@ where
     serve_wire_backend(channel, &LegacyCollectingNetworkAdapter(store), bytes).await
 }
 
+type InboundView<'a> = <super::privacy_sync::GuardedSyncStore<'a> as NetworkSyncStore>::View;
+
+/// Use the same routing and accounting on the first frame and every follow-up.
+/// Regular sync messages never need speculative decoding by extension handlers.
+pub(in crate::node) async fn serve_inbound_frame<'a, IO: AsyncRead + AsyncWrite + Unpin + Send>(
+    channel: &mut SecureChannel<IO>,
+    store: &Mutex<super::privacy_sync::GuardedSyncStore<'a>>,
+    range: &mut range_sync::Service<InboundView<'a>>,
+    recent: &mut recent_history::Service<InboundView<'a>>,
+    bytes: &[u8],
+) -> Result<Served, SessionError> {
+    use crate::storage::work_summary::{self, InboundWork};
+    let frame = InboundFrame::classify(bytes);
+    let activity = match frame {
+        InboundFrame::DurableHave => Some(InboundWork::Have),
+        InboundFrame::HistoryRequest => Some(InboundWork::Request),
+        InboundFrame::SignedChunk => Some(InboundWork::Chunk),
+        InboundFrame::SignedChunkAvailability => Some(InboundWork::ChunkAvailability),
+        InboundFrame::Fingerprint => Some(InboundWork::Probe),
+        InboundFrame::Ordinary | InboundFrame::Extension => None,
+    };
+    let serve = async {
+        if frame == InboundFrame::Fingerprint
+            && let Some(result) = Box::pin(linear_file::serve(channel, store, bytes)).await?
+        {
+            return Ok(result);
+        }
+        if matches!(frame, InboundFrame::Fingerprint | InboundFrame::Extension)
+            && let Some(result) =
+                Box::pin(recent_history::serve(channel, store, recent, bytes)).await?
+        {
+            return Ok(result);
+        }
+        if (matches!(frame, InboundFrame::Fingerprint | InboundFrame::Extension)
+            || (frame == InboundFrame::DurableHave && range.has_view()))
+            && let Some(result) = Box::pin(range_sync::serve(channel, store, range, bytes)).await?
+        {
+            return Ok(result);
+        }
+        serve_wire_bytes_paged(channel, store, bytes).await
+    };
+    if let Some(counter) = activity
+        && work_summary::is_installed()
+        && work_summary::DbOwner::current() == work_summary::DbOwner::Inbound
+    {
+        counter.scope(serve).await
+    } else {
+        serve.await
+    }
+}
+
 async fn serve_wire_backend<B: SessionBackend>(
     channel: &mut impl ReconciliationSession,
     backend: &B,
@@ -472,17 +523,24 @@ async fn serve_wire_backend<B: SessionBackend>(
             if !(1..=32).contains(&count) || start.checked_add(count).is_none() {
                 return Err(SessionError::UnexpectedMessage);
             }
-            let mut view = None;
-            let availability = if backend.supports_file_chunk_scope(&file)? {
-                let prepared = open_prepared_view(backend, &file).await?;
-                prepare_outgoing_selection(backend, &prepared, &Default::default()).await?;
-                let answer = backend.available_file_chunks(&prepared, author, start, count)?;
-                backend.validate_view(&prepared)?;
-                view = Some(prepared);
-                answer
-            } else {
-                None
+            use crate::eventlog::sync::network::FileAvailability;
+            let (view, availability) = match backend
+                .file_availability(&file, author, start, count)?
+            {
+                FileAvailability::Unsupported => (None, None),
+                FileAvailability::Empty(view) => (Some(view), Some(vec![false; count as usize])),
+                FileAvailability::Select => {
+                    let prepared = open_file_export(backend, &file).await?;
+                    let answer = backend.available_file_chunks(&prepared, author, start, count)?;
+                    (Some(prepared), answer)
+                }
             };
+            // No selection, store or database lock crosses the final live check.
+            if let Some(view) = &view {
+                backend.validate_view(view)?;
+            }
+            use crate::storage::work_summary::{self, InboundWork};
+            let reply = InboundWork::chunk_reply(availability.as_deref());
             channel
                 .send(&encode_attachment(
                     &AttachmentWire::SignedChunkAvailabilityResponse {
@@ -492,8 +550,16 @@ async fn serve_wire_backend<B: SessionBackend>(
                     },
                 )?)
                 .await?;
+            if let Some(reply) = reply {
+                work_summary::chunk_reply_sent(
+                    reply,
+                    channel.peer_identity().ed25519_pub,
+                    file,
+                    (author, start, count),
+                );
+            }
             if let Some(view) = view {
-                drop(backend.retain_custody_view(view)?);
+                drop(backend.retain_file_export(view)?);
             }
             Ok(Served::Handled(file))
         }
@@ -512,19 +578,23 @@ async fn serve_wire_backend<B: SessionBackend>(
                     .await?;
                 return Ok(Served::Handled(file));
             }
-            let view = open_prepared_view(backend, &file).await?;
-            prepare_outgoing_selection(backend, &view, &Default::default()).await?;
+            let view = open_file_export(backend, &file).await?;
             let event = backend.export_file_chunk(&view, author, index, MAX_PLAINTEXT)?;
             let reply = |event| {
                 encode_attachment(&AttachmentWire::SignedChunkResponse { file, index, event })
             };
+            let meter = backend.export_meter(&view, event.as_slice());
             let mut response = reply(event)?;
-            if response.len() > MAX_PLAINTEXT {
+            let fits = response.len() <= MAX_PLAINTEXT;
+            if !fits {
                 response = reply(None)?;
             }
             backend.validate_view(&view)?;
             channel.send(&response).await?;
-            drop(backend.retain_custody_view(view)?);
+            if fits {
+                meter.sent();
+            }
+            drop(backend.retain_file_export(view)?);
             Ok(Served::Handled(file))
         }
 
@@ -540,6 +610,44 @@ mod tests {
     use crate::identity::device::DeviceIdentity;
 
     #[test]
+    fn inbound_frame_routing_preserves_legacy_tags_and_rejects_trailing_data() {
+        let conversation = conv();
+        let request = SyncRequest {
+            conversation,
+            have: vec![EventId::new([1; 32]); 128],
+        };
+        for wire in [
+            SyncWire::Request(request.clone()),
+            SyncWire::RequestV2(request.clone()),
+            SyncWire::RequestV3(request.clone()),
+            SyncWire::RequestV4(request.clone()),
+            SyncWire::RequestV5(request),
+        ] {
+            let mut bytes = encode(&wire).unwrap();
+            assert_eq!(InboundFrame::classify(&bytes), InboundFrame::HistoryRequest);
+            bytes.push(0);
+            assert!(decode(&bytes).is_err());
+        }
+        let event_id = EventId::new([3; 32]);
+        let have = encode(&SyncWire::DurableHaveRequest {
+            conversation,
+            event_id,
+        })
+        .unwrap();
+        assert_eq!(InboundFrame::classify(&have), InboundFrame::DurableHave);
+        let reply = encode(&SyncWire::DurableHaveResponse {
+            conversation,
+            event_id,
+            stored: true,
+        })
+        .unwrap();
+        assert_eq!(InboundFrame::classify(&reply), InboundFrame::Ordinary);
+        for bytes in [&b"MRV1"[..], b"MHQ1", b"MRT2", &have[..3]] {
+            assert_eq!(InboundFrame::classify(bytes), InboundFrame::Extension);
+        }
+    }
+
+    #[test]
     fn signed_attachment_frames_preserve_the_app_wire_tags() {
         let file = ConversationId::new([7; 32]);
         let author = crate::eventlog::Author::from_ed25519([8; 32]);
@@ -550,6 +658,19 @@ mod tests {
         .unwrap();
         assert_eq!(&legacy[..4], &31_u32.to_le_bytes());
         assert!(attachment_variant(&legacy).is_none());
+        assert_eq!(InboundFrame::classify(&legacy), InboundFrame::Ordinary);
+        let availability = encode_attachment(&AttachmentWire::SignedChunkAvailabilityRequest {
+            file,
+            author,
+            start: 1,
+            count: 4,
+        })
+        .unwrap();
+        assert_eq!(
+            InboundFrame::classify(&availability),
+            InboundFrame::SignedChunkAvailability
+        );
+        assert_eq!(&availability[..4], &34_u32.to_le_bytes());
 
         let request = AttachmentWire::SignedChunkRequest {
             file,
@@ -558,6 +679,7 @@ mod tests {
         };
         let mut frame = encode_attachment(&request).unwrap();
         assert_eq!(&frame[..4], &32_u32.to_le_bytes());
+        assert_eq!(InboundFrame::classify(&frame), InboundFrame::SignedChunk);
         assert!(matches!(
             decode_attachment(&frame).unwrap(),
             AttachmentWire::SignedChunkRequest { index: 9, .. }
@@ -3195,10 +3317,7 @@ pub(super) async fn authorized_thumbnail<S: NetworkSyncStore>(
     if !backend.supports_file_chunk_scope(&file).ok()? {
         return None;
     }
-    let view = open_prepared_view(&backend, &file).await.ok()?;
-    prepare_outgoing_selection(&backend, &view, &Default::default())
-        .await
-        .ok()?;
+    let view = open_file_export(&backend, &file).await.ok()?;
     backend
         .export_file_chunk(&view, author, 0, MAX_PLAINTEXT)
         .ok()??;

@@ -217,21 +217,23 @@ pub(super) async fn accept_reference_control_page(
     }
 }
 
+fn reference_control_announcement(source: &Node, port: u16) -> Announce {
+    // Some inbound-only fixtures provide a separate listener.
+    configured_announcement(source, port)
+        .unwrap_or_else(|| source.signed_announce("Reference action control", port))
+}
+
 fn reference_control_peer(
     target: &Node,
     source: &Node,
     address: std::net::SocketAddr,
 ) -> crate::discovery::roster::PeerRecord {
-    target.roster.lock().unwrap().update(
-        &Announce::new_with_account(
-            &source.identity,
-            &source.account,
-            "Reference action control",
-            address.port(),
-        ),
-        address.ip(),
-        &target.user_id(),
-    );
+    let announcement = reference_control_announcement(source, address.port());
+    target
+        .roster
+        .lock()
+        .unwrap()
+        .update(&announcement, address.ip(), &target.user_id());
     let peer = target.routing_peer(&source.user_id()).unwrap();
     assert_eq!(peer.public, source.identity.public());
     assert!(target.certified_sibling(&peer.public));
@@ -359,17 +361,46 @@ impl Drop for OperationTrace<'_> {
     }
 }
 
-pub(super) struct ColdReferenceTrace<'a> {
+// Requests and results are separate local publications. A successful pull or
+// a WakeAck in one direction says nothing about the other publisher's route.
+pub(in crate::node) struct ColdReferencePair<'a> {
+    requester: ColdReferenceTrace<'a>,
+    executor: ColdReferenceTrace<'a>,
+}
+
+impl<'a> ColdReferencePair<'a> {
+    pub(in crate::node) fn install(requester: &'a Node, executor: &'a Node) -> Self {
+        Self {
+            requester: ColdReferenceTrace::install(requester, executor),
+            executor: ColdReferenceTrace::install(executor, requester),
+        }
+    }
+
+    pub(super) fn acknowledgements(&self) -> [bool; 2] {
+        [
+            self.requester.wake_acknowledged(),
+            self.executor.wake_acknowledged(),
+        ]
+    }
+
+    pub(in crate::node) fn ready(&self) -> bool {
+        self.acknowledgements() == [true, true]
+    }
+}
+
+struct ColdReferenceTrace<'a> {
     target: &'a Node,
     previous: Option<Arc<crate::node::account_session::AccountClientTestHook>>,
     installed: Arc<crate::node::account_session::AccountClientTestHook>,
     events: Arc<Mutex<std::collections::VecDeque<String>>>,
     control: Arc<Mutex<std::collections::VecDeque<String>>>,
+    wake_acknowledged: Arc<std::sync::atomic::AtomicBool>,
 }
 impl<'a> ColdReferenceTrace<'a> {
-    pub(super) fn install(target: &'a Node, source: &Node) -> Self {
+    fn install(target: &'a Node, source: &Node) -> Self {
         let events = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let control = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+        let wake_acknowledged = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut owner = target.account_client_test_hook.lock().unwrap();
         let previous = owner.clone();
         let installed: Arc<crate::node::account_session::AccountClientTestHook> = Arc::new({
@@ -377,7 +408,18 @@ impl<'a> ColdReferenceTrace<'a> {
             let previous = previous.clone();
             let events = events.clone();
             let control = control.clone();
+            let wake_acknowledged = wake_acknowledged.clone();
             move |peer, event| {
+                // The sender emits this only after checking the echoed epoch
+                // and revision. Keep it independent of the bounded page trace.
+                if peer == exact
+                    && event
+                        .strip_prefix("wake_send_ack revision=")
+                        .and_then(|r| r.parse::<u64>().ok())
+                        .is_some_and(|r| r > 0)
+                {
+                    wake_acknowledged.store(true, std::sync::atomic::Ordering::Release);
+                }
                 if peer == exact && event.starts_with("page_") && event.contains("scope=Control") {
                     let mut pages = control.lock().unwrap();
                     if pages.len() == 16 {
@@ -412,7 +454,13 @@ impl<'a> ColdReferenceTrace<'a> {
             installed,
             events,
             control,
+            wake_acknowledged,
         }
+    }
+
+    fn wake_acknowledged(&self) -> bool {
+        self.wake_acknowledged
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 }
 impl Drop for ColdReferenceTrace<'_> {
@@ -428,7 +476,10 @@ impl Drop for ColdReferenceTrace<'_> {
         let events = self.events.lock().unwrap().clone();
         if std::thread::panicking() {
             let pages = self.control.lock().unwrap().clone();
-            eprintln!("cold Control pages: {pages:?}");
+            eprintln!(
+                "cold Control pages: {pages:?}, wake_acknowledged={}",
+                self.wake_acknowledged()
+            );
         }
         eprintln!("cold reference Control phases: {events:?}");
     }
@@ -1418,32 +1469,7 @@ async fn reference_message_action(recall: bool) {
             "the later sibling must finish cold setup before its role qualifies"
         );
     }
-    wait_action_fixture(
-        || {
-            [source.as_ref(), sibling.as_ref()]
-                .into_iter()
-                .all(|candidate| {
-                    reference
-                        .group_operation_versions
-                        .lock()
-                        .unwrap()
-                        .get(&candidate.user_id())
-                        .is_some_and(|support| {
-                            support.public == candidate.identity.public()
-                                && support.kinds & kind.capability_bit() != 0
-                        })
-                })
-                && reference
-                    .account_group_access(group)
-                    .unwrap()
-                    .sources
-                    .iter()
-                    .any(|candidate| candidate.device == sibling.identity.public())
-        },
-        "both physical account executors must authenticate action support",
-    )
-    .await;
-
+    let executors = [source.identity.public(), sibling.identity.public()];
     let turns = if recall { 1 } else { 2 };
     let mut effect_ids = Vec::new();
     for turn in 0..turns {
@@ -1468,9 +1494,50 @@ async fn reference_message_action(recall: bool) {
         } else {
             sibling.user_id()
         };
+        if turn == 1 {
+            // A failed GroupControl refresh can retire A after its committed
+            // add. Exercise that gap even when both hosts remain healthy.
+            reference
+                .group_operation_versions
+                .lock()
+                .unwrap()
+                .remove(&held_device);
+        }
+        // A previous receipt does not keep either capability current while
+        // the public effect crosses Noise. Requalify both before masking one
+        // kind synchronously. Only the receiver's real worker can restore it.
+        let mut requested = [false; 2];
+        wait_action_fixture(
+            || {
+                let mut ready = true;
+                for (peer, requested) in executors.iter().zip(&mut requested) {
+                    if !reference.account_group_operation_ready_for(peer, kind) {
+                        ready = false;
+                        if !*requested {
+                            reference.request_sibling_pull_for_test(peer);
+                            *requested = true;
+                        }
+                    }
+                }
+                if !ready {
+                    return false;
+                }
+                let access = reference.account_group_access(group).unwrap();
+                executors.iter().all(|peer| {
+                    access.sources.iter().any(|candidate| {
+                        candidate.device == *peer
+                            && matches!(&candidate.execution, AccountGroupExecution::ViaDevice(device) if device == peer)
+                    })
+                })
+            },
+            "both physical executors must have current authenticated action support before admission",
+        )
+        .await;
         let original_kinds = {
             let mut support = reference.group_operation_versions.lock().unwrap();
-            let selected = support.get_mut(&held_device).unwrap();
+            let selected = support
+                .get_mut(&held_device)
+                .expect("the qualified capability must survive synchronous admission setup");
             let original = selected.kinds;
             selected.kinds &= !kind.capability_bit();
             original
@@ -1868,6 +1935,81 @@ async fn reference_member_reacts_over_noise_with_private_projection_and_history_
 #[tokio::test]
 async fn reference_member_recall_pins_original_author_over_ready_sibling_with_history_off() {
     reference_message_action(true).await;
+}
+
+#[tokio::test]
+async fn cold_reference_send_preserves_the_host_proof_and_requires_its_wake_ack() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let source = node(&dir.path().join("source"), &account);
+    let target = node(&dir.path().join("target"), &account);
+    link(&source, &target);
+    link(&target, &source);
+    let address: std::net::SocketAddr = "127.0.0.1:45001".parse().unwrap();
+    let announced = source.signed_announce("Configured host", address.port());
+    source
+        .configure_privacy(
+            &dir.path().join("source"),
+            "pw",
+            &announced,
+            Arc::new(crate::discovery::DiscoveryVisibility::default()),
+        )
+        .unwrap();
+    configure(&target, &dir.path().join("target"), 9);
+    advertise_configured_peer(&target, &source, address);
+    target.cached_peer_snapshot_async().await.unwrap();
+    assert!(target.historical_author(&announced.ed25519_pub).as_ref() == Some(&announced));
+    assert!(configured_announcement(&source, 45002).is_none());
+    let peer = reference_control_peer(&target, &source, address);
+    target.cached_peer_snapshot_async().await.unwrap();
+    let revision = || {
+        target
+            .privacy
+            .state
+            .read()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .proofs
+            .revision()
+    };
+    let cached = revision();
+    target
+        .remember_peer(&peer.public, Some(&announced), address.ip())
+        .unwrap();
+    assert_eq!(
+        revision(),
+        cached,
+        "authentication must not rewrite the discovery proof"
+    );
+    let alternate = reference_control_announcement(&source, 45002);
+    assert!(alternate.verify() && alternate.tcp_port == 45002 && alternate.public() == peer.public);
+
+    let member = node(&dir.path().join("member"), &account);
+    let other = member.identity.public();
+    let pair = ColdReferencePair::install(&target, &source);
+    let member_pair = ColdReferencePair::install(&member, &source);
+    target.trace_account_client(&other, || "wake_send_ack revision=1".into());
+    target.trace_account_client(&peer.public, || "wake_send_begin revision=1".into());
+    target.trace_account_client(&peer.public, || "wake_received revision=1".into());
+    target.trace_account_client(&peer.public, || "wake_send_ack revision=0".into());
+    target.trace_account_client(&peer.public, || "wake_send_ack revision=invalid".into());
+    assert_eq!(pair.acknowledgements(), [false, false]);
+    target.trace_account_client(&peer.public, || "wake_send_ack revision=1".into());
+    assert_eq!(pair.acknowledgements(), [true, false]);
+    // A shared owner must qualify each requester independently.
+    source.trace_account_client(&other, || "wake_send_ack revision=1".into());
+    assert_eq!(member_pair.acknowledgements(), [false, true]);
+    member.trace_account_client(&peer.public, || "wake_send_ack revision=1".into());
+    assert!(member_pair.ready());
+    source.trace_account_client(&target.identity.public(), || {
+        "wake_received revision=1".into()
+    });
+    assert!(!pair.ready());
+    source.trace_account_client(&target.identity.public(), || {
+        "wake_send_ack revision=2".into()
+    });
+    assert!(pair.ready());
 }
 
 #[tokio::test]

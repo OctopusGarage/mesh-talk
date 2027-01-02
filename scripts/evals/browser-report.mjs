@@ -17,6 +17,7 @@ export function requiredBrowserPaths(tier) {
     ["portable-core.spec.ts", "portable registration sign in and sign out"],
     ["portable-core.spec.ts", "light theme persists across browser reload and sign in"],
     ["portable-core.spec.ts", "city avatar thumbnails load after scrolling the gallery"],
+    ["portable-core.spec.ts", "message Copy ignores automatic word selection and copies checked rows in log order"],
   ];
   for (const size of ["760x520", "1040x720"]) for (const title of [
     "shell and avatar expose bounded interactive targets", "DM sends and renders incoming event delivery",
@@ -57,6 +58,7 @@ export function requiredBrowserPaths(tier) {
     ["media-lifecycle.spec.ts", "same UUID relogin revokes the old owned URL exactly once"],
     ["media-lifecycle.spec.ts", "ordinary media survives remount and is revoked on relogin and idle logout"],
     ["media-scroll.spec.ts", "image rows reserve their final geometry before bytes load"],
+    ["media-scroll.spec.ts", "message rows stay flat and Escape restores the actual menu opener"],
     ["media-scroll.spec.ts", "scrolling away and returning to latest reuses media without changing row height"],
     ["media-scroll.spec.ts", "scrolling upward through cold mixed legacy image rows keeps visible messages moving in the gesture direction after pauses"],
     ...["dimensioned", "legacy"].flatMap(metadata => [
@@ -90,6 +92,7 @@ export function requiredBrowserPaths(tier) {
     ["directory-transfer.spec.ts", "folders automatically use Downloads and expose Reveal in chat and history"],
     ["attachment-approval.spec.ts", "incoming folder waits for approval and can be declined or received"],
     ["attachment-approval.spec.ts", "global and per-contact automatic receive controls persist their selection"],
+    ["attachment-approval.spec.ts", "group reception is independent of private chats and supports keyboard selection"],
     ["attachment-approval.spec.ts", "manual video policy keeps pending videos accessible in Received files"],
     ["attachment-approval.spec.ts", "an expired previously ready attachment becomes unavailable"],
     ["unread-badge.spec.ts", "incoming unread count reaches the OS badge and clears on read and logout"],
@@ -186,7 +189,7 @@ export async function validateBrowserEvidence(reportPath, { tier = "core", brows
     assert.equal(png.width, evidence.viewport?.width, "Screenshot differs from tested viewport width");
     assert.equal(png.height, evidence.viewport?.height, "Screenshot differs from tested viewport height");
     const trace = inspectTrace(files.trace);
-    scenarios.push({ scenario: evidence.scenario, scenarioPath: evidence.scenarioPath, passed: true, evidenceDigests: digests, screenshot: png, trace });
+    scenarios.push({ ...(tier === "replay" ? { runtime: evidence.runtime ?? null } : {}), scenario: evidence.scenario, scenarioPath: evidence.scenarioPath, passed: true, evidenceDigests: digests, screenshot: png, trace });
   }
   const validated = { schema: 1, sourceSha, platform, browser, tier, native: false, mocked: true, scenarios };
   await writeFile(resolve(root, "validated-report.json"), JSON.stringify(validated, null, 2));

@@ -99,22 +99,62 @@ impl ChannelCheckpointStore {
             .presentation_query
             .lock()
             .expect("channel presentation work lock");
-        let source = self.source_binding(channel)?.ok_or(LogError::StaleCursor)?;
-        let stamps = self.presentation_stamps(&source)?;
-        let cached:bool=self.profile.database().read(|c| {
-            self.check_source_on(c,&source)?;
-            c.query_row("SELECT EXISTS(SELECT 1 FROM channel_book_metadata WHERE channel=?1 AND owner_account=?2 AND generation=?3 AND job=?4 AND stamp=?5 AND replica_stamp=?6)",params![channel.as_bytes().as_slice(),self.account.as_slice(),self.generation,source.job.as_slice(),stamps.0,stamps.1],|r|r.get(0)).map_err(Into::into)
-        })?;
-        if cached {
+        let lookup = self.profile.database().read(|c| {
+            self.check_account_on(c)?;
+            let source = self
+                .current_source_on(c, channel)?
+                .ok_or(LogError::StaleCursor)?;
+            let stamps = Self::presentation_stamps_on(c, &source)?;
+            let cached = c
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM channel_book_work WHERE channel=?1),
+                            EXISTS(SELECT 1 FROM channel_current p
+                                   JOIN event_conversations e ON e.domain=?7 AND e.conversation=p.channel
+                                   WHERE p.channel=?1 AND p.owner_account=?2 AND p.source_job=?4
+                                     AND p.source_revision=?8 AND p.next_rank=e.event_count
+                                     AND p.known_local=1)
+                     FROM channel_book_metadata
+                     WHERE channel=?1 AND owner_account=?2 AND generation=?3
+                       AND job=?4 AND stamp=?5 AND replica_stamp=?6",
+                )?
+                .query_row(
+                    params![
+                        channel.as_bytes().as_slice(),
+                        self.account.as_slice(),
+                        self.generation,
+                        source.job.as_slice(),
+                        stamps.0,
+                        stamps.1,
+                        b"MeshPartEventsV1".as_slice(),
+                        source.revision,
+                    ],
+                    |r| Ok((r.get::<_, bool>(0)?, r.get::<_, bool>(1)?)),
+                )
+                .optional()?;
+            Ok((source, stamps, cached))
+        });
+        // A full local hit also satisfies metadata scheduling for this turn.
+        // Leave existing receiver work untouched. On every other path, let
+        // the scheduler retain repair demand before mutating or returning
+        // a stale source. Its read must be outside the lookup guard.
+        if !matches!(&lookup, Ok((_, _, Some((_, true))))) {
+            self.queue_metadata_runtime(channel)?;
+        }
+        let (source, stamps, cached) = lookup?;
+        if let Some((has_work, _)) = cached {
             candidate.remove(&channel);
-            self.profile.database().transaction(|c| {
-                self.check_source_on(c, &source)?;
-                c.execute(
-                    "DELETE FROM channel_book_work WHERE channel=?1",
-                    [channel.as_bytes().as_slice()],
-                )?;
-                Ok(())
-            })?;
+            // Publication normally retires progress in its own transaction.
+            // Only residual work needs another checked write.
+            if has_work {
+                self.profile.database().transaction(|c| {
+                    self.check_source_on(c, &source)?;
+                    c.execute(
+                        "DELETE FROM channel_book_work WHERE channel=?1",
+                        [channel.as_bytes().as_slice()],
+                    )?;
+                    Ok(())
+                })?;
+            }
             return Ok(PreparationStep {
                 ready: true,
                 ..Default::default()

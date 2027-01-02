@@ -116,7 +116,19 @@ test("the Linux coverage proofs still exist in their producing workflow jobs", (
   for (const [index, id] of ["frontend", "checks", "linux-static-quality", "checks-linux"].entries()) {
     const lane = evidence.jobs[index];
     const block = workflow.split(`  ${id}:\n`)[1].split(/^  [a-z][\w-]*:\n/mu)[0];
-    assert.ok(block.includes(`    name: ${lane.name}\n`), id);
+    const suffix = id === "checks-linux"
+      ? "${{ github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft && ' (draft)' || '' }}"
+      : "";
+    assert.equal(block.match(/^    name: (.*)$/mu)?.[1], lane.name + suffix, id);
     for (const step of lane.steps) assert.ok(block.includes(`      - name: ${step.name}\n`), `${id} missing ${step.name}`);
   }
+});
+
+test("a scoped Windows PR run cannot be imported as complete main execution", () => {
+  const { evidence, page } = windowsEvidence();
+  const marker = { name: "Restore the Linux inventory for native tests", conclusion: "skipped" };
+  evidence.jobs.find(job => job.name.endsWith("(5/8)")).steps.push(marker);
+  assert.equal(coverageArtifacts("windows", evidence, page).length, 8);
+  marker.conclusion = "success";
+  assert.throws(() => coverageArtifacts("windows", evidence, page), /native shard/);
 });

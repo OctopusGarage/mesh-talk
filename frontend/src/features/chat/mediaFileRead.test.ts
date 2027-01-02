@@ -9,6 +9,15 @@ const fixture = vi.hoisted(() => ({
   readFile: vi.fn(),
   current: true,
   run: 0,
+  minimized: false,
+  listeners: new Set<() => void>(),
+}));
+vi.mock("@/lib/nativeWindowVisibility", () => ({
+  isNativeWindowMinimized: () => fixture.minimized,
+  subscribeNativeWindowMinimized: (notify: () => void) => {
+    fixture.listeners.add(notify);
+    return () => fixture.listeners.delete(notify);
+  },
 }));
 vi.mock("@/lib/api", () => ({
   chat: {
@@ -50,7 +59,7 @@ vi.mock("react-i18next", async (importOriginal) => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 import { useFileObjectUrl } from "./mediaFile";
-import { MediaSticker } from "./MediaSticker";
+import { MediaSticker } from "./stickers/MediaSticker";
 import { VoiceMessage } from "./VoiceMessage";
 import { withVoiceCaption } from "@/lib/voiceCaption";
 let root: Root;
@@ -65,8 +74,10 @@ beforeEach(() => {
     revokeObjectURL: revokeUrl,
   });
   fixture.current = true;
+  fixture.minimized = false;
   fixture.run++;
   fixture.readMedia.mockReset().mockRejectedValue(new Error("invalid sticker"));
+  fixture.readMediaPreview.mockReset();
   fixture.readFile.mockReset().mockRejectedValue(new Error("invalid sticker"));
   createUrl.mockClear();
   revokeUrl.mockClear();
@@ -75,8 +86,100 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("parks media retries and file invalidations while hidden and reads once on activation", async () => {
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("visible");
+  function Probe() {
+    const url = useFileObjectUrl("file", true, "image/png");
+    return createElement("span", null, url);
+  }
+  await act(async () => root.render(createElement(Probe)));
+  expect(fixture.readMedia).toHaveBeenCalledOnce();
+  visibility.mockReturnValue("hidden");
+  document.dispatchEvent(new Event("visibilitychange"));
+  await act(async () => {
+    for (let i = 0; i < 10; i++) {
+      notifySyncInvalidation({ owner: "owner", kind: "files" });
+      await vi.advanceTimersByTimeAsync(30_000);
+    }
+  });
+  expect(fixture.readMedia).toHaveBeenCalledOnce();
+  expect(fixture.readFile).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+  fixture.readMedia.mockResolvedValue(new ArrayBuffer(1));
+  visibility.mockReturnValue("visible");
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(fixture.readMedia).toHaveBeenCalledTimes(2);
+  expect(host.textContent).toBe("blob:recovered");
+});
+
+it("defers a hidden media fallback and drops its queued read when the owner retires", async () => {
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("visible");
+  let fail!: (error: Error) => void;
+  fixture.readMedia.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+  );
+  const onReadError = vi.fn();
+  function Probe() {
+    useFileObjectUrl("file", true, "image/png", { onReadError, reuse: true });
+    return null;
+  }
+  await act(async () => root.render(createElement(Probe)));
+  visibility.mockReturnValue("hidden");
+  document.dispatchEvent(new Event("visibilitychange"));
+  await act(async () => fail(new Error("unavailable")));
+  expect(fixture.readFile).not.toHaveBeenCalled();
+  expect(onReadError).not.toHaveBeenCalled();
+  await act(async () => root.render(null));
+  visibility.mockReturnValue("visible");
+  document.dispatchEvent(new Event("visibilitychange"));
+  await act(async () => vi.advanceTimersByTimeAsync(310_000));
+  expect(fixture.readMedia).toHaveBeenCalledOnce();
+});
+
+it("parks a new minimized preview until native restore without retrying its single decode", async () => {
+  fixture.minimized = true;
+  fixture.readMediaPreview.mockRejectedValue(new Error("preview limit"));
+  const onReadError = vi.fn();
+  function Probe() {
+    useFileObjectUrl("preview", true, "image/png", {
+      preview: true,
+      reuse: true,
+      onReadError,
+    });
+    return null;
+  }
+  await act(async () => root.render(createElement(Probe)));
+  window.dispatchEvent(new Event("focus"));
+  await act(async () => vi.advanceTimersByTimeAsync(310_000));
+  expect(fixture.readMediaPreview).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+  fixture.minimized = false;
+  await act(async () => {
+    for (const notify of fixture.listeners) notify();
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(onReadError).toHaveBeenCalledOnce();
+  window.dispatchEvent(new Event("focus"));
+  await act(async () => vi.advanceTimersByTimeAsync(310_000));
+  expect(fixture.readMediaPreview).toHaveBeenCalledOnce();
+  expect(fixture.readFile).not.toHaveBeenCalled();
 });
 it("reports admitted read failure without restarting on callback identity, and retries on request", async () => {
   const error = vi.fn();

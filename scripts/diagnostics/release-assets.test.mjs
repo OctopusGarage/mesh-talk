@@ -36,7 +36,7 @@ test("post-office packaging replaces obsolete contents and returns only the arch
   }
 });
 
-test("DMG conversion stops on the first ULFO failure without publishing", { skip: process.platform === "win32" }, (t) => {
+test("DMG conversion stops on the first Apple Silicon ULMO failure without publishing", { skip: process.platform === "win32" }, (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mesh-dmg-failure-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const target = "aarch64-apple-darwin";
@@ -49,7 +49,7 @@ test("DMG conversion stops on the first ULFO failure without publishing", { skip
     env: { ...process.env, PATH: root + ":" + process.env.PATH, TARGET: target, ARTIFACT_TAG: "v0.4.4" },
   });
   assert.equal(result.status, 23);
-  assert.equal(readFileSync(join(root, "attempts"), "utf8"), "convert ULFO\n");
+  assert.equal(readFileSync(join(root, "attempts"), "utf8"), "convert ULMO\n");
   assert.ok(!existsSync(join(root, "release/mesh-talk_v0.4.4_aarch64.dmg")));
 });
 
@@ -130,7 +130,7 @@ test("the macOS collector compresses and verifies real DMGs before checksumming"
     });
     run("collect");
     assert.ok(statSync(output).size < statSync(source).size);
-    assert.match(execFileSync("hdiutil", ["imageinfo", output], { encoding: "utf8" }), /Format:\s+ULFO/);
+    assert.match(execFileSync("hdiutil", ["imageinfo", output], { encoding: "utf8" }), /Format:\s+ULMO/);
     const mount = join(root, "mounted");
     mkdirSync(mount);
     execFileSync("hdiutil", ["attach", output, "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount]);

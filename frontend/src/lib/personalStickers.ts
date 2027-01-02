@@ -75,11 +75,11 @@ export function ordered(rows: Saved[], recent = false) {
     .filter((r) => r[key] != null)
     .sort((a, b) => b[key]! - a[key]! || a.hash.localeCompare(b.hash));
 }
-function live(r: Saved) {
+export function isPersonalStickerSource(r: Saved) {
   return r.rank != null || r.recent != null;
 }
 function retained(r: Saved) {
-  return live(r) || !!r.undo;
+  return isPersonalStickerSource(r) || !!r.undo;
 }
 export class PersonalStickers {
   private undoTimer?: ReturnType<typeof setTimeout>;
@@ -118,6 +118,7 @@ export class PersonalStickers {
   private state = empty;
   private listeners = new Set<() => void>();
   private edits = new Set<() => void>();
+  private sourceAdditions = new Set<() => void>();
   private queue: Promise<unknown> = Promise.resolve();
   private loading?: Promise<void>;
   private memory = new Map<string, string>();
@@ -143,6 +144,14 @@ export class PersonalStickers {
     this.edits.add(listener);
     return () => {
       this.edits.delete(listener);
+    };
+  };
+  // Local publication and the availability of new bytes are independent.
+  // A linked edit can make a source usable without publishing it back.
+  onSourceAdded = (listener: () => void) => {
+    this.sourceAdditions.add(listener);
+    return () => {
+      this.sourceAdditions.delete(listener);
     };
   };
   private request<T>(request: unknown) {
@@ -187,8 +196,14 @@ export class PersonalStickers {
       let body = asset?.url.split(",")[1];
       // Keep unchanged item references stable when acknowledgements or order change.
       const previous = new Map(catalog.rows.map((r) => [r.hash, r]));
+      let sourceAdded = false;
       next.rows = next.rows.map((r) => {
         const old = previous.get(r.hash);
+        if (
+          isPersonalStickerSource(r) &&
+          (!old || !isPersonalStickerSource(old) || old.size !== r.size)
+        )
+          sourceAdded = true;
         return old &&
           old.undo === r.undo &&
           old.tag === r.tag &&
@@ -252,6 +267,7 @@ export class PersonalStickers {
       this.state = { revision: revision + 1, catalog: next };
       this.scheduleRelease();
       this.listeners.forEach((f) => f());
+      if (sourceAdded) this.sourceAdditions.forEach((f) => f());
       if (notify) this.edits.forEach((f) => f());
       return true;
     });

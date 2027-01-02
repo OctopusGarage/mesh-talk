@@ -114,6 +114,22 @@ mod tests {
         assert!(attachment(&serde_json::to_vec(&value).unwrap(), 1).is_err());
     }
     #[test]
+    fn multi_megabyte_attachment_round_trips_and_checks_declared_size() {
+        let original = vec![0xa5; 3 * 1024 * 1024 + 1];
+        let mut value = fixture();
+        let file = &mut value["messages"][0]["file"];
+        file["size"] = serde_json::json!(original.len());
+        file["data_base64"] = base64::engine::general_purpose::STANDARD
+            .encode(&original)
+            .into();
+        assert!(
+            decode(&value).unwrap() == original,
+            "attachment bytes changed"
+        );
+        value["messages"][0]["file"]["size"] = serde_json::json!(original.len() - 1);
+        assert!(decode(&value).is_err());
+    }
+    #[test]
     fn rejects_policies_paths_nested_mime_and_malformed_metadata() {
         for field in ["protection", "expires_at_ms"] {
             let mut value = fixture();

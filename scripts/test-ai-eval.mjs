@@ -5,6 +5,7 @@ import { symlinkSync, copyFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync,
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
+import { buildPrompt } from "./ai-eval.mjs";
 
 const ROOT = new URL("..", import.meta.url);
 
@@ -241,7 +242,7 @@ test("macOS post-office runbook eval covers credentials and delivery", () => {
     readFileSync(new URL("../docs/evals/ai-eval-suite.json", import.meta.url), "utf8"),
   );
   const service = suite.cases.find((entry) => entry.id === "MT-AI-007");
-  assert.equal(service?.subject_file, "docs/network/post-office-macos-service.md");
+  assert.equal(service?.subject_file, "docs/operations/post-office-macos-service.md");
   assert.ok(service.rubric.some((item) => item.includes("password")));
   assert.ok(service.rubric.some((item) => item.includes("sender")));
   assert.ok(service.rubric.some((item) => item.includes("encrypted file bytes")));
@@ -252,7 +253,7 @@ test("Windows post-office runbook eval covers task recovery and delivery", () =>
     readFileSync(new URL("../docs/evals/ai-eval-suite.json", import.meta.url), "utf8"),
   );
   const service = suite.cases.find((entry) => entry.id === "MT-AI-008");
-  assert.equal(service?.subject_file, "docs/network/post-office-windows-service.md");
+  assert.equal(service?.subject_file, "docs/operations/post-office-windows-service.md");
   assert.ok(service.rubric.some((item) => item.includes("password")));
   assert.ok(service.rubric.some((item) => item.includes("stale lock")));
   assert.ok(service.rubric.some((item) => item.includes("encrypted file bytes")));
@@ -281,12 +282,19 @@ test("ai eval includes declared supporting sources and records their provenance"
   const report = join(tmp, "report.json");
   const provider = join(tmp, "provider.mjs");
   writeFileSync(primary, "PRIMARY_SOURCE");
-  writeFileSync(support, "DELEGATED_VALIDATION");
+  writeFileSync(support, [
+    "DELEGATED_VALIDATION",
+    "#[cfg(test)]", "mod earlier_tests {", "    fn exercise() {}", "}",
+    "PRODUCTION_AFTER_TESTS",
+    "#[cfg(test)]", "mod routed_tests {", "    fn omitted_route() {}", "}",
+    "", "#[cfg(test)]", "mod tests {", "    fn omitted_unit() {}", "}", "",
+  ].join("\r\n"));
   writeFileSync(translations, JSON.stringify({ message: "STATUS_COPY", settings: "UNRELATED_COPY" }));
   writeFileSync(prompt, "Evaluate the supplied production sources.");
   writeFileSync(suite, JSON.stringify({ evaluator_prompt: prompt, cases: [{
     id: "MT-CONTEXT-001", name: "delegated validation", subject_file: primary,
     context_files: [support, translations],
+    context_skip_test_modules: [support],
     context_json_sections: { [translations]: ["message"] },
     min_score: 0.85, scenario: "Check the validator.", rubric: ["Validation exists."],
   }] }));
@@ -294,6 +302,7 @@ test("ai eval includes declared supporting sources and records their provenance"
 process.stdin.on("data", chunk => input += chunk);
 process.stdin.on("end", () => {
   if (!input.includes("PRIMARY_SOURCE") || !input.includes("DELEGATED_VALIDATION")) throw Error("Missing production context");
+  if (!input.includes("PRODUCTION_AFTER_TESTS") || input.includes("omitted_")) throw Error("Incorrect Rust source context");
   if (!input.includes("STATUS_COPY") || input.includes("UNRELATED_COPY")) throw Error("Incorrect translation context");
   console.log(JSON.stringify({case_id:"MT-CONTEXT-001",pass:true,score:1,findings:[],evidence:["DELEGATED_VALIDATION"],required_improvements:[]}));
 });`);
@@ -303,6 +312,7 @@ process.stdin.on("end", () => {
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const [entry] = JSON.parse(readFileSync(report, "utf8")).cases;
   assert.deepEqual(entry.context_files, [support, translations]);
+  assert.deepEqual(entry.context_skip_test_modules, [support]);
   assert.deepEqual(entry.context_json_sections, { [translations]: ["message"] });
 });
 
@@ -314,9 +324,9 @@ test("source rubric cases include the owners of delegated guarantees", () => {
     ["validation-velocity", "MT-VALIDATION-001", ["scripts/validation/frontend-graph.mjs"]],
   ];
   contracts.push(
-    ["base", "MT-AI-007", ["scripts/install-post-office-macos.sh", "scripts/e2e-post-office-lan.py", "scripts/e2e-four-machine-tailnet.py", "scripts/e2e-federation-recovery.py", "crates/mesh-talk-core/src/node/delivery_runtime_tests.rs", "crates/mesh-talk-core/src/node/files.rs", "crates/mesh-talk-core/examples/network-acceptance.rs"]],
-    ["base", "MT-AI-008", ["scripts/install-post-office-windows.ps1", "crates/mesh-talk-core/src/bin/mesh-talk-node.rs", "scripts/e2e-post-office-lan.py", "scripts/e2e-four-machine-tailnet.py", "crates/mesh-talk-core/src/node/delivery_runtime_tests.rs"]],
-    ["base", "MT-AI-010", ["crates/mesh-talk-protocol/src/discovery/announce.rs", "crates/mesh-talk-protocol/src/mailbox/mod.rs", "docs/network-design-reference.md", "docs/network/post-office-federation.md", "scripts/e2e-four-machine-tailnet.py", "scripts/e2e-federation-recovery.py", "crates/mesh-talk-core/src/node/postbox.rs", "crates/mesh-talk-core/src/node/bridge_directory.rs", "crates/mesh-talk-core/src/postoffice/mod.rs", "crates/mesh-talk-core/src/postoffice/network.rs", "crates/mesh-talk-core/src/discovery/roster.rs", "crates/mesh-talk-core/src/discovery/announce.rs"]],
+    ["base", "MT-AI-007", ["services/native-post-office/install-post-office-macos.sh", "scripts/e2e/post-office-lan.py", "scripts/e2e/four-machine-tailnet.py", "scripts/e2e/federation-recovery.py", "crates/mesh-talk-core/src/node/delivery_runtime_tests.rs", "crates/mesh-talk-core/src/node/files.rs", "crates/mesh-talk-core/examples/network-acceptance.rs"]],
+    ["base", "MT-AI-008", ["services/native-post-office/install-post-office-windows.ps1", "crates/mesh-talk-core/src/bin/mesh-talk-node.rs", "scripts/e2e/post-office-lan.py", "scripts/e2e/four-machine-tailnet.py", "crates/mesh-talk-core/src/node/delivery_runtime_tests.rs"]],
+    ["base", "MT-AI-010", ["crates/mesh-talk-protocol/src/discovery/announce.rs", "crates/mesh-talk-protocol/src/mailbox/mod.rs", "docs/network-design-reference.md", "docs/network/post-office-federation.md", "scripts/e2e/four-machine-tailnet.py", "scripts/e2e/federation-recovery.py", "crates/mesh-talk-core/src/node/postbox.rs", "crates/mesh-talk-core/src/node/bridge_directory.rs", "crates/mesh-talk-core/src/postoffice/mod.rs", "crates/mesh-talk-core/src/postoffice/network.rs", "crates/mesh-talk-core/src/discovery/roster.rs", "crates/mesh-talk-core/src/discovery/announce.rs"]],
     ["group-reception", "MT-GROUP-UX-004", ["frontend/src/store/chat.ts", "frontend/src/store/reception.ts", "frontend/src/store/conversationHistory.ts", "frontend/src/store/conversationState.ts"]],
     ["group-reception", "MT-GROUP-UX-005", ["frontend/src/locales/en.json", "frontend/src/features/chat/ReceiveProgress.tsx", "frontend/src/features/chat/TransferBar.tsx", "frontend/src/store/conversationHistory.ts", "frontend/src/store/ownership.ts", "src-tauri/src/chat_commands/files.rs", "crates/mesh-talk-core/src/node/files.rs"]],
     ["group-reception", "MT-GROUP-UX-006", ["crates/mesh-talk-core/src/storage/record_log.rs", "crates/mesh-talk-core/src/node/expiry_policy.rs", "crates/mesh-talk-core/src/expiry.rs"]],
@@ -334,7 +344,7 @@ test("source rubric cases include the owners of delegated guarantees", () => {
     ["linked-device-sync", "MT-SYNC-AI-008", ["crates/mesh-talk-core/src/node/received_log.rs", "crates/mesh-talk-core/src/storage/record_log.rs"]],
     ["linked-device-sync", "MT-SYNC-AI-009", ["crates/mesh-talk-core/src/storage/record_log.rs", "crates/mesh-talk-core/src/storage/encryption.rs"]],
     ["linked-device-sync", "MT-SYNC-AI-010", ["crates/mesh-talk-core/src/node/media_store.rs", "crates/mesh-talk-core/src/storage/encryption.rs"]],
-    ["linked-device-sync", "MT-SYNC-AI-011", ["frontend/src/lib/linkedPreferencePublisher.ts", "frontend/src/features/chat/LinkDeviceDialog.tsx", "frontend/src/features/chat/ChatApp.tsx"]],
+    ["linked-device-sync", "MT-SYNC-AI-011", ["frontend/src/lib/linkedDevices/preferencePublisher.ts", "frontend/src/features/chat/LinkDeviceDialog.tsx", "frontend/src/features/chat/ChatApp.tsx"]],
     ["linked-device-sync", "MT-SYNC-AI-012", ["crates/mesh-talk-core/src/node/delivery_runtime.rs", "crates/mesh-talk-core/src/node/peer_directory.rs", "crates/mesh-talk-core/src/storage/record_log.rs"]],
     ["person-presence", "MT-PRESENCE-003", ["frontend/src/store/ownership.ts", "frontend/src/store/auth.ts", "frontend/src/features/chat/ChatApp.tsx"]],
     ["person-presence", "MT-PRESENCE-004", ["crates/mesh-talk-core/src/node/bridge_client.rs", "crates/mesh-talk-core/src/discovery/roster.rs", "crates/mesh-talk-core/src/discovery/announce.rs", "crates/mesh-talk-core/src/node/postbox.rs"]],
@@ -364,12 +374,20 @@ test("source rubric cases include the owners of delegated guarantees", () => {
   }
 });
 
-test("federation source context stays within the model input budget", () => {
+test("federation prompt keeps production owners within the model input budget", () => {
   const suite = JSON.parse(readFileSync(new URL("../docs/evals/ai-eval-suite.json", import.meta.url), "utf8"));
   const entry = suite.cases.find(entry => entry.id === "MT-AI-010");
-  const sources = [entry.subject_file, ...entry.context_files];
-  const bytes = sources.reduce((total, path) => total + readFileSync(new URL(path, ROOT)).byteLength, 0);
-  assert.ok(bytes < 1024 * 1024, `MT-AI-010 supplied sources exceed 1 MiB: ${bytes} bytes`);
+  const prompt = buildPrompt(suite, entry);
+  for (const file of entry.context_files) {
+    const source = readFileSync(new URL(file, ROOT), "utf8");
+    const prefix = entry.context_skip_test_modules.includes(file)
+      ? source.split(/^#\[cfg\(test\)\]/m)[0] : source;
+    assert.ok(prefix && prompt.includes(prefix), `missing source for ${file}`);
+  }
+  for (const owner of ["file_consent", "file_completion"])
+    assert.ok(entry.context_files.includes(`crates/mesh-talk-core/src/node/${owner}.rs`));
+  const bytes = Buffer.byteLength(prompt);
+  assert.ok(bytes < 1024 * 1024, `MT-AI-010 prompt exceeds 1 MiB: ${bytes} bytes`);
 });
 
 test("desktop UX scenarios include every production view and resolve their evidence", () => {
@@ -390,4 +408,191 @@ test("desktop UX scenarios include every production view and resolve their evide
     .filter((file) => file.endsWith(".tsx") && !/\.(test|spec|stories)\.tsx$/.test(file))
     .map((file) => "frontend/src/" + file.replaceAll("\\", "/"));
   assert.deepEqual(views.filter((file) => !reviewed.has(file)), []);
+});
+
+test("PWA registry rejects misleading coverage declarations", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "pwa-coverage-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const suitePath = join(directory, "suite.json");
+  const registryPath = join(directory, "registry.json");
+  const suite = JSON.parse(
+    readFileSync(new URL("docs/evals/mobile-pwa-ai-eval-suite.json", ROOT)),
+  );
+  const registry = JSON.parse(
+    readFileSync(new URL("docs/evals/mobile-pwa-evidence-coverage.json", ROOT)),
+  );
+  function reject(change, expected) {
+    const input = structuredClone({ suite, registry });
+    change(input);
+    writeFileSync(suitePath, JSON.stringify(input.suite));
+    writeFileSync(registryPath, JSON.stringify(input.registry));
+    const result = spawnSync(
+      process.execPath,
+      ["scripts/evals/validate-pwa-coverage.mjs", suitePath, registryPath],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, expected);
+  }
+  reject(
+    ({ registry }) => registry.cases.push(registry.cases[0]),
+    /duplicate coverage.*MT-PWA-001/,
+  );
+  reject(
+    ({ suite }) => suite.cases.push(suite.cases[0]),
+    /duplicate suite.*MT-PWA-001/,
+  );
+  reject(({ registry }) => {
+    registry.cases[0].browser_runtime.status = "mapped";
+    delete registry.cases[0].browser_runtime.assertion;
+  }, /missing browser_runtime.assertion/);
+  reject(({ registry }) => {
+    registry.cases[0].backend_runtime = {
+      status: "not_applicable",
+      reason: " ",
+    };
+  }, /requires a reason/);
+  reject(({ registry }) => registry.evidence_types.pop(), /evidence_types/);
+  reject(({ registry }) => registry.cases.pop(), /missing coverage entry/);
+  reject(
+    ({ registry }) => registry.cases[0].screenshot_review.captures.pop(),
+    /captures differ/,
+  );
+  reject(({ registry }) => {
+    registry.cases[0].native_device.status = "passed_without_evidence";
+  }, /native_device.status/);
+  reject(({ registry }) => {
+    registry.cases[0].browser_runtime.evidence_owner = "scripts/missing.mjs";
+  }, /browser_runtime.evidence_owner/);
+  reject(({ registry }) => {
+    registry.cases[0].source_review.runner = "../outside.mjs";
+  }, /source_review.runner/);
+});
+
+test("offline suite inventory identifies the default selection and all specialist cases", () => {
+  const result = runEval(["--list-suites"], { PATH: "" });
+  assert.equal(result.status, 0, result.stderr);
+  const inventory = JSON.parse(result.stdout);
+  const files = readdirSync(new URL("docs/evals/", ROOT))
+    .filter((name) => /(^|-)ai-eval-suite\.json$/.test(name))
+    .sort();
+  assert.deepEqual(
+    inventory.map((row) => row.suite),
+    files.map((name) => "docs/evals/" + name),
+  );
+  assert.deepEqual(
+    inventory.filter((row) => row.default).map((row) => row.suite),
+    ["docs/evals/ai-eval-suite.json"],
+  );
+  for (const row of inventory) {
+    const suite = JSON.parse(readFileSync(new URL(row.suite, ROOT)));
+    assert.deepEqual(
+      row.cases,
+      suite.cases.map((entry) => entry.id),
+    );
+  }
+});
+
+test("PWA runtime reports distinguish skipped, failed and unreached assertions", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pwa-runtime-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const report = join(dir, "report.json");
+  function simulate(path, office, native, body) {
+    return spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+      import { startReport, checkRuntime, finishReport } from "./scripts/evals/pwa-runtime.mjs";
+      startReport();
+      let complete = false;
+      try {
+        ${body}
+        complete = true;
+      } finally {
+        finishReport(complete);
+      }
+    `,
+      ],
+      {
+        cwd: ROOT,
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          PWA_RUNTIME_REPORT: path,
+          PWA_TEST_OFFICE: office,
+          PWA_TEST_NATIVE_OFFICE: native,
+        },
+      },
+    );
+  }
+  const fail = `
+    await checkRuntime("MT-PWA-018", "browser_runtime", async () => {});
+    await checkRuntime("MT-PWA-018", "backend_runtime", async () => { throw Error("private-canary"); });
+  `;
+  const result = simulate(report, "0", "0", fail);
+  assert.match(result.stderr, /private-canary/);
+  assert.notEqual(result.status, 0);
+  const data = readFileSync(report, "utf8");
+  assert.doesNotMatch(data, /private-canary/);
+  const { cases, outcome } = JSON.parse(data);
+  assert.equal(outcome, "failed");
+  assert.equal(cases["MT-PWA-018"].browser_runtime, "passed");
+  assert.equal(cases["MT-PWA-018"].backend_runtime, "failed");
+  assert.equal(cases["MT-PWA-021"].browser_runtime, "skipped");
+  assert.equal(cases["MT-PWA-019"].browser_runtime, "skipped");
+  assert.equal(cases["MT-PWA-030"].browser_runtime, "not_run");
+  assert.equal(cases["MT-PWA-027"].browser_runtime, "not_run");
+  assert.equal(cases["MT-PWA-027"].backend_runtime, "not_applicable");
+  assert.equal(cases["MT-PWA-011"].backend_runtime, "not_run");
+  assert.notEqual(simulate(report, "1", "1", "").status, 0);
+  assert.equal(readFileSync(report, "utf8"), data);
+  const partial = join(dir, "partial.json");
+  const incomplete = simulate(partial, "1", "0", "");
+  assert.equal(incomplete.status, 0, incomplete.stderr);
+  const observed = JSON.parse(readFileSync(partial));
+  assert.equal(observed.outcome, "incomplete");
+  assert.equal(observed.cases["MT-PWA-022"].browser_runtime, "not_run");
+  assert.equal(observed.cases["MT-PWA-022"].backend_runtime, "skipped");
+  const disabled = simulate("", "0", "0", fail);
+  assert.notEqual(disabled.status, 0);
+  assert.match(disabled.stderr, /private-canary/);
+
+  const registry = JSON.parse(
+    readFileSync(new URL("docs/evals/mobile-pwa-evidence-coverage.json", ROOT)),
+  );
+  const checks = [];
+  for (const entry of registry.cases) {
+    for (const layer of ["browser_runtime", "backend_runtime"]) {
+      const mapping = entry[layer];
+      if (mapping.status !== "mapped") continue;
+      const source = readFileSync(
+        new URL(mapping.evidence_owner, ROOT),
+        "utf8",
+      );
+      const call = `checkRuntime(${JSON.stringify(entry.id)}, "${layer}",`;
+      assert.equal(source.split(call).length, 2, call);
+      checks.push(`await ${call} async () => {});`);
+    }
+  }
+  const full = join(dir, "full.json");
+  const success = simulate(full, "1", "1", checks.join("\n"));
+  assert.equal(success.status, 0, success.stderr);
+  const completed = JSON.parse(readFileSync(full));
+  assert.equal(completed.outcome, "completed");
+  assert.equal(
+    Object.values(completed.cases)
+      .flatMap(Object.values)
+      .filter((value) => value === "passed").length,
+    checks.length,
+  );
+  const duplicate = simulate(
+    join(dir, "duplicate.json"),
+    "1",
+    "1",
+    checks.concat(checks[0]).join("\n"),
+  );
+  assert.notEqual(duplicate.status, 0);
+  assert.match(duplicate.stderr, /Unexpected PWA assertion/);
 });

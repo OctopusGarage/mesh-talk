@@ -7,17 +7,73 @@
 //! Restart reconstructs scratch; durable policy/classification remains in MAIN.
 use super::network::{ExportCursor, HaveCursor, NetworkView};
 use super::*;
-use crate::eventlog::sync::network::{ExportPage, ExportPageBudget, IdPageBudget, SyncPage};
+use crate::eventlog::sync::network::{
+    ExportPage, ExportPageBudget, FileAvailability, IdPageBudget, SyncPage,
+};
 use std::collections::HashSet;
 
 mod export;
 mod metadata;
 mod preparation;
 mod recent_history;
-pub(crate) use preparation::{AncestryProgress, MAX_MESSAGE_RUN, MAX_RANK_RUN, SelectionRow};
+pub(crate) use preparation::{
+    AncestryProgress, MAX_MESSAGE_RUN, MAX_RANK_RUN, RankPrefix, SelectionRow,
+};
 pub(crate) use recent_history::RecentCursor;
 
 const STEP: usize = 512;
+// Scratch membership may change without a committed source change. An
+// absent owner row is stale even if the requested event is absent too.
+macro_rules! live_selection_sql {
+    ($projection:literal) => {
+        concat!(
+            "SELECT ",
+            $projection,
+            " FROM participant_work.participant_sync_views
+             WHERE id=CAST(?1 AS BLOB) AND owner=CAST(?2 AS BLOB)
+             AND domain=CAST(?3 AS BLOB) AND retired=0"
+        )
+    };
+}
+const LIVE_SELECTION_SQL: &str = live_selection_sql!("1");
+const SELECTION_CHARGE_SQL: &str = live_selection_sql!(
+    "(SELECT bytes FROM participant_work.participant_sync_cache_charge WHERE view=CAST(?1 AS BLOB))"
+);
+const SELECTED_EVENT_SQL: &str = live_selection_sql!(
+    "EXISTS(SELECT 1 FROM participant_work.participant_sync_rows
+     WHERE view=CAST(?1 AS BLOB) AND id=CAST(?4 AS BLOB))"
+);
+const SELECTED_AUTHOR_SQL: &str = live_selection_sql!(
+    "EXISTS(SELECT 1 FROM participant_work.participant_sync_authors
+     WHERE view=CAST(?1 AS BLOB) AND author=CAST(?4 AS BLOB))"
+);
+const UPLOAD_MEMBERSHIP_SQL: &str = live_selection_sql!(
+    "EXISTS(SELECT 1 FROM participant_work.participant_sync_rows
+     WHERE view=CAST(?1 AS BLOB) AND id=CAST(?4 AS BLOB) AND rank<CAST(?5 AS INTEGER) AND outgoing=1)"
+);
+// The unique author/sequence index covers this probe. Any match, including
+// a hidden event or a different kind, still requires the full outgoing plan.
+const CHUNK_WINDOW_PRESENT: &str = "SELECT EXISTS(SELECT 1 FROM retained_events
+     WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB)
+       AND author=CAST(?3 AS BLOB) AND seq BETWEEN CAST(?4 AS BLOB) AND CAST(?5 AS BLOB))";
+
+fn chunk_bounds(start: u32, count: u32) -> Result<(u64, u64), LogError> {
+    if !(1..=32).contains(&count) || start.checked_add(count - 1).is_none() {
+        return Err(LogError::InvalidPageBudget);
+    }
+    Ok((u64::from(start) + 1, u64::from(start) + u64::from(count)))
+}
+
+static CHUNK_HEADERS_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "SELECT {HEADER_COLUMNS},length(body) FROM retained_events e
+         WHERE domain=CAST(?2 AS BLOB) AND conversation=CAST(?3 AS BLOB)
+           AND author=CAST(?4 AS BLOB) AND seq BETWEEN CAST(?5 AS BLOB) AND CAST(?6 AS BLOB)
+           AND commit_ordinal<CAST(?7 AS INTEGER) AND EXISTS (
+             SELECT 1 FROM participant_work.participant_sync_rows r
+             WHERE r.view=CAST(?1 AS BLOB) AND r.id=e.id AND r.outgoing=1)"
+    )
+});
 const DDL: &str = "
 CREATE TABLE IF NOT EXISTS participant_sync_range_ids(view BLOB NOT NULL,lane BLOB NOT NULL,id BLOB NOT NULL CHECK(length(id)=32),PRIMARY KEY(view,lane,id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS participant_sync_range_nodes(view BLOB NOT NULL,lane BLOB NOT NULL,bits INTEGER NOT NULL,key BLOB NOT NULL,count INTEGER NOT NULL,digest BLOB NOT NULL,PRIMARY KEY(view,lane,bits,key)) WITHOUT ROWID;
@@ -88,6 +144,14 @@ impl Drop for SelectionAdmission {
     }
 }
 
+/// A range inventory uses its own prepared closure. A history publication
+/// must qualify its saved export cursor against the bounded logical cut.
+#[derive(Clone, Copy)]
+pub(crate) enum UploadRankSource {
+    Inventory,
+    History { upper: u64 },
+}
+
 pub(crate) struct Selection {
     id: [u8; 16],
     domain: EventDomainId,
@@ -96,8 +160,21 @@ pub(crate) struct Selection {
     admission: Option<SelectionAdmission>,
     admission_counter: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     admission_limit: usize,
+    // A scheduling hint from the committed export, never a membership decision.
+    // The preparation owner serializes reset and export. Readers need no row data.
+    outgoing_prefix: std::sync::atomic::AtomicU64,
 }
 impl Selection {
+    fn admitted_id(&self) -> Result<&[u8], LogError> {
+        self.admission.as_ref().ok_or(LogError::StaleCursor)?;
+        Ok(self.id.as_slice())
+    }
+
+    pub(crate) fn outgoing_prefix(&self) -> u64 {
+        self.outgoing_prefix
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub(crate) fn runtime_id(&self) -> [u8; 16] {
         self.id
     }
@@ -181,22 +258,18 @@ fn initialize_selection_schema(c: &Connection, storage: SelectionStorage) -> Res
     Ok(())
 }
 
-/// Runtime-only scalar charges. Trigger work is constant per admitted row;
-/// retirement performs no counter writes and charges stay conservative after
-/// deletes or smaller contexts. MAIN schema/legacy authority is unchanged.
+/// The selection and range writers charge newly inserted rows in their
+/// own transaction. Other tables use triggers. Charges survive deletes or
+/// smaller contexts. MAIN schema and legacy authority are unchanged.
 fn initialize_runtime_charge(c: &Connection) -> Result<(), LogError> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS participant_work.participant_sync_cache_charge(view BLOB PRIMARY KEY, bytes INTEGER NOT NULL CHECK(typeof(bytes)='integer' AND bytes>=65536)) WITHOUT ROWID;
         CREATE TRIGGER IF NOT EXISTS participant_work.participant_sync_charge_view AFTER INSERT ON participant_sync_views BEGIN INSERT INTO participant_sync_cache_charge(view,bytes) VALUES(NEW.id,65536); END;")?;
     for (table, keys) in [
-        ("rows", "view,id"),
         ("have", "view,id"),
-        ("receipts", "view,id"),
         ("ancestors", "view,id"),
         ("departures", "view,pass,member,event"),
         ("authors", "view,author"),
         ("export_work", "view"),
-        ("range_ids", "view,lane,id"),
-        ("range_nodes", "view,lane,bits,key"),
     ] {
         let predicate = keys
             .split(',')
@@ -209,6 +282,32 @@ fn initialize_runtime_charge(c: &Connection) -> Result<(), LogError> {
     // growth twice, but must never omit a newly larger context.
     c.execute_batch("CREATE TRIGGER IF NOT EXISTS participant_work.participant_sync_charge_progress BEFORE INSERT ON participant_sync_progress WHEN NOT EXISTS(SELECT 1 FROM participant_sync_progress WHERE view=NEW.view) OR length(NEW.context)>(SELECT length(context) FROM participant_sync_progress WHERE view=NEW.view) BEGIN UPDATE participant_sync_cache_charge SET bytes=bytes+max(0,length(NEW.context)-coalesce((SELECT length(context) FROM participant_sync_progress WHERE view=NEW.view),-256)) WHERE view=NEW.view; END;")?;
     c.execute_batch("CREATE TRIGGER IF NOT EXISTS participant_work.participant_sync_charge_context AFTER UPDATE OF context ON participant_sync_progress WHEN length(NEW.context)>length(OLD.context) BEGIN UPDATE participant_sync_cache_charge SET bytes=bytes+length(NEW.context)-length(OLD.context) WHERE view=NEW.view; END;")?;
+    Ok(())
+}
+
+/// Charge each new scalar row once. The table constraint rejects overflow
+/// of the accumulated charge. Losing the counter must also abort the batch.
+pub(in crate::eventlog) fn charge_selection_rows(
+    tx: &rusqlite::Transaction<'_>,
+    view: &[u8; 16],
+    added: usize,
+) -> Result<(), LogError> {
+    if added == 0 {
+        return Ok(());
+    }
+    let bytes = i64::try_from(added)
+        .ok()
+        .and_then(|n| n.checked_mul(256))
+        .ok_or(LogError::RepositoryCounterExhausted)?;
+    let charged = tx
+        .prepare_cached(
+            "UPDATE participant_work.participant_sync_cache_charge
+             SET bytes=bytes+?1 WHERE view=?2",
+        )?
+        .execute(params![bytes, view.as_slice()])?;
+    if charged != 1 {
+        return Err(LogError::StaleCursor);
+    }
     Ok(())
 }
 
@@ -234,6 +333,11 @@ impl Cleanup {
             Self::RemovedView => cleanup_pending_on_connection(c, domain, owner),
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CLEANUP_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn cleanup_pending_on_connection(
@@ -386,6 +490,8 @@ impl EventRepository {
         })
     }
     pub(crate) fn selection_cleanup_pending(&self) -> Result<bool, LogError> {
+        #[cfg(test)]
+        CLEANUP_PROBES.set(CLEANUP_PROBES.get() + 1);
         self.database
             .read(|c| cleanup_pending_on_connection(c, self.domain, self.selection_owner))
     }
@@ -409,10 +515,22 @@ impl EventRepository {
     /// This indexed accounting runs only after preparation/export state changes.
     pub(crate) fn selection_cache_bytes(&self, selection: &Selection) -> Result<usize, LogError> {
         self.database.read(|c| {
-            self.require_selection_on(c, selection)?;
-            let bytes:i64=c.prepare_cached("SELECT bytes FROM participant_work.participant_sync_cache_charge WHERE view=?1")?
-                .query_row([selection.id.as_slice()],|r|r.get(0))?;
-            usize::try_from(bytes).map_err(|_|LogError::RepositoryCounterExhausted)
+            // The range index may still grow after preparation. Read the current
+            // charge from the same snapshot that admits the live owner.
+            let bytes = c
+                .prepare_cached(SELECTION_CHARGE_SQL)?
+                .query_row(
+                    params![
+                        selection.admitted_id()?,
+                        self.selection_owner.as_slice(),
+                        self.domain.0.as_slice()
+                    ],
+                    |row| row.get::<_, Option<i64>>(0),
+                )
+                .optional()?
+                .ok_or(LogError::StaleCursor)?
+                .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+            usize::try_from(bytes).map_err(|_| LogError::RepositoryCounterExhausted)
         })
     }
 
@@ -455,11 +573,11 @@ impl EventRepository {
         })
     }
     fn require_selection_on(&self, c: &Connection, selection: &Selection) -> Result<(), LogError> {
-        if selection.admission.is_none() {
-            return Err(LogError::StaleCursor);
-        }
-        let valid:bool=c.prepare_cached("SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_views WHERE id=?1 AND owner=?2 AND domain=?3 AND retired=0)")?.query_row(params![selection.id.as_slice(),self.selection_owner.as_slice(),self.domain.0.as_slice()],|r|r.get(0))?;
-        if !valid {
+        if !c.prepare_cached(LIVE_SELECTION_SQL)?.exists(params![
+            selection.admitted_id()?,
+            self.selection_owner.as_slice(),
+            self.domain.0.as_slice()
+        ])? {
             return Err(LogError::StaleCursor);
         }
         Ok(())
@@ -479,6 +597,50 @@ impl EventRepository {
             .flatten())
     }
 
+    /// An empty underlying range cannot acquire outgoing rows by applying a
+    /// selection. Capture its finite view under the same connection guard as
+    /// file preflight. Never reuse the result across independent requests.
+    pub(crate) fn file_availability(
+        &self,
+        file: &ConversationId,
+        author: Author,
+        start: u32,
+        count: u32,
+        supported: impl FnOnce(
+            &EncryptedDatabase,
+            &Connection,
+            Option<CommittedSource>,
+        ) -> Result<bool, LogError>,
+    ) -> Result<FileAvailability<NetworkView>, LogError> {
+        let (first, last) = chunk_bounds(start, count)?;
+        self.database.read(|c| {
+            let source = self.committed_source_on(c)?;
+            if !supported(&self.database, c, source)? {
+                return Ok(FileAvailability::Unsupported);
+            }
+            let Some(source) = source else {
+                return Ok(FileAvailability::Select);
+            };
+            let present: bool = c.prepare_cached(CHUNK_WINDOW_PRESENT)?.query_row(
+                params![
+                    self.domain.0.as_slice(),
+                    file.as_bytes().as_slice(),
+                    author.ed25519_pub().as_slice(),
+                    first.to_be_bytes().as_slice(),
+                    last.to_be_bytes().as_slice(),
+                ],
+                |row| row.get(0),
+            )?;
+            if present {
+                return Ok(FileAvailability::Select);
+            }
+            Ok(match self.open_view_at_source_on(c, file, source)? {
+                Some(view) => FileAvailability::Empty(view),
+                None => FileAvailability::Select,
+            })
+        })
+    }
+
     /// The unique (domain, conversation, author, seq) key bounds the scan.
     /// A missing or unauthorized sequence leaves its own slot empty.
     pub(crate) fn selected_file_chunk_headers(
@@ -489,21 +651,13 @@ impl EventRepository {
         start: u32,
         count: u32,
     ) -> Result<Vec<Option<EventHeader>>, LogError> {
-        if !(1..=32).contains(&count) || start.checked_add(count - 1).is_none() {
-            return Err(LogError::InvalidPageBudget);
-        }
-        let first = u64::from(start) + 1;
-        let last = u64::from(start) + u64::from(count);
+        let (first, last) = chunk_bounds(start, count)?;
         self.database.read(|c| {
             self.require_selection_on(c, selection)?;
-            self.validate_network_on(c, view)?;
-            let mut statement = c.prepare_cached(&format!(
-                "SELECT {HEADER_COLUMNS},length(body) FROM retained_events e
-                 WHERE domain=?2 AND conversation=?3 AND author=?4 AND seq BETWEEN ?5 AND ?6
-                   AND commit_ordinal<?7 AND EXISTS (
-                     SELECT 1 FROM participant_work.participant_sync_rows r
-                     WHERE r.view=?1 AND r.id=e.id AND r.outgoing=1)"
-            ))?;
+            // Only the committed scope can be reused. The selection and
+            // per-event outgoing flags live in independently mutable scratch.
+            self.validate_committed_view_on(c, view, None)?;
+            let mut statement = c.prepare_cached(&CHUNK_HEADERS_SQL)?;
             let mut rows = statement.query(params![
                 selection.id.as_slice(),
                 self.domain.0.as_slice(),
@@ -553,18 +707,28 @@ impl EventRepository {
         selection: &Selection,
         view: &NetworkView,
         after_rank: i64,
-        upper: u64,
+        source: UploadRankSource,
         budget: IdPageBudget,
         mut selected_rank: impl FnMut(i64),
     ) -> Result<(Vec<EventId>, i64, bool), LogError> {
         budget.validate()?;
-        let upper = i64::try_from(upper).map_err(|_| LogError::RepositoryCounterExhausted)?;
+        let upper = match source {
+            UploadRankSource::Inventory => i64::MAX,
+            UploadRankSource::History { upper } => {
+                i64::try_from(upper).map_err(|_| LogError::RepositoryCounterExhausted)?
+            }
+        };
         if after_rank < -1 || after_rank >= upper.max(0) {
             return Err(LogError::StaleCursor);
         }
         self.database.read(|c| {
-            self.require_selection_on(c,selection)?;
-            self.validate_network_on(c,view)?;
+            self.require_selection_on(c, selection)?;
+            self.validate_committed_view_on(c, view, None)?;
+            if matches!(source, UploadRankSource::History { .. })
+                && !Self::selected_export_complete_on(c, selection)?
+            {
+                return Err(LogError::StaleCursor);
+            }
             let mut stmt=c.prepare_cached("SELECT id,rank,outgoing FROM participant_work.participant_sync_rows WHERE view=?1 AND rank>?2 AND rank<?3 ORDER BY rank LIMIT ?4")?;
             let mut rows=stmt.query(params![selection.id.as_slice(),after_rank,upper,crate::eventlog::sync::network::scan_limit(budget.examined)?])?;
             let mut ids=Vec::new();let mut examined=0;let mut cursor=after_rank;
@@ -601,16 +765,23 @@ impl EventRepository {
         id: EventId,
         upper: i64,
     ) -> Result<bool, LogError> {
-        self.require_selection_on(c, selection)?;
-        self.validate_network_on(c, view)?;
-        let mut stmt = c.prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_rows
-             WHERE view=?1 AND id=?2 AND rank<?3 AND outgoing=1)",
-        )?;
-        Ok(stmt.query_row(
-            params![selection.id.as_slice(), id.as_bytes().as_slice(), upper],
-            |r| r.get(0),
-        )?)
+        let outgoing = c
+            .prepare_cached(UPLOAD_MEMBERSHIP_SQL)?
+            .query_row(
+                params![
+                    selection.admitted_id()?,
+                    self.selection_owner.as_slice(),
+                    self.domain.0.as_slice(),
+                    id.as_bytes().as_slice(),
+                    upper,
+                ],
+                |r| r.get::<_, bool>(0),
+            )
+            .optional()?
+            .ok_or(LogError::StaleCursor)?;
+        // Even a negative result must not outlive a changed capability.
+        self.validate_committed_view_on(c, view, None)?;
+        Ok(outgoing)
     }
 
     pub(crate) fn selected_upload_event(
@@ -632,10 +803,7 @@ impl EventRepository {
             #[cfg(test)]
             self.network_header_fetches
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            self.get_checked_on(c, &id, |header| {
-                if header.conversation != view.binding.conversation {
-                    return Err(corrupt("selected upload conversation differs"));
-                }
+            self.get_checked_on(c, &id, Some(view), |header| {
                 if header.encoded_bytes > max_bytes {
                     return Err(LogError::PageBudgetTooSmall {
                         required: header.encoded_bytes,
@@ -664,7 +832,7 @@ impl EventRepository {
         }
         self.database.read(|c| {
             self.require_selection_on(c, selection)?;
-            self.validate_network_on(c, view)?;
+            self.validate_committed_view_on(c, view, None)?;
             if anchors.len() > 32 { return Err(LogError::InvalidPageBudget); }
             let mut after_rank = after_rank;
             if !anchors.is_empty() {
@@ -678,48 +846,24 @@ impl EventRepository {
             }
             let mut stmt = c.prepare_cached("SELECT id,rank,outgoing FROM participant_work.participant_sync_rows WHERE view=?1 AND rank>?2 AND rank<?3 ORDER BY rank LIMIT ?4")?;
             let mut rows = stmt.query(params![selection.id.as_slice(),after_rank,upper,crate::eventlog::sync::network::scan_limit(budget.examined)?])?;
-            let mut events = Vec::new();
-            let mut examined = 0;
+            // Rank progress includes filtered rows and is independent of the byte budget.
+            let mut page = Self::empty_export_page::<()>();
             let mut cursor = after_rank;
-            let mut encoded_bytes = 0usize;
-            let mut allocated_bytes = 0usize;
             while let Some(row) = rows.next()? {
-                if examined == budget.examined || events.len() == budget.events {
-                    return Ok((events, cursor, false));
+                if page.examined == budget.examined || page.events.len() == budget.events {
+                    return Ok((page.events, cursor, false));
                 }
                 let id = EventId::new(blob(row, 0)?);
                 let rank = nonnegative(row.get(1)?)?;
-                if row.get::<_, bool>(2)? {
-                    let header = self.network_header_on(c, &id)?;
-                    if header.conversation != view.binding.conversation {
-                        return Err(corrupt("selected upload conversation differs"));
-                    }
-                    let allocation = header.stored_bytes.checked_mul(3)
-                        .and_then(|bytes| bytes.checked_add(std::mem::size_of::<Event>()))
-                        .ok_or(LogError::RepositoryCounterExhausted)?;
-                    let encoded = encoded_bytes.checked_add(header.encoded_bytes)
-                        .ok_or(LogError::RepositoryCounterExhausted)?;
-                    let allocated = allocated_bytes.checked_add(allocation)
-                        .ok_or(LogError::RepositoryCounterExhausted)?;
-                    if encoded > budget.encoded_bytes || allocated > budget.allocated_bytes {
-                        if events.is_empty() {
-                            return Err(LogError::PageBudgetTooSmall { required:
-                                if encoded > budget.encoded_bytes { header.encoded_bytes } else { allocation }
-                            });
-                        }
-                        return Ok((events, cursor, false));
-                    }
-                    let event = self.get_on(c, &id)?
-                        .ok_or_else(|| corrupt("selected upload body disappeared"))?;
-                    events.reserve_exact(1);
-                    events.push(event);
-                    encoded_bytes = encoded;
-                    allocated_bytes = allocated;
+                if row.get::<_, bool>(2)?
+                    && !self.push_export_event_on(c, view, id, budget, &mut page)?
+                {
+                    return Ok((page.events, cursor, false));
                 }
-                examined += 1;
+                page.examined += 1;
                 cursor = rank;
             }
-            Ok((events, upper - 1, true))
+            Ok((page.events, upper - 1, true))
         })
     }
 }
@@ -820,6 +964,16 @@ mod retirement_tests {
         assert!(repository.begin_selection(&view, 1, 512).unwrap().is_some());
     }
 
+    fn view_count_reprepares(db: &crate::storage::database::EncryptedDatabase) -> i32 {
+        db.read(|c| {
+            let mut statement =
+                c.prepare_cached("SELECT count(*) FROM participant_work.participant_sync_views")?;
+            let _: i64 = statement.query_row([], |r| r.get(0))?;
+            Ok(statement.reset_status(rusqlite::StatementStatus::RePrepare))
+        })
+        .unwrap()
+    }
+
     #[test]
     fn empty_selection_cleanup_preserves_cached_read_plans() {
         use super::super::tests::database;
@@ -827,29 +981,15 @@ mod retirement_tests {
         let db = database(&directory);
         let repository = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
         repository.initialize_selections().unwrap();
-        let reprepare = |reset| {
-            db.read(|c| {
-                let mut statement = c.prepare_cached(
-                    "SELECT count(*) FROM participant_work.participant_sync_views",
-                )?;
-                let _: i64 = statement.query_row([], |r| r.get(0))?;
-                Ok(if reset {
-                    statement.reset_status(rusqlite::StatementStatus::RePrepare)
-                } else {
-                    statement.get_status(rusqlite::StatementStatus::RePrepare)
-                })
-            })
-            .unwrap()
-        };
-        assert_eq!(reprepare(false), 0);
+        assert_eq!(view_count_reprepares(&db), 0);
         // Positive control: authorizer changes really expire the retained VM.
         db.selection_work_transaction(|_| Ok(())).unwrap();
-        assert!(reprepare(true) > 0);
+        assert!(view_count_reprepares(&db) > 0);
         for _ in 0..8 {
             assert!(!repository.cleanup_selections().unwrap());
         }
         assert_eq!(
-            reprepare(false),
+            view_count_reprepares(&db),
             0,
             "empty recovery must not force fresh SQL compilation"
         );
@@ -899,6 +1039,20 @@ mod retirement_tests {
                 .unwrap()
                 .is_none()
         );
+        repository
+            .database
+            .transaction(|c| {
+                c.execute(
+                    "UPDATE event_conversations SET destructive_epoch=destructive_epoch+1",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(matches!(
+            repository.selected_file_chunk_header(&selection, &view, chunk.author, 1),
+            Err(LogError::StaleCursor)
+        ));
     }
 
     #[test]
@@ -956,9 +1110,36 @@ mod retirement_tests {
                 count,
             )
         };
+        // Membership includes selected rows excluded from outgoing transfer.
+        assert!(
+            repository
+                .selected_contains(&selection, chunks[1].id)
+                .unwrap()
+        );
+        // A signed availability request validates its live view before lookup.
+        NetworkSyncStore::validate_view(&repository, &view).unwrap();
+        let checked = repository.scope_query_count();
         let before = READ_GUARDS.get();
         let window = lookup(1, 32).unwrap();
         assert_eq!(READ_GUARDS.get() - before, 1);
+        assert!(lookup(40, 32).unwrap().iter().all(Option::is_none));
+        let statements = repository
+            .database
+            .read(|c| {
+                use rusqlite::StatementStatus::{RePrepare, Run, Sort};
+                let q = c.prepare_cached(&CHUNK_HEADERS_SQL)?;
+                Ok((
+                    q.get_status(Run),
+                    q.get_status(RePrepare),
+                    q.get_status(Sort),
+                ))
+            })
+            .unwrap();
+        assert_eq!(
+            (repository.scope_query_count() - checked, statements),
+            (0, (2, 0, 0)),
+            "live windows need one indexed query each without repeated scope SQL"
+        );
         assert_eq!(window.len(), 32);
         assert_eq!(window[0].as_ref().unwrap().id, chunks[0].id);
         assert!(window[1..31].iter().all(Option::is_none));
@@ -980,12 +1161,65 @@ mod retirement_tests {
             })
             .unwrap();
         assert!(matches!(lookup(1, 32), Err(LogError::StaleCursor)));
+        let window = |start, count| {
+            repository.file_availability(
+                &chunks[0].conversation_id,
+                chunks[0].author,
+                start,
+                count,
+                |_, _, _| Ok(true),
+            )
+        };
+        // Only raw absence can avoid outgoing selection, regardless of prior
+        // selection retirement, event kind or an outbound denial.
+        for (start, count) in [(0, 2), (2, 1), (3, 1), (1, 32)] {
+            assert!(matches!(
+                window(start, count).unwrap(),
+                FileAvailability::Select
+            ));
+        }
+        let checked = repository.scope_query_count();
+        for (start, count) in [(0, 1), (4, 28), (33, 32)] {
+            let FileAvailability::Empty(view) = window(start, count).unwrap() else {
+                panic!("absent chunk range must have a fresh empty view");
+            };
+            repository.validate_view(&view).unwrap();
+        }
+        let queries = repository.scope_query_count() - checked;
+        assert!(
+            queries <= 1,
+            "unchanged empty windows ran {queries} scope queries"
+        );
+        for (start, count) in [(0, 0), (0, 33), (u32::MAX, 2)] {
+            assert!(matches!(
+                window(start, count),
+                Err(LogError::InvalidPageBudget)
+            ));
+        }
+        repository
+            .database
+            .read(|c| {
+                use rusqlite::StatementStatus::{FullscanStep, RePrepare, Run, Sort};
+                let query = c.prepare_cached(CHUNK_WINDOW_PRESENT)?;
+                assert_eq!(query.get_status(Run), 7);
+                for counter in [FullscanStep, RePrepare, Sort] {
+                    assert_eq!(query.get_status(counter), 0);
+                }
+                Ok(())
+            })
+            .unwrap();
+
+        repository
+            .begin_retirement(&chunks[0].conversation_id)
+            .unwrap();
+        assert!(matches!(window(4, 28), Err(LogError::ConversationRetiring)));
     }
 
     #[test]
     fn parked_selection_preserves_active_capacity_owner_and_quiet_checkout() {
         use super::super::tests::{database, event};
         use crate::eventlog::sync::network::NetworkSyncStore;
+        use crate::storage::database::observations::READ_GUARDS;
         let directory = tempfile::tempdir().unwrap();
         let db = database(&directory);
         let repository = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
@@ -999,9 +1233,13 @@ mod retirement_tests {
         );
         repository.append(&message).unwrap();
         let view = NetworkSyncStore::open_view(&repository, &message.conversation_id).unwrap();
+        let author = message.author;
         let mut first = repository.begin_selection(&view, 1, 512).unwrap().unwrap();
         assert_eq!(repository.active_selection_count(), 1);
         assert!(repository.begin_selection(&view, 1, 512).is_err());
+        assert!(!repository.selection_has_author(&first, author).unwrap());
+        repository.add_selection_author(&first, author).unwrap();
+        repository.add_selection_author(&first, author).unwrap();
         let charge = repository.selection_cache_bytes(&first).unwrap();
         assert!(charge >= 64 * 1024);
         first.park();
@@ -1010,23 +1248,99 @@ mod retirement_tests {
             repository.selected_contains(&first, message.id),
             Err(LogError::StaleCursor)
         ));
+        assert!(matches!(
+            repository.selection_has_author(&first, author),
+            Err(LogError::StaleCursor)
+        ));
+        assert!(matches!(
+            repository.add_selection_author(&first, author),
+            Err(LogError::StaleCursor)
+        ));
+        assert!(matches!(
+            repository.selection_cache_bytes(&first),
+            Err(LogError::StaleCursor)
+        ));
         let second = repository.begin_selection(&view, 1, 512).unwrap().unwrap();
         assert!(matches!(
             repository.activate_cached_selection(&mut first),
             Err(LogError::AdmissionRejected(_))
         ));
+        assert!(!repository.selection_has_author(&second, author).unwrap());
         drop(second);
+        // Selection write authorization expires unrelated prepared statements.
+        // A read-only author lookup must leave an existing plan usable.
+        view_count_reprepares(&db);
         let changes = db.read(|c| Ok(c.total_changes())).unwrap();
         let commits = db.successful_write_commits();
+        let owner_checks = || {
+            db.read(|c| {
+                Ok(c.prepare_cached(LIVE_SELECTION_SQL)?
+                    .get_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+        };
+        let initial = owner_checks();
         for _ in 0..8 {
             repository.activate_cached_selection(&mut first).unwrap();
             assert_eq!(repository.active_selection_count(), 1);
             assert!(!repository.selected_contains(&first, message.id).unwrap());
+            let before = READ_GUARDS.get();
+            assert!(repository.selection_has_author(&first, author).unwrap());
+            assert_eq!(
+                READ_GUARDS.get() - before,
+                1,
+                "author lookup must use one read guard"
+            );
+            assert_eq!(repository.selection_cache_bytes(&first).unwrap(), charge);
             first.park();
         }
+        assert_eq!(
+            owner_checks() - initial,
+            8,
+            "only checkout needs a standalone owner check"
+        );
         assert_eq!(db.read(|c| Ok(c.total_changes())).unwrap(), changes);
         assert_eq!(db.successful_write_commits(), commits);
-        let other = EventRepository::new(db, EventDomainId([1; 16])).unwrap();
+        assert_eq!(view_count_reprepares(&db), 0);
+        repository.activate_cached_selection(&mut first).unwrap();
+        let other = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        let assert_stale = |repo: &EventRepository| {
+            assert!(matches!(
+                repo.selected_contains(&first, message.id),
+                Err(LogError::StaleCursor)
+            ));
+            assert!(matches!(
+                repo.selection_has_author(&first, author),
+                Err(LogError::StaleCursor)
+            ));
+            assert!(matches!(
+                repo.selection_cache_bytes(&first),
+                Err(LogError::StaleCursor)
+            ));
+        };
+        assert_stale(&other);
+        db.selection_work_transaction(|c| {
+            c.execute(
+                "DELETE FROM participant_work.participant_sync_cache_charge WHERE view=?1",
+                [first.id.as_slice()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(matches!(
+            repository.selection_cache_bytes(&first),
+            Err(LogError::Database(_))
+        ));
+        db.selection_work_transaction(|c| {
+            c.execute(
+                "UPDATE participant_work.participant_sync_views SET retired=1 WHERE id=?1",
+                [first.id.as_slice()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert_stale(&repository);
+        first.park();
         assert!(matches!(
             other.activate_cached_selection(&mut first),
             Err(LogError::StaleCursor)
@@ -1325,6 +1639,62 @@ mod sql_range_tests {
         sql.take_singleton_hits();
         sql.summary(Prefix::new(16, collision).unwrap()).unwrap();
         assert_eq!(sql.take_singleton_hits(), 0);
+    }
+
+    #[test]
+    fn sql_range_distinguishes_missing_nodes_from_retired_views_in_one_lookup() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = database(&dir);
+        let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        repo.initialize_selections().unwrap();
+        let signer = crate::identity::device::DeviceIdentity::generate();
+        let message = event(&signer, 1, vec![], 1, EventKind::Message);
+        repo.append(&message).unwrap();
+        let view = repo.open_view(&message.conversation_id).unwrap();
+        let selection = repo.begin_selection(&view, 1, 512).unwrap().unwrap();
+        let mut sql = selection.range_index(0);
+        let empty_lane = selection.range_index(1);
+        let id = [7; 32];
+        let absent = [8; 32];
+        let leaf = Prefix::new(256, id).unwrap();
+        let missing = Prefix::new(256, absent).unwrap();
+        assert_eq!(sql.summary(leaf).unwrap().count, 0);
+        assert!(!sql.contains(&id).unwrap());
+        sql.insert_page(&[id], false).unwrap();
+        assert_eq!(empty_lane.summary(leaf).unwrap().count, 0);
+        assert!(!empty_lane.contains(&id).unwrap());
+
+        sql.take_live_runs().unwrap();
+        sql.take_lookup_runs().unwrap();
+        for _ in 0..8 {
+            assert_eq!(sql.summary(leaf).unwrap().count, 1);
+            assert!(sql.contains(&id).unwrap());
+            assert!(!sql.contains(&absent).unwrap());
+        }
+        assert_eq!(sql.take_live_runs().unwrap(), 24);
+        assert_eq!(sql.take_lookup_runs().unwrap(), 0);
+        assert_eq!(sql.summary(missing).unwrap().count, 0);
+        let frame = || sql.frame([1; 32], [2; 32], Prefix::root());
+        assert_eq!(frame().unwrap().singleton, Some(id));
+
+        // Keep the matching rows in place so retirement cannot look like
+        // an ordinary prefix miss, even on the compressed or empty paths.
+        db.selection_work_transaction(|tx| {
+            let changed = tx.execute(
+                "UPDATE participant_work.participant_sync_views SET retired=1 WHERE id=?1",
+                [selection.runtime_id().as_slice()],
+            )?;
+            assert_eq!(changed, 1);
+            Ok(())
+        })
+        .unwrap();
+        for prefix in [leaf, missing, Prefix::root()] {
+            assert!(matches!(sql.summary(prefix), Err(LogError::StaleCursor)));
+        }
+        for key in [id, absent] {
+            assert!(matches!(sql.contains(&key), Err(LogError::StaleCursor)));
+        }
+        assert!(matches!(frame(), Err(LogError::StaleCursor)));
     }
 
     #[test]
@@ -1753,18 +2123,87 @@ mod cache_charge_tests {
     }
     #[test]
     fn cache_charge_covers_sql_range_rows_without_recharging_replaced_nodes() {
-        let c = fixture();
-        let id = [4u8; 32];
-        let lane = [5u8; 16];
-        c.execute(
-            "INSERT INTO participant_work.participant_sync_range_ids VALUES(?1,?2,?3)",
-            params![[1u8; 16].as_slice(), lane.as_slice(), id.as_slice()],
-        )
-        .unwrap();
-        for _ in 0..4 {
-            c.execute("INSERT OR REPLACE INTO participant_work.participant_sync_range_nodes VALUES(?1,?2,0,?3,1,?3)",params![[1u8;16].as_slice(),lane.as_slice(),id.as_slice()]).unwrap();
+        use super::super::tests::{database, event};
+        use crate::eventlog::sync::{network::NetworkSyncStore, range::index::RangeRead};
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        repo.initialize_selections().unwrap();
+        let event = event(
+            &crate::identity::device::DeviceIdentity::generate(),
+            1,
+            vec![],
+            1,
+            EventKind::Message,
+        );
+        repo.append(&event).unwrap();
+        let view = repo.open_view(&event.conversation_id).unwrap();
+        let selection = repo.begin_selection(&view, 1, 512).unwrap().unwrap();
+        let bytes = || repo.selection_cache_bytes(&selection).unwrap();
+        let changes = || db.read(|c| Ok(c.total_changes())).unwrap();
+        let stored = || {
+            db.read(|c| {
+                c.query_row(
+                    "SELECT (SELECT count(*) FROM participant_work.participant_sync_range_ids WHERE view=?1)
+                          + (SELECT count(*) FROM participant_work.participant_sync_range_nodes WHERE view=?1)",
+                    [selection.id.as_slice()],
+                    |row| row.get::<_, i64>(0).map(|n| usize::try_from(n).unwrap()),
+                )
+                .map_err(LogError::from)
+            })
+            .unwrap()
+        };
+        let base = bytes();
+        let mut source = selection.range_index(0);
+        let mut receiver = selection.range_index(1);
+        let page: Vec<_> = (0..65u8).map(|n| [n.reverse_bits(); 32]).collect();
+        let before = changes();
+        source.insert_page(&[], true).unwrap();
+        assert_eq!(changes(), before);
+        source.insert_page(&page[..32], true).unwrap();
+        let first = stored();
+        assert_eq!(first, 95);
+        assert_eq!(bytes(), base + 256 * first);
+        assert_eq!(changes() - before, first as u64 + 1, "one charge per page");
+        for part in [&page[32..64], &page[64..]] {
+            source.insert_page(part, true).unwrap();
+            assert_eq!(bytes(), base + 256 * stored());
         }
-        assert_eq!(charge(&c), 65536 + 512);
+        receiver.insert_page(&page[..1], true).unwrap();
+        let both = bytes();
+        assert_eq!(both, base + 256 * stored());
+        // The sorted page inserts this new ID before hitting the duplicate.
+        let new = [1; 32];
+        assert!(source.insert_page(&[new, page[1]], true).is_err());
+        assert!(!source.contains(&new).unwrap());
+        assert_eq!(bytes(), both);
+        // Fail the final accounting write after inserting the page.
+        let set_charge = |n: i64| {
+            db.selection_work_transaction(|tx| {
+                tx.execute(
+                    "UPDATE participant_work.participant_sync_cache_charge SET bytes=?1 WHERE view=?2",
+                    params![n, selection.id.as_slice()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        set_charge(i64::MAX);
+        let rows = stored();
+        assert!(source.insert_page(&[new], true).is_err());
+        assert_eq!(stored(), rows);
+        assert!(!source.contains(&new).unwrap());
+        set_charge(both as i64);
+        source.insert_page(&[new], false).unwrap();
+        assert_eq!(bytes(), both + 3 * 256);
+        let peak = bytes();
+        assert!(!source.clear_step().unwrap());
+        assert_eq!(bytes(), peak);
+        assert!(source.clear_step().unwrap());
+        assert_eq!(bytes(), peak, "clearing a lane cannot refund a charge");
+        source.insert_page(&page[..1], false).unwrap();
+        assert_eq!(bytes(), peak + 2 * 256);
+        assert!(receiver.contains(&page[0]).unwrap());
     }
     #[test]
     fn cache_charge_schema_is_runtime_only_and_retired_with_its_view() {

@@ -96,7 +96,7 @@ pub async fn get_device_hostnames(
     state: tauri::State<'_, NodeState>,
     owner: String,
     expected_account: String,
-) -> Result<std::collections::BTreeMap<String, String>, CommandError> {
+) -> Result<mesh_talk_core::node::DeviceDirectory, CommandError> {
     RuntimeAdmission::capture(&app, &state, &owner)?
         .blocking(move |runtime, _| {
             if runtime.account_id() != expected_account {
@@ -106,7 +106,7 @@ pub async fn get_device_hostnames(
             }
             runtime
                 .handle()
-                .device_hostnames()
+                .device_directory()
                 .map_err(CommandError::from)
         })
         .await
@@ -395,7 +395,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            hostnames.values().collect::<Vec<_>>(),
+            hostnames.names.values().collect::<Vec<_>>(),
             vec!["Private-Desktop"]
         );
 

@@ -12,9 +12,11 @@ import { rosterProjection } from "@/lib/rosterProjection";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import {
+  OFFLINE,
   presenceLabel,
   groupPresenceLabel,
   presenceStatus,
+  usePresence,
   usePresenceFor,
 } from "@/store/presence";
 import { PersonalDevices } from "./PersonalDevices";
@@ -51,28 +53,22 @@ export function DmHeader({ id, name }: { id: string; name: string }) {
   const owner = useAuth((s) => s.user?.id);
   const sessionGeneration = useAuth((s) => s.generation);
   const runtimeScope = useChat((s) => `${s.runEpoch}:${s.identityEpoch}`);
-  const peers = useChat((s) => s.peers);
-  const presence = usePresenceFor(id);
-  const status = presenceStatus(presence);
-  const statusLabel = presenceLabel(presence, t);
-
-  // Verified state for the crest: a single trust read for the active account (not per-row,
-  // so no fan-out), refreshed when the conversation or its presenting device changes.
-  const fingerprint =
-    rosterProjection(peers).contactForAccount(id)?.user_id ?? "";
+  const fingerprint = useChat(
+    (s) => rosterProjection(s.peers).contactForAccount(id)?.user_id ?? "",
+  );
+  // Weak connections and offline reconnects share a dot. Only online devices
+  // can request repair. Renewing evidence alone changes neither.
+  const online = usePresence((s) => s.map[id]?.online ?? false);
+  const status = usePresence((s) => presenceStatus(s.map[id] ?? OFFLINE));
+  const statusLabel = usePresence((s) =>
+    presenceLabel(s.map[id] ?? OFFLINE, t),
+  );
   useEffect(() => {
-    if (!owner || !fingerprint || !presence.online) return;
+    if (!owner || !fingerprint || !online) return;
     void chatApi.requestDmRepair(owner, id, fingerprint).catch(() => {
       // History remains available when the runtime changes during navigation.
     });
-  }, [
-    owner,
-    sessionGeneration,
-    runtimeScope,
-    id,
-    fingerprint,
-    presence.online,
-  ]);
+  }, [owner, sessionGeneration, runtimeScope, id, fingerprint, online]);
 
   const [trustResult, setTrustResult] = useState<{
     owner: string;

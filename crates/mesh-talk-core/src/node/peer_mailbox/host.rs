@@ -219,11 +219,18 @@ impl Node {
         if !self.authorized_client(peer) || !local(channel.tcp_peer_addr().ok()?).await {
             return None;
         }
-        let bytes = self.handle_mail(peer, Frame::decode(first)?)?.encode()?;
+        let response = self.handle_mail(peer, Frame::decode(first)?)?;
+        let forwarding = matches!(response, Frame::Envelope(_));
+        let bytes = response.encode()?;
         if !self.authorized_client(peer) {
             return None;
         }
         channel.send(&bytes).await.ok()?;
+        if forwarding {
+            self.assistance_activity
+                .mailbox
+                .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+        }
         Some(())
     }
 }
@@ -349,10 +356,42 @@ mod tests {
             })
             .unwrap();
         assert!(host.handle_mail(&a.public(), deposit()).is_some());
+        tokio::time::pause();
+        host.toggle_assistance_pause();
+        let deadline = host.assistance_status().pause_until;
+        host.wait_assistance_pause_change(0).await;
+        // A stale timer cannot release this pause, even after consuming the wake.
+        host.wait_assistance_pause_change(1).await;
+        assert_eq!(host.assistance_status().pause_until, deadline);
+        let latest = crate::node::NetworkAssistance {
+            files: false,
+            receive_calls: false,
+            ..Default::default()
+        };
+        host.set_network_assistance(latest);
+        assert!(!host.network_assistance().enabled);
+        let before = tokio::time::Instant::now();
+        host.wait_assistance_pause_change(deadline).await;
+        assert!((3595..=3601).contains(&before.elapsed().as_secs()));
+        assert_eq!(host.network_assistance(), latest);
+        assert!(host.group_file_sharing_status().paused);
+        assert!(matches!(
+            host.handle_mail(&b.public(), fetch()),
+            Some(Frame::Envelope(_))
+        ));
+        assert_eq!(host.assistance_status().pause_until, 0);
+        assert!(host.network_assistance().enabled);
+        tokio::time::resume();
+        host.toggle_assistance_pause();
+        assert!(!host.network_assistance().enabled);
+        assert!(host.network_assistance().receive_files);
+        assert!(host.handle_mail(&b.public(), fetch()).is_none());
         host.set_network_assistance(crate::node::NetworkAssistance {
             enabled: false,
             ..Default::default()
         });
+        host.toggle_assistance_pause();
+        assert_eq!(host.assistance_status().pause_until, 0);
         assert!(host.handle_mail(&b.public(), fetch()).is_none());
         host.set_network_assistance(Default::default());
         host.handle_mail(&b.public(), Frame::Revoke { scope })

@@ -28,7 +28,15 @@ async function fixture(t) {
       await mkdir(path.dirname(path.join(root, file)), { recursive: true });
       await writeFile(path.join(root, file), `built from ${git(["rev-parse", "HEAD"])}: ${file}`);
     }
-    return completed(program === "npm" ? "built" : relative.map(file => JSON.stringify({ reason: "compiler-artifact", target: { name: path.basename(file, suffix), kind: [args.includes("--example") ? "example" : "bin"] }, executable: path.join(root, file), fresh: true })).join("\n"));
+    if (program === "npm") return completed("built");
+    const example = args.includes("--example");
+    return completed([
+      { reason: "compiler-artifact", target: { name: "mesh_talk_core", kind: ["lib"] },
+        features: example ? ["fast-test-kdf"] : [], fresh: false },
+      ...relative.map(file => ({ reason: "compiler-artifact", target: {
+        name: path.basename(file, suffix), kind: [example ? "example" : "bin"],
+      }, executable: path.join(root, file), fresh: true })),
+    ].map(record => JSON.stringify(record)).join("\n"));
   };
   const appBinary = path.join(root, `target/release/examples/native-contact-eval${suffix}`);
   const nodeBinary = path.join(root, `target/release/mesh-talk-node${suffix}`);
@@ -54,6 +62,27 @@ test("native build records clean source and the exact frontend and binaries afte
   const proof = await f.verify();
   assert.equal(proof.buildVerified, true, proof.error);
   assert.equal(f.git(["status", "--porcelain"]), "", "build manifest remains ignored");
+});
+
+test("shared CI frontend requires matching source and bytes before and after native compilation", async t => {
+  const f = await fixture(t);
+  const { sourceSha, artifacts } = await f.build();
+  const env = { GITHUB_ACTIONS: "true", GITHUB_SHA: sourceSha, NATIVE_FRONTEND_SHA256: artifacts.frontend.sha256 };
+  f.calls.length = 0;
+  for (const invalid of [{ GITHUB_ACTIONS: "false" }, { GITHUB_SHA: "1".repeat(40) }, { NATIVE_FRONTEND_SHA256: "" },
+    { NATIVE_FRONTEND_SHA256: "0".repeat(64) }])
+    await assert.rejects(f.build({ ciFrontend: true, env: { ...env, ...invalid } }), /frontend proof/u);
+  assert.equal(f.calls.length, 0);
+  for (const ciDriver of [true, false]) {
+    assert.deepEqual((await f.build({ env, ciFrontend: true, ciDriver })).artifacts, artifacts);
+    assert.equal((await f.verify()).buildVerified, true);
+  }
+  assert.deepEqual(f.calls.map(c => c.program), ["cargo", "cargo", "cargo", "cargo"]);
+  await assert.rejects(f.build({ env, ciFrontend: true, async run(...args) {
+    await writeFile(path.join(f.root, "frontend/dist/index.html"), "different");
+    return f.run(...args);
+  } }), /frontend changed/u);
+  assert.equal((await f.verify()).buildVerified, false);
 });
 
 test("only the Windows CI production build gets the cold release budget", async t => {
@@ -88,7 +117,7 @@ test("CI driver codegen stays isolated from production binaries and source verif
   const f = await fixture(t);
   await f.build();
   const [frontend, production, driver] = f.calls;
-  await f.build({ ciDriver: true });
+  await f.build({ ciDriver: true, env: { RUNNER_OS: "Linux" } });
   assert.deepEqual(f.calls.slice(3), [
     frontend, production,
     { ...driver, args: [...driver.args, "--config", "profile.release.package.mesh-talk-core.opt-level=1", "--config", "profile.release.package.mesh-talk.opt-level=1"] },
@@ -99,6 +128,31 @@ test("CI driver codegen stays isolated from production binaries and source verif
     run: (program, args, options) => args.includes("--example") ? completed("") : f.run(program, args, options),
   }), /did not report the required example/u);
   assert.equal((await f.verify()).buildVerified, false);
+});
+
+test("Windows splits only driver codegen and rejects missing or mixed core features before sealing", async t => {
+  const f = await fixture(t);
+  const logs = [];
+  const options = { ciDriver: true, env: { RUNNER_OS: "Windows" }, log: line => logs.push(line) };
+  await f.build();
+  await f.build(options);
+  assert.deepEqual(f.calls[4], f.calls[1]);
+  assert.deepEqual(f.calls[5].args, [...f.calls[2].args, "--config", "profile.release.package.mesh-talk-core.opt-level=1",
+    "--config", "profile.release.package.mesh-talk.opt-level=1", "--config", "profile.release.package.mesh-talk-core.codegen-units=4"]);
+  assert.ok(logs.some(line => /production .*reused=2 compiled=1/.test(line)));
+  assert.ok(logs.some(line => /driver .*reused=1 compiled=1/.test(line)));
+  for (const mode of ["missing", "mixed", "test-in-production", "wrong-driver"]) {
+    await assert.rejects(f.build({ ...options, async run(program, args, params) {
+      const result = await f.run(program, args, params);
+      if (program !== "cargo" || args.includes("--example") !== (mode === "wrong-driver")) return result;
+      const [core, ...bins] = result.stdout.split("\n");
+      const altered = { ...JSON.parse(core), features: mode === "wrong-driver" ? [] : ["fast-test-kdf"] };
+      if (mode === "mixed") bins.unshift(core);
+      if (mode !== "missing") bins.unshift(JSON.stringify(altered));
+      return completed(bins.join("\n"));
+    } }), /core feature/);
+    assert.equal((await f.verify()).buildVerified, false);
+  }
 });
 
 test("missing proof and binaries from a previous commit cannot certify current source", async t => {

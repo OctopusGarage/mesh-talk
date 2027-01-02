@@ -4,9 +4,15 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
+import * as nativeVisibility from "@/lib/nativeWindowVisibility";
 import { usePrivacy } from "@/store/privacy";
 import { useSettings } from "@/store/settings";
 import { useGroupVoice } from "@/store/groupVoice";
+import {
+  FollowUpContext,
+  markerKey,
+  type FollowUpSession,
+} from "./useFollowUps";
 
 const presenceState = vi.hoisted(() => ({
   map: {} as import("@/lib/types").PresenceMap,
@@ -36,7 +42,7 @@ const { chatState, policyState, serialPoll } = vi.hoisted(() => ({
     open: () => {},
     accounts: [{ account_id: "alice", names: ["Alice"], device_count: 1 }],
     channels: [] as import("@/lib/types").ChannelInfo[],
-    peers: [],
+    peers: [] as import("@/lib/types").PeerInfo[],
     favorites: {} as Record<
       string,
       { pinned: boolean; custom_alias: string | null; hidden?: boolean }
@@ -88,10 +94,22 @@ vi.mock("react-virtuoso", () => ({
     ),
 }));
 
+const chatListeners = new Set<() => void>();
+function subscribeChat(listener: () => void) {
+  chatListeners.add(listener);
+  return () => {
+    chatListeners.delete(listener);
+  };
+}
 vi.mock("@/store/chat", () => ({
   captureChatOwnership: () => ({ current: () => chatState.ownershipCurrent }),
   useChat: Object.assign(
-    (selector: (state: typeof chatState) => unknown) => selector(chatState),
+    (selector: (state: typeof chatState) => unknown) =>
+      useSyncExternalStore(
+        subscribeChat,
+        () => selector(chatState),
+        () => selector(chatState),
+      ),
     { getState: () => chatState },
   ),
   convKey: (conv: { kind: string; id: string }) => `${conv.kind}:${conv.id}`,
@@ -144,6 +162,7 @@ vi.mock("./CreateChannelDialog", () => ({
   TemporaryLauncher: () => null,
 }));
 vi.mock("./SearchDialog", () => ({ SearchDialog: () => null }));
+vi.mock("./FollowUpList", () => ({ FollowUpList: () => null }));
 vi.mock("./FilesTray", () => ({ FilesTray: () => null }));
 vi.mock("./LinkDeviceDialog", () => ({ LinkDeviceDialog: () => null }));
 vi.mock("./DiagnosticsDialog", () => ({ DiagnosticsDialog: () => null }));
@@ -186,6 +205,7 @@ beforeEach(async () => {
     { account_id: "alice", names: ["Alice"], device_count: 1 },
   ];
   chatState.channels = [];
+  chatState.peers = [];
   chatState.messages = {
     "account:alice": [{ text: "See you on the LAN" }],
   };
@@ -197,6 +217,64 @@ beforeEach(async () => {
   policyState.contacts = {};
   policyState.loaded = true;
   await i18n.changeLanguage("en");
+});
+
+it("shows only a flag for pending follow-ups and returns to chats when the last one clears", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const render = (items: FollowUpSession["items"], failed = false) =>
+    act(async () =>
+      root.render(
+        createElement(
+          FollowUpContext.Provider,
+          {
+            value: {
+              items,
+              failed,
+              keys: new Set(items?.map(markerKey)),
+              busy: false,
+              retry: vi.fn(),
+              change: vi.fn(),
+            },
+          },
+          createElement(Sidebar),
+        ),
+      ),
+    );
+  const toggle = () =>
+    host.querySelector<HTMLButtonElement>('[data-testid="follow-ups-toggle"]');
+  const chats = () =>
+    host.querySelector<HTMLElement>('[data-testid="conversation-nav"]')!;
+  const marked: FollowUpSession["items"] = [
+    { kind: "account", target: "alice", message_id: "first" },
+  ];
+  try {
+    await render(null);
+    expect(toggle()).toBeNull();
+    await render([]);
+    expect(toggle()).toBeNull();
+    await render(marked);
+    expect(toggle()!.textContent).toBe("");
+    expect(toggle()!.querySelector("svg")).not.toBeNull();
+    expect(toggle()!.getAttribute("aria-label")).toBe("Follow-ups");
+    await act(async () => toggle()!.click());
+    expect(chats().hidden).toBe(true);
+    await render([]);
+    expect(toggle()).toBeNull();
+    expect(chats().hidden).toBe(false);
+    await render(marked);
+    expect(toggle()!.getAttribute("aria-pressed")).toBe("false");
+    expect(chats().hidden).toBe(false);
+    await render(null, true);
+    await act(async () => toggle()!.click());
+    await render(null);
+    expect(chats().hidden).toBe(true);
+    await render([]);
+    expect(chats().hidden).toBe(false);
+    expect(toggle()).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
 });
 
 it("folds eligible offline contacts and tracks presence, unread and session changes", async () => {
@@ -1210,6 +1288,66 @@ it.each([true, false])(
   },
 );
 
+it("ignores route and roster order changes while tracking online accounts", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const commit = vi.fn();
+  const alice = {
+    user_id: "alice-phone",
+    account_id: "alice",
+    name: "Alice",
+    addr: "local",
+    post_office: false,
+  };
+  const bob = { ...alice, user_id: "bob", account_id: null, name: "Bob" };
+  const count = () =>
+    host
+      .querySelector('[data-testid="lan-online-count"]')
+      ?.getAttribute("aria-label");
+  const publish = (peers: typeof chatState.peers) =>
+    act(async () => {
+      chatState.peers = peers;
+      chatListeners.forEach((notify) => notify());
+    });
+  presenceState.map.bob = { online: true, last_seen_secs: 0 };
+  chatState.peers = [alice, bob];
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          Profiler,
+          { id: "sidebar", onRender: commit },
+          createElement(Sidebar),
+        ),
+      ),
+    );
+    expect(count()).toMatch(/2$/);
+    commit.mockClear();
+    for (let i = 0; i < 5; i++) {
+      const routed = {
+        ...alice,
+        addr: String(i),
+        directly_reachable: !!(i % 2),
+      };
+      await publish([routed, bob]);
+      await publish([bob, routed]);
+    }
+    expect(commit).not.toHaveBeenCalled();
+    await publish([alice, { ...bob, post_office: true }]);
+    expect(count()).toMatch(/1$/);
+    await publish([alice, { ...bob, account_id: "alice" }]);
+    expect(count()).toMatch(/1$/);
+    await publish([alice, bob]);
+    expect(count()).toMatch(/2$/);
+    // Session replacement can change self before a new roster arrives.
+    chatState.myAccountId = "alice";
+    await publish(chatState.peers);
+    expect(count()).toMatch(/1$/);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 it("skips roster renewals but publishes changed labels and offline folds", async () => {
   const host = document.createElement("div");
   const root = createRoot(host);
@@ -1642,3 +1780,160 @@ it("keeps refresh failure local, retries, and ignores a rejection after ownershi
     chatState.refreshRoster.mockReset();
   }
 });
+
+it.each([
+  [false, "hidden"],
+  [false, "minimized"],
+  [true, "hidden"],
+] as const)(
+  "only moves changed rows and closes gaps with reduced motion %s across a %s window",
+  async (reduced, reason) => {
+    const visibility = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("visible");
+    const minimized = vi
+      .spyOn(nativeVisibility, "isNativeWindowMinimized")
+      .mockReturnValue(false);
+    const listeners = new Set<() => void>();
+    const subscribe = vi
+      .spyOn(nativeVisibility, "subscribeNativeWindowMinimized")
+      .mockImplementation((notify) => {
+        listeners.add(notify);
+        return () => {
+          listeners.delete(notify);
+        };
+      });
+    const pause = (paused: boolean) =>
+      act(async () => {
+        if (reason === "hidden") {
+          visibility.mockReturnValue(paused ? "hidden" : "visible");
+          document.dispatchEvent(new Event("visibilitychange"));
+        } else {
+          minimized.mockReturnValue(paused);
+          for (const notify of listeners) notify();
+        }
+      });
+    vi.stubGlobal("matchMedia", () => ({
+      matches: reduced,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const render = () =>
+      act(async () => {
+        root.render(createElement(Sidebar));
+      });
+    const animated: string[] = [];
+    const cancel = vi.fn();
+    const original = HTMLElement.prototype.animate;
+    HTMLElement.prototype.animate = function () {
+      animated.push(this.dataset.layoutKey!);
+      return {
+        cancel,
+        finished: new Promise(() => {}),
+      } as unknown as Animation;
+    };
+    const measure = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        const rows = Array.from(host.querySelectorAll("[data-layout-key]"));
+        return this.dataset.testid === "conversation-nav"
+          ? new DOMRect(0, 0, 284, 600)
+          : new DOMRect(
+              0,
+              rows
+                .slice(0, rows.indexOf(this))
+                .reduce(
+                  (top, row) =>
+                    top +
+                    (row.getAttribute("data-layout-key") === "offline"
+                      ? 36
+                      : 56),
+                  0,
+                ),
+              284,
+              56,
+            );
+      });
+    try {
+      const bob = { account_id: "bob", names: ["Bob"], device_count: 1 };
+      chatState.accounts = [bob, ...chatState.accounts];
+      const live = { online: true, last_seen_secs: 0 };
+      const away = { online: false, last_seen_secs: 650 };
+      presenceState.map = { alice: live, bob: away };
+      await render();
+      const nav = host.querySelector<HTMLElement>(
+        '[data-testid="conversation-nav"]',
+      )!;
+      Object.defineProperty(nav, "clientHeight", { value: 600 });
+      const option = (id: string) =>
+        host.querySelector<HTMLButtonElement>(
+          `[data-testid="conversation-row-${id}"]`,
+        )!;
+      const alice = option("alice");
+      alice.focus();
+      chatState.accounts = [...chatState.accounts];
+      await render();
+      expect(animated).toEqual([]);
+      expect(measure.mock.instances).not.toContain(nav);
+      presenceState.map = { alice: live, bob: live };
+      await render();
+      expect(option("alice")).toBe(alice);
+      expect(document.activeElement).toBe(alice);
+      expect(animated).toEqual(
+        reduced ? [] : ["account:bob", "account:alice", "channels"],
+      );
+      animated.length = 0;
+      presenceState.map = { alice: live, bob: away };
+      option("bob").focus();
+      await render();
+      expect(option("bob")).toBeNull();
+      expect(document.activeElement).toBe(
+        host.querySelector('[data-testid="offline-contacts-toggle"]'),
+      );
+      expect(animated).toEqual(
+        reduced ? [] : ["account:alice", "offline", "channels"],
+      );
+      await render();
+      expect(option("alice")).toBe(alice);
+
+      // Hide with animations still running and without a new layout commit.
+      animated.length = 0;
+      measure.mockClear();
+      await pause(true);
+      expect(cancel).toHaveBeenCalledTimes(reduced ? 0 : 6);
+      presenceState.map = { alice: live, bob: live };
+      await render();
+      option("bob").focus();
+      presenceState.map = { alice: live, bob: away };
+      await render();
+      expect(document.activeElement).toBe(
+        host.querySelector('[data-testid="offline-contacts-toggle"]'),
+      );
+      expect(measure.mock.instances).not.toContain(nav);
+      expect(animated).toEqual([]);
+
+      await pause(false);
+      await render();
+      expect(animated).toEqual([]);
+      presenceState.map = { alice: live, bob: live };
+      await render();
+      expect(animated).toEqual(
+        reduced ? [] : ["account:bob", "account:alice", "channels"],
+      );
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      if (original) HTMLElement.prototype.animate = original;
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+      measure.mockRestore();
+      subscribe.mockRestore();
+      minimized.mockRestore();
+      visibility.mockRestore();
+      vi.unstubAllGlobals();
+    }
+    expect(cancel).toHaveBeenCalledTimes(reduced ? 0 : 9);
+  },
+);

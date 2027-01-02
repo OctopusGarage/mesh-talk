@@ -1,4 +1,4 @@
-"""Read two named data members, never unpack the candidate's archive."""
+"""Read only bounded, named data members, never unpack the candidate's archive."""
 import hashlib
 import json
 import os
@@ -22,6 +22,8 @@ def member(archive, name, limit):
 
 def verify_report(archive, evidence, report, tracked):
     receipt = json.loads(member(archive, "receipt.json", 4 * 1024**2))
+    if report["platform"] == "windows" and "scope" in receipt:
+        raise ValueError("scoped execution cannot replace full main coverage")
     platform, shard = report["platform"], report["shard"]
     if shard == 0:
         if receipt.get("kind") != "linux-ignored":
@@ -54,6 +56,14 @@ def verify_report(archive, evidence, report, tracked):
     return lines
 
 
+def verified_inventory(archive):
+    receipt = json.loads(member(archive, "receipt.json", 4 * 1024**2))
+    data = member(archive, "inventory-0.json", 16 * 1024**2)
+    if receipt.get("inventoryFiles", {}).get("inventory-0.json") != hashlib.sha256(data).hexdigest():
+        raise ValueError("coverage inventory digest mismatch")
+    return data
+
+
 def import_one(evidence, report, tracked, output):
     endpoint = f"repos/{evidence['repo']}/actions/artifacts/{report['id']}/zip"
     with tempfile.TemporaryFile() as download:
@@ -66,6 +76,9 @@ def import_one(evidence, report, tracked, output):
         download.seek(0)
         with zipfile.ZipFile(download) as archive:
             lines = verify_report(archive, evidence, report, tracked)
+            if report["platform"] == "linux" and report["shard"] == 1:
+                with (output / "inventory-0.json").open("xb") as target:
+                    target.write(verified_inventory(archive))
     with (output / f"{report['platform']}-{report['shard']}.lcov").open("xb") as target:
         target.writelines(lines)
 

@@ -111,6 +111,88 @@ pub(super) fn settle_group_metadata(node: &Node, group: crate::eventlog::Convers
     panic!("fixture channel metadata did not settle within {turns} bounded turns");
 }
 
+// The cursor may already point at the following domain. Use the worker's
+// scope and require a successful terminal page, including no local deferral.
+pub(super) fn terminal_document_scope(phase: &str) -> Option<&str> {
+    if !phase.starts_with("page_end ")
+        || ![
+            "outcome=ok",
+            "completed=true",
+            "pending=false",
+            "after=false",
+            "deferred=false",
+        ]
+        .iter()
+        .all(|field| phase.split_ascii_whitespace().any(|part| part == *field))
+    {
+        return None;
+    }
+    phase
+        .split_ascii_whitespace()
+        .find_map(|part| part.strip_prefix("scope="))
+}
+
+// One peer's first successful mandatory pages. The opposite direction owns
+// separate cursors, so a repeated completion here cannot qualify that peer.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct StartupDocumentPages {
+    control: bool,
+    directory: bool,
+}
+
+impl StartupDocumentPages {
+    pub(super) fn observe(&mut self, phase: &str) -> bool {
+        let completed = match terminal_document_scope(phase) {
+            Some("Control") => &mut self.control,
+            Some("Directory") => &mut self.directory,
+            _ => return false,
+        };
+        !std::mem::replace(completed, true)
+    }
+
+    pub(super) fn ready(&self) -> bool {
+        self.control && self.directory
+    }
+}
+
+// Per authenticated sibling and channel record. Visible rows can precede
+// the final file-identity work and the scheduler's cursor/digest commit.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ChannelHistorySweep {
+    offered: Option<u64>,
+    completed: Option<(u64, bool)>,
+}
+
+impl ChannelHistorySweep {
+    // Wake a waiter only at a terminal sweep. Snapshot whether the exact
+    // record preceded it so a later offer cannot qualify an earlier commit.
+    pub(super) fn observe(&mut self, phase: &str, expected: &str) -> bool {
+        if let Some((revision, record)) = phase
+            .strip_prefix("history_channel_committed revision=")
+            .and_then(|receipt| receipt.split_once(' '))
+            && record == expected
+        {
+            let revision = revision.parse().expect("owner emits a policy revision");
+            self.offered = self.offered.max(Some(revision));
+        }
+        let Some(revision) = phase.strip_prefix("history_sweep_committed revision=") else {
+            return false;
+        };
+        let revision = revision.parse().expect("owner emits a policy revision");
+        if self.completed.is_some_and(|(seen, _)| seen > revision) {
+            return false;
+        }
+        self.completed = Some((revision, self.offered == Some(revision)));
+        true
+    }
+
+    pub(super) fn included(&self, revision: u64) -> Option<bool> {
+        self.completed
+            .filter(|(seen, _)| *seen == revision)
+            .map(|(_, offered)| offered)
+    }
+}
+
 // Each simulated remote host owns its reactor and retirement independently.
 pub(super) struct IndependentPeerRuntime {
     launch: Option<tokio::sync::oneshot::Sender<()>>,
@@ -179,7 +261,7 @@ impl IndependentPeerRuntime {
                     tokio::runtime::Builder::new_current_thread()
                 };
                 let runtime = builder.enable_all().build().unwrap();
-                runtime.block_on(async move {
+                runtime.block_on(async {
                     let listener = TcpListener::from_std(listener).unwrap();
                     ready.send(tokio::runtime::Handle::current()).unwrap();
                     let mut shutdown_mode = PeerRuntimeShutdown::Retire;
@@ -215,6 +297,11 @@ impl IndependentPeerRuntime {
                     node.sessions.clear();
                     node.runtime_work.drain().await;
                 });
+                // An admitted exchange can return a socket after the first
+                // eviction. Retire the reactor and its tasks before handing
+                // the same Node back to a caller on another runtime.
+                drop(runtime);
+                node.sessions.clear();
             })
             .unwrap();
         Self {

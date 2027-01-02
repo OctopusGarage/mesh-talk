@@ -264,7 +264,7 @@ mod tests {
         let sender = DeviceIdentity::generate();
         let recipient = DeviceIdentity::generate();
         let mailbox = RelayMailbox::federated(&sender, &recipient.public()).unwrap();
-        let envelope = |seq| {
+        let wrap = |seq, body| {
             mailbox
                 .wrap(&Event::new(
                     &sender,
@@ -274,10 +274,11 @@ mod tests {
                     seq,
                     seq,
                     EventKind::Message,
-                    vec![3; 128],
+                    body,
                 ))
                 .unwrap()
         };
+        let envelope = |seq| wrap(seq, vec![3; 128]);
         let event = envelope(1);
         let id = AlertId {
             account: [12; 32],
@@ -326,6 +327,20 @@ mod tests {
         db.deposit(&id.account, &id.mailbox, &wire, Access::Scoped)
             .unwrap();
         db.deposit(&id.account, &id.mailbox, &wire, bridge).unwrap();
+        assert!(db.pending_alerts(i64::MAX).unwrap().0.is_empty());
+        let mut quiet = mesh_talk_protocol::mailbox::QUIET_DELIVERY_FRAME.to_vec();
+        quiet.resize(128, 3);
+        let quiet = bincode::serialize(&wrap(4, quiet)).unwrap();
+        let (cursor, _, changed) = db
+            .deposit(&id.account, &id.mailbox, &quiet, bridge)
+            .unwrap();
+        assert!(changed.is_some());
+        assert_eq!(
+            db.deposit(&id.account, &id.mailbox, &quiet, bridge)
+                .unwrap()
+                .0,
+            cursor
+        );
         assert!(db.pending_alerts(i64::MAX).unwrap().0.is_empty());
         for seq in [2, 3] {
             db.deposit(

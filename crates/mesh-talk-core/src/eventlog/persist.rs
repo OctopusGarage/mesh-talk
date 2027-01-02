@@ -2,7 +2,7 @@
 //! repository; the explicit standalone constructor preserves legacy SDK files.
 //! Owned reads distinguish absence from storage errors and retain no body cache.
 use super::repository::EventRepository;
-use super::repository::maintenance::MaintenanceState;
+use super::repository::maintenance::{MaintenanceState, ProfileStart};
 use super::repository::pages::PageBudget;
 use super::sync::SyncStore;
 use super::{AppendOutcome, Author, ConversationId, Event, EventId, LogError};
@@ -30,7 +30,97 @@ pub struct PersistentEventLog {
     read_failure_id: Option<EventId>,
 }
 
+pub(crate) struct CausalParents {
+    pub(crate) events: HashMap<EventId, Event>,
+    pub(crate) heads: Vec<EventId>,
+}
+
+/// A saved causal cut can include a long single-parent chain. Discover the
+/// next key from the verified body inside the page, not just from the roots.
+/// This is still a collecting caller. No bodies or permissions survive it.
+pub(super) struct ParentWalk {
+    conversation: ConversationId,
+    excluded: HashSet<EventId>,
+    pending: Vec<EventId>,
+    scheduled: HashSet<EventId>,
+    heads: HashSet<EventId>,
+    events: HashMap<EventId, Event>,
+}
+
+impl ParentWalk {
+    pub(super) fn read_page(
+        &mut self,
+        mut get: impl FnMut(&EventId) -> Result<Option<Event>, LogError>,
+    ) -> Result<(), LogError> {
+        // Stop after the body that crosses the variable-size threshold.
+        // One legal body may be larger, as for an exact point read.
+        let mut bytes = 0usize;
+        for _ in 0..16 {
+            let Some(id) = self.pending.pop() else { break };
+            let event =
+                get(&id)?.ok_or_else(|| LogError::CorruptFile("causal parent missing".into()))?;
+            if event.conversation_id != self.conversation || self.excluded.contains(&id) {
+                return Err(LogError::CorruptFile("invalid causal parent".into()));
+            }
+            bytes = bytes
+                .saturating_add(event.ciphertext.len())
+                .saturating_add(std::mem::size_of_val(event.parents.as_slice()));
+            for parent in &event.parents {
+                self.heads.remove(parent);
+                if self.scheduled.insert(*parent) {
+                    self.pending.push(*parent);
+                }
+            }
+            self.events.insert(id, event);
+            if bytes >= 256 * 1024 {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl PersistentEventLog {
+    /// Reconstruct exactly the supplied roots and their ancestors. Only a
+    /// root can be a head, and a root referenced by any parent is not one.
+    pub(crate) fn collect_causal_parents(
+        &self,
+        conversation: ConversationId,
+        roots: &[EventId],
+        effects: &[Event],
+    ) -> Result<CausalParents, LogError> {
+        let mut scheduled = HashSet::new();
+        let pending = roots
+            .iter()
+            .copied()
+            .filter(|id| scheduled.insert(*id))
+            .collect();
+        let mut walk = ParentWalk {
+            conversation,
+            excluded: effects.iter().map(|event| event.id).collect(),
+            pending,
+            heads: scheduled.clone(),
+            scheduled,
+            events: HashMap::new(),
+        };
+        while !walk.pending.is_empty() {
+            match &self.backend {
+                Backend::Legacy(_) => walk.read_page(|id| self.get(id))?,
+                Backend::Indexed(repository) => repository.read_parent_page(
+                    &mut walk,
+                    #[cfg(test)]
+                    |id| self.check_read(Some(id)),
+                )?,
+            }
+        }
+        let mut heads: Vec<_> = walk.heads.into_iter().collect();
+        heads.sort();
+        Ok(CausalParents {
+            events: walk.events,
+            heads,
+        })
+    }
+
     /// Standalone compatibility owner. A retired participant source contains a
     /// distinct magic and therefore cannot be opened by this legacy writer.
     pub fn open(path: &Path, password: &str) -> Result<Self, LogError> {
@@ -65,6 +155,13 @@ impl PersistentEventLog {
             )),
         }
     }
+    /// Indexed readers combining event metadata with other participant facts
+    /// must pass through the same per-event read check as event_conversation.
+    pub(crate) fn repository_for_read(&self, id: &EventId) -> Result<&EventRepository, LogError> {
+        self.check_read(Some(id))?;
+        self.repository()
+    }
+
     fn check_read(&self, _id: Option<&EventId>) -> Result<(), LogError> {
         #[cfg(test)]
         if self.read_failure
@@ -526,10 +623,19 @@ impl PersistentEventLog {
         }
     }
     pub fn drain_one_profile_compaction(&mut self) -> Result<Option<usize>, LogError> {
+        self.drain_profile_compaction_turn(false)
+            .map(|(dropped, _)| dropped)
+    }
+
+    /// A checkpoint-only commit must schedule its own continuation. Removing
+    /// stale candidates can leave even the old completed job's cursor unchanged.
+    pub(crate) fn drain_profile_compaction_turn(
+        &mut self,
+        background: bool,
+    ) -> Result<(Option<usize>, bool), LogError> {
         match &mut self.backend {
-            Backend::Legacy(log) => log.drain_one_profile_compaction(),
+            Backend::Legacy(log) => log.drain_one_profile_compaction().map(|n| (n, false)),
             Backend::Indexed(repository) => {
-                let token = repository.begin_profile_maintenance()?;
                 // The participant's mailbox shares this connection. Commit a
                 // small cursor step and let the maintenance owner re-admit
                 // unfinished work after releasing the log and database locks.
@@ -537,13 +643,32 @@ impl PersistentEventLog {
                     rows: 32,
                     ..PageBudget::default()
                 };
-                if repository.step_profile_maintenance(token, scan)?.state
-                    != MaintenanceState::Ready
-                {
-                    return Ok(None);
+                let token = if background {
+                    match repository.begin_profile_turn()? {
+                        ProfileStart::Quiet => return Ok((Some(0), false)),
+                        ProfileStart::Checkpoint(token) => {
+                            if repository.checkpoint_profile_scan(token, scan)? {
+                                return Ok((None, true));
+                            }
+                            token
+                        }
+                        ProfileStart::Full(token) => token,
+                    }
+                } else {
+                    repository.begin_profile_maintenance()?
+                };
+                let page = repository.step_profile_maintenance(token, scan)?;
+                if page.state != MaintenanceState::Ready {
+                    return Ok((
+                        None,
+                        page.state == MaintenanceState::Pending && page.examined > 0,
+                    ));
                 }
                 let applied = repository.apply_profile_maintenance(token)?;
-                Ok((applied.state == MaintenanceState::Ready).then_some(applied.dropped))
+                Ok((
+                    (applied.state == MaintenanceState::Ready).then_some(applied.dropped),
+                    false,
+                ))
             }
         }
     }
@@ -670,6 +795,153 @@ mod tests {
     use crate::storage::database::EncryptedDatabase;
 
     #[test]
+    fn causal_parents_page_a_chain_and_reject_stale_or_incomplete_views() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(
+            EncryptedDatabase::open(&dir.path().join("profile.db"), "password", b"profile")
+                .unwrap(),
+        );
+        let domain = EventDomainId([1; 16]);
+        let writer = EventRepository::new(db.clone(), domain).unwrap();
+        let mut log = PersistentEventLog::from_backend(Backend::Indexed(Box::new(
+            EventRepository::new(db.clone(), domain).unwrap(),
+        )));
+        let author = DeviceIdentity::generate();
+        let group = ConversationId::new([1; 32]);
+        let other = ConversationId::new([2; 32]);
+        let mut ids = Vec::new();
+        for n in 1..=33 {
+            let event = Event::new(
+                &author,
+                group,
+                n,
+                ids.last().copied().into_iter().collect(),
+                n,
+                n,
+                EventKind::Message,
+                vec![42; 128],
+            );
+            writer.append(&event).unwrap();
+            ids.push(event.id);
+        }
+        let commits = db.successful_write_commits();
+        let guards = READ_GUARDS.get();
+        let before = log.repository().unwrap().body_read_counts();
+        let scopes = log.repository().unwrap().scope_query_count();
+        let view = log
+            .collect_causal_parents(group, &[ids[0], ids[32], ids[32]], &[])
+            .unwrap();
+        assert_eq!(view.events.len(), 33);
+        assert_eq!(view.heads, [ids[32]]);
+        assert_eq!(
+            log.repository().unwrap().body_read_counts(),
+            (before.0 + 33, before.1 + 33)
+        );
+        assert_eq!(READ_GUARDS.get() - guards, 3);
+        assert_eq!(log.repository().unwrap().scope_query_count() - scopes, 3);
+        assert_eq!(db.successful_write_commits(), commits);
+
+        let guards = READ_GUARDS.get();
+        assert!(
+            log.collect_causal_parents(group, &[], &[])
+                .unwrap()
+                .events
+                .is_empty()
+        );
+        assert_eq!(READ_GUARDS.get(), guards);
+        log.fail_read_for(Some(ids[12]));
+        assert!(matches!(
+            log.collect_causal_parents(group, &[ids[32]], &[]),
+            Err(LogError::Io(_))
+        ));
+        log.fail_read_for(None);
+        let excluded = log.get(&ids[2]).unwrap().unwrap();
+        assert!(
+            log.collect_causal_parents(group, &[ids[3]], &[excluded])
+                .is_err()
+        );
+        assert!(
+            log.collect_causal_parents(group, &[EventId::new([95; 32])], &[])
+                .is_err()
+        );
+        assert!(log.collect_causal_parents(other, &[ids[1]], &[]).is_err());
+        assert_eq!(
+            log.collect_causal_parents(group, &[ids[4]], &[])
+                .unwrap()
+                .events
+                .len(),
+            5
+        );
+        writer.begin_retirement(&group).unwrap();
+        assert!(matches!(
+            log.collect_causal_parents(group, &[ids[32]], &[]),
+            Err(LogError::ConversationRetiring)
+        ));
+    }
+
+    #[test]
+    fn causal_parents_end_a_large_page_and_check_a_retiring_foreign_root() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(
+            EncryptedDatabase::open(&dir.path().join("profile.db"), "password", b"profile")
+                .unwrap(),
+        );
+        let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        let author = DeviceIdentity::generate();
+        let group = ConversationId::new([1; 32]);
+        let other = ConversationId::new([2; 32]);
+        let first = Event::new(
+            &author,
+            group,
+            1,
+            vec![],
+            1,
+            1,
+            EventKind::Message,
+            vec![42; 128],
+        );
+        let large = Event::new(
+            &author,
+            group,
+            2,
+            vec![first.id],
+            2,
+            2,
+            EventKind::Message,
+            vec![42; 256 * 1024],
+        );
+        let foreign = Event::new(
+            &author,
+            other,
+            1,
+            vec![],
+            1,
+            1,
+            EventKind::Message,
+            vec![42; 128],
+        );
+        for event in [&first, &large, &foreign] {
+            repo.append(event).unwrap();
+        }
+        let log = PersistentEventLog::from_backend(Backend::Indexed(Box::new(repo)));
+        let guards = READ_GUARDS.get();
+        let cut = log.collect_causal_parents(group, &[large.id], &[]).unwrap();
+        assert_eq!(READ_GUARDS.get() - guards, 2);
+        assert_eq!(cut.events[&large.id], large);
+        assert_eq!(cut.events[&first.id], first);
+        log.repository().unwrap().begin_retirement(&other).unwrap();
+        // LIFO visits the active root first. Its scope cannot cover the next one.
+        assert!(matches!(
+            log.collect_causal_parents(group, &[foreign.id, first.id], &[]),
+            Err(LogError::ConversationRetiring)
+        ));
+    }
+
+    #[test]
     fn background_profile_compaction_releases_the_database_and_resumes_after_reopen() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("profile.db");
@@ -703,6 +975,13 @@ mod tests {
         drop(log);
 
         let mut reopened = PersistentEventLog::from_backend(Backend::Indexed(Box::new(open())));
+        // The background owner resumes within a guarded page and gets an
+        // explicit continuation even when the last run is shorter than 32.
+        assert_eq!(
+            reopened.drain_profile_compaction_turn(true).unwrap(),
+            (None, true)
+        );
+        assert_eq!(reopened.conversation_len(&conversation).unwrap(), 40);
         assert_eq!(reopened.drain_one_profile_compaction().unwrap(), Some(38));
         assert_eq!(reopened.conversation_len(&conversation).unwrap(), 2);
     }

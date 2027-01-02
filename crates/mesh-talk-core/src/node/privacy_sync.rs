@@ -16,7 +16,9 @@ mod network;
 pub(in crate::node) mod prepared_views;
 pub(in crate::node) type PreparedSyncCache =
     prepared_views::PreparedCache<network::RetainedSelection>;
-pub(in crate::node) use network::{HistorySyncStamp, HistoryUpload};
+pub(in crate::node) use network::{
+    HistoryDirectory, HistorySyncStamp, HistoryUpload, SelectionStamp,
+};
 mod principal;
 
 #[cfg(test)]
@@ -60,6 +62,9 @@ pub(in crate::node) struct GuardedSyncStore<'a> {
     // adapters check out an exclusive plan from the node/version owner.
     custody_view: Option<network::RetainedSelection>,
     use_node_preparation: bool,
+    // Per connection. After serving a body, prefer the ordinary exporter
+    // once for the same file. This carries no bitmap or authorization.
+    recent_chunk_file: std::sync::Mutex<Option<ConversationId>>,
     received_work: std::collections::HashSet<ConversationId>,
     track_reception: bool,
     received_notify: std::sync::Arc<tokio::sync::Notify>,
@@ -252,6 +257,7 @@ impl Node {
             pending_bytes: 0,
             custody_view: None,
             use_node_preparation: false,
+            recent_chunk_file: Default::default(),
             track_reception: false,
             received_work: Default::default(),
             received_notify: Default::default(),
@@ -271,6 +277,7 @@ impl Node {
             pending_bytes: 0,
             custody_view: None,
             use_node_preparation: false,
+            recent_chunk_file: Default::default(),
             track_reception: false,
             received_work: Default::default(),
             received_notify: Default::default(),
@@ -291,6 +298,7 @@ impl Node {
             pending_bytes: 0,
             custody_view: None,
             use_node_preparation: false,
+            recent_chunk_file: Default::default(),
             track_reception: true,
             received_work: Default::default(),
             received_notify: Default::default(),

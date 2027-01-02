@@ -181,7 +181,11 @@ impl Node {
         )
     }
     #[cfg(test)]
-    pub(super) fn received_wake_for_test(&self, source: &Node, token: ([u8; 16], u64)) -> bool {
+    pub(in crate::node) fn received_wake_for_test(
+        &self,
+        source: &Node,
+        token: ([u8; 16], u64),
+    ) -> bool {
         self.account_wake
             .received
             .lock()
@@ -259,16 +263,41 @@ impl Node {
         epoch: [u8; 16],
         revision: u64,
     ) -> bool {
+        let admitted = |channel: &SecureChannel<TcpStream>| {
+            version == AccountSyncVersion::V2
+                && epoch != [0; 16]
+                && revision != 0
+                && account_id == self.account_id()
+                && channel.io_admitted()
+                && self.certified_sibling(channel.peer_identity())
+                && self.account_allowed(channel.peer_identity(), channel.peer_announcement())
+        };
+        #[cfg(test)]
+        {
+            // The one-shot path has no SessionReady. Observe only authenticated
+            // siblings, release every guard for the hold, then recheck at commit.
+            let hook = self.account_session_test_hook.lock().unwrap().clone();
+            if let Some(hook) = hook {
+                {
+                    let _operation = self.privacy.gate.read().await;
+                    if !admitted(channel) {
+                        return false;
+                    }
+                }
+                hook(
+                    channel.peer_identity().clone(),
+                    AccountHistoryFrame::Wake {
+                        account_id: account_id.to_owned(),
+                        epoch,
+                        revision,
+                    },
+                )
+                .await;
+            }
+        }
         {
             let _operation = self.privacy.gate.read().await;
-            if version != AccountSyncVersion::V2
-                || epoch == [0; 16]
-                || revision == 0
-                || account_id != self.account_id()
-                || !channel.io_admitted()
-                || !self.certified_sibling(channel.peer_identity())
-                || !self.account_allowed(channel.peer_identity(), channel.peer_announcement())
-            {
+            if !admitted(channel) {
                 return false;
             }
             self.observe_sibling_availability(channel.peer_identity());
@@ -355,7 +384,14 @@ impl Node {
     }
 
     pub(in crate::node) async fn run_account_wake_loop(self: Arc<Self>) {
-        let mut tick = tokio::time::interval(RECONCILE_INTERVAL);
+        // The first interval tick can wait for the next timer turn. Admit the
+        // initial snapshot on this poll, before cold pulls can take every
+        // peer socket. Only subsequent repairs belong to the interval.
+        let mut startup = true;
+        let mut tick = tokio::time::interval_at(
+            tokio::time::Instant::now() + RECONCILE_INTERVAL,
+            RECONCILE_INTERVAL,
+        );
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut roster = self
             .roster
@@ -414,6 +450,7 @@ impl Node {
                     if let Some(at) = capacity_retry { tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await; }
                     else { std::future::pending::<()>().await; }
                 } => {}
+                _ = std::future::ready(()), if startup => {}
                 _ = tick.tick() => {}
                 _ = availability.changed() => {}
                 _ = self.account_wake.changed.notified(), if batch.due.is_none() => {
@@ -459,6 +496,7 @@ impl Node {
                     }
                 }
             }
+            startup = false;
             batch.observe(
                 self.account_wake.revision.load(Ordering::Acquire),
                 tokio::time::Instant::now(),
@@ -490,9 +528,15 @@ impl Node {
                 else {
                     continue;
                 };
-                if retry_after.get(&id).is_some_and(|retry| {
-                    retry.blocks(&wake_routes(&peer), revision, Instant::now())
-                }) {
+                if let Some(retry) = retry_after.get(&id)
+                    && retry.blocks(&wake_routes(&peer), revision, Instant::now())
+                {
+                    #[cfg(test)]
+                    if retry.local_revision.is_none() {
+                        self.trace_account_client(&peer.public, || {
+                            format!("remote_cooldown revision={revision}")
+                        });
+                    }
                     continue;
                 }
                 queue.push_back((id, peer));
@@ -501,16 +545,10 @@ impl Node {
     }
 }
 
-fn wake_routes(peer: &PeerRecord) -> Vec<std::net::SocketAddr> {
-    let mut routes = peer
-        .routes
-        .iter()
-        .map(|route| route.addr)
-        .chain(std::iter::once(peer.addr))
-        .collect::<Vec<_>>();
-    routes.sort();
-    routes.dedup();
-    routes
+// Shared by sibling history, documents, attachment retries and Wake.
+// A directory introduction never changes the sibling's dialable sockets.
+pub(super) fn wake_routes(peer: &PeerRecord) -> Vec<std::net::SocketAddr> {
+    crate::discovery::roster::participant_addresses(&peer.scheduling_endpoints())
 }
 
 #[cfg(test)]
@@ -557,6 +595,40 @@ mod tests {
             received.pending.is_empty(),
             "consume is based on the authenticated token only"
         );
+    }
+
+    #[test]
+    fn sibling_wake_retry_only_reopens_for_a_changed_participant_listener() {
+        use crate::discovery::{Announce, Roster};
+        use crate::identity::{account::Account, device::DeviceIdentity};
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let mut roster = Roster::default();
+        let proof = Announce::new_with_account(&device, &account, "sibling", 21214);
+        let ip = "127.0.0.1".parse().unwrap();
+        assert!(roster.update(&proof, ip, "self").accepted());
+        let routes = |roster: &Roster| wake_routes(roster.get(&proof.user_id).unwrap());
+        let now = Instant::now();
+        let retry = WakeRetry::after_failure(
+            routes(&roster),
+            7,
+            &NodeError::Channel("sibling unavailable".into()),
+            now,
+        );
+        for port in 22000..22006 {
+            assert!(
+                roster
+                    .update_relayed(&proof, std::net::SocketAddr::new(ip, port), "self")
+                    .accepted()
+            );
+            assert!(
+                retry.blocks(&routes(&roster), 7, now),
+                "an office bypassed sibling backoff"
+            );
+        }
+        let moved = Announce::new_with_account(&device, &account, "sibling", 21215);
+        assert!(roster.update(&moved, ip, "self").accepted());
+        assert!(!retry.blocks(&routes(&roster), 7, now));
     }
 
     #[test]

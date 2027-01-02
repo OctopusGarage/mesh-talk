@@ -18,18 +18,43 @@ impl EventRepository {
         std::ptr::eq(&*self.database, database)
     }
 
+    /// A retained offer can be checked again after another owner releases
+    /// its guard. Reuse only the last active scope on this leased repository.
     #[track_caller]
     pub(crate) fn event_conversation(
         &self,
         id: &EventId,
     ) -> Result<Option<ConversationId>, LogError> {
-        self.database.read(|c| {
-            let conversation = self.event_conversation_on(c, id)?;
-            if let Some(conv) = conversation {
-                self.require_active_on(c, &conv)?;
-            }
-            Ok(conversation)
-        })
+        self.database
+            .read(|c| self.active_event_conversation_on(c, id))
+    }
+
+    /// The caller must hold this repository's database guard. Keep the same
+    /// retirement and committed-source checks as the scalar read.
+    pub(crate) fn active_event_conversation_on(
+        &self,
+        c: &Connection,
+        id: &EventId,
+    ) -> Result<Option<ConversationId>, LogError> {
+        let source = self.committed_source_on(c)?;
+        if let Some(current) = source
+            && let Ok(last) = self.last_active_event.try_lock()
+            && let Some((recorded, event, conversation)) = *last
+            && recorded == current
+            && event == *id
+        {
+            return Ok(Some(conversation));
+        }
+        let Some(conversation) = self.event_conversation_on(c, id)? else {
+            return Ok(None);
+        };
+        self.require_active_on(c, &conversation)?;
+        if let Some(source) = source
+            && let Ok(mut last) = self.last_active_event.try_lock()
+        {
+            *last = Some((source, *id, conversation));
+        }
+        Ok(Some(conversation))
     }
 
     /// Select scope metadata only. Any later publication must reacquire its
@@ -90,14 +115,12 @@ impl EventRepository {
         conv: &ConversationId,
         id: &EventId,
     ) -> Result<bool, LogError> {
-        Ok(c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?.query_row(
-            params![
+        Ok(c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?
+            .exists(params![
                 self.domain.0.as_slice(),
                 conv.as_bytes().as_slice(),
                 id.as_bytes().as_slice()
-            ],
-            |row| row.get(0),
-        )?)
+            ])?)
     }
 
     pub(crate) fn event_conversation_on(

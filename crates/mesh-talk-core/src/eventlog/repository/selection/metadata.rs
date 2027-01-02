@@ -8,6 +8,13 @@ const PROJECTION_REVISIONS: &str = "SELECT e.source_revision,
     FROM event_domains e LEFT JOIN participant_destructive_revisions d ON d.domain=e.domain
     WHERE e.domain=CAST(?1 AS BLOB)";
 
+const MAILBOX_REVISIONS: &str =
+    "SELECT coalesce(d.revision,0),coalesce(p.counter,0),e.source_revision
+    FROM event_domains e
+    LEFT JOIN participant_destructive_revisions d ON d.domain=e.domain
+    LEFT JOIN participant_semantic_compaction_revisions p ON p.domain=e.domain
+    WHERE e.domain=CAST(?1 AS BLOB)";
+
 const CUSTODY_KINDS: &str = "SELECT kind = ?3, ordinal FROM participant_kind_revisions
     WHERE domain=?1 AND conversation=?2 AND kind IN (?3,?4)";
 
@@ -43,31 +50,64 @@ CREATE TRIGGER IF NOT EXISTS participant_kind_revision_insert AFTER INSERT ON re
  ON CONFLICT(domain,kind) DO UPDATE SET ordinal=max(ordinal,excluded.ordinal);
  UPDATE participant_kind_scan SET ordinal=NEW.commit_ordinal WHERE domain=NEW.domain AND ordinal=NEW.commit_ordinal-1;
 END;";
+/// One pair per repository and meaning. Called under the leased connection.
+/// Never wait on a hint or hold its mutex across SQL.
+fn revision_pair(
+    cache: &RevisionPairCache,
+    committed: Option<CommittedSource>,
+    read: impl FnOnce() -> Result<(i64, i64), LogError>,
+) -> Result<(i64, i64), LogError> {
+    let Some(current) = committed else {
+        return read();
+    };
+    if let Ok(last) = cache.try_lock()
+        && let Some((source, pair)) = *last
+        && current == source
+    {
+        return Ok(pair);
+    }
+    let pair = read()?;
+    if let Ok(mut last) = cache.try_lock() {
+        *last = Some((current, pair));
+    }
+    Ok(pair)
+}
+
 impl EventRepository {
+    /// A notification before the next account maintenance turn may reuse
+    /// the last committed pair. Only the leased writer changes these source
+    /// revisions. Copy the hint before trying its writer fence, never holding
+    /// the cache lock across storage access.
+    pub(crate) fn projection_revisions_for_wake(&self) -> Result<(i64, i64), LogError> {
+        let hint = self
+            .projection_revisions
+            .try_lock()
+            .ok()
+            .and_then(|slot| *slot);
+        if let Some((observed, pair)) = hint
+            && self.database.unchanged_source_for_wake(observed)
+        {
+            return Ok(pair);
+        }
+        self.projection_revisions()
+    }
+
     /// Scheduling only. Display and account maintenance require the raw
     /// destructive revision, including classified profile compactions.
     pub(crate) fn projection_revisions(&self) -> Result<(i64, i64), LogError> {
         self.database.read(|c| {
-            let committed = self.committed_source_on(c)?;
-            if let Some(current) = committed
-                && let Ok(last) = self.projection_revisions.try_lock()
-                && let Some((source, pair)) = *last
-                && current == source
-            {
-                return Ok(pair);
-            }
-            let (source, destructive) = c
-                .prepare_cached(PROJECTION_REVISIONS)?
-                .query_row([self.domain.0.as_slice()], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })?;
-            let pair = (nonnegative(source)?, nonnegative(destructive)?);
-            if let Some(current) = committed
-                && let Ok(mut last) = self.projection_revisions.try_lock()
-            {
-                *last = Some((current, pair));
-            }
-            Ok(pair)
+            revision_pair(
+                &self.projection_revisions,
+                self.committed_source_on(c)?,
+                || {
+                    let (source, destructive) = c
+                        .prepare_cached(PROJECTION_REVISIONS)?
+                        .query_row([self.domain.0.as_slice()], |row| {
+                            Ok((row.get(0)?, row.get(1)?))
+                        })?;
+                    Ok((nonnegative(source)?, nonnegative(destructive)?))
+                },
+            )
         })
     }
 
@@ -75,30 +115,23 @@ impl EventRepository {
     /// owner advances this stamp at logical retirement or destructive rewrite,
     /// before physical deletion; ordinary appends leave finite views usable.
     pub(crate) fn destructive_policy_revision(&self) -> Result<i64, LogError> {
-        self.database.read(|c| {
-            let revision: Option<i64> = c
-                .prepare_cached(
-                    "SELECT revision FROM participant_destructive_revisions WHERE domain=?1",
-                )?
-                .query_row([self.domain.0.as_slice()], |row| row.get(0))
-                .optional()?;
-            nonnegative(revision.unwrap_or(0))
-        })
+        self.database
+            .read(|c| self.destructive_policy_revision_on(c))
     }
-    /// Global destructive changes that can invalidate cross-conversation
-    /// authority. Classified Profile compaction deletes only unreferenced leaves;
-    /// each affected view still checks its own physical destructive epoch.
-    /// Missing or corrupt classification is an error, never reusable evidence.
-    pub(crate) fn authority_destructive_revision(&self) -> Result<i64, LogError> {
-        self.database.read(|c| {
-            let (destructive, classified) = self.compaction_revisions_on(c)?;
-            Ok(destructive - classified)
-        })
+    fn destructive_policy_revision_on(&self, c: &Connection) -> Result<i64, LogError> {
+        let revision: Option<i64> = c
+            .prepare_cached(
+                "SELECT revision FROM participant_destructive_revisions WHERE domain=?1",
+            )?
+            .query_row([self.domain.0.as_slice()], |row| row.get(0))
+            .optional()?;
+        nonnegative(revision.unwrap_or(0))
     }
-    /// Incoming traversal survives the same classified leaf retirement, while
-    /// every other destructive change still invalidates its coverage.
+    /// Incoming traversal survives classified Profile leaf retirement.
+    /// Reuse the receipt's committed observation, including both counter
+    /// checks. Each view still verifies its own physical destructive epoch.
     pub(crate) fn receive_repair_revision(&self) -> Result<i64, LogError> {
-        self.authority_destructive_revision()
+        self.mailbox_revisions().map(|(repair, _)| repair)
     }
     /// Called exactly once after each affected conversation's destructive epoch
     /// update in the SAME Profile publication transaction. This classifies the
@@ -142,18 +175,29 @@ impl EventRepository {
 
     /// A pending mailbox retry depends on both revisions at the same snapshot.
     pub(crate) fn mailbox_revisions(&self) -> Result<(i64, i64), LogError> {
-        self.database.read(|c| {
-            let (raw, classified, source): (i64, i64, i64) = c
-                .prepare_cached(
-                    "SELECT coalesce(d.revision,0),coalesce(p.counter,0),e.source_revision
-                 FROM event_domains e
-                 LEFT JOIN participant_destructive_revisions d ON d.domain=e.domain
-                 LEFT JOIN participant_semantic_compaction_revisions p ON p.domain=e.domain
-                 WHERE e.domain=CAST(?1 AS BLOB)",
-                )?
-                .query_row([self.domain.0.as_slice()], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })?;
+        self.database.read(|c| self.current_mailbox_revisions_on(c))
+    }
+
+    pub(crate) fn current_mailbox_revisions_on(
+        &self,
+        c: &Connection,
+    ) -> Result<(i64, i64), LogError> {
+        self.mailbox_revisions_on(c, self.committed_source_on(c)?)
+    }
+
+    // Mailbox repair and network authority both exclude classified profile
+    // compactions. A receipt lookup must not force policy-index preparation.
+    fn mailbox_revisions_on(
+        &self,
+        c: &Connection,
+        committed: Option<CommittedSource>,
+    ) -> Result<(i64, i64), LogError> {
+        revision_pair(&self.mailbox_revisions, committed, || {
+            let (raw, classified, source): (i64, i64, i64) =
+                c.prepare_cached(MAILBOX_REVISIONS)?
+                    .query_row([self.domain.0.as_slice()], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })?;
             let (raw, classified) = Self::check_compaction_revisions(raw, classified)?;
             Ok((raw - classified, nonnegative(source)?))
         })
@@ -204,18 +248,128 @@ impl EventRepository {
         &self,
         conversation: ConversationId,
     ) -> Result<Option<[i64; 32]>, LogError> {
-        self.database.read(|c| {
-            let ready:bool=c.query_row("SELECT s.ordinal>=d.next_commit-1 FROM participant_kind_scan s JOIN event_domains d ON d.domain=s.domain WHERE s.domain=?1",[self.domain.0.as_slice()],|r|r.get(0))?;
-            if !ready { return Ok(None); }
-            let mut revisions=[-1;32];
-            let mut stmt=c.prepare("SELECT kind,ordinal FROM participant_kind_revisions WHERE domain=?1 AND conversation=?2 ORDER BY kind")?;
-            let mut rows=stmt.query(params![self.domain.0.as_slice(),conversation.as_bytes().as_slice()])?;
-            while let Some(row)=rows.next()? {
-                let kind=usize::try_from(row.get::<_,i64>(0)?).map_err(|_|corrupt("invalid event kind revision"))?;
-                *revisions.get_mut(kind).ok_or_else(||corrupt("unsupported event kind revision"))?=nonnegative(row.get(1)?)?;
-            }
-            Ok(Some(revisions))
+        self.database
+            .read(|c| self.raw_kind_revisions_on(c, conversation))
+    }
+
+    fn raw_kind_revisions_on(
+        &self,
+        c: &Connection,
+        conversation: ConversationId,
+    ) -> Result<Option<[i64; 32]>, LogError> {
+        let ready: bool = c
+            .prepare_cached(
+                "SELECT s.ordinal>=d.next_commit-1 FROM participant_kind_scan s
+                 JOIN event_domains d ON d.domain=s.domain WHERE s.domain=?1",
+            )?
+            .query_row([self.domain.0.as_slice()], |r| r.get(0))?;
+        if !ready {
+            return Ok(None);
+        }
+        let mut revisions = [-1; 32];
+        let mut stmt = c.prepare_cached(
+            "SELECT kind,ordinal FROM participant_kind_revisions WHERE domain=?1 AND conversation=?2 ORDER BY kind",
+        )?;
+        let mut rows = stmt.query(params![
+            self.domain.0.as_slice(),
+            conversation.as_bytes().as_slice()
+        ])?;
+        while let Some(row) = rows.next()? {
+            let kind = usize::try_from(row.get::<_, i64>(0)?)
+                .map_err(|_| corrupt("invalid event kind revision"))?;
+            *revisions
+                .get_mut(kind)
+                .ok_or_else(|| corrupt("unsupported event kind revision"))? =
+                nonnegative(row.get(1)?)?;
+        }
+        Ok(Some(revisions))
+    }
+
+    /// The directory and authorization frontiers use different subsets of
+    /// these raw inputs. Check MAIN and the leased writer on every use and
+    /// retain only a fully published observation. A missing order or a
+    /// partial index must be retried even without another event append.
+    pub(crate) fn ordered_selection_source(
+        &self,
+        conversation: ConversationId,
+    ) -> Result<(i64, Option<OrderedSelection>), LogError> {
+        self.database
+            .read(|c| self.ordered_selection_source_on(c, conversation))
+    }
+
+    /// Read a derived row alongside its source when they share one lease.
+    /// For separate owners, release the repository before taking the other
+    /// connection. The callback must only use the supplied connection.
+    #[track_caller]
+    pub(crate) fn read_with_ordered_selection<T>(
+        &self,
+        database: &EncryptedDatabase,
+        conversation: ConversationId,
+        read: impl FnOnce(&Connection, i64, Option<OrderedSelection>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        if !self.uses_database(database) {
+            let (revision, selection) = self.ordered_selection_source(conversation)?;
+            return database.read(|c| read(c, revision, selection));
+        }
+        database.read(|c| {
+            let (revision, selection) = self.ordered_selection_source_on(c, conversation)?;
+            read(c, revision, selection)
         })
+    }
+
+    fn ordered_selection_source_on(
+        &self,
+        c: &Connection,
+        conversation: ConversationId,
+    ) -> Result<(i64, Option<OrderedSelection>), LogError> {
+        let committed = self.committed_source_on(c)?;
+        if let Some(source) = committed
+            && let Ok(page) = self.selection_page.try_lock()
+            && let Some(page) = page.as_ref()
+            && page.source == source
+            && let Some((_, selection)) = page.entries.iter().find(|(id, _)| *id == conversation)
+        {
+            return Ok((selection.generation.source_revision, Some(*selection)));
+        }
+        let metadata = self.metadata_on(c, &conversation)?;
+        let Some(kinds) = self.raw_kind_revisions_on(c, conversation)? else {
+            return Ok((metadata.map_or(0, |m| m.revision), None));
+        };
+        let Some(metadata) = metadata else {
+            return Ok((0, None));
+        };
+        let Some(generation) = self.published_order_on(
+            c,
+            &conversation,
+            order::CausalOrder::Logical,
+            committed,
+            Some(metadata),
+        )?
+        else {
+            return Ok((metadata.revision, None));
+        };
+        let selection = OrderedSelection {
+            generation,
+            kinds,
+            destructive: self.destructive_policy_revision_on(c)?,
+        };
+        if let Some(source) = committed
+            && let Ok(mut slot) = self.selection_page.try_lock()
+        {
+            let page = slot.get_or_insert_with(|| SelectionPage {
+                source,
+                entries: std::collections::VecDeque::with_capacity(SELECTION_PAGE_SIZE),
+            });
+            if page.source != source {
+                page.entries.clear();
+                page.source = source;
+            }
+            if page.entries.len() == SELECTION_PAGE_SIZE {
+                page.entries.pop_front();
+            }
+            page.entries.push_back((conversation, selection));
+        }
+        Ok((metadata.revision, Some(selection)))
     }
     // Explicit BLOB expressions keep STAT4 from recompiling these fixed lookups
     // when the statement cache clears and rebinds the same typed domain.
@@ -277,13 +431,14 @@ impl EventRepository {
     > {
         self.database.read(|c| {
             let committed = if let network::AuthorityRead::View(view, generation) = read {
-                let source = self.validated_view_source_on(c, view, None)?;
+                let (source, checked) = self.validated_view_source_on(c, view, None)?;
                 if let Some(captured) = generation {
                     let current = self.published_order_on(
                         c,
                         &view.binding.conversation,
                         order::CausalOrder::Logical,
                         source,
+                        checked,
                     )?;
                     if !current.is_some_and(|order| {
                         order.job == captured.job && order.count >= captured.count
@@ -319,13 +474,8 @@ impl EventRepository {
         {
             return Ok(snapshot.revisions);
         }
-        let source = self.source_revision_on(c)?;
-        let (destructive, classified) = self.compaction_revisions_on(c)?;
-        let revisions = (
-            source,
-            destructive - classified,
-            self.raw_policy_revisions_on(c)?,
-        );
+        let (repair, source) = self.mailbox_revisions_on(c, committed)?;
+        let revisions = (source, repair, self.raw_policy_revisions_on(c)?);
         if let Some(committed) = committed
             && let Ok(mut last) = self.network_revisions.try_lock()
         {
@@ -408,47 +558,49 @@ impl EventRepository {
             return Err(LogError::InvalidPageBudget);
         }
         self.database.read(|c| {
-            self.require_visible_id_on(c, &header.id)?;
-            // The codec's fixed-int prefix is 140 bytes plus its parent IDs.
-            // sqlite3_blob_read reads only this bounded slice; SQL substr would
-            // first materialize the complete overflow BLOB in SQLite's VM.
-            let offset = header
-                .parent_count
-                .checked_mul(32)
-                .and_then(|n| n.checked_add(140))
-                .ok_or(LogError::RepositoryCounterExhausted)?;
-            let rowid: Option<i64> = c
-                .query_row(
-                    "SELECT rowid FROM retained_events WHERE domain=?1 AND id=?2",
-                    params![self.domain.0.as_slice(), header.id.as_bytes().as_slice()],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let body = c.blob_open(
-                "main",
-                "retained_events",
-                "body",
-                rowid.ok_or(LogError::StaleCursor)?,
-                true,
-            )?;
+            let rowid = self.visible_event_rowid_on(c, &header.id)?;
             let mut prefix = vec![0; length.min(header.ciphertext_bytes)];
-            if body.len() == header.stored_bytes {
-                body.read_at_exact(&mut prefix, offset)?;
-            } else {
-                if body
-                    .len()
-                    .checked_sub(8)
-                    .and_then(|n| n.checked_add(header.ciphertext_bytes))
-                    != Some(header.stored_bytes)
-                {
-                    return Err(corrupt("stored event length disagrees with body"));
-                }
-                let mut extent = [0; 8];
-                body.read_at_exact(&mut extent, offset)?;
-                self.read_extent(c, header, u64::from_le_bytes(extent), &mut prefix)?;
-            }
+            self.read_ciphertext_prefix_on(c, header, rowid, &mut prefix)?;
             Ok(prefix)
         })
+    }
+
+    // The caller resolved this exact event's scope and rowid under this guard.
+    pub(super) fn read_ciphertext_prefix_on(
+        &self,
+        c: &Connection,
+        header: &EventHeader,
+        rowid: i64,
+        prefix: &mut [u8],
+    ) -> Result<(), LogError> {
+        if prefix.len() > 64 || prefix.len() > header.ciphertext_bytes {
+            return Err(LogError::InvalidPageBudget);
+        }
+        // The codec's fixed-int prefix is 140 bytes plus its parent IDs.
+        // sqlite3_blob_read reads only this bounded slice; SQL substr would
+        // first materialize the complete overflow BLOB in SQLite's VM.
+        let offset = header
+            .parent_count
+            .checked_mul(32)
+            .and_then(|n| n.checked_add(140))
+            .ok_or(LogError::RepositoryCounterExhausted)?;
+        let body = c.blob_open("main", "retained_events", "body", rowid, true)?;
+        if body.len() == header.stored_bytes {
+            body.read_at_exact(prefix, offset)?;
+        } else {
+            if body
+                .len()
+                .checked_sub(8)
+                .and_then(|n| n.checked_add(header.ciphertext_bytes))
+                != Some(header.stored_bytes)
+            {
+                return Err(corrupt("stored event length disagrees with body"));
+            }
+            let mut extent = [0; 8];
+            body.read_at_exact(&mut extent, offset)?;
+            self.read_extent(c, header, u64::from_le_bytes(extent), prefix)?;
+        }
+        Ok(())
     }
 }
 
@@ -465,6 +617,7 @@ mod tests {
 
     #[test]
     fn idle_projection_revisions_skip_unchanged_sql_and_follow_append_and_retirement() {
+        use crate::storage::database::observations::READ_GUARDS;
         let directory = tempfile::tempdir().unwrap();
         let db = database(&directory);
         let repository = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
@@ -481,6 +634,29 @@ mod tests {
                 repository.source_revision().unwrap(),
                 repository.destructive_policy_revision().unwrap(),
             );
+            // The first wake is cold or follows a real source change.
+            let guards = READ_GUARDS.get();
+            assert_eq!(
+                repository.projection_revisions_for_wake().unwrap(),
+                expected
+            );
+            assert_eq!(READ_GUARDS.get() - guards, 1);
+            for _ in 0..32 {
+                assert_eq!(
+                    repository.projection_revisions_for_wake().unwrap(),
+                    expected
+                );
+            }
+            assert_eq!(READ_GUARDS.get() - guards, 1);
+            // A busy hint must take the regular observed path without
+            // waiting on the cache while holding the connection.
+            let busy = repository.projection_revisions.lock().unwrap();
+            assert_eq!(
+                repository.projection_revisions_for_wake().unwrap(),
+                expected
+            );
+            assert_eq!(READ_GUARDS.get() - guards, 2);
+            drop(busy);
             assert_eq!(repository.projection_revisions().unwrap(), expected);
             let before = steps();
             assert!(before > 0);
@@ -641,6 +817,104 @@ mod tests {
     }
 
     #[test]
+    fn participant_receive_repair_revision_shares_only_committed_mailbox_reads() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let domain = EventDomainId([1; 16]);
+        let repository = EventRepository::new(db.clone(), domain).unwrap();
+        repository.initialize_selections().unwrap();
+        let writer = EventRepository::new(db.clone(), domain).unwrap();
+        let steps = || {
+            db.read(|c| {
+                Ok(c.prepare_cached(MAILBOX_REVISIONS)?
+                    .get_status(rusqlite::StatementStatus::VmStep))
+            })
+            .unwrap()
+        };
+        let repair = repository.receive_repair_revision().unwrap();
+        let cold = steps();
+        assert!(
+            cold > 0,
+            "a repair-only read must populate the shared binding"
+        );
+        let empty = repository.mailbox_revisions().unwrap();
+        assert_eq!(repair, empty.0);
+        // Loading network policy after a receipt must not reread its binding.
+        let authority = repository.network_authority_revisions().unwrap();
+        assert_eq!((authority.1, authority.0), empty);
+        for _ in 0..32 {
+            assert_eq!(repository.receive_repair_revision().unwrap(), repair);
+            assert_eq!(repository.mailbox_revisions().unwrap(), empty);
+        }
+        assert_eq!(steps(), cold);
+        let busy = repository.mailbox_revisions.lock().unwrap();
+        assert_eq!(repository.receive_repair_revision().unwrap(), repair);
+        let busy_repair = steps();
+        assert!(busy_repair > cold);
+        assert_eq!(repository.mailbox_revisions().unwrap(), empty);
+        drop(busy);
+        assert!(steps() > busy_repair);
+
+        // The same lease can have more than one repository handle. A write
+        // through the other handle invalidates both cached observations.
+        let first = event(
+            &DeviceIdentity::generate(),
+            1,
+            vec![],
+            1,
+            EventKind::Message,
+        );
+        writer.append(&first).unwrap();
+        let authority = repository.network_authority_revisions().unwrap();
+        assert!(authority.0 > empty.1);
+        let after = steps();
+        assert!(after > 0);
+        let appended = (empty.0, authority.0);
+        assert_eq!(repository.mailbox_revisions().unwrap(), appended);
+        assert_eq!(steps(), after);
+        writer.drop_conversation(&first.conversation_id).unwrap();
+        let retired = repository.receive_repair_revision().unwrap();
+        assert!(retired > appended.0);
+        assert_eq!(repository.mailbox_revisions().unwrap().0, retired);
+    }
+
+    #[test]
+    fn participant_receive_repair_revision_reads_uncommitted_rows_without_caching_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let domain = EventDomainId([1; 16]);
+        let repository = EventRepository::new(db.clone(), domain).unwrap();
+        repository.initialize_selections().unwrap();
+        let original = repository.mailbox_revisions().unwrap();
+        let rolled_back = db.transaction(|c| {
+            c.execute(
+                "INSERT INTO participant_destructive_revisions VALUES(?1,1)
+                 ON CONFLICT(domain) DO UPDATE SET revision=revision+1",
+                [domain.0.as_slice()],
+            )?;
+            let observed = repository.committed_source_on(c)?;
+            assert!(observed.is_none());
+            assert_eq!(
+                repository.mailbox_revisions_on(c, observed)?,
+                (original.0 + 1, original.1)
+            );
+            assert_eq!(
+                repository
+                    .mailbox_revisions
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .unwrap()
+                    .1,
+                original
+            );
+            Err::<(), _>(LogError::StaleCursor)
+        });
+        assert!(matches!(rolled_back, Err(LogError::StaleCursor)));
+        assert_eq!(repository.mailbox_revisions().unwrap(), original);
+    }
+
+    #[test]
     fn participant_receive_repair_revision_survives_profile_compaction_and_reopen() {
         let directory = tempfile::tempdir().unwrap();
         let domain = EventDomainId([1; 16]);
@@ -648,6 +922,7 @@ mod tests {
         repository.initialize_selections().unwrap();
         let token = profile_snapshot(&repository);
         let repair = repository.receive_repair_revision().unwrap();
+        assert_eq!(repository.mailbox_revisions().unwrap().0, repair);
         let destructive = repository.destructive_policy_revision().unwrap();
         assert_eq!(
             repository.apply_profile_maintenance(token).unwrap().dropped,
@@ -662,6 +937,12 @@ mod tests {
             repair,
             "semantic Profile compaction preserves incoming traversal coverage"
         );
+        let compacted = repository.mailbox_revisions().unwrap();
+        assert_eq!(compacted, (repair, repository.source_revision().unwrap()));
+        assert_eq!(
+            repository.projection_revisions().unwrap().1,
+            destructive + 1
+        );
         drop(repository);
         let database = database(&directory);
         EventRepository::validate_existing_domain(&database, domain).unwrap();
@@ -671,6 +952,7 @@ mod tests {
             reopened.destructive_policy_revision().unwrap(),
             destructive + 1
         );
+        assert_eq!(reopened.mailbox_revisions().unwrap(), compacted);
         assert_eq!(reopened.receive_repair_revision().unwrap(), repair);
         assert_eq!(reopened.count(&ConversationId::new([1; 32])).unwrap(), 2);
     }
@@ -912,6 +1194,8 @@ mod tests {
             let repository =
                 EventRepository::new(database(&directory), EventDomainId([1; 16])).unwrap();
             repository.initialize_selections().unwrap();
+            repository.mailbox_revisions().unwrap();
+            repository.network_authority_revisions().unwrap();
             repository
                 .database
                 .transaction(|c| {
@@ -921,6 +1205,7 @@ mod tests {
                 .unwrap();
             assert!(repository.receive_repair_revision().is_err());
             assert!(repository.mailbox_revisions().is_err());
+            assert!(repository.network_authority_revisions().is_err());
             assert!(
                 repository
                     .database
@@ -943,6 +1228,8 @@ mod tests {
             let repository =
                 EventRepository::new(database(&directory), EventDomainId([1; 16])).unwrap();
             repository.initialize_selections().unwrap();
+            repository.mailbox_revisions().unwrap();
+            repository.network_authority_revisions().unwrap();
             repository
                 .database
                 .transaction(|c| {
@@ -961,6 +1248,7 @@ mod tests {
                 .unwrap();
             assert!(repository.receive_repair_revision().is_err());
             assert!(repository.mailbox_revisions().is_err());
+            assert!(repository.network_authority_revisions().is_err());
             assert!(
                 repository
                     .database

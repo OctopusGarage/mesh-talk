@@ -6,6 +6,13 @@ use crate::node::{
     received_store::ReceivedStore,
     reception_effects::{self, ArrivalKind, ReceptionKind, ReceptionMetadata, ReceptionSource},
 };
+use crate::{
+    eventlog::{
+        repository::EventRepository,
+        sync::network::{PreparationBudget, PreparationStep},
+    },
+    identity::device::DeviceIdentity,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::node) enum ChannelReceptionRole {
@@ -63,6 +70,116 @@ fn batch_on(
     .transpose()
 }
 impl ChannelCheckpointStore {
+    /// A fresh plaintext turn can finish without entering the recall, message,
+    /// history or terminal transactions only when every owner is idle. Leave
+    /// any runtime demand for the ordinary checked completion path. Match
+    /// join history's next_pending position, since rejected releases stay
+    /// indexed behind the cursor even after the control stamp changes.
+    /// Called only while the validated current-state row is still open.
+    pub(super) fn message_reception_idle_on(
+        &self,
+        c: &Connection,
+        source: &ChannelSource,
+    ) -> Result<bool, LogError> {
+        c.prepare_cached(
+                "SELECT NOT EXISTS(SELECT 1 FROM channel_runtime_work WHERE channel=?1)
+                 AND NOT EXISTS(SELECT 1 FROM channel_pending INDEXED BY channel_pending_new
+                    WHERE channel=?1 AND kind IN (?2,?3) AND reason=0 AND admitted=1)
+                 AND NOT EXISTS(SELECT 1 FROM channel_recall_wakes WHERE channel=?1)
+                 AND NOT EXISTS(SELECT 1 FROM channel_retry_chains WHERE channel=?1 AND kind=?2)
+                 AND NOT EXISTS(SELECT 1 FROM channel_history_pending INDEXED BY channel_history_retry
+                    WHERE job=?4 AND channel=?1 AND rank>COALESCE(
+                        (SELECT after_rank FROM channel_history_scan WHERE job=?4 AND channel=?1),-1))
+                 AND NOT EXISTS(SELECT 1 FROM channel_reception_batches
+                    WHERE account=?5 AND channel=?1 AND role=?6)",
+            )?
+            .query_row(
+                params![
+                    source.channel.as_bytes().as_slice(),
+                    crate::eventlog::EventKind::Message as i64,
+                    crate::eventlog::EventKind::Delete as i64,
+                    source.job.as_slice(),
+                    self.account.as_slice(),
+                    ChannelReceptionRole::Message.code(),
+                ],
+                |r| r.get(0),
+            )
+            .map_err(Into::into)
+    }
+
+    /// Return the projection progress and whether a fresh turn can finish.
+    /// After a repair, recheck the queue against the newly published source.
+    /// A live continuation must resume its candidate even on an empty queue.
+    pub(in crate::node) fn prepare_file_reception(
+        &self,
+        repository: &EventRepository,
+        me: &DeviceIdentity,
+        channel: ConversationId,
+        check_idle: bool,
+    ) -> Result<(PreparationStep, bool), LogError> {
+        let mut idle = None;
+        let step = self.project_step_for_target(
+            repository,
+            me,
+            channel,
+            PreparationBudget::default(),
+            None,
+            |c| {
+                if check_idle {
+                    idle = Some(self.file_reception_idle_on(c, channel)?);
+                }
+                Ok(())
+            },
+        )?;
+        let finished = match idle {
+            Some(idle) => idle,
+            None => step.ready && check_idle && self.file_reception_idle(channel)?,
+        };
+        Ok((step, finished))
+    }
+
+    /// An empty file turn needs neither a preview reset, a scheduling cursor
+    /// nor a terminal commit. Probe only the indexed heads used by those
+    /// owners. A retry chain can require cleanup even with no matching event.
+    pub(in crate::node) fn file_reception_idle(
+        &self,
+        channel: ConversationId,
+    ) -> Result<bool, LogError> {
+        self.profile.database().read(|c| {
+            self.check_account_on(c)?;
+            if self.current_source_on(c, channel)?.is_none() {
+                return Ok(false);
+            }
+            self.file_reception_idle_on(c, channel)
+        })
+    }
+
+    fn file_reception_idle_on(
+        &self,
+        c: &Connection,
+        channel: ConversationId,
+    ) -> Result<bool, LogError> {
+        c.prepare_cached(
+                "SELECT NOT EXISTS(SELECT 1 FROM channel_pending INDEXED BY channel_pending_new
+                    WHERE channel=?1 AND kind=?2 AND reason=0 AND admitted=1)
+                 AND NOT EXISTS(SELECT 1 FROM channel_pending INDEXED BY channel_pending_file_preview
+                    WHERE channel=?1 AND kind=?2 AND reason=4)
+                 AND NOT EXISTS(SELECT 1 FROM channel_retry_chains WHERE channel=?1 AND kind=?2)
+                 AND NOT EXISTS(SELECT 1 FROM channel_reception_batches
+                    WHERE channel=?1 AND account=?3 AND role=?4)",
+            )?
+            .query_row(
+                params![
+                    channel.as_bytes().as_slice(),
+                    crate::eventlog::EventKind::FileManifest as i64,
+                    self.account.as_slice(),
+                    ChannelReceptionRole::File.code(),
+                ],
+                |r| r.get(0),
+            )
+            .map_err(Into::into)
+    }
+
     /// The receiver CAS must be installed first in this transaction. The caller
     /// then installs the body/projection/effect with these exact metadata and
     /// saves progress only if that body was newly retained.

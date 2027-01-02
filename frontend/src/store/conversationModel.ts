@@ -29,6 +29,7 @@ export function isChannelInvitation(
 export type SearchTarget =
   | {
       reference: import("@/lib/api/chat").SearchReference;
+      followUp?: boolean;
       /** Read-only context presentation, separate from canonical history and unread evidence. */
       context: ChatMessage[];
     }

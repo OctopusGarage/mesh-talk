@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 import type { ChatMessage } from "@/store/conversationModel";
-import { canCollect, toggleSelection, selectionSource } from "./selection";
+import {
+  copyableSelection,
+  canCollect,
+  toggleSelection,
+  selectionSource,
+} from "./selection";
 const message = (id: string, extra = {}): ChatMessage => ({
   id,
   fromMe: false,
@@ -80,3 +85,26 @@ it.each(["click", "authenticate"] as const)(
     }
   },
 );
+
+it("resolves all selected text from the current log in display order, regardless of click order", () => {
+  const a = message("a"),
+    b = message("b");
+  const selected = [b, a];
+  const live = [a, message("unselected"), { ...b, text: "updated" }];
+  expect(copyableSelection(selected, live, () => false)).toEqual([a, live[2]]);
+  expect(copyableSelection(selected, [a], () => false)).toBeNull();
+  expect(copyableSelection(selected, live, (id) => id === "a")).toBeNull();
+  expect(copyableSelection([], live, () => false)).toBeNull();
+  for (const change of [
+    { recalled: true },
+    { protection: "click" },
+    { expiresAtMs: 1 },
+    { file: {} },
+    { sticker: "a" },
+    { text: "" },
+  ]) {
+    expect(
+      copyableSelection(selected, [a, message("b", change)], () => false),
+    ).toBeNull();
+  }
+});

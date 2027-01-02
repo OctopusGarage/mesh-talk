@@ -24,15 +24,41 @@ limit and four member readers. Session retirement and personal invalidation
 supersede the recheck. Never schedule it for deletion of a known row or idle
 full refresh. See `channelRefresh.test.ts`.
 
-For preference-only history admission, keep one short retry per peer cursor
-after local pressure. A second denial waits five seconds. A successful page,
-route replacement or policy change restores the allowance. No new task,
-startup read or idle timer is needed.
+For an Appearance read with History, Attachments and Contacts off, a full
+peer socket budget may delay the first V2 dial by up to two seconds within
+the existing five-second negotiation. Release all dial permits before
+waiting. Use the same admission owner as Wake. The scheduler retains one
+500 ms retry per preference-only cursor after local pressure. A second
+denial waits five seconds. A successful page, route replacement or policy
+change restores the allowance. Bulk history keeps immediate peer denial.
+The `preference_only_history_` tests cover release and saturation without
+an extra worker, socket or idle timer.
+
+For a mixed first page with no known digest, use the existing connection
+to send each enabled preference once before archive selection. Keep one
+snapshot for the combined digest. Preserve the unchanged-digest shortcut,
+continuation rules, page deadline and history backoff. A failed archive
+must not schedule an additional preference pull.
 
 For the dedicated Directory cursor, a v4 transport close before the first
 header permits one more page turn after 250 ms on the existing worker deadline.
 A second close retains the five-minute compatibility cooldown. A successful
 page restores the allowance. No extra idle work, worker or timer is needed.
+
+For a directed sibling refresh during a queued document comparison, resume
+the saved page no earlier than its existing deadline and coalesce
+demand into at most one follow-up pass. Keep the same worker and queue entry.
+Completion, policy replacement or loss of certification retires the
+pending refresh.
+The [queued Wake regression](../crates/mesh-talk-core/src/node/account_sync/document_comparison_tests.rs)
+checks three requests during one deferral, two completed passes and an
+empty queue without periodic repair.
+
+On the Optional cursor, a DM control cooldown still suppresses the custody
+probe for an unproven peer. For a device with authenticated GroupControl
+support, retain the ordinary custody page in that sweep. Keep the existing
+single 250 ms retry and five-minute backoff for custody itself. See the
+[document retry contract](network-design-reference.md#person-presence-contract).
 
 ## Preserve interactive send and receive capacity
 
@@ -70,6 +96,26 @@ lock, loss of visibility or disconnection. No startup probe, idle timer or
 persistent result is needed. Exercise an unavailable office alongside a
 verified desktop in the enrollment fixture.
 
+For explicit device pairing, hold authentication admission for the exact
+endpoint past two seconds. The queued request must consume no TCP capacity
+or code attempt. Require one authenticated exchange after release. Under
+sustained contention the wait is bounded by the route's authentication
+budget plus two seconds, inside the existing 20-second dial and 25-second
+pairing limits. General calls and account negotiation keep their original
+wait. No work starts at launch or idle. Cancellation and timeout drop the
+waiter without scheduling a retry.
+
+For a sibling Wake, start the publisher between timer ticks with a reachable
+certified sibling. Require sender admission on the first poll and retirement
+on cancellation. Use the existing two senders and a single five-minute
+repair interval without a duplicate startup tick.
+Hold all four peer sockets and release one after the first local rejection.
+Require the original revision's authenticated reply
+without a second publication. Under sustained pressure, the single wait ends
+at two seconds within the five-second exchange. The two existing senders
+hold no global TCP or authentication permits while waiting. Cancellation
+drops the wait. Startup and idle add no task, scan or recurring timer.
+
 For a live direct payload under same-device pressure, check that waiting
 uses no global TCP permits. Exercise cancellation, unrelated device activity,
 the two-second limit and one matching release with four sockets occupied.
@@ -86,11 +132,33 @@ copy credit. Independently check the receiving node's direct content event
 and durable mailbox import. Measure decryption and UI visibility separately
 from relay acceptance. A passing timeout guard alone gives no latency percentile.
 
+For a deferred Control page, occupy all four peer sockets after negotiating
+v7. On the next eligible turn, verify that the first admitted request uses
+v7 with the saved cursor and both digests. Local pressure requires no extra
+capability round trip, worker or idle timer. Keep the original retry schedule.
+
+For a cross-peer [Control replacement](network-design-reference.md#g-linking-and-ongoing-account-synchronization),
+verify that only the interrupted background resume shares the first 250 ms
+deadline. A second refusal must leave that peer eligible during the longer
+backoff. Check that explicit selection can still proceed and that the
+replacement state retires on admission, remote failure or identity loss.
+
 Exercise new account-group operations through their journal executor as
 well as the ordinary channel send entry. A retry or reopened journal must
 not regain a spent live admission. Test repeated local contention through
 the ceiling, a route change and progress. Include waits that defer before
 socket allocation when evaluating useful progress.
+
+For group operation preflight and journal recovery, reconstruct the saved
+causal cut only when validating that operation. Fetch each distinct ancestor
+once per validation. The indexed reader shares one retirement lookup within a
+same-conversation page of at most 16 verified events. End the page after
+ciphertext and parent IDs reach 256 KiB, allowing the last body to cross
+the threshold. Check 33 small events in three guards and three scope queries,
+plus an empty cut with zero guards, in
+`causal_parents_page_a_chain_and_reject_stale_or_incomplete_views`.
+The projection still retains the exact ancestor set for this operation.
+No idle scan, persisted cache or extra retry is needed.
 
 For settled group operation publication, take one guard for the paired
 source revisions. For committed files in the existing 16-result limit,
@@ -101,13 +169,68 @@ the input. This adds no startup scan or idle schedule. Exercise
 `settled_publication_batches_file_inputs_and_rechecks_each_key` with
 four committed files and independent suppression changes. The guard
 budget drops from 14 to four while each file still gets three point checks.
+Count SQL executions separately. Each mark owner runs one indexed SELECT
+per nonempty page, with one EXISTS column per slot. At 16 files the two
+owners issue two statements instead of 32. Cache only SQL text for the
+eight power-of-two widths through 128 keys, rebind every slot and discard
+answers after use. Verify padding, duplicates, scope and live changes in
+`event_mark_pages_rebind_keys_and_recheck_each_owner`.
+
+On an unchanged ordinary group operation head, spend at most two additional
+indexed locator lookups around a due verified body read to qualify one regular
+file. Release the index guard before checking the file. Retain its locator
+revision, size, modification time and Unix file identity where available in
+the existing 128-entry process-local publication map. Startup, eviction and
+missing evidence use the original read path. No extra timer or persisted
+state is needed. At each five-minute check one matching observation can skip
+the payload. An ambiguous, missing or changed file requires a real read.
+A metadata match cannot postpone the full check due thirty minutes after
+verification. Silent damage preserving all observed metadata may wait until
+that check on the next publication turn. Direct reads always verify bytes.
+Legacy heads keep their five-minute body check. Exercise
+`settled_operation_file_checks_skip_bodies_but_expiry_and_loss_force_repair`
+for five forced stable checks after qualification (five body reads down to
+zero), direct access, expiry and loss. Exercise
+`operation_file_check_reopens_same_length_damage_and_retries_failed_writes`
+for replacement and retry after a failed repair.
+
+For a due full check of an exact previously verified operation head,
+materialize the live projection as usual. When it still matches,
+read the durable blob once through the authenticated media reader. Check
+the full length and content hash without accumulating an old frame in
+memory. On success renew that qualification. On failure leave
+repair due and use the ordinary replacement path. New or changed heads,
+eviction, missing verification and reopen keep their normal decode paths.
+In `operation_repair_checks_every_chunk_without_buffering_the_old_head`,
+exercise a 400 KiB payload plus a short tail and count the full reads,
+including retries. Explicit document reads still return the entire body.
+This saves temporary memory and old frame decoding, with no reduction
+in required repair bytes, added cache, startup scan or timer.
+
+For each legacy group departure projection, visit the existing child links
+once and look up only entries whose parent names that group. No links means
+zero entry lookups. The journal guard covers link and child checks and
+selects the latest 16 source results. Release it before rotating the
+eight-request window by parent nonce. Pending requests share the journal's
+128-intent limit. Keep the signed-head check and repair even on an empty
+projection. No new index, timer or replay pass is needed. Exercise
+`legacy_leave_projection_skips_unlinked_history_and_preserves_both_windows`
+and `unchanged_local_operation_publication_does_not_repeat_signature_verification`.
 
 For an exact file offer, check device-local suppression and recall together
 in one read of the current profile. Keep both indexed point predicates live
 during custody retries and original chunk export. Retain no result across
 checks and schedule no idle or startup work. Exercise both marks and a
 different host in `group_file_warm_offer_rechecks_both_local_marks_in_one_read`.
-Eight warm custody checks must use at most 120 database read guards and
+For a group offer, read these marks and current visibility under one
+profile guard. A withdrawn offer must decode zero channel states.
+For a visible local offer with a matching peer proof, capture the two reducer
+rows under this guard only on a page miss. Keep the state body behind source
+and recall checks. Decode outside the guard and revalidate the exact
+publication on the last [member page](#current-channel-membership-reads).
+Exercise page hits, lost publication and one member page in
+`visible_projection_shares_capture_and_rechecks_the_published_row`.
+Eight warm custody checks must use at most 104 database read guards and
 still read all eight manifest bodies in
 `group_file_attempt_rechecks_bytes_without_redecoding_unchanged_chunk_manifests`.
 
@@ -134,6 +257,15 @@ sides of a batch boundary with
 `empty_reaction_targets_share_bounded_turns_and_preserve_account_documents`.
 The empty channel fixture retains its ten-call ceiling.
 
+Selected history and direct reaction continuations resolve file aliases once
+per page of up to 64 requested IDs. Count zero binding reads for empty input,
+one for 64 IDs and three for 129. Preserve input order, repeated targets and
+foreign-conversation misses. Load no identity bodies for this translation.
+A new request must see a late identity import. Exercise
+`selected_logical_ids_batch_each_page_and_see_late_alias_imports`.
+This bounds metadata reads per call. The number of IPC requests, verified
+recall checks and background synchronization have separate budgets.
+
 Exercise a restored profile with slow peers, busy file transfers, channel
 recovery and mailbox history. Saturate common capacity before sending. Require
 four immediate sends, two mailbox retrievals and two inbound admissions without
@@ -153,19 +285,129 @@ is prompt but delivery still stalls. Bound history scans by page and work
 turn, reuse unchanged verified results and defer unchanged failures through
 the existing retry owner. Never add a polling loop to reclaim capacity.
 
+For repeated network observations, keep one lazy 32-byte membership digest
+per live channel state. Include the genesis owner and every public key pair,
+including pending invitations. Discard the digest on member replacement,
+addition, departure or genesis change. A restored checkpoint starts cold.
+An unchanged observation must neither copy nor sort the roster again.
+Exercise `established_digest_tracks_full_keys_and_genesis_across_projection_changes`.
+Always observe current storage, policy and proof owners independently.
+
+When checking out an exact ready history upload, keep both source stamps
+and activation. Validate the participant and captured order together once
+after checkout. The settled fixture uses six connection reads, including
+both pairs of stamp observations. Exercise
+`ready_history_upload_owner_retirement_reuses_exact_principal_selection`.
+
+On return and on exclusive checkout, a complete local history plan can
+also survive a proven unrelated directory update. Check the original
+binding with both source observations before activating the selection.
+Repeat the exact stamp after activation and validate the live order and
+participant before using the plan. Never transfer remote acknowledgements
+or priority between offices. Keep interrupted cursors on their own path.
+In `ready_history_retention_rechecks_only_unrelated_device_refreshes`,
+alternate eight updates across return and checkout. Require the original
+selection, six checkout reads, nine reads through readiness, no rebuilt
+rows and no commits on each pass. Reject a gap of 33 changes. In
+`history_publication_relay_eviction_reuses_the_exact_ready_selection`,
+rotate six offices through four hot slots. The fifth and sixth use the
+same local identities, including across a rename. Verify each new office
+still checks and stores every previously uploaded wrapper.
+
+After extending eight records to nine and evicting the original publisher,
+allow nine ID rows and zero rebuilt selection rows at the next office.
+Binding the extension spends zero additional reads. Reject a mismatched
+cutoff after a concurrent append. Check
+`history_publication_reuses_the_extended_selection_after_relay_eviction`
+and `history_publication_extension_rejects_a_stamp_from_a_racing_append`.
+For an old target outside the 64-entry hint, permit one cold preparation
+for 128 records and zero additional preparation rows during the first
+six-scope rotation. Check each remote target independently in
+`incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet`.
+Cancellation still releases the lease and temporary view.
+
 Validate the participant view once before and once after each history upload
 preparation step. Keep the captured logical order check at both boundaries
-and compare policy and source observations across the work. Each validation
-of a ready history upload should acquire the shared database connection once
+and compare policy and source observations across the work.
+With known control revisions, require two authority observations per
+selection step, including the one that finishes preparation. The outgoing
+export remains a separate phase. When a cold index first publishes its
+control revisions, check the unchanged source before accepting readiness.
+Exercise `history_preparation_checks_authority_twice_after_control_backfill`.
+
+Each validation of a ready history upload should acquire the shared database connection once
 for the view, published order, network authority and file scope revisions.
+A delivery stamp can change without changing that conversation. For 32
+unchanged upload resumptions, require 32 live validations and 32 additional
+connection reads to compare the finite view's source binding (formerly 128
+reads in total). Only a changed binding requires opening a replacement
+view and reading its logical order. Capture both under that comparison guard.
+For an already prepared history page, use three shared connection reads.
+Check the participant before and after reading the export cursor and ranks
+together. A missing or unfinished cursor must prevent publication. The
+ordinary range inventory keeps its separate preparation path.
 Do not carry a guard or assume unchanged authority across a network wait.
 Exercise
 `ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress`.
+Only the repository's committed view facts can be shared between upload
+ID, membership, body and rank reads. On the same leased connection and
+unchanged MAIN version, eight repetitions of all four reads must execute
+zero additional scope queries. For each exact upload lookup, read the
+live selection owner and outgoing flag in one statement. Recheck on every
+call, including after scratch-only updates. A missing or retired selection
+returns a stale cursor even when the requested ID is absent. A new required protocol
+capability invalidates the old view even when the requested row is absent.
+For both body paths, match the actual conversation and revalidate the
+leased view while the retained header row is open, before copying a body.
+Never reuse this result for an unrelated event or an ordinary lookup.
+Exercise `upload_body_revalidates_its_exact_scope_under_the_header_cursor`.
+Exercise `upload_pages_share_committed_facts_but_recheck_selection_and_capabilities`.
+
+For a bounded event read, require one live scope query even when the body
+fits. A clock-ordered page of eight events needs zero extra point header
+queries and two visibility checks, at page binding and inside its first
+admitted row. Check the stored length and budget before each body copy.
+Both network export orders allow one header lookup per candidate requiring
+byte admission. A full page must leave the next body unread. Exercise
+`bounded_selected_body_and_kind_count_admit_before_blob_fetch`,
+`byte_limited_body_prefix_and_zero_budgets_never_fetch_the_tail` and
+`network_cursor_binding_and_budget_preflight_precede_body_fetch`.
+These are SQL execution counts within existing connection guards.
+No new startup work, idle wake or retained state is needed.
+
+When a safe append invalidates both the view check and the published
+order, use the current conversation metadata read during capability
+validation under the same committed source and guard. Across 16 checks
+allow one scope lookup and no standalone metadata lookup. A warm view
+with a cold order still needs fresh metadata. Exercise withdrawal,
+rebuild and retirement in
+`published_generation_observes_committed_source_and_retirement`.
+
+Use one indexed statement per selected event, file author or cache charge.
+Each read needs an active permit and a live row for the exact selection,
+owner and domain. A retired view must fail even for a missing event. A
+missing charge must never count as zero. Registering an author needs only
+an idempotent insert. Eight park and checkout cycles with all three reads
+allow eight standalone ownership checks at checkout and none in the
+point reads, with no writes or recompilations of a retained control statement.
+Exercise `parked_selection_preserves_active_capacity_owner_and_quiet_checkout`
+and `empty_selection_cleanup_preserves_cached_read_plans`.
+
 A partial range preparation on either side validates its view once on entry
 and checks the resulting observation and policy again after preparation.
 An ordered repair page on a completed export validates before and after
 reading. Exercise `range_preparation_reuses_entry_check_and_revalidates_after_work`
-including retirement after a successful read.
+including retirement after a successful read. Even an adapter without
+range support must validate the view once before declining preparation.
+A revoked view fails before fallback, with no custody probe. Exercise
+`default_range_preparation_validates_once_even_without_range_support`.
+At the end of a forward range turn, check the owned participant view once
+to read the ordered cursor and offer the same view for retention. Move the
+checkpoint into the view without copying its pending IDs. A stale checkpoint
+must still fail the turn unless accepted records invalidated the view.
+Recheck authority on the next checkout, including before reverse transfer.
+Exercise `range_partial_preparation_survives_reconnection` with and without
+an ordered cursor, and with privacy revoked before and after parking.
 With a ready selection, constructing a three-page index over 96 IDs requires
 two live view checks for the source and three for the receiver (including its
 metadata read). Bound the synchronous turn with entry and exit checks. Keep
@@ -177,6 +419,33 @@ binding, authority and file revisions. Share one guard within each observation.
 Keep runtime checks outside the guard and reject a cold control index.
 Exercise `participant_history_sync_stamp_is_metadata_only_and_exact` on cold
 and warm bindings, unrelated appends, local changes and retirement.
+A fresh receipt binding must invalidate its own control view and leave an
+unrelated prepared or in-progress view usable without another selection.
+Keep up to 32 process-local revision entries. On overflow invalidate all
+views, as for changed replacements and rebindings. Equal bindings stay
+quiet. Check `participant_network_control_publication_invalidates_view_opened_after_privacy_bump`
+and `node::delivery_store::control_index_tests::`. Keep the full receipt
+revision in the persisted history fingerprint.
+
+For a scalar fingerprint probe, copy the candidate from the existing
+128-entry projection cache by full principal and direction. With no candidate,
+eight probes require zero stamps and zero database guards. The fallback
+qualifies a view independently. For a candidate, release the lock before
+calculating one complete current stamp. A mismatch, missing
+binding or cold index cannot authorize a hit. Eight warm probes require
+eight stamps and 16 database reads, with no new timer or stored state.
+When returning metadata from the ready finite view itself, validate the
+view on every call. Eight repeat admissions of the same stamp add zero
+production stamp reads. Release the projection lock before qualifying a
+new entry. Keep the test-only diagnostic stamp separate from this budget.
+Exercise `participant_probe_metadata_rejects_cold_and_appended_finite_views`
+and `participant_probe_metadata_loopback_reuses_without_selection_commits`.
+An independent checkout may reuse a scope validated by the preceding
+history stamp under the same committed version, repository and conversation.
+Check the epoch, retirement status, wire capabilities and logical order.
+A busy hint or an uncommitted transaction takes the live path. After an
+unrelated append require one scope query across the stamp and validation in
+`network_validation_reuses_only_the_current_history_scope`.
 For a bound session checking out an unchanged, complete ordinary range,
 compute one exact history stamp after activation and validate the participant
 once. Share that stamp only within this synchronous checkout. A fallback
@@ -189,10 +458,101 @@ single synchronous store lease. Each stamp retains both independent
 observations. Recheck after validation even if the finite view permits an
 append. Keep partial or obsolete cuts on the fresh preparation path. Exercise
 `independent_custody_refreshes_retained_range_cut_after_incoming_append`.
+
+While preparing or serving a participant view, alternate an unrelated
+known device's signed name and nonzero port. Require zero restarts from
+those updates, with one runtime revision per directory and no new reads,
+tasks or timers. The full history stamp must still change. New devices,
+role changes even if immediately reversed, and account rehomes must reject
+old views. Exercise
+`participant_network_proof_rehome_invalidates_without_source_mutation`.
+Count view rejections separately from directory writes and empty group
+pages. One update can affect multiple views.
+
+Keep the directory revision paired with its exact stamp on the existing
+64 prepared selections and 128 scalar cache entries. A finite view with
+a known stamp owns one boxed pair and updates it in place. Scalar entries
+keep it inline. This requires no independent timer, stored index or extra
+database observation. On a changed stamp, check at most 32 committed
+proof changes and compare the entire original stamp with only its directory
+revision restored. A gap, either endpoint, new binding, role change,
+policy edit or append cannot qualify as an unrelated refresh. An exclusive
+ordinary checkout may adopt the new stamp before its usual live checks.
+Never promote a partial selection.
+For a scalar probe, copy the candidate before validation and advance only
+the same entry without replacing newer metadata or changing FIFO order.
+Exercise `participant_probe_metadata_rechecks_only_proven_unrelated_refreshes`
+over 35 successive updates with two reads and zero commits per hit. An
+unobserved 33-update gap requires a miss. In the signed availability
+loopback alternate populated and empty windows across eight name or
+port updates. Keep the unchanged 12-read budget and zero write commits
+for each warm reply. These are connection visits, independent of the
+desktop physical read budget.
+
+For export reuse, first check for an actual prepared answer. An absent
+answer needs one live validation and zero metadata stamps. A candidate
+needs one exact stamp with two source observations followed by one live
+validation before the prepared selection is used. Release the plan mutex
+before either operation. Keep Have binding, later page checks and
+independent checkout validation. Exercise
+`participant_export_reuse_checks_only_completed_plans_and_revalidates_authority`.
+For signed file requests, qualify a cached empty-Have plan under the same
+store lease as independent checkout. Its final stamp supplies the two
+observations for export reuse. Keep both live participant checks. An
+unchanged node-owned selection takes seven connection reads through plan
+qualification, including activation. For a window containing any local row,
+the fresh-store availability loopback requires 12 connection reads, two exact
+stamps and five live checks per warm request. Keep the post-send live check. Return only the original selection to a vacant slot
+within the existing cache limits. Never cache the answer or schedule a
+refresh. Exercise `ready_file_export_shares_only_the_final_checkout_stamp`,
+`signed_availability_loopback_reuses_the_export_on_fresh_stores` and
+`returned_file_export_rechecks_appends_and_preserves_a_newer_checkout`.
 A signed file availability request reads up to 32 consecutive sequence
 slots in one repository read, preserving gaps and per-event outgoing
-authority. Release the guard before revalidating the participant and sending.
-Exercise `chunk_window_reads_sparse_outgoing_headers_once_and_rechecks_retirement`
+authority. Check the participant once before selection. Release the storage
+and store guards before the session performs the final live check, including
+an absent result. Keep the separate checks on actual chunk export.
+For a prepared participant, read at most one offer row for scope presence
+under the same authority guard. A cached revision still requires the live
+probe. The published file book may retain one positive file key with that
+revision pair for the next chunk request's preliminary check only. Require
+the live owner, matching file, MAIN version and writer epoch. An unavailable
+stamp, a changed source or a busy cache falls back to reading the row.
+Discard the key with the pair or on a failed or negative probe. There is
+no timer, startup scan, stored bitmap or negative cache. Two unchanged
+warm loopback requests, one empty and one populated, must each execute
+one offer query each. Ordinary file scope queries always read the live row.
+
+For a signed availability window, share the preflight connection with one
+indexed existence probe for the exact domain, file, author and sequence range.
+If no row exists and the committed source stays fixed through cutoff capture,
+the fresh-store loopback takes four connection reads and zero selection
+writes. Check the cut and live offer during authority capture, then check
+the view separately before and after sending. A fresh empty cut has no
+reusable export stamp.
+Only the repository's existing history binding can skip the retirement
+query. In `chunk_window_reads_sparse_outgoing_headers_once_and_rechecks_retirement`,
+opening and validating three empty ranges in the same unchanged file costs
+at most one scope query. Require a live range probe per request and reject
+a new empty cut immediately when retirement starts.
+An uncertain source or any row, even one excluded by policy, requires ordinary
+outgoing selection. After a body export the connection can remember one file
+key until the next availability request or disconnect. A match uses ordinary
+selection directly, avoiding the extra probe during continuous transfer.
+A miss, cancellation or lost hint cannot grant access or replay a response.
+
+Selection itself takes two reads for the bitmap and four for a chunk body
+including its own final check. No answer survives the request. After live
+validation, an unchanged source needs zero further scope queries for either
+a populated or an empty selection. Keep both range queries free of scans,
+sorts and recompilation. Recheck selection retirement, changed outgoing flags
+and a new destructive epoch even for a missing chunk. Exercise
+`signed_availability_empty_cut_rechecks_policy_storage_and_new_chunks` for
+changes between requests, including restoration after storage failure.
+Exercise
+`participant_network_chunk_export_checks_live_offers_and_fails_closed`,
+`participant_network_chunk_bitmap_requires_one_admission_and_a_final_live_check`,
+`chunk_window_reads_sparse_outgoing_headers_once_and_rechecks_retirement`
 and `exact_chunk_lookup_requires_outgoing_authority`.
 During ranked history preparation, a stable committed source and logical
 order job should cost one scope validation across repeated reads of a view.
@@ -201,6 +561,10 @@ changed job, connection or source, or when a committed version is unavailable.
 Check each rank against its requested cutoff and keep recipient policy live.
 Exercise `rank_header_reuse_rechecks_finite_cutoff_and_current_order` with
 a warm view, a mismatched job and removal of the current order.
+When resuming before a warm suffix, trim both cached ends of the run.
+Keep at most one indexed query between them. A cold first rank followed
+by 31 cached ranks costs one header fetch. Validate cutoffs in visit order
+and reject a gap before a known higher rank.
 For the legacy membership prepass, read up to 32 consecutive ordinary headers
 under one guard, bounded by the remaining row, byte and finite order allowances.
 Stop at the first membership, ownership, acceptance or departure event and
@@ -208,21 +572,54 @@ process it individually. Charge skipped headers to the turn. Keep per-event
 authorization in the subsequent selection pass. Exercise
 `rank_header_run_charges_one_guard_and_stops_before_control_work` and
 `participant_network_future_run_obeys_bytes_rows_and_membership_boundary`.
-Public selection can read up to 32 consecutive message, profile or manifest
-headers per guard within the same rank, row and byte limits. Stop before a
-possible sealed receipt or any other kind. The same regression above checks
-30 ordinary rows in three guards under changing budgets, then one independent
-prefix check. Preserve the original policy and size checks for each row.
+If the legacy reducer excludes content after departure, removal or dissolution,
+use the same limits and check its skip rule on each header. Stop at the first
+required control. The same regression covers 40 excluded rows in four guards
+with constrained budgets, without parent reads, and retains acceptance.
+Public selection can read up to 32 consecutive content headers per guard
+within the same rank, row and byte limits. Content includes messages, edits,
+deletions, reactions, read markers, profiles and file manifests. Only lengths
+96 through 608 can pass the strict receipt decoder. Verify this with
+`receipt_wire_length_prefilter_covers_every_strict_envelope_size`.
+For either public or private selection, inspect at most eight candidate
+prefixes per guard. Charge 40 bytes plus 32 bytes per parent even on reuse.
+Stop before a matching marker, any other kind, a wider candidate or an
+insufficient budget. Resume the marker through full authenticated body and
+receipt checks. Never advance a parent or admit the marker on length alone.
+The existing 256 ranked slots may each exclude one static marker on the
+same committed database version, job and rank. The additional bounded
+metadata costs at most 8 KiB on 64-bit hosts. Never retain body bytes or
+SQLite row locations. Live policy, retirement and cutoff checks still apply.
+In `participant_network_future_run_obeys_bytes_rows_and_membership_boundary`,
+eight ordinary short records previously took 16 read guards and eight row
+lookups. Require one guard and zero separate row lookups on a fresh rank
+scan and an unchanged repeat. A header cached without classification may
+need a fresh row lookup. Also check 30 ordinary rows in three guards under
+changing budgets, a deferred prefix and a marker after a negative prefix.
 Outside the legacy prepass, non-public selection reads up to 16 consecutive
-ordinary messages with at most one parent each under one guard. Reserve one
+content rows with at most one parent each under one guard. Reserve one
 edge and its 64 bytes per row before admission. Charge actual edges and all
-examined rows, including rejections. Stop before potential receipts, skipped
+examined rows, including rejections. Stop before matching receipt markers, skipped
 legacy rows, other kinds and wider graphs. A single row keeps the resumable
 first-parent page path. Apply order, cutoff and selection ownership checks on
 every run. Release the guard before applying policy in rank order. A child may
 depend only on a persisted or already accepted parent. Discard the run before
 returning. Exercise `rank_header_and_first_parent_page_share_one_guard_with_live_selection`
 and `participant_network_future_run_obeys_bytes_rows_and_membership_boundary`.
+For a non-closing Modern run, load historical authorization facts under one
+additional source guard with at most 16 event IDs on the stack. Each candidate
+still costs one indexed lookup. Skip unreachable parent chains. A parent denied
+by that lookup can have up to 15 children already checked in the same run.
+Reapply parent acceptance in order before admitting any child.
+`participant_network_modern_page_keeps_parent_and_authority_fences` requires
+two read guards for eight eligible rows and one for an unreachable run.
+Group eight to sixteen ordinary headers into one parent statement. For
+eight or more reachable IDs, issue one historical permission statement.
+Both plans drive exact key searches from at most sixteen input slots and
+skip unused slots. The parent query stops after seventeen results so
+an extra edge cannot disappear at the limit. Keep scalar queries for
+shorter inputs and for resumable or receipt-specific work. Check statement
+runs and query plans separately from guard counts and physical disk reads.
 After warming the view, 128 parent page reads must add zero scope queries
 on an unchanged version. Check current selection ownership, retirement,
 pending edges and receipt membership every time. Exercise
@@ -246,26 +643,175 @@ last row, startup migration and cancellation with
 `legacy_and_runtime_selection_retirement_share_one_allowance` and
 `selection_retirement_wakes_local_cleanup_without_network_source_change`.
 
-For ranked headers, both parent membership checks and the per-row retention
-check in selection batches, run
+For ranked headers, both parent membership checks and retention checks
+in selection batches, run
 `selection_lookup_plans_reuse_indexed_statements` against analyzed tables.
 Changing the bound rank, child or cutoff must incur zero SQLite reprepares, retain
 indexed searches and return the correct row without a temporary sort.
-Do not retain membership results across policy changes. Scalar channel
-authority lookups reuse one parameterized statement in the connection cache.
+Do not retain membership results across policy changes.
+In the same transaction as the selection rows, receipts and cursor, verify
+retention for 8 to 16 input slots per statement. Use scalar queries for
+shorter tails. Check the domain, conversation and exclusive commit cutoff for
+each slot, including repeated IDs. A 128-row turn must use eight retention
+statements and zero scalar checks. This still performs 128 indexed lookups.
+Exercise `selection_retention_checks_are_bounded_and_preserve_the_resume_point`
+for a failed second page and retry. In the same fixture, 128 new selection
+rows use 16 insert statements, each binding eight rows with independent
+flags and ranks. A turn with a partial eight-row group uses the scalar
+insert throughout. Reuse the receipt statement within the transaction and
+charge only new rows and receipts. The 128 rows and 64 new receipts with
+a shorter cursor require 194 SQLite changes
+instead of 385. Count the charge update and cursor once each. Repeating
+the batch with the same cursor requires zero changes. A new receipt for
+an existing row requires two changes. These are runtime scratch changes.
+Measure disk traffic separately.
+
+When neither parent closure applies, stream at most the lesser of the
+row budget and the byte budget divided by 64. Use scalar lookups for
+budgets below eight rows. A 16-row page with room
+to observe the end requires one ranked scan and one flag update in place
+of 17 rank lookups and 16 updates. Count these two statements separately
+from validation and cursor publication. Change only differing flags in
+the visited rank interval of the current selection. Check sparse ranks,
+a short byte budget, malformed data, a second selection and a full final
+page in `independent_export_bounds_sparse_ranks_and_publishes_only_validated_flags`.
+No new timer, retained page or startup scan is needed.
+
+For parent closure, prepare the next-rank and flag-update
+statements once. Prepare the parent query only if a candidate needs closure.
+Release all three before the selection authorizer changes. Stream parent
+edges in order and preserve the edge cursor on a full page. Verify statement
+reuse, error rollback and resumption in
+`export_reuses_statements_and_resumes_at_each_parent`.
+
+Scalar channel authority lookups reuse one parameterized statement in the
+connection cache.
 Each lookup checks the current source under the same guard. Exercise a miss,
 a subsequent insert and a stale revision in
 `legacy_member_pages_preserve_sparse_facts_and_source_guards`.
+For a control, device binding, revocation existence check or grant origin,
+check the source once for the answer, including a memory hit or miss. A
+modern group without legacy candidates needs one source check and no origin
+scan for its legacy closing basis. A qualifying omitted departure shares
+one scan for genesis and later origins. Each indexed origin or revocation
+page checks its own source, seeks by account and exclusive key, and returns
+at most 64 grants. Inspect one extra row for existence only. End even a full
+terminal page without scheduling an empty read. Keep graph predicates on
+their separate one-fact budget.
+
+The `channel_account_authority::facts::tests` fixtures require five source
+checks for five probes and eight guards for 512 grants. With another 512
+keys preceding the target account, a one-grant page at the head or tail
+must take fewer than 150 SQLite VM steps and no sort. Verify stale sources,
+empty and exact pages, and corruption immediately after a page boundary.
+These are per-query limits. Measure idle wake frequency separately.
+
 While preparing legacy membership, read up to eight grant revocations and
 eight distinct member lifetimes per source guard. Page these sets independently.
+For each full group of four grants run one statement with four indexed
+revocation seeks. Use scalar lookups for a shorter tail. Seventeen grants
+require four batched statements and one scalar statement. No statement may
+scan the table or sort the page.
 Seventeen grants with seventeen lifetimes or with no lifetimes require three
 guards. Reject malformed revocation facts and stale sources without trusting
 partial results.
+
+Use one fresh group membership projection to authorize the requesting device
+and filter a binding transition page. A settled join history retry checks
+local membership against its own projection. Keep source checks before
+publication and restore fresh authority on the next page or retry. Count
+restores with `binding_transition_page_restores_one_current_projection_per_request`
+and `join_history_retry_without_live_offers_reads_no_historical_bodies`.
+For both one and 80 retained messages, allow one additional database
+read after membership restoration on a settled retry. Check the account,
+current publication, replay revision, control rank and cached send decision
+under that guard. An absent publication, pending replay or changed account
+generation must fail closed. Exercise
+`channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state`.
+
+When requesting binding transitions, stop at the first eligible shared
+group in ID order. With 128 eligible groups, require one membership check
+per choice. If no group qualifies, check each candidate at most once.
+Exercise `binding_rotation_checks_only_until_a_live_member_and_scopes_the_page_cursor`.
+
+After the local recovery owner parks, three queued metadata changes for
+one removed group and one change during dispatch must yield two targeted
+turns and two history sweeps. No additional timer or self-notification
+is needed. Exercise
+`local_channel_owner_consumes_metadata_once_and_keeps_changes_during_work`
+and `local_channel_owner_notify_advances_local_work_without_restarting_held_remote`.
+
+Group mailbox discovery skips the roster entirely without candidate devices.
+Filter exact device key pairs before deriving IDs or copying recipients.
+While iterating the roster, check account acceptance directly in its
+accepted set. Derive at most one ID per matching device and never rescan
+the roster for each member. Preserve order and legacy invitation behavior
+with `recipient_filter_preserves_roster_order_and_account_acceptance`.
+Use the same single pass for channel information, group presence and
+recovery. Derive each matching device ID once and look up its acceptance
+in the current roster. Information snapshots include pending device rows.
+Recovery excludes them even in legacy groups. A targeted retry filters by
+both device keys before deriving IDs. Check the roster regression above and
+`group_recovery_route_scope_coalesces_and_keeps_fresh_group_work` for
+coalesced route changes, mixed keys and pending invites. Check isolated retries in
+`early_retry_only_contacts_the_failed_member_of_a_mixed_group`.
+
+Resolve the remaining candidates in one shared membership pass.
+When ordinary DM intake already covers both device keys, keep the initial
+projection and pending-repair checks. For a group with every candidate
+covered by the current DM selection, require zero further projection
+restores over six unchanged discoveries. Keep at most 64 group IDs per
+node (2 KiB of IDs) under the same work stamp for five minutes from the
+first check. Hits never extend that deadline. Recheck missing or changed
+evidence, any uncovered device and stale membership. Verify expiry in
+`covered_mailbox_groups_expire_from_the_original_check`.
+Skip the second membership lookup
+for that device. Require zero additional state restorations in the covered
+one-group case and one after DM eligibility is removed in
+`mailbox_discovery_reuses_dm_coverage_but_keeps_pending_group_repair`.
+With no eligible peers, read no current group states.
+With one distinct candidate in each of two current groups, restore two
+states even with duplicate announcements. A stale group must not suppress
+proven peers or establish watch coverage. Exercise
+`mailbox_discovery_keeps_current_groups_when_another_projection_is_stale`
+and `batch_membership_checks_distinct_device_keys_with_one_checkpoint_read`.
 
 After complete watched mailbox coverage, a change for one of 64 otherwise
 stable peers should schedule one peer exchange. Keep at most one bounded
 mapping per watch, drop it with the watch, and retain the five-minute full
 repair deadline. Measure full and delta passes separately from message delivery.
+At the one-second local repair deadline, use one nonblocking source check
+and zero SQL. A completed watch covering that source needs no additional
+drain. In-flight drains retain at most one follow-up. Exercise busy, stale
+and covered epochs in
+`local_repair_preserves_only_watches_covering_the_committed_source`.
+For repeated revision changes to the same peer set under the same source,
+allow one second from rearming after a delta. Spend no socket, drain slot,
+SQL callback or extra task on this wait. Keep only the existing observation.
+Verify immediate first and changed-peer wakes, a retained notification,
+local invalidation and the absolute repair deadline with
+`repeated_watch_delta_keeps_the_pending_tokens_and_fixed_deadline` and
+`watch_deltas_preserve_scope_owners_and_never_extend_full_repair`.
+Keep at most one temporary index and revision per scope during a delta,
+up to 64 pairs. An advance needs one nonblocking source fence per pass,
+zero additional SQL and no new request, timer or persistent state. In
+`modern_relay_receive_folds_consumed_revision_and_wakes_for_next_arrival`,
+append again between WAIT and the first delta request. Require one delta
+for both revisions, no repeat through the pacing interval and prompt
+delivery of the next message. Measure `drain_watch_consumed` per scope.
+Compare `drain_watch_paced`, `drain_watch_covered`, `drain_delta` and mailbox
+callbacks over complete desktop windows. Record added receive latency
+separately from the reduction in preparation work.
+
+On disconnect from a negotiated watch, keep the next ordinary full pass.
+A successful replacement can avoid the remaining repeated full passes
+during the 30-second cooldown. Spend at most one existing receive interval
+rearming, with no extra timer, worker, scope map or startup work. Drop partial
+coverage on interruption and clear recovery on cancellation. Exercise
+`disconnected_watch_requires_full_coverage_and_one_valid_reply_before_reuse`
+and `modern_relay_receive_rearms_after_disconnect_and_catches_gap_arrival`.
+Measure watch errors and full passes separately. Aggregate errors alone
+cannot identify retryable disconnects or establish disk savings.
 
 ### Message time disclosure
 
@@ -306,6 +852,13 @@ capacity changes with `publication_refusal_scans_once_until_capacity_changes`
 and compare [checkpoint counters](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
 against measured desktop reads. A missing row alone does not prove pressure.
 
+Exercise runtime rotation with all four history owners occupied and both
+queues full (128 completions and 64 continuations). A refused admission must
+consume neither hint. On success the requested head moves to its owner before
+the victim fills that slot. A second eviction before first use must
+preserve the original cursor within the same capacity. Exercise
+`full_publication_queues_reclaim_the_requested_scope_before_retirement`.
+
 When another completed publication would evict a primary hint, consult
 reserve usage and at most one exact key under the current read guard.
 Prefer an available reserve slot, including a replacement that fits both
@@ -329,9 +882,12 @@ retry changes zero rows. Exercise
 Count guard entries, SQL row changes and physical writes separately. A guard
 can execute several statements and a row change does not predict disk bytes.
 
-Targeted delivery races at most two uploads. A fast custody result allows
-only the recipient's already scheduled origin upload to finish. Allow 750 ms
-unless a recent successful route measurement warrants up to three seconds.
+Targeted delivery races at most two uploads. With a preferred public transfer,
+a fresh zero-hop introduction takes the remaining initial LAN slot. Keep the
+other candidates in ranked fallback order. After custody, allow only the
+already scheduled priority transfer to finish. Allow up to three seconds
+for the preferred public upload. Otherwise allow the introducing office
+750 ms unless a recent successful measurement warrants up to three seconds.
 The delivery task owns that timeout and drops it on cancellation. Startup and
 idle require no new work. With paused time,
 `relay_custody_preserves_only_an_inflight_origin_for_a_bounded_turn`
@@ -340,6 +896,11 @@ origins ending at 760 ms and 3,010 ms, and zero new uploads after success.
 `origin_grace_ignores_failures_and_stale_observations` excludes penalties
 and expired samples. This bounds scheduling overhead
 under the test clock and gives no physical-network latency guarantee.
+After account confirmation a relay hold cancels the retry deadline for that
+copy. Preserve its existing bounded completion reference for the device's
+own receipt. Add no timer or new persisted record type. Exercise
+`account_dm_mailbox_retry_keeps_second_receipt_after_first_device_confirms`
+and `targeted_relay_rank_balances_origin_distance_and_responsiveness`.
 
 For a cold federated publication, check at most one explicit target against
 the ready selection before dispatching older rows. Reuse the same connection
@@ -350,14 +911,255 @@ the requested tail of 33 records arrives first and the next settled pass
 uses fewer than ten frames. The cancellation fixture retains all 19 records
 after resuming. These are order and completeness checks, not WAN timings.
 
+For budgeted recovery, charge an early probe once across consecutive
+qualified continuations for the same target. Keep at most one target ID per
+pending dispatch, with no additional queue or wake. In
+`account_budget_resumes_without_repeating_the_same_priority_probe`, split
+51 rows over four streams. Require both distinct targets to go first once,
+all 51 ordinary checks in order and a separate final custody check.
+
+For modern incremental history, the background group control worker
+shares two rolling 30-second limits
+across member devices, both mailbox generations, office changes and retries.
+Admit at most four pages worth of selected IDs (64) and separately reserve
+at most 64 pre-upload history HAVE probes. Reserve a whole pipeline or segmented
+pair before sending. A failed attempt consumes its reservation. Keep at
+most 128 monotonic admission times, one retry deadline and the time of the
+last acknowledged upload. Reuse the
+existing scheduler. No timer runs for an empty worker. Count explicit
+targeted sends separately. The legacy full exchange and identity controls
+are separate from these incremental history checks. A new upload requires a
+durable acknowledgement per part. It uses the same opcode but confirms a
+write and does not spend a second existence probe. Verify the exact four
+responses for two missing parts in
+`control_history_budget_reserves_one_pair_for_cold_and_cached_segment_repairs`.
+At startup and after 30 seconds without an acknowledged history upload,
+each background worker queue allows up to 32 selections and 32 probes.
+Only an actual upload acknowledgement enables four pages for that queue
+for the next 30 seconds. A positive existence check, failed upload, route
+change or retry cannot extend this allowance. Keep all prior admissions on
+both transitions. A held backlog can take twice as many windows to visit.
+Verify 71 already held items across 32, 32, 7 and 0 probes, and the same
+size history needing writes across 64, 7 and 0 in
+`control_history_budget_paces_held_rows_but_keeps_upload_capacity`.
+Exercise expiry with both lanes still above 32 in
+`control_history_budget_repair_expires_without_resetting_either_lane`.
+Use the limit at the proposed release time. Do not coalesce across a rate
+drop or block a new attempt after a sibling upload frees a full page of
+capacity. Check both transitions in
+`control_history_budget_keeps_a_usable_release_before_the_repair_deadline`.
+
+For a long contiguous traversal, reduce the selection allowance to one
+16-row page per rolling 30 seconds after two full repair allowances (128
+acknowledged ranks). This allows four quiet windows at the initial rate.
+Apply the lower allowance only to full nonterminal pages without a priority
+target. Use the validated prefix of the current order and the existing
+selection queue. Keep the probe allowance for segmented rows and reserve
+the entire batch. No additional timer, cache, database read or startup
+work is needed. A successful upload still opens the 64-row repair window.
+In `control_history_budget_visits_a_long_held_prefix_once`, require 183
+distinct confirmations over 32, 32, 32, 32, 16, 16 and 23 probes, followed
+by zero. Count all metadata visits, including refused pages. On a ready,
+unchanged, fully outgoing selection require 183 visits in total. Reading
+the next page before checking capacity took 279 visits and 476 database
+read guards. Preflight reduced this fixture to 458 guards without changing
+the confirmations. The final seven fit alongside a full page. This costs one extra
+30-second wait compared with six windows at the initial rate. Exercise
+staggered release, full probe pairs and accelerated repair in
+`control_history_budget_paces_only_long_dense_continuations`.
+
+Check the same allowance across groups sharing a worker. After eight
+full nonterminal dense pages finish without uploads, admit a full
+continuation only when it fits the one-page selection limit, even for a
+short prefix. The first page retains the normal allowance. Count only
+completed recovery pages outside a repair burst. Keep one saturating
+count and its last progress time per worker. An acknowledged upload
+clears the count immediately. Forget it lazily after 90 seconds without
+another such page, longer than the two-window group wait. No group
+identifiers, new wake, extra read or persisted evidence are needed.
+In `control_history_budget_paces_sustained_held_pages_across_groups`,
+share one worker across three independent 71-row histories. Require
+32, 32, 7 and 0 probes for the first two and 16, 16, 16, 23 and 0 for
+the third. Accept one extra 30-second wait for that history. Check
+metadata visits, distinct confirmations, independent workers, expiry
+and upload recovery. The first two loopback histories each used 185
+read guards across all turns. The third used 192, with 44 on its first
+turn instead of 79. The extra stream costs seven more guards over the
+whole traversal. These are fixture counts, not physical reads. Sparse
+rows, first pages and other work still use their own allowances.
+
+For a single quiet account or control history, allow one 16-row middle
+page per minute after 256 contiguous acknowledgements. Only a refused
+preview after progress on this stream can delay that group by one extra
+30-second window beyond the shared release. Require more than 32 ranks
+left, no writes on the stream and no upload by the worker in the last
+60 seconds. Keep one flag on the refused attempt. Other groups can spend
+the available capacity. A new revision or route can preempt the wait.
+The rule adds no timer, scan, per-row state or startup work. Keep the
+usual retry for a concurrent failure or other unfinished work.
+In `control_history_budget_parks_only_held_background_continuations`,
+visit all 311 held ranks once, with extra waits after 256 and 272.
+The final 23 keep the usual pace. This costs 60 seconds of additional
+scheduled delay in that fixture. It does not reduce the total evidence
+needed for completion or impose a process-wide I/O limit.
+
+After a worker acknowledges 16 consecutive full pages without an upload,
+space ordinary middle-page reservations at least 60 seconds apart, even
+when groups alternate. Require a prior prefix and more than 32 remaining
+ranks including the next page. In
+`control_history_budget_spaces_middle_pages_across_rotating_held_groups`,
+30 attempts at 30-second intervals admit 15 pages (240 IDs instead of
+480) in steady state. This can double catch-up time for that portion of
+the backlog. Keep one volatile deadline per worker and no additional
+timer. Preserve first pages, explicit targets, sparse work, short tails
+and the independent probe lane. Clear the deadline on an acknowledged
+upload. Inactivity clears the count as above. Measure actual connections
+and physical reads separately.
+When two groups pass preflight before either reserves a middle page,
+the second attempt can hit both limits. Keep the existing 60-second
+deadline for that continuation. A 30-second retry would still be
+ineligible. Do not extend the shared release, add timers or delay
+a concurrent direct retry. In
+`control_history_budget_combines_simultaneous_middle_page_limits`,
+admit a fresh first page at 30 seconds and the queued middle page at
+60 seconds on the same worker. This bounds one scheduling race and
+does not establish its frequency in live traffic.
+
+At saturation, a denied dense page of 16 on the account
+or control path can combine later releases up to the current allowance. Require
+space in the order and an existing release no later than 500 ms after the
+first. Skip this adjustment on active priority targets, sparse pages,
+short tails, profiles, file dispatch and probe refusals.
+`control_history_budget_coalesces_only_whole_nearby_pages_at_saturation`
+covers the 500/501 ms boundary, competing workers and partial capacity.
+`control_history_budget_resumes_nearby_dense_pages_on_one_stream` staggers
+four pages by 150 ms under a paused clock. After refusal a single retry
+must check all 64 wrappers in order. This tests scheduling, not wall-clock
+network speed. Measure checkouts, progress and transport failures separately.
+Verify sliding expiry and interrupted
+continuation with `control_history_budget_` and
+`sparse_history_publication_reuses_only_acknowledged_selections`.
+In the latter, advance the local epoch by dropping an unrelated conversation,
+append one event, then cancel after loading the checkpoint and before the
+first remote page. Require zero repeated HAVE requests for the 48 previously
+dispatched events, delivery of the append and a fresh explicit target check.
+When a probe reservation fails, compute the release for both the rejected
+batch and the unfinished page using the existing admission times. Add no
+timer or reservation. In `control_history_budget_waits_`, stagger the two
+expirations by one second. With 40 of 55 dense ranks confirmed, eight
+released slots cover the old suffix but the next page selects 15 IDs.
+Require no reconnect until that page fits, without a sizing query.
+A completed page needs no new selection credit. In the loopback case,
+require 40, 15 and zero probes with no repeated confirmed wrapper.
+These are local admission bounds. Measure time to catch up separately
+for long histories, especially across churn and slow routes.
+
+In `profile_republish_relay_churn_preserves_direct_completions`, 32 relay
+roster changes after direct success for 16 devices must select zero repeat
+targets. Require only the startup revision read across eight relay changes
+in `profile_publisher_relay_only_wakes_skip_revision_reads`. Keep the same
+live-recipient bound. Verify pending work, relay recovery and policy changes
+with `profile_republish_relay_change_reopens_only_dependent_work`.
+Exercise the real indexed pair in
+`profile_publisher_relay_only_retries_keep_the_prepared_contact_pair`.
+After one successful preparation, eight relay changes for the same recipient
+must admit eight retries with zero additional event body fetches or decodes
+during preparation (formerly 24 of each). An uncached preparation can
+read the card twice, once as the avatar parent, and the avatar once. Check the original
+300-second limit at admission, even after waiting for a slot. Require
+fresh preparation for status and history-only work, changed policy or
+recipient and expired evidence. See
+`profile_publisher_relay_replacement_rechecks_status_history_and_queued_age`.
+These counts exclude delivery, maintenance and operating-system reads.
+
+After verified direct delivery, replay a heartbeat, authentication of the
+same socket and four cycles of office introduction and withdrawal in
+`profile_publisher_direct_delivery_survives_redundant_routes`. Require zero
+revision refreshes, repeat targets and synchronous database read guards
+across those ten observations (formerly nine, nine and 81). Adding a real
+listener must admit work immediately. In
+`profile_publisher_new_listener_retries_without_rereading_the_contact_pair`,
+eight signed port changes must replace the attempt eight times with zero
+extra body fetches or decodes during preparation (formerly 24 of each).
+Keep the original five-minute limit. In
+`profile_owner_dependency_cache_inputs_persist_without_heartbeat_work`,
+require quiet maintenance for redundant sources and persistence for a
+signed rename, changed port or additional address. Measure the share of
+each trigger on the installed app separately using the profile owner counts.
+
+In `discovery_snapshot_keeps_direct_display_durable_across_relay_refreshes`,
+eight alternating relay and direct observations of conflicting names at the
+same certified endpoint must cause zero further proof file replacements
+after the initial direct save. Require a subsequent direct rename to survive
+reopen. Keep at most one source and socket address alongside each live
+announcement, discarded with it. No timer or stored address is added.
+Exercise expiry, invalid input, route rollback and port reuse in
+`relayed_display_yields_only_to_the_current_fresh_direct_proof`.
+
+Require the same zero-replacement bound for eight rounds of competing
+relay copies while the supplying route has a fresh public lease. Check
+both leases, a rename by the supplier and takeover after expiry in
+`discovery_snapshot_alternating_relay_names_preserve_a_fresh_proof`.
+In `discovery_snapshot_resigned_contents_`, two independently valid
+CryptoKit signatures over identical fields must leave the encrypted file,
+directory revision and roster metadata epoch unchanged. Still admit
+the second route. Invalid signatures never install a route or a record.
+Measure the two cases separately from committed display updates. Neither
+case adds a timer, a new proof cache or an additional persisted field.
+
+Apply the same two rolling limits independently to the runtime profile
+publisher. The two concurrent attempts share capacity across peers and
+retries. A refusal keeps the current revision pending until the actual
+release time without charging a transport failure. An unchanged profile
+still requires a current proof. Exercise
+`profile_publication_unchanged_relay_round_uses_quiet_deadline`,
+`profile_publication_quiet_retains_recovery_and_rejects_stale_owner` and
+`control_history_budget_resumes_without_reprobing_or_certifying_a_partial_page`.
+The 71-row fixture checks 64, seven and zero pre-upload probes on successive
+attempts. Repeat with an independent account allowance while the original
+control window is still blocked. Require disjoint probes across both turns
+on the same mailbox. Also evict all four upload owners after the first
+64 probes. A different relay must check all 71 while the original relay
+checks only its remaining seven if its exact plan is still cached.
+Compare the sparse budget cursor counters with
+admission counts, keeping distinct units for selections and probes.
+The allowance bounds bursts. Long DM catch-up can span several windows.
+
+For contact profile publication into a larger ready DM with no active
+continuation, sample at most three selected IDs for a card and avatar,
+four with a status or clear. Charge the sample and any extra target
+lookups together, at most seven IDs per mailbox. Only two or three
+profile records may reach wrapper dispatch in this path. Segmented
+wrappers still pay for each part. Retain IDs only with the existing
+per-peer revision. Release temporary views even on cancellation.
+With a matching ready publication paused on another route, check its
+live source and use that export without preparing the conversation again.
+In `contact_profile_reuses_paused_history_without_taking_its_cursor`, the
+two mailboxes together visit six sample rows for a card and avatar over
+71 messages. The original publisher resumes after its own 16 rows.
+The cold authorization and export preparation cost remains separate.
+`profile_publication_targets_only_current_records_in_both_long_mailboxes`
+checks a 71-message DM and subsequent ordinary catch-up.
+`profile_publication_preserves_older_cursor_without_reporting_false_success`
+checks a 16-row interruption before a profile append.
+
 Only an active history publication can have a window of up to eight
 outstanding exact checks on a host TCP stream. Keep the current page
 and connection budgets. Do not enqueue payloads in the window or retain
 answers between turns. In
 `cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows`,
-32 already stored single-part wrappers require four windows instead of 32
-serial waits. An empty office still receives every body. These counts
-measure wire ordering on loopback. Actual peer latency depends on the
+32 already stored single-part wrappers normally require four windows.
+Count one full history validation per send plus one per complete window
+(36 for four windows), retaining per-frame identity and permission checks.
+Inject a duplicate answer, revoke on the first reply and invalidate the
+database view on the eighth. Require retry from the first uncommitted row.
+An empty office still receives every body. When either of the first two
+rows requires individual handling, skip the window allocation and shared
+wrapper cache lock. Count window lookups on an empty office as well as a
+full one. On a relay holding alternate IDs, count write confirmations
+separately from initial probes and the rechecks after gaps. A single
+wrapper must receive at most two HAVE requests during this exchange.
+These counts measure wire ordering on loopback. Actual peer latency depends on the
 route, remote work and contention. No startup or idle task is added.
 
 A completed mailbox receipt that still covers the captured source and remote
@@ -368,6 +1170,43 @@ selection and explicit custody checks live. The ordinary and federated cases in
 `settled_history_publication_does_not_refill_replaced_relay_without_a_target`
 require no replacement stamp reads or consent scope reads on warm publication.
 
+A hot publication receipt retains the original directory revision and
+the last continuously checked revision until eviction. Only a settled,
+exclusively held background replay can advance the latter. Verify every
+new interval against the 32-entry journal and compare the original stamp.
+After checking one unrelated change, displace the view, then check 32 more.
+Require zero history metadata rows, probes and SQL changes on that retry
+and the next unchanged turn. A single gap of 33 still needs fresh selection.
+Both revisions are absent on cold load.
+No startup read, new task, database visit or timer is required. A mismatch
+can cost one additional in-memory fingerprint and at most 32 journal entries.
+In `control_history_budget_keeps_a_parked_page_across_unrelated_route_refreshes`,
+require no additional database read guards compared with an unchanged
+retry, no replacement checks or SQL changes and no metadata or HAVE
+probes on a completed warm retry after an unrelated port change. In the
+55-message fixture this removes 12 guards, one replacement check and two
+SQL changes. These counts do not measure physical I/O. On a cold
+receipt mismatch require a fresh replacement check and persisted update,
+even if requalifying the parked SQL plan costs zero metadata rows.
+Reload with both caches empty and require no replacement on the same cut.
+After another change without either cache, require at least 55 metadata
+rows and another independent check. Exercise a new device, a journal gap, an
+append and an explicit ordinary mailbox target in
+`control_history_replay_keeps_confirmation_and_authority_checks_after_a_route_change`.
+
+For a warm explicit publication target, share the freshly captured source
+only with an exact positive receipt lookup in the same synchronous turn.
+Keep four history stamps per unchanged mailbox in
+`confirmed_target_asks_each_unchanged_mailbox_once` covering completion,
+target qualification and both sides of the mandatory remote probe. Misses
+and negative results retain their independent checks. Reject a source
+change in `history_publication_confirmation_rejects_source_change_during_positive_have`.
+An evicted target pair and a memo hit should each need at most one export
+preparation when the remote target is missing. Do not redo a terminal
+export step. Compare metadata rows across four interrupted confirmations
+and require immediate admission of a fifth scope in
+`cancelled_ready_history_confirmation_releases_unrelated_scope_capacity`.
+
 Stream indexed Profile headers in key order up to the remaining row and
 byte limits of each transaction. Check parent references in the same query.
 Stage at most two eligible leaves for the current author in memory. Save
@@ -375,15 +1214,50 @@ the final pair, cursor and counters with the candidate inserts before commit.
 A failed cursor update must roll back the whole batch. In
 `profile_scan_checkpoints_once_per_bounded_run`, two full runs of 32
 unreferenced leaves from one author require 33 and 37 SQLite row changes
-respectively, including replacement of the first protected pair. Measure
-physical I/O independently because several changes may share a page.
+respectively, including replacement of the first protected pair. Insert an
+unrelated message between runs. The old token must fail and a fresh token
+must advance from 30 to 62 candidates. The existing append statement may
+advance one matching job row without any extra queries. A Profile parent must
+still invalidate progress. Measure physical I/O independently because several
+changes may share a page.
 
 Limit background indexed Profile selection to 32 charged units (16 KiB of
 logical work) per transaction. Let other users of the shared connection run
 between steps. Preserve the existing continuation and idle scheduling.
-This limits scan work, with no wall-time guarantee for a single statement,
-commit or atomic apply. Exercise
+Clear stale candidate keys in batches of at most 32 under the same row
+and byte limits. Charge one unit for each deletion and another for resetting
+the cursor after all old candidates are gone. Check the exact key seeks,
+rollback and reopen in `profile_scan_reopens_and_stale_work_is_cleaned_within_budget`.
+A quiet turn checks the selection cleanup queue once and reads an empty
+retry bound once per sweep. Read participant publication authority, import
+coverage and cleanup flags in one row under one guard. Check committed
+flags again after maintenance, including recovery from a partial import.
+Verify with
+`quiet_profile_turn_checks_cleanup_and_empty_retry_cut_once`.
+For a completed current snapshot below either apply threshold, stop after
+one admission transaction. Count database calls, changed rows, pager writes
+and physical bytes separately. During a multi-page scan, check that progress
+commits leave source subscriptions and work hints unchanged. Compare mailbox
+wakes with profile appends and scan pages in the same window. Verify the
+write boundary and rollback with
+`profile_scan_checkpoints_are_local_until_publication`.
+These bounds cover scan work, with no wall-time guarantee for a single
+statement, commit or atomic apply. Exercise
 `background_profile_compaction_releases_the_database_and_resumes_after_reopen`.
+
+Before rebuilding a stale completed Profile selection with at least
+eight candidates, inspect at most 32 indexed requests. At most 31
+active conversations with qualified cuts may defer. Use the full
+conversation estimates, including unrelated events, as an upper bound.
+A missing scope, a 32nd request or a sum reaching one eighth of the
+current domain charge requires normal selection. Repeat the proof at
+the existing pre-sleep guard. Neither check reads event bodies, writes
+candidate rows, advances a revision or owns a new timer. Pending
+requests stay durable and the stale selection cannot authorize a drop.
+Verify zero scan steps, write commits and changed rows for a six-event
+update over 832 staged keys in `profile_background_budget_`. Reopen,
+lower the domain charge and require fresh selection and atomic apply.
+Measure host bytes separately on installations with different scope sizes.
 
 Use the relay ordering owner's recent route cost for mailbox observation,
 rearming and the drain idle deadline. Clamp to 5–30 seconds. Start with five
@@ -392,18 +1266,111 @@ only the idle deadline. Each drain turn ends within three allowances or
 60 seconds, whichever comes first. Keep existing socket admission and
 rotation. A verified nonempty retained prefix counts immediately, as does
 an individual non-deferred entry. Empty deltas and pending retries never count.
-Across 16-ID retained prefix batches, the live mailbox operation may keep
+Two completed drains of the same signed office inside the pool lifetime
+should use one authenticated connection under available common capacity.
+Exercise both an accountless office and a certified office with matching
+session presence. A certified office running a device-only listener must
+still support both drains with two fresh connections.
+Require a fresh handshake if the signed role disappears and
+check isolation in `mailbox_pool_preserves_identity_role_and_account_pins`.
+A background batch of up to eight peers shares one replacement allowance
+for an interrupted opening capability probe on a reused connection. Keep
+the original peer deadline, cursor and mailbox admission. A successful turn
+needs no additional dial, database check or timer. Exercise
+`node::serving::post_office_drain_schedule_tests::mailbox_probe_` on loopback.
+Require one fresh connection for a reused close, zero for a fresh close,
+invalid reply, revocation or second mailbox, and no third socket across peers.
+Sibling history shares the local deadline checks with duplex receive
+and cannot renew its allowance. Require zero body GETs after local expiry,
+one import on recovery and no extension on success in
+`phone_mailbox_without_presence_imports_once_after_restart`.
+After a full 16-ID retained prefix, leave two or more remaining IDs for
+the next bounded step. A 32-ID retained page needs no individual receives.
+Adding one missing tail needs one individual receive and one body GET.
+Across batches, the live mailbox operation may keep
 one conversation ID to probe the covering index for the next first ID.
 Never persist the hint or reuse retirement authority. Check the exact
 domain, conversation and event on every hit, recheck retirement under each
 new read guard and fall back to scope lookup on a miss. Check
 `retained_prefix_reuses_active_scope_only_within_one_read` and
 `incremental_receive_batches_retained_prefix_and_fetches_new_tail`.
+For a short batch ending at a confirmed miss, require zero repeated
+retained reads while the receiver holds the exact body claim. In
+`incremental_receive_reuses_probed_miss_only_under_exact_body_claim`,
+check missing mappings, absent inner events, contention, expiry before
+GET and recovery with one GET. A singleton after two full batches still
+needs its own lookup. When the log and mappings share a connection, stop
+both lookups at the first missing mapping or event under one guard.
+For 16 mapped but no longer retained events consumed one at a time,
+the 15 multi-ID turns must execute 15 mapping lookups and take 15 read
+guards. Check SQLite execution counts and separate-owner fallback in
+`retained_prefix_stops_mapping_reads_at_first_missing_event` and
+`retained_prefix_checks_each_consumed_event_and_its_repository`.
+For an active missing-parent scan, verify up to 16 consecutive unrelated
+wrappers using the same retained-log check. Save one repair offset before
+yielding. Keep the normal body path for a required parent, the owner, a
+pending or deferred entry, a missing inner event and any uncertain lookup.
+Do not advance the ordinary receive cursor. Exercise
+`incremental_receive_repair_skips_retained_prefix_and_keeps_pending_child_across_restart`
+on loopback, including a stale mapping and a late second parent.
+For a mixed restart, recheck at most 64 exact volatile IDs before the
+first 64-ID delta page without reserving pending slots or adding a timer.
+Use the normal page save and release the exception queue as entries finish.
+
+A cold receipt and its mandatory local revision check take one connection
+guard on a shared profile and two on independent owners. Count checkpoint
+SQL separately. Rotating three relay keys for one federated mailbox takes
+three initial checkpoint queries and zero on the next twelve admissions.
+Retain two active receive owners and up to eight displaced positions
+(at most 4 KiB of entries and key data per node). No new disk records,
+background tasks or timers. Exercise
+`cold_receipt_runtime_normalization_preserves_validation_and_repair_reset`,
+`mailbox_checkpoint_shares_only_the_exact_database_and_preserves_errors`,
+`rotating_receive_cursors_avoid_reopening_idle_checkpoints` and
+`receive_cursor_handoff_is_bounded_and_excludes_unfinished_work`.
+Measure process reads separately under the desktop acceptance procedure.
+
+A first probe with no receive progress must use zero durable slots for
+both never-created and fully retired mailboxes. At 512 occupied slots,
+preserve the oldest receipt and reuse the exact empty cursor in memory.
+Require one GET on first arrival and none after reopening in
+`incremental_receive_vacant_mailbox_preserves_durable_progress` and
+`incremental_receive_retired_mailbox_preserves_durable_progress`.
+Skip identity authorization work for file dispatches without an identity
+control. Check history and any actual upload under current authority.
+
+For a shared file offer, select one signed row by account, manifest and
+recipient. Never enumerate the other recipients to decide whether to reuse
+this wrapper. Require zero additional GETs after reopening with conflicting
+decisions from two devices in
+`incremental_receive_shared_manifest_reuses_only_the_exact_device_decision`.
+In `incremental_receive_mixed_unknown_control_keeps_restart_repair`, require
+zero repeated retained lookups for 32 retained IDs, one authenticated GET for
+the unknown control and no more GETs on an unchanged warm exchange. Compare
+with the legacy receipt on the same mailbox. Count index hits separately
+from physical I/O. The opt-in [origin breakdown](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+can distinguish recovery from new deltas, but only a separate deployed idle
+sample can establish the effect on CPU and disk traffic.
+
 A first or retry GET whose local preparation exhausts the live idle
 allowance must cost zero relay body reads. Leave the ID eligible for a
 fresh attempt. The paused-clock `drain_budget_tests` exercise stall, late
 scheduler resumption and yield. Check the existing absolute deadline once
 per attempt poll without creating another timer or background task.
+Classify a mailbox transport failure once, before dropping its channel.
+Use one of 17 fixed phase slots and derive the total in the existing host
+window. Keep zero counters out of the log. The change requires no SQL,
+new wake, network request or per-peer state. Verify rollover, saturation
+and independent resource and stall counts in
+`mailbox_transport_total_shares_the_phase_window_and_excludes_stalls`.
+Use the [relay review tests](../scripts/diagnostics/relay-review.test.mjs)
+to check mixed desktop versions and repeated log volumes.
+Keep the offline owner and file comparisons bounded to fixed counters per
+group. Reconcile the emitted owner names and guard totals, separate IPC
+and file probes, and keep lossy samples out of baseline rates. Exercise
+duplicate fields, truncated owner totals, overlapping predecessor probes
+and retained cursors in the same reader tests. Analysis must add zero
+database, network or timer work to a running participant or relay.
 For slow database operations, compare only fields in the same
 [`slow_hold` sample](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 Retain at most one per existing window without additional timers or queries.
@@ -418,8 +1385,19 @@ Reuse the roster's eight-route bound for participant continuity. Check
 No extra timer runs at startup or idle. Foreground phone renewals use one
 turn every seven seconds including network time, with at least one second
 after a stall. Apply improvements as offices reply and reject retired turns.
-Check the foreground lease test in the office custody suite. Physical phone
-suspension and routed loss still require device measurements.
+Check the foreground lease and routed presentation tests in the office
+custody suite. Bound the phone projection to 65 accounts, one visible list
+deadline and at most one pending paint per frame. Follow the
+[person presence windows](network-design-reference.md#person-presence-contract)
+without renewing a proof, persisting observations or adding requests.
+A failed foreground read can try at most two ranked backup offices per turn,
+with a five-second request signal per candidate. A foreground sender with
+another approved outlet for the same envelope shares a five-second budget
+across an unwatched office's introduction and deposit. Check the interval
+from a withheld successful LAN response to arrival at the next office in
+the [native office fixture](../scripts/validation/pwa-native-office-fixture.mjs).
+No idle probe is needed. Physical phone suspension
+and routed loss still require device measurements.
 
 Direct recovery and visible DM demand use the [delivery scheduler](architecture/scheduled-work.md).
 Do not scan conversations at startup or add idle polling. Bound cooldown state
@@ -547,6 +1525,61 @@ Exercise a full page, a later commit, a rewind and a missing cursor with
 the `receive_discovery_` regressions in the serving module. This bound
 covers discovery only. Measure event-body reads and candidate processing
 separately.
+
+An already published group checks for a dirty row with its current rank.
+Validate the source in that read when clean. When dirty, validate again in
+the deleting transaction. Exercise
+`channel_projection_checkpoint_retires_already_projected_discovery`.
+
+After current metadata installation, a fresh plaintext callback without a
+live history continuation checks all pending work before releasing the
+current-state row. Decode that row even for an empty queue. Eight unchanged
+state and queue checks require eight read guards in total, with one account
+and source validation per guard. A live continuation always enters its
+regular owner. Seek runtime demand, admitted messages and recalls,
+recall wakes, message retry chains, current-job history releases and the
+account's message terminal. Keep publication checks and independent file
+recovery. An empty callback must never try to write a scheduling cursor.
+Exercise `empty_message_turn_rechecks_each_work_queue_and_the_source` and
+eight read-only calls followed by fresh demand in
+`completed_channel_receive_callbacks_are_quiet_and_new_messages_resume`.
+
+Seek history releases strictly after the current job's receive cursor. A
+rejected row at the cursor remains indexed and must cost no replay. A new
+job starts before the first rank. Exercise both boundaries in the same
+empty message turn test.
+
+On a local group turn, check the live logical order, account, projection
+rank and dirty marker together before starting an ordering transaction.
+Eight checks of a settled projection take eight database read guards
+(previously 16). Reuse the checked order for dirty cleanup under the
+transaction's source fence. An unpublished order may cost one extra read
+before its bounded ordering step. Keep network prefix preparation separate.
+Exercise `settled_channel_projection_checks_one_current_order_and_reopens_dirty_work`
+with invalid budgets, another repository and a late dirty marker.
+
+After the file publication and receiver checks, a fresh file turn can
+check the empty queue in that same projection read. Three turns after
+drain use six read guards (previously 12), including three receiver checks.
+Measure SQL statements and physical I/O separately. Probe the new and
+deferred manifest indexes, retry chains and the account's pending file
+terminal. Skip all three transactions (preview reset, page scheduling and
+batch completion) only when every probe is empty. Do not retain the result
+across turns or bypass a live preview. Check
+`quiet_file_reception_after_drain_preserves_durability_without_writes` and
+`empty_file_turn_rechecks_retry_chains_and_deferred_previews`.
+
+### Installation details in Message Yourself
+
+Read the local platform once on the runtime's blocking startup path. Accept
+at most 256 bytes from an authenticated phone's existing gateway directory
+request. Reuse the encrypted sibling inventory for one current report per
+device (512 bytes maximum per payload). Identical intact reports keep their
+revision and cause no writes or notifications. Include reports with names
+in one account-scoped read. Keep list order only while open and discard the
+directory on runtime change. Add no periodic work or per-row IPC. Exercise
+`device_hostnames_use_encrypted_sibling_sync_with_optional_categories_off`
+and `PersonalDevices.test.ts` for revision reuse, compatibility and retirement.
 
 ### Outgoing file preparation
 
@@ -752,12 +1785,31 @@ owns the process-exit, recovery-order and capacity regressions.
 
 ### Local storage under mixed load
 
-Group display and account maintenance read the source and raw destructive
+Only the installed desktop work collector samples the current thread's CPU
+clock on supported hosts. Read it once on acquisition and again only for
+holds of at least 100 ms. Retain one correlated slow sample in the existing
+window. Add no task, timer, SQL statement or thread identifier. Exercise
+`slow_hold_keeps_one_operation_together_and_resets` and compare collection
+cost separately from wall time on a loaded host.
+
+Group display and full account maintenance observations read the source and raw destructive
 revisions in one snapshot. Each repository can retain one pair under the
 existing committed MAIN version and source epoch. Unknown evidence or a busy
 slot falls back to SQL. This scheduling hint does not replace policy, roster,
 profile or document checks. `idle_projection_revisions_skip_unchanged_sql_and_follow_append_and_retirement`
 requires zero extra statement steps for 32 unchanged reads per state.
+
+Mailbox and network authority reads share one additional pair per repository.
+Read the source and the destructive revision excluding classified compactions
+in one statement. Keep the database guard on every observation. An unchanged
+receipt followed by a policy read and 32 more receipt checks must add zero
+steps to the binding statement. A busy hint or an uncommitted transaction
+reads the live tables. Check append, erase, semantic compaction, rollback,
+missing tables and invalid counters in `participant_receive_repair_revision_`.
+
+Start with a repair-only read as well. It must populate the same pair.
+Alternate 32 repair and receipt checks without additional binding statement
+steps. Check fresh reads under contention and after another handle commits.
 
 Use the reference fixture above and a tenfold history variant to evaluate a
 storage or connection-model change. Use a production build with production key
@@ -797,12 +1849,43 @@ and count exact custody requests on the wire. Previously dispatched contiguous
 ranks should add zero requests while the new message reaches each mailbox.
 Repeat with a reordered event and verify that it arrives.
 
+Document recovery must bound metadata visits before applying the page limit.
+Seek within the requested variant for drafts, receipts, customization packs,
+avatar overrides, group inventory and public profiles. Local inventory
+listing must use the same range and exclude physical groups before
+cloning metadata or loading bodies. The same bounds apply to incomplete
+keys when deciding whether a digest is usable. No extra index or timer is
+needed. In `ordinary_and_seen_metadata_caps_are_independent_and_never_evict_rows`,
+an empty pack, avatar or group inventory range contains zero candidates
+alongside 4,096 drafts and 65,536 receipts. Check page tails, foreign cursors, tombstones and
+disjoint domains in `recovery_ranges_preserve_cursors_gaps_and_incomplete_digests`.
+These are in-memory candidate budgets. Measure process I/O separately.
+
 Linked receipt recovery reads at most eight pages per turn. Keep only the
 current and last completed scan digests for this owner. In the
-[24-page regression](../frontend/src/lib/linkedReadReceipts.test.ts), a
-repeat wake with unchanged content needs one page. Changed or incomplete
-domains still require traversal. This bounds IPC calls on a hit. Measure
-physical reads independently on the installed app.
+[24-page regression](../frontend/src/lib/linkedDevices/readReceipts.test.ts), a
+repeat recovery wake with unchanged content needs at most one metadata
+item. On a digest miss apply that item and resume at its cursor with the
+usual 64-item limit. Startup and live notifications retain full pages.
+Changed or incomplete domains still require traversal. Local publication retains one fully drained
+ledger identity per session. The same snapshot needs zero entry visits on
+repeat wakes. A replacement or an incomplete write pass remains eligible even
+on a remote digest hit. Each write turn still admits at most 64 marks.
+With synchronous ledger notifications, already covered IDs must cause zero
+native marks, including when the match arrives on page nine. Yield every
+eight pages and recheck consent. Hold a single reference to the original
+immutable ledger during the bounded domain scan. Release it on completion,
+failure, opt-out or owner retirement. On a page failure, retry pending local
+work only under valid consent. A new local read during a pending page starts
+publication without also submitting the original entries. See
+[linked read receipts](../frontend/src/lib/linkedDevices/readReceipts.test.ts).
+Measure physical reads independently on the installed app.
+
+After the initial local baseline, [paused contact recovery](../frontend/src/lib/linkedDevices/contacts.test.ts)
+checks policy without rereading favorites, hidden contacts or account
+preferences. [Paused appearance recovery](../frontend/src/lib/linkedDevices/appearance.test.ts)
+skips account records and retains the local settings check. On resumption,
+test a changed value, an equal projection and a prior partial commit.
 
 Contact history eligibility uses up to 128 conversation keys per profile
 read. Reuse at most eight statement shapes in the existing connection cache.
@@ -810,6 +1893,100 @@ For each supplied key, stop at the first matching transcript kind and avoid
 a temporary distinct index. Keep only statement text across connections.
 The transcript regression `ever_history_batches_reuse_plans_without_reusing_keys_or_answers`
 checks the composite index, all batch lengths and rebinding after a full page.
+For a desktop roster refresh, omit known and deleted accounts from the
+same observation before deriving legacy keys. Exercise three verified peers
+and 65 local signing identities in
+`account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches`.
+A known and a deleted peer leave 65 of 195 legacy keys. An offline contact
+with only cleared legacy history must still be found. Never reuse exclusions
+for another read or bypass absent-contact reclamation checks.
+When the remaining peer has call history, the desktop refresh must derive
+zero transcript keys for these three peers. Removing that evidence restores
+all 65 legacy checks on the next refresh. Keep call history in the existing
+account document owner and release its lock before querying storage.
+
+When more than 256 eligible account IDs or legacy device pairs need a
+history check, the desktop can sample up to 128 four-byte conversation
+prefixes from the transcript index. For account iterators with a lower
+bound above 256, buffer at most 8,192 borrowed IDs per page for a retry
+(128 KiB of references on a 64-bit host). Smaller or unknown-length
+inputs keep streaming. With an empty index, skip deriving candidate
+conversation IDs. The two pages of 10,624 absent accounts
+in `account_ever_history_sparse_desktop_bounds_one_roster_observation`
+must cost at most four connection reads with an empty index. The sample
+uses at most 512 bytes of prefix data for one synchronous observation.
+Discard the sample at the limit. Match possible hits in ordinary batches
+and recheck the original writer epoch and MAIN version before publishing.
+On a mismatch or missing version, run the exact selection once. Discard
+the sample before the next refresh, including any new expiry check.
+In the recovery-origin regression above, 162 devices and 65 signing
+identities produce 10,530 pairs. With one cleared legacy match, require
+at most three read guards instead of 83. A larger index falls back to
+the existing exact reads plus one capped sample per wide selection.
+
+An authenticated phone directory may retain up to 8,192 absent conversation
+IDs per listener for up to 30 seconds of reuse from the first observation.
+Allocate on demand and discard on the next lookup after expiry or source
+change, or when the listener drops. No startup scan, timer or durable state.
+A synchronous signed page can defer fully cached negative batches from
+one observation. Verify the writer epoch, MAIN version and original expiry
+once under the leased connection guard before returning the page. A known
+writer change invalidates the listener memo. Only the complete page-local
+index below can requalify exclusions across a change. On uncertainty or
+expiry discard the page and retry once with per-batch verification. If
+source evidence is unavailable or the memo is busy, run the index query.
+Propagate storage errors. Keep checking live call history, account bindings,
+exclusions and grants. Never reuse positive matches or contact decisions.
+`phone_history_bounds_negative_keys_across_sparse_pages` requires 65 index
+statements for 65 cold batches of 128 absent keys and one for an immediate
+repeat across those separate pages.
+
+Within one page, after exact batches have missed at least 256 uncached
+keys, the next batch of at least 64 pending keys may read up to 128
+full IDs from the conversation index once. Include all three
+history kinds and cleared conversations. Stop at the cap and use exact
+lookups for the rest of the page if reached. Only a complete set can
+exclude keys, and any possible match still requires an exact lookup.
+Keep at most 4 KiB of IDs for this pass, with no prefetch on startup,
+retry or idle. Check the source on both sides of the sample and validate
+the original source and expiry even when this batch is the last one.
+If the source changed, allow one additional bounded read under the final
+guard (up to 4 KiB of temporary IDs for comparison). Require equal full IDs
+from a stable committed source before the original expiry. Never refresh
+the listener memo from this comparison. In
+`phone_history_sparse_page_survives_unrelated_writes_without_replaying_batches`,
+12,544 candidate keys and two unrelated updates require one pass and four
+read guards. A new transcript must still invalidate provisional answers.
+
+In `signed_contacts_verify_warm_offline_misses_once_per_page`, 4,096
+distinct absent accounts against empty history take five read guards
+instead of 33 on a cold page and one on an unchanged repeat.
+`phone_history_sparse_page_avoids_rebinding_every_absent_batch` requires
+four guards, two exact statements and one bounded index read for 1,024
+misses against a single conversation. The repeat takes one guard with
+no exact statements. Check cap fallback, source races and prefix
+collisions in the `phone_history_` tests. Measure live page distribution,
+invalidations and physical reads separately from these fixture counts.
+
+A phone directory page classifies only distinct accounts that can still
+supply an offline row. Skip the signed cursor prefix, host exclusions and
+restored contacts before deriving transcript keys. A call record avoids
+both canonical and legacy probes. Start with the first 65 distinct
+accounts in page order. Resolve roster proofs first, then batch only
+unresolved offline candidates in this slice. Stop when 64 rows and one
+continuation qualify. Refill gaps in order. When fewer than half of the
+examined accounts qualify, double the batch width up to 128 accounts.
+With one hit per 100 candidates, 4,096 candidates require 33 batches.
+Exercise `signed_contacts_sparse_refills_keep_the_lookup_batch_across_occasional_hits`.
+Keep all fallback devices together.
+Build the legacy binding index at most once per signed page, only on a
+legacy miss path. Recheck proofs and eligibility on each new request.
+Exercise `signed_contacts_paginate_beyond_one_watch_batch` for zero keys
+on both pages of a 67-account roster, no keys past a full first batch of
+offline contacts and one binding snapshot across a refill. Exercise
+`signed_contacts_keep_verified_history_without_routes_and_respect_host_policy`
+with two devices for one account, a discovery-only peer and a cursor past
+both accounts. The last case must issue zero transcript key lookups.
 
 Roster-triggered desktop history reconciliation runs while the document is visible
 and focused. Preserve queued conversations across blur and recheck focus between
@@ -838,6 +2015,24 @@ the selected conversation shows the expected fixture message in the viewport.
 Match its ID or unique text. Report background catch-up separately. Ordinary
 interaction must keep blocking I/O, crypto and unbounded traversal off the UI thread.
 
+For a mounted conversation, five unchanged rerenders must cause zero scroll
+listener replacements and zero scroll-position reads by the binding. Measure
+the real virtualizer in `useConversationViewport.test.ts`. Exercise replacement
+of the list, hidden and minimized updates, and resumption separately. Count
+observer callbacks and layout reads independently of process disk counters.
+
+With mounted attachment cards, simulate five hidden minutes and ten
+invalidation rounds in `fileAvailability.test.ts` and `mediaFileRead.test.ts`.
+Require zero display status and media reads while hidden, including between
+status pages and before fallback. Count download-only IDs separately.
+Resume once on activation. A timed-out watcher holds one native request
+until settlement, then admits one coalesced follow-up. Verify one empty
+reception page and acknowledgement per combined activation in `chat.test.ts`.
+Use `conversationHistory.test.ts` and `linkedAvatarOverrides.test.ts` to
+check hidden live updates, visibility changes while waiting and retirement
+of the active view. Keep explicit send reconciliation and downloads live.
+These mock IPC counts do not establish native disk usage.
+
 Compare warm and cold samples separately on each platform. Report sample counts,
 individual timings and failed attempts alongside each milestone median. For each
 milestone give the number reached out of the number attempted. Compute its median
@@ -865,6 +2060,23 @@ their own bounded work budgets and progress evidence.
 
 ### Mobile conversation checks
 
+Device notifications reuse verified directory changes. Opening a chat or
+reordering an unchanged directory must send zero subscription requests.
+Keep at most 96 mailbox targets plus one test row per device within the
+existing account quota. Use one pending local replacement, one account
+transaction and the existing coalescing alarm. Reclaim removed rows on
+replacement, unsubscribe or revocation. Never poll for push delivery or
+start a passkey ceremony on an idle timer. The browser regression in
+[mobile controls](../scripts/validation/pwa-mobile.mjs) counts requests
+and checks response loss, subscription expiry and removal.
+
+Classify a return envelope in its existing signature verification. A
+[quiet receipt](network/post-office-federation.md#quiet-delivery-receipts)
+adds zero wire bytes, alert rows, delivery requests, timers or idle polling.
+Preserve custody expiry and live mailbox wakes. Compare the pending alert
+and deadline before and after a receipt, duplicate and immediate text reply.
+Test both native and Worker hosts, including return to idle.
+
 A foreground audio call has one 20-second budget including any TURN request,
 ICE gathering, signaling and microphone startup. Use at most one live grant
 request per attempt. Send a usable relay candidate without waiting for every
@@ -872,6 +2084,34 @@ interface. Mixed mode can use available direct candidates after two seconds.
 Cancel the wait and remove both ICE listeners on retirement. Do no ICE work
 while idle. Verify selected candidate types and stopped tracks in the
 [phone call fixture](network/post-office-federation.md#foreground-phone-notifications).
+
+Use the phone directory request for private nicknames. A desktop reads
+at most one bounded favorites snapshot per page (8 MiB maximum) on the
+existing blocking lane. Return at most 64 names of 256 characters and
+1024 bytes each. Reuse the encrypted directory and the coalesced directory
+wake on change. No additional idle reader or timer. The enrollment fixture
+checks name lookup, edits, removal and no retained nodes after tab changes.
+
+For notification names, use the existing subscription and directory events.
+Keep one disposable record for at most 96 tokens and 48 Unicode code points
+per name. On Apple installations prepare one subscription-bound projection
+of at most 32 KiB plus 44 bytes. Commit it alongside the presentation and
+mirror those bytes once in Cache Storage. An empty value or clone error
+costs two additional lookups in the same read transaction for key existence
+and the encrypted projection. Invalidate before replacement, expire after
+seven days and bound preparation, including one retry on an empty
+subscription, to 900 ms. Retry a failed publication on an explicit visit
+to Notifications. Never refresh it on an idle timer.
+Replacing a remark or changing the local choice adds no provider
+request. Skip unchanged views within a session. A push reads one record
+(32 KiB ciphertext limit) with a single 1,200 ms display budget including
+one optional retry on a transient database error. Test a cold 350 ms
+lookup, a blocked read, damaged data and exactly one display call. Never
+fetch mail or start a polling loop to populate a notification. A visible,
+unlocked page may expedite the existing inbox queue for at most two recent
+targets. No new socket, subscription, or idle timer is needed. The mobile and installed
+worker fixtures count network and display calls, including blocked storage.
+Physical lock-screen appearance and OS delivery time need device checks.
 
 On the phone, share identity restoration and a foreground database handle.
 Close idle borrowed connections on hide. No background polling is required.
@@ -889,6 +2129,21 @@ The directory JSON still materializes in memory. This is not a streaming
 attachment protocol. Exercise v4 upgrade, concurrent restore, failed pointer
 publication, tampering and unchanged ciphertext across lock changes in
 `scripts/validation/pwa-mobile.mjs`. Measure physical-device memory separately.
+
+For the macOS development phone gateway, take one physical interface inventory
+off the UI thread at listener startup. Scope the existing socket before listen.
+Allow one additional IPv4 loopback socket only for an interface-scoped
+listener. Keep one accept loop with 16 total in-flight connections and one
+shutdown owner. No idle probes, extra TLS handshakes or DNS polling. Verify
+the browser challenge on the host and over Wi-Fi with USB attached,
+including after an address change. A same-Mac request must not wait for a
+loopback timeout before trying Wi-Fi. Test an occupied loopback port too.
+
+After an initial directory transport failure, consume the desktop ready
+event through the existing refresh path. Allow one catch-up if ready arrived
+during that first read. Do not loop on failure, on denial or while idle.
+An explicit connection test sends one challenge without enrolling the device.
+Exercise refusal and recovery in `verifyDesktopRecovery`.
 
 The separate gateway directory considers at most 32 live LAN listener
 identities in stable key order, plus eight configured suggestions. Keep the
@@ -912,15 +2167,34 @@ Sealed reads recheck eligibility without network work. No idle timer,
 broadcast extension or persistent desktop cache. Exercise a routed-only
 peer, cache reuse and policy withdrawal in the LAN contacts loopback test.
 
+Per connected phone, deliver the first roster change immediately and at
+most one roster hint every four seconds under continuous observation. Keep
+one pending change across competing events. This leaves room for the phone's
+1.2-second directory coalescing delay within a ten-second presence lease.
+No roster changes means no timer or directory request from this path.
+Message and private remark changes keep independent admission. Always
+recheck phone authorization before publishing. With freshness negotiated,
+compare a process-local stamp of the metadata epoch, devices, addresses,
+roles, membership and current public evidence. Scan only the live roster
+once per admitted hint. No history scan, storage access or contact lookup
+is needed for an unchanged observation with an active projection. Retain
+one stamp per subscription, one verified projection per foreground phone
+and at most one pending verification per socket. Exercise
+`phone_roster_hints_keep_the_last_change_across_other_events` and
+`phone_directory_ignores_heartbeats_but_observes_rename_expiry_and_return`.
+Measure phone HTTP requests separately from WebSocket operations and verify
+that navigation returns to the same renewal cadence after use.
+
 After an offline transition or offline startup, coalesce desktop readiness
 through the existing directory timer. In chat, refresh the signed roster
 once without rebuilding contact rows. Discard late results after suspension,
 a view change or replacement of the linked device. The setup prompt uses the
 existing directory response and adds no polling. Build the address list on
 opening connection details and release the rows and downloads on close.
-During contact refresh, keep one disabled list and build at most one
-replacement fragment synchronously after the signed read or authorized
-offline recovery. Replace the rows together. The enrollment fixture
+During manual contact refresh, keep one disabled list. A background
+invalidation keeps verified rows usable and skips replacement when the
+projection and source have not changed. Build at most one replacement
+fragment after the signed read or authorized offline recovery. Replace the rows together. The enrollment fixture
 samples pending rows and checks for zero DOM growth across tab changes.
 
 Index at most 2,048 verified contact addresses per active installation.
@@ -941,6 +2215,24 @@ bounded to 16 KiB. Group verified roots by fingerprint in connection details,
 retire download URLs on close and check at most two hosts at once on demand.
 Release all foreground connection timers on hide. See [connection budgets](network/post-office-federation.md#foreground-phone-notifications).
 
+Across twenty covered chat changes, require zero extra account inbox sockets
+and zero extra native inbox sockets with unchanged watches. Count legacy
+reconnects separately. Require zero desktop recipient lookups to reopen a
+signed contact with stored history. On return to idle, suppress repeat
+automatic publication of a confirmed directory revision for five minutes
+(up to sixteen entries) and successful passive note reads for thirty seconds
+(up to 128 grant and endpoint entries). An explicit refresh rechecks both.
+Recheck after expiry on the next ordinary trigger. These process-local
+deadlines add no timers or durable state.
+
+On the list or in a desktop chat with a verified contact, account grants
+and a matching idle
+`participantStream` socket, expect zero HTTPS identity, challenge and
+presence requests for ordinary participant renewal. Count socket frames,
+directory replication, legacy office traffic and desktop roster refreshes
+separately. Exercise the negotiated viewer and socket lifetime test in
+`services/public-post-office/custody.test.mjs`.
+
 Start a single check on opening or resuming the active chat. Back off quiet
 desktop reads from five to thirty seconds. Fetch at most 32 eligible text
 rows. An approved office conversation renews its 15-second introduction on
@@ -951,6 +2243,147 @@ expired entries on access. Verify expiry and return to idle with the native
 office fixture. Measure physical phone battery and directory load separately.
 
 ## Headless post-office nodes
+
+Share the existing signed discovery announcement across dedicated TCP
+handshakes. The bounded presence extension adds no round trip, background
+task, per-drain storage lookup on the relay or idle refresh. Release it
+with the listener and its sessions. Verify the signed role, account, device
+and port on all five CLI modes in `indexed_relay_cli`. Pair this with
+`mailbox_probe_reuses_a_certified_office_only_with_session_presence` on the
+participant and the existing legacy parser test. Measure deployed handshake
+and reuse counts separately from the loopback connection budget.
+
+For a [subscribed public viewer](network/post-office-federation.md#authorized-foreground-availability),
+a renewal without an identity change must use one signed operation and
+must not fan out deadline-only pushes. Test the first snapshot, changed
+announcement, deadline-only delta, missing version, expiry and withdrawal
+in the [public custody tests](../services/public-post-office/custody.test.mjs).
+Resolve the union of legacy and direct account admissions once per policy
+decision, without a database scan or a new timer. Count overlapping keys
+once. Reject over-budget extensions without displacing legacy owners.
+The network reader merges at most eight partition pages, each at most eight
+records and 64 KiB. Only newly indexed positions write ordering state.
+Recheck two owners across restart, a 13-event continuation and withdrawal
+in the same suite. These bounds do not measure deployed RPC or SQL billing.
+
+Charge each HTTPS challenge attempt durably on the JS office. Keep at most
+128 unspent proofs per active account and
+256 device counters in SQLite. Reuse an existing device row across UTC
+minutes and reclaim stale rows on admission of a new device. Expire proofs
+on demand. The steady-state read itself must write zero rows when there is
+no expiry or alert to clear. The `idle signed reads` regression in
+[office custody](../services/public-post-office/custody.test.mjs) measures
+20 logical changes for 20 empty reads. In an isolated Workers runtime the
+same run on a fresh scoped bridge measured 21 writes including the initial
+device index entry. Production billing, fan-out and reconnect traffic need
+separate observation.
+
+Apply [ciphertext eviction](network/post-office-federation.md#ciphertext-eviction)
+only on authenticated growth or an outstanding pressure request. Use the
+existing expiry alarm or maintenance owner after startup and at idle. Keep
+public admission scans within the 256 live rows for that account. The
+indexed selector regression uses 10,000 expired scopes, fewer than 100 VM
+steps per selector and no full scan or sort. Reclaim at most one independent
+live head per pressure turn and sweep up to 64 expired ID markers. Test a
+failed transaction, restart, a late replay and return to an empty work queue.
+File reserves retain their own low watermark. A lab limit does not estimate
+the production distribution of mailbox sizes or write latency.
+
+Reserve up to four attempts on an authenticated socket. After a verified
+inventory proof in the same device window, an inventory request can reserve
+up to eight. All transports spend from the same 60-attempt allowance.
+Discard up to seven unused attempts on writer eviction or invalidation.
+The socket reservation tests measure five logical updates for twenty
+ordinary socket challenges, three for twenty verified inventory challenges
+and eight for sixty. Reject the sixty-first attempt even across transports.
+With eviction before every inventory challenge, charge singly on resumption.
+Verify 57 successful operations and three forfeited slots in that minute.
+The [quota check](network/post-office-federation.md#check-public-office-usage)
+queries the provider on demand without adding a Worker request or SQL write.
+
+The existing inventory writer owns the HTTPS fallback deadline. During
+a continuous socket outage with immediate inventory failures it admits
+at most four attempts in the first minute and two per minute at steady
+state, absent a new link or discovery signal. Verify the five-second
+first retry, thirty-second cap and reset with
+`unreachable_inventory_backs_off_but_new_connections_start_fresh`.
+Count independent socket reconnects separately.
+
+For the native [mailbox extension](network-design-reference.md#incremental-opaque-mailbox-synchronization),
+an authenticated probe uses one policy transaction. On empty and populated
+mailboxes without due expiry, require one arrival lookup, one durable
+cutoff read, zero history view openings, zero body reads and zero row
+changes. Opening and validating a finite view uses two arrival and cutoff
+reads. Keep that stronger binding for history consumers. There is no new
+startup or idle work, cache or connection. Verify the first delivery,
+retention and storage failure with the `mailbox_probe_` regressions and
+`short_attachment_expiry_reclaims_only_its_mailbox_and_cannot_be_replayed`.
+
+Count HTTP requests through the entire challenge and response, including
+identity verification. After the initial subscription, the negotiated
+foreground fixture completes directory, presence, read and deposit work
+with zero extra HTTP requests on an idle matching socket. An ordinary
+authenticated operation still uses two request frames including the challenge.
+Allow one complementary presence or availability frame to wait for the
+existing in-flight slot under its own deadline. Drop it on cancellation
+or session replacement. Check negotiated mailbox presence, inventory and
+broadcast paths independently of the phone. No additional
+connection, repeating task or persistent session cache is needed.
+
+For a participating viewer, reuse the current signed directory page only
+for accounts covered beyond the next foreground renewal. In six steady
+seven-second turns with five mutually visible phones and three LAN offices,
+the isolated Worker avoided 120 individual account lookups and all 62
+extra phone HTTP requests. Verify 20 observations on every turn and check
+missing, expired and revoked records separately. Allow at most one lookup
+per uncovered authorized interest, with four in flight. Measure
+startup, recovery, message volume and production duration separately.
+
+On a [storage outage](network/post-office-federation.md#foreground-phone-notifications),
+reuse the existing listener or delivery deadline. Retain at most sixteen
+pause entries per browser runtime and one deadline per native pinned client.
+Issue no identity probes to that endpoint while paused. Release a failed
+socket slot to a waiting alternative. No startup data, durable retry record
+or dedicated poll is required.
+
+[Network forwarding](network/post-office-federation.md#forward-new-mail-through-a-trusted-network)
+resolves one account default and at most 256 device overrides in the
+existing account partition. Change the inherited generation on a signed
+edit or withdrawal. Never fan out one write per installation on a read.
+Keep the existing eight-envelope, 64 KiB wire page and verify at most
+eight additional custody signatures per bridge page. Reuse the existing
+expiry alarm, native mailbox retirement and change notifications. No
+additional startup fetch or recurring settings work is required.
+
+[Independent directory queries](network/post-office-federation.md#public-discovery-through-a-lan-office)
+reuse the foreground renewal and inventory socket. With publication enabled,
+use the native directory change watch, reconnect and a coalescing change
+hint. An initial pull is allowed once per connection. Batch for 150 ms
+and share the existing 1.1-second admission interval. Bound each exchange
+to 32 announcements and 60 KiB per page, 128 pages per turn and two retries
+five seconds apart after failure. A new origin or connection starts new
+work. For a newer deadline on the same signed announcement, coalesce until
+the earliest prior deadline has eight seconds left. Re-read the directory
+when due. A new device, a newer changed announcement or a required pull
+flushes the batch. Keep one pending wake and no queued payloads. The
+steady-renewal test exchanges nine batches for sixty one-second changes
+to a fifteen-second lease. Keep at most 2,048 device deadlines and their
+verified 64-byte signatures per connector and 1,024 live
+entries per pinned source at the public office. Reclaim expired entries
+on access without writing a table or arming an idle poll. Verify fan-out
+before a first viewer query and check that imports do not echo. Measure
+high-cardinality convergence separately from the two-site check.
+
+For legacy query forwarding, bound a carrier to 64
+volatile viewer tickets, four pinned bridges, one dispatch per viewer
+device per three seconds, 64 signed interests and 64 KiB of returned
+records per page. Retire tickets on the next operation after their 15-second
+deadline. Each native connector buffers at most eight 24 KiB requests,
+verifies one at a time outside the socket reader and drops overflow until
+the next lease. Idle and startup require no additional network requests,
+timers or storage scans. Measure active forwarding separately from idle
+mailbox reads. Verify a positive match with a different inventory account
+and confirm that revoke or hide stops fresh observations.
 
 Build indexed offices with the default 512 MiB or explicitly select
 `MESH_TALK_INDEXED_RELAY_MIB=1024` at compile time. Use the same admission
@@ -964,6 +2397,19 @@ exchanges and recipient confirmation under comparable load before expanding
 another office. A larger budget cannot guarantee convergence across offices
 with different retained sets.
 
+Verify the [effective budget](network/post-office-federation.md#verify-the-indexed-office-budget)
+before a swap and once at managed startup. Reading a build constant requires
+no storage query or recurring task. In
+`pressure_recovery_stays_quiet_when_the_retained_set_fits_again`, exercise
+three successive pressure retirements with no new client input. While
+the other office offers the missing IDs, require zero new commits and
+visibility changes on the evicting office. After the retained sets agree
+and headroom recovers, require three exchanges with zero mismatched
+mailboxes, additional event commits, visibility changes or retirements. Check
+`short_attachment_wire_horizon_does_not_restart_an_equal_exchange`
+in both directions and keep the exact expiry boundary. Distinguish mailbox
+backpressure from inventory preparation in the service report.
+
 For an active [conditional inventory](network/post-office-federation.md#unchanged-federation-refreshes)
 with a changed stamp, recheck at most 16 additional commit ordinals once
 before staging the selected page. Keep the existing session, deadline and
@@ -971,6 +2417,40 @@ mailbox limits. No extra frames, persistent state, startup scan or idle
 work are needed. Exercise the same-mailbox race over TCP, a different
 mailbox and a 17-commit gap. Measure consecutive sends in each direction
 separately from single messages and offline recovery.
+
+In a full inventory page, inspect the append range only on the first
+previously populated mailbox changed since view capture. Inspect at most
+16 indexed commit keys per affected raw page, with no body reads, new
+timer or persistent state. Verify one range scan for two changed mailboxes,
+zero scans for an unchanged page and early rejection at 17 commits in
+`full_inventory_keeps_the_exact_page_across_a_bounded_append_tail`.
+Check retirement, cache replacement, delivery on the next exchange and
+zero writes after settling in `full_inventory_rejects_a_retirement_between_appends`,
+`selected_digest_is_append_stable_but_a_replaced_digest_retries` and
+`full_inventory_sends_the_captured_digest_then_delivers_the_late_append`.
+Verify a paced follow-up on the same connection in
+`reusable_exchange_defers_an_append_between_inventory_pages`. Require zero
+additional authority read authorizations on five warm passes in
+`warmed_session_guards_and_network_reads_reuse_bounded_compilation`.
+
+Carry at most one retiring ID from the current origin check, with zero
+additional SQL statements. A blocked ID uses one of the 16 comparison
+slots. It cannot prevent another selected mailbox from transferring or
+start a retry loop of its own. Exercise a mixed round, a blocked-only
+round and recovery after cleanup over TCP in
+`retiring_mailbox_does_not_abort_other_federation_rounds`. Reach pending
+retirement by reclaiming the last local envelope. Require recovery of the
+other eligible ID in that mailbox while the evicted ID stays absent.
+
+Use one validated scope observation for the retained count, lifecycle,
+destructive epoch and revision within the same transaction. The fixture in
+`mailbox_version_reads_reuse_the_validated_scope` checks 32 watch tokens
+(eight empty), an unchanged delta and 24 inventory entries. Separate
+version lookups previously ran 32, one and 24 times respectively. Require
+zero repeats and zero body reads. After expiry and physical cleanup, the
+watch token and delta cursor must agree on the surviving empty scope's
+version in `watch_token_expiry_is_read_only_and_destructive_recreation_changes_identity`.
+These statement counts do not establish fleet I/O savings or delivery time.
 
 On a missed final equality acknowledgement, retain at most one additional
 stamp pair and checkpoint per existing peer slot (256 slots). The responder
@@ -1002,6 +2482,101 @@ bounded socket, reconciliation and backoff. Stop all before joining them.
 On admission of a new upstream envelope, check at most 512 export scopes
 in the custody transaction. Do no periodic echo scans. Exercise a blocked
 upgrade alongside a healthy office and verify independent restart cursors.
+
+With a shared upstream writer, keep one urgency bit per admitted mailbox
+and alternate eligible live changes with the ordinary scan. A first snapshot
+uses the ordinary scan. Run one presence exchange, import page or export
+slice per ordinary turn. Rotate even on failure, subject to authorization
+and retry deadlines. Alternate pushed reads and directed arrivals when
+both stay ready on one mailbox. Yield after a paced upload commits its
+cursor if the page has more work. No idle scans or timers are added. Exercise 64
+pending mailboxes with a continuously changing last mailbox and a delayed
+retry. This measures scheduling fairness independently of network latency.
+
+During signed inventory reconciliation, restore existing ungated export
+eligibility in one bounded query across at most 512 scopes. This does
+not start per-mailbox requests. Keep the eight-ID limit per route across
+retries. One failed head can retain its place for one retry at the existing
+five-second deadline. Overflow, disarm and removal retire retry state.
+Exercise 64 changed routes, a pushed read during backoff, and the separate
+scan cursor. Bulk history must wake the mailbox watch without filling the
+64-ID arrival ring. At most 64 newly repaired IDs can be promoted once via
+a verified terminal offer within 120 seconds. This volatile FIFO evicts
+at capacity and checks expiry on use without an idle timer. Exercise the
+race in `trusted_sql_relays_reconcile_actual_opaque_events_over_tcp_noise`
+and the bound in `directed_repair_promotions_are_bounded_expiring_and_single_use`.
+
+An open delivered DM can read its own timings once per
+delivery wake with one in-flight read and one pending bit. Closing removes
+the subscription without an idle timer.
+
+[Directed handoff](network/post-office-federation.md#directed-live-handoff)
+uses one volatile ring of 64 committed IDs, at most eight pending IDs per
+admitted route, 256 learned next hops with a two-minute lifetime and no
+periodic discovery work. Share 64 pending or active hints across two
+outbound slots for both directions. Keep at most 256 recent participant
+locators for two minutes. Each of the 64 existing watch sessions can
+replace at most 64 volatile locators. Retire them with the connection.
+Learn the previous hop on a committed export within the existing
+256-entry path cache. A return lookup takes no additional network turn,
+timer or storage write. Exercise competing participants through real
+authenticated links in
+`live_chain_requires_terminal_outlet_deduplicates_and_preserves_age`
+and verify fallback and cooldown in
+`upstream_prefers_the_export_sender_but_still_checks_each_candidate`.
+An overlapping transit notification retains a single durable ticket
+and one frame per eligible reader. It must preserve both current
+mailbox priority and repair of the older work.
+Retire an unsent hint after 120 seconds. When work remains, alternate an ordinary turn with
+a turn for the newest eligible hint. Keep one bit of scheduling state
+and inspect at most 64 queued positions per selection. At capacity,
+replace the oldest parked hint or, with active work, the newest untried
+waiting hint. Keep retry age and the ordinary head across bursts.
+Exercise both occupied slots in
+`a_full_live_queue_serves_new_mail_and_preserves_the_waiting_head`.
+Require the exact latest ID by the third real handoff with eight older
+deposits and no repair in
+`fresh_live_mail_overtakes_a_burst_during_frozen_inventory`.
+Fold the first route retry
+or expiry into the federation loop's existing deadline. Never wake solely
+for a busy slot. Rank at most two free candidates per direction in a
+single pass over the edges per direction and dispatch decision. No idle
+scan, extra task or durable route write is needed. Keep only the
+retry and expiry instants per failed neighbour and direction. Exercise
+one-second recovery and the 30-second repeated failure penalty across
+mailboxes with `a_failing_neighbour_only_gets_one_fast_probe_across_mailboxes`.
+Require the exact ID to arrive within five seconds after a single
+authenticated disconnect on loopback in
+`live_mail_reconnects_after_authenticated_transport_loss` and
+`upstream_return_reconnects_after_authenticated_transport_loss`.
+Exercise
+`upstream_return_reaches_participant_during_frozen_inventory`,
+`watch_scopes_retire_on_replacement_and_disconnect` and
+`recent_participant_hints_are_bounded_and_expire_even_when_idle` and
+`route_backoff_delays_but_does_not_discard_committed_mail`. Limit each
+mailbox and neighbour to one slot. Allow at most two sequential attempts
+of 1.2 seconds each, including retries after transport failure. Keep two
+inbound handlers with a three-second handshake budget. Each inbound path probe considers at most
+two of 256 authenticated neighbours seen within 120 seconds. Cap a path
+at six offices and delegate at most seven further attempts per initial
+probe, each with a 650 ms child deadline. A failed child transport cools
+for five seconds. Never refresh a route on an idle timer. Regular inventory
+retains its eight slots. On a foreground phone allow one extra reader for
+a live hint while another conversation is busy. Serialize each chat.
+Limit receipt recovery after a lost transport response to one extra upload
+per foreground read pass. Reuse the envelope, refresh the proof and keep
+normal retry ownership after another failure. An equal mailbox head with
+pending work costs zero page reads. After custody a repeated head costs
+zero network requests. Exercise both cases across a reload in the
+[phone pair fixture](../scripts/validation/pwa-phone-pair.mjs).
+Check `cold_discovery_can_offer_before_first_inventory_and_retry_another_peer_once`,
+`occupied_peer_and_mailbox_do_not_block_a_second_direction`,
+`live_chain_requires_terminal_outlet_deduplicates_and_preserves_age`,
+`live_mail_overtakes_a_frozen_inventory_on_the_same_peer`,
+`live_handoff_requires_current_outlet_and_preserves_history_and_origin`
+and the Worker custody test for contiguous delivery without a read, gaps
+and legacy notifications. These tests do not measure device wake time or
+a sustained load percentile.
 
 Apply the headless CPU and private-memory targets to the dedicated post-office
 process, including its attributable helpers. A relay stays available to receive
@@ -1075,6 +2650,13 @@ Check public-grant ordering across pages and revalidation before link creation.
 
 ### Device assistance settings
 
+Keep four upload counters, two confirmation times and one pause deadline per
+runtime. Charge only completed writes, without duplicating payloads. Read
+snapshots on panel open, explicit refresh and pause changes. Use one
+runtime-owned waiter with no recurring timer or disk writes. End its deadline
+on resume or runtime retirement. Exercise the group chain, peer mailbox and
+member media fixtures and the NetworkSettings refresh and owner-change tests.
+
 The optional declared-sharer filter uses existing signed group preferences.
 When disabled it adds no offer lookup. When enabled, capture at most 64
 manifest scopes plus one overflow check per network view. Recheck the current
@@ -1124,6 +2706,86 @@ monotonic timestamps on each bounded track. Test withdrawal during setup and
 verify that leaving stops sampling. Measure real uplink and power use separately
 on each target system before claiming improvements.
 
+## Phone launch and offline updates
+
+Only the IndexedDB version-change transaction checks pre-v4 compatibility.
+Read one local identity. If missing, inspect at most one key per store to
+distinguish an empty install from orphaned data. Let IndexedDB build the
+outbox indexes. Never replay history, copy message bodies or poll blocked
+windows on startup. Normal launches and idle sessions incur no migration work.
+
+Run touch feedback only during interaction. Bound a message gesture to one
+hold timer and share one expiry for its shortcut or copy confirmation. Clear
+them on exit or suspension. Highlight at most 64 matches in the active
+result. A back gesture reuses the rendered directory while inert and
+starts no reads or observers until committed. Verify drag, cancellation,
+selection and recovery in the enrollment fixture. Keep blur on small
+controls and provide opaque and reduced-motion fallbacks. On viewport
+changes reuse the existing coalesced callback to constrain open controls
+to the visible area, including browser zoom. Use declarative touch actions
+on the installed surface and limit WebKit gesture cancellation to that mode.
+Do not intercept every scroll event to keep the page scale stable. No polling
+is needed. Load both UI sheets in parallel with startup. Release their startup
+listeners on completion, including failure. Keep the inline recovery entry usable
+when either sheet stalls. The first frame can schedule one check at 600 ms.
+Only a frozen animation clock needs the remaining four-second repair deadline.
+Cancel the pending deadline at load. Never keep a launch timer running on idle.
+Reserve header space in layout. Keep the installed top edge opaque and
+independent of the scrollers. Reuse the viewport frame for keyboard offsets
+without extra observers, polling or per-scroll measurements. Check the
+[installed edge](decisions.md#keep-the-installed-phone-layout-stable-during-touch-gestures)
+before and after keyboard panning. Reuse that single frame on blur, window
+resize, tab switch and resume. With no editor, an installed Apple window
+must occupy the full CSS height even after a stale keyboard event.
+Search reuses the bounded recent rows and
+keeps one in-memory reading anchor only while open. Neither a directory
+warning nor a delivery label schedules a read, retry or layout observer.
+
+Use one directory and one editor across tablet and phone layouts. Resizing
+must not open another message reader. Bind at most one pending notification
+target to the current document and drain it on readiness events. While
+offline with a local directory, repeated returns must make zero automatic
+desktop challenge requests. Preserve local trust and note data. Verify
+these transitions in the [shell fixture](../scripts/validation/pwa-shell.mjs).
+
+Installed WebKit notification recovery runs at launch and on visible
+transitions with permission. A displayed push can update one scoped
+record containing two distinct opaque hints at most. Ignore hints after
+three minutes, consume them once and replace them on subsequent activity.
+No idle timer, network read or background chat decryption is needed.
+
+Keep each mandatory offline shell, including development icons, within its
+1 MiB regression budget. Check the worker file list with real protocol
+bindings before deployment in `scripts/validation/pwa-wasm.mjs` and
+measure uncontrolled and controlled navigation separately (under 2 s and
+500 ms in the [enrollment fixture](../scripts/e2e/pwa-enrollment.mjs)).
+Report the OS-selected startup image separately. It must not be required
+for offline readiness. Recheck these budgets against measured startup and
+repair cost when adding capabilities. Do not count all screen variants as
+one installation or use an in-page mark to claim icon-to-frame latency.
+
+Only an explicit image paste or file selection on the visible desktop
+pairing screen may start a screenshot decode. Allow one PNG or JPEG of
+at most 4 MiB. Decode a frame with a longest side of at most 1,200 pixels
+in the existing QR worker. Cancel on hide or navigation and release the
+worker after five seconds. The desktop fixture checks that the image and
+invitation stay local until the user confirms.
+
+Bound updates to six simultaneous file checks or downloads. Reuse only
+verified same-scope responses. Keep the old version available until activation,
+discard failed candidates and retire old caches on activation. If the first
+install loses its registration, coalesce reconnect and foreground signals
+through the existing update control. Start at most one registration while
+it is pending. Do not retry a discarded registration on the idle timer.
+Use the matching active controller for local version and offline status
+without waiting for a network check. During a submission retry, keep
+settings and other conversations responsive. Hold the submission lock
+across reconnect in the tablet fixture and verify navigation before release.
+Bound automatic recovery returns to one per tab and app scope in 30 seconds.
+Test a changed file, a missing file and a damaged file in one update, counting
+actual network requests. Launch artwork is static at rest. Motion is finite, respects reduced
+motion and must never delay interaction or add an idle timer.
+
 ## Apply to every feature
 
 Before implementation, identify the owning producer, its meaningful trigger,
@@ -1145,6 +2807,17 @@ two attachment slots. After local admission contention, retain the worker
 deadline through the next attempt so repeated contention cannot renew the
 first 500 ms retry. Check the [retry owner](architecture/scheduled-work.md#choose-an-existing-owner)
 with optional history disabled and no unrelated activity.
+
+Gate optional reuse on both supply and demand. For [sticker delivery](features/customization-packs.md#sticker-message-delivery),
+no local sources means zero pending-file pages, even on repair. Use the existing
+account-scoped personal metadata load (up to 2,048 rows, 2 MiB) when there is no
+pack. Never load artwork to decide whether to query demand. With sources, keep
+32-row turns, serial registration and a bounded retry from the first page.
+
+For [Control capability recovery](network-design-reference.md#g-linking-and-ongoing-account-synchronization),
+use the current page result and selected peer set. A capability gain may set
+the existing local maintenance bit once. Repeated positive probes must leave
+it clear. Do not add journal scans on every reply or periodic refresh work.
 
 Do not classify a permanently retrying historical queue as an unlimited active
 workload. Distinguish actionable progress from blocked work, record its outcome
@@ -1736,6 +3409,35 @@ separately on a populated profile.
 
 ## Design and review rules
 
+For private account access, project only records for the current account
+before releasing the roster lock and checking certified membership. With no
+eligible route, arm no timer. After a successful exchange, require zero
+timer wakes in 25 quiet seconds of the 30-second retry interval. A changed
+privacy generation must immediately admit a new check. Exercise
+`access_worker_parks_until_an_observed_sibling_is_certified` with a counting
+waker and two loopback revisions. Preserve transient failure recovery in
+`essential_exchange_retries_transient_close_without_five_minute_stall`.
+Count timer wakes separately from database connection visits.
+After an unsupported response, require zero additional exchanges on
+preference renewals or directory introductions. Keep the original deadline
+and failure count. A replacement listener must resume synchronization
+within the three-second loopback deadline in
+`access_known_route_preference_renewals_preserve_backoff_and_current_dial`.
+Use the existing per-sibling retry entry and drop it on loss of membership.
+
+Count presentation-only notifications at the sending boundary. Discarding a
+hint in a hidden renderer still incurs delivery and JavaScript work. Require
+zero WebView roster events for 30 hidden renewals and a batch interrupted by
+hide. Check both [host and renderer recovery](architecture/scheduled-work.md#desktop-identity-recovery)
+without deferring durable reception.
+
+Thirty renewals with unchanged visible presence must cause zero extra
+React commits in the direct-message header and closed verification dialog.
+Keep the online edge for repair independent of the displayed dot and retain
+live device changes for trust. Exercise
+`ConversationHeadersSession.test.ts` and `VerifyContactDialog.test.ts`
+with the presence store. Measure roster IPC separately.
+
 Keep recording time independent of optional visualization. During a visible
 recording allow at most one waveform sampler at 80 ms intervals. Release the
 sampler and its AudioContext when hidden, when reduced motion is requested or
@@ -1779,6 +3481,19 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    during open only. Excess distinct blobs take normal reads. Exercise 32
    observations sharing one blob, missing bytes and repair with
    `custody_reopen_shares_verified_bytes_but_not_live_readability`.
+   For a live status batch, read the local held-peer journal once per
+   eligible message and each positive witness once per row. Three rows
+   with one member and one post office each require three journal lookups
+   and six body reads with three unambiguous media locator queries in
+   `channel_custody_retry_turn_verifies_shared_certificate_once_across_rows`.
+   Repeat the work for duplicate IDs to observe intervening changes.
+   These counts concern logical reads, independent of OS paging.
+   During repair, clip a rotating page before any dependent peer lookups.
+   For a cold sweep of 128 or 129 already confirmed messages, allow eight
+   or nine journal queries respectively. Check the first wrap, removed
+   boundaries and an unsuccessful first query without advancing past a
+   failure. `channel_custody_batch_skips_already_checked_keys_when_a_page_wraps`
+   counts those queries. Keep actual work outside the cursor preview.
    For background and interactive group access, read each current control
    head once per decision, even when its decoded representation is cached.
    `group_control_repeated_access_reuses_intrinsic_validation` checks nine
@@ -1810,10 +3525,97 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    and publish no partial results after a malformed row. Within one
    open profile, cache at most 512 exact sealed wrapper mappings or misses
    (256 bytes each for key and value). Check the publication barrier first.
-   Under the single leased profile guard, reuse the MAIN version and dirty-page
+   For a cold profile/consent pair, bind exactly two positions and spend
+   fewer VM steps than the padded page on the same keys. Preserve both
+   duplicate slots. Two outstanding keys on a longer page retain their
+   original positions. Check `wrapper_reads_two_keys_skip_unused_page_slots`.
+   For seven to sixteen entirely cold wrapper keys, use adjacent rowids
+   only as hints. Keep one shared statement for tails of seven to fifteen,
+   binding the last position and key in addition to the padded slots.
+   One or two keys, shorter tails and mixed cache hits keep their existing
+   paths. The seven-key cutoff keeps the extra VM work off small lookups.
+   Check both endpoints and verify each key in one snapshot. Fall back to
+   the unique index for holes or mismatches. A cold page of consecutive
+   rows with scattered keys must incur at most half the indexed lookup's
+   pager misses on the 4,096-row fixture, without scans, sorting or an
+   automatic index. Check `dense_wrapper_page_avoids_scattered_index_leaves`
+   and `full_wrapper_page_checks_every_key_before_reusing_or_publishing`.
+   Exercise the production selector on a fresh connection and confirm
+   it executed the intended statement for 7, 15 and 16 keys. Check the tail
+   by candidate rowid so its unique-index leaf stays cold. Require zero
+   SQL recompilations when rebinding a full page or changing the tail
+   length on the same statement. Reversed and scattered pages may add
+   at most two pager misses over that order's indexed baseline.
+   Test a cached ID omitted before binding and another upload interleaved
+   with the requested rows. Try at most two predicted rowids per key.
+   Limit the extra span to 16 rows. For a stride of two, check the second
+   key as well as the endpoints. In
+   `split_wrapper_pages_recheck_each_prediction_before_publication`,
+   require exact results even for misleading hints and no partial cache
+   publication when a fallback reads a malformed value.
+   On the same fixture, split and alternating pages must improve on
+   indexed misses for seven keys and halve them for 15 and 16. Record VM
+   steps too. With bundled SQLite, omitting one middle row reduced misses
+   from 12, 20 and 21 to 7, 6 and 6 respectively. The 16-key page used
+   810 VM steps versus 589 previously. Consecutive pages stayed at five
+   misses with 365, 597 and 594 steps. A scattered 16-key page stayed at
+   36 misses with 512 steps versus 589. These are cold fixture counts.
+   Measure process physical reads and the layout mix separately.
+   For exact target lookups, verify live membership before consulting
+   the existing authenticated wrapper cache. A repeated selected target
+   needs zero additional hint opens in
+   `completion_does_not_promote_new_append_or_cancelled_final_probe`.
+   Measure disordered pages separately. They still require exact seeks.
+   At capacity, warming missing mappings must preserve the same page's
+   authenticated hits, including their envelope shapes. Skip at most 15
+   protected candidates per insertion. In
+   `outbound_wrapper_lookup_keeps_hot_page_members_at_capacity`, revisit a
+   mixed page and duplicate keys with zero additional storage reads.
+   In `history_wrapper_replay_avoids_cyclic_page_misses_after_overflow`,
+   replay 768, 769, 792 and 1,536 ordered 16-ID pages four times after
+   filling the cache. Allow at most 0, 4, 96 and 1,300 pages respectively
+   with any missing mapping per replay. Count lookup candidates separately
+   from SQL statements and physical reads. Keep 12,288 mappings and slots,
+   one replacement counter and constant work per eviction. No new startup
+   or idle work. Check duplicate observations, counter wrap and envelope
+   changes in `history_wrapper_cache_is_mailbox_scoped_and_duplicate_observations_are_bounded`.
+   For runtime session progress, keep at most 128 confirmed comparisons per
+   open receive cache. After cleanup and the first exact confirmation, a
+   repeat within the same source and TEMP progress generations adds zero
+   database guards, even across eight successive checkpoint and wrapper
+   updates. Retire the set on generation change. On overflow, admit the
+   distinct new comparisons. Rotate 16-slot groups without displacing any
+   binding on the current page. Use one slot byte per key, an occupancy
+   bitmap and one rotation counter after releasing the database guard.
+   Add no startup or periodic work. In
+   `session_progress_rotates_without_rechecking_the_entire_working_set`,
+   allow at most 0, 32, 180 and 192 read guards per warm singleton sweep of
+   128, 129, 230 and 256 exact bindings respectively. For eight-key pages
+   allow at most 4 of 17 pages and 24 of 32 to require another guard.
+   Check overlapping keys, duplicates, counter wrap, nullable bindings and a
+   second run on the same connection with `session_progress_` in the opaque
+   receive cache. These limits measure duplicate TEMP comparisons only.
+   Verify physical reads separately on the packaged desktop.
+   For sealed wrapper mappings, under the single leased profile guard, reuse the MAIN version and dirty-page
    write stamp. TEMP session progress and zero-row updates must keep warm
-   hits and misses. Clear both batches on a real MAIN change and bypass
-   reuse inside transactions or without a supported stamp. Rotate two
+   hits and misses. Eight receipt updates and a removal must add zero
+   mapping statements after warming one hit and one miss. After warming a
+   16-key page, eight rounds of retained appends, unrelated mapping inserts
+   and replacements must also add zero mapping statements on reread.
+   Reuse the existing pre-commit and post-commit samples of the three
+   [restricted writers](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+   Forget the changed key and each FIFO victim in both batches. Use the
+   existing eviction query and at most one transient wrapper key (256 bytes).
+   A warm exact key also avoids the separate value preflight. Eight equal
+   retries, an observed absence and a replacement should run zero preflight
+   statements in `wrapper_preflight_reuses_only_committed_hits_and_misses`.
+   The writer still rechecks the actual row and capacity before any mutation.
+   Any intervening or unclassified MAIN change invalidates both batches.
+   Exercise `wrapper_reads_reuse_hits_and_misses_across_receipt_updates`,
+   `wrapper_reads_keep_hot_page_during_independent_mailbox_progress`,
+   `wrapper_fifo_forgets_only_victims_and_the_changed_slot` and
+   `mailbox_checkpoint_rejects_wrapper_writes_and_retries_after_rollback`.
+   Bypass reuse inside transactions or without a supported stamp. Rotate two
    256-key batches. A mixed page may hit the batch being discarded.
    Restore those positions from the validated page so an immediate repeat
    uses zero statements, even for duplicates and negative results. Verify
@@ -1822,6 +3624,21 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    `wrapper_reads_keep_older_hits_and_misses_in_the_rotating_page`.
    A session fallback queries only TEMP after the durable check. Neither a
    cached mapping nor a session hit proves current retention or delivery.
+   A successful single-part history upload can skip re-signing and the
+   duplicate-write lookup only for the same mailbox, inner and outer ID
+   already authenticated from storage or successfully recorded. Keep one
+   flag per existing FIFO entry. Clearing or replacing the entry forgets
+   this observation. A failed write must retry. Exercise 32 repeats with
+   zero additional signing or write attempts, both lookup paths and barrier
+   recovery in `repeated_single_upload_repairs_only_unrecorded_wrapper_hints`.
+   Keep live authorization, existence probes and upload confirmation.
+   A priority target still requires current selection membership. Look up
+   its mapping once on the admitted page. Reuse both authenticated hits and
+   page-local misses, without changing the ordinary cursor. An off-page
+   target keeps the scalar fallback. Check the guard count in
+   `outbound_wrapper_lookup_reuses_only_authenticated_mailbox_mapping`
+   and delivery order in
+   `federated_target_precedes_cold_history_without_advancing_the_prefix`.
    For two or more mapped IDs of unknown wrapper shape, use one indexed
    header query per selected page (at most 16 IDs) under one database guard.
    Check live conversation ownership before decoding each scope. Reuse only
@@ -1837,14 +3654,24 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Within an open profile, suppress duplicate preflight reads for confirmed
    append-only mailbox and outer ID pairs. On mixed pages, preflight only
    distinct unconfirmed keys after the publication barrier. Charge only these
-   keys against remaining capacity. Verify replay and overflow with
+   keys against remaining capacity. For up to 128 new bindings, budget
+   one quota read, one insert attempt per input and one charge update
+   inside the transaction. When full, allow one exact page check for trailing duplicates.
+   Verify first bindings, ordered partial admission and atomic rollback with
+   `retained_hint_page_charges_only_new_bindings_once` and
+   `retained_hint_page_commits_ordered_prefix_and_rolls_back_failed_charge`.
+   Verify replay and overflow with
    `hints_require_retained_inner_and_exact_owner`. Keep at most 4,096 confirmed
    keys (256 KiB of key data plus 4 KiB of tags, excluding table overhead).
    When full, retire one dispersed group of 128 in a single table pass
    outside the SQL guard. In
    `retained_hint_rotation_keeps_alternating_mailboxes_warm`, require zero
    repeat preflights at 32 pages, at most three per replay across the next
-   four 33-page sweeps and some reuse at 64 pages. Verify a different mailbox still queries
+   four 33-page sweeps and some reuse at 64 pages. In
+   `retained_hint_rotation_keeps_the_just_confirmed_mixed_page_warm`,
+   start with 4,095 keys and confirm two more among hits and duplicates.
+   Immediate replay requires zero SQL preflights even for hits displaced
+   by this admission. Verify a different mailbox still queries
    storage, and recheck inner retention on reads. Compare completed history
    skips with missing, unknown and changed stamps before attributing probes
    to idle retries. Count local admission pressure separately from group
@@ -1869,16 +3696,44 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    check verified range completion with the same validated file manifest.
    Read the binding body once per eligible offer, including warm requests.
    Never retain it across decisions or skip the exact signed event check.
+   In `group_file_incoming_control_reuses_exact_retained_manifest_and_preserves_read_failure`,
+   one exact retained group offer on a shared connection requires one read
+   guard for both the binding and live event scope, down from two. Read one
+   canonical manifest body. An independent event repository still needs its
+   own guard and a missing binding needs no scope query. Check SQL execution
+   and plan reuse in `manifest_body_statement_reuses_compilation_and_rechecks_current_binding`.
    During outgoing consent control preparation, spend one publication lookup per
    eligible offer (at most eight per batch), including missing and unchanged rows.
    In `consent_publication_reads_current_policy_once_per_offer`, eight offers
-   use eight policy read guards versus sixteen separate admissions. Reuse
-   compiled statements only. Read the current generation and explicit decision
-   on every offer, with no startup scan, timer or retained authorization.
-   Read the signed body and action provenance together. Preserve fresh checks
-   on selection and the policy fence on replacement. Exercise
+   use eight policy read guards, including implicit attachment and video
+   preferences. Count the complete decision per offer. Read the generation,
+   explicit action and any needed defaults on the same checked connection.
+   Multiple SQL statements may share that guard. Reuse compiled statements
+   only and recheck generation on publication. Retain no authorization.
+   Read the policy and previous signed publication under one guard per
+   eligible offer. Verify the publication barrier first, and share the live
+   owner check only for the same profile database, account and adoption
+   generation. Eight cold or settled offers use eight combined read guards.
+   Exercise mismatched owners, distinct databases and fresh decisions in
+   `consent_publication_inputs_share_only_the_checked_owner_and_guard`.
+   Read the signed body and action provenance together.
+   Count one signature verification per newly published control and no extra
+   verification to queue an unchanged prepared decision for incremental upload.
+   Preserve fresh checks on selection and the policy fence on replacement.
+   Exercise
    `consent_publication_reads_each_offer_once_and_rejects_missing_action` and
    `incremental_mailbox_revalidates_only_the_selected_consent_offer`.
+   When a duplex HAVE misses a known wrapper, recheck that exact identity
+   or consent binding after the wait and before upload. A superseded
+   decision must produce no upload or completion hint. Exercise
+   `duplex_control_miss_rechecks_a_replaced_consent_before_upload`.
+   In the incremental eight-offer loopback require eight live selections
+   on the first send and on repair with positive HAVE responses. Unchanged
+   confirmed offers require zero selections at 75 seconds. A missing HAVE
+   costs one additional exact check. Stop at the first sendable offer and
+   release all projections before waiting. A pending-only incremental page
+   can use up to eight individual parent guards to avoid inspecting a future
+   send. Full synchronous batches retain their single parent-page guard.
    Legacy file identity repair advances over at most 16 archive headers per turn.
    Read a manifest body only when its header matches the repair scope and its
    exact host and manifest still lack an identity. Preserve the page byte limit
@@ -1892,8 +3747,20 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Qualify scan completion against current source and semantic inputs, before
    and after work. Failed discovery keeps a separate bounded wait; it cannot
    acknowledge EOF or repeatedly hydrate the same blocked item on observer wakes.
+   At startup, after a host ACK and on repeated idle cleanup, validate
+   current ownership before testing the fixed-consumer retirement cursor.
+   Once caught up, issue zero pending-history selects. With 8,193 identities
+   and a full backlog, select eight reception rows or a retirement batch
+   of 128 plus one lookahead in under 3,000 SQLite VM steps each, with
+   zero sorts. Check the one-row tail separately in
+   `reception_page_and_retirement_start_at_their_own_frontiers`.
    With a group open, private delivery retries and file progress alone must
    issue zero channel custody queries and zero group operation refreshes.
+   In the outgoing intent and chat store tests, ten invalidations of a
+   hidden channel with 257 outgoing IDs must trigger zero copy count IPCs.
+   A combined restore reads that active channel once, with batches of 256
+   and one ID. Check late responses and a busy status reader. These mocked
+   calls measure requests only. Verify native visibility and IO separately.
    Verify a concurrent group change still refreshes historical copy counts
    and an open private chat receives fresh delivery status. Include pending
    page acknowledgement, installation and legacy notifications in coverage.
@@ -1912,6 +3779,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    admitted snapshot and retain its bounded follow-up. The contact controls in
    `frontend/src/store/chat.test.ts` and `rosterRefresh.test.ts` cover settled
    bursts, sustained input and retirement.
+   Chat expiry keeps one wake for the earliest known deadline and none
+   for an empty schedule. Two five-minute clock checks before the first
+   expiry must add zero message or ledger scans. Recompute on relevant
+   state or policy changes, on activation and when due. Preserve an earlier
+   clock check for the same deadline across intervening publications.
+   Exercise clock changes in both directions and owner retirement in
+   `frontend/src/store/rosterRefresh.test.ts` and `chat.test.ts`.
    Keep semantic scope through auxiliary listeners too: document and sync-status
    changes must not query every group, and status-only changes must not reload
    document inventories. Mixed changes retain every affected domain; unknown
@@ -1981,6 +3855,15 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    decisions, 64 unchanged checks require zero additional decision statement
    VM steps. The guard count remains unchanged. See
    `relay_decision_reuses_only_one_unchanged_manifest_and_follows_other_writers`.
+   For file completion, retain at most one manifest and committed source
+   without a unique completion. Keep the publication barrier and owner check
+   on each step. A different manifest, write, recapture, read failure or
+   unknown version requires fresh selection. Keep no event body or positive
+   completion. Across 64 unchanged negative reads, require 64 checked guards
+   and zero extra recipient selection VM steps. Exercise new signed evidence,
+   ambiguity, barrier replacement and account changes in
+   `file_completion_reuses_only_an_unchanged_negative_lookup` and
+   `indexed_file_consent_adoption_preserves_prior_work_and_fences_old_handles`.
    During a clean transfer, keep at most one optional file generation per
    admitted destination between steps. Compare current eligibility and the
    complete retry route set before reuse. Require zero scheduler decision
@@ -1988,7 +3871,44 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    and on failure, eviction, cancellation or completion. Startup and redial
    always begin with a fresh observation. This adds no idle work.
    Exercise `file_scheduler_continuation_rechecks_changed_inputs_and_live_refusal`.
+   For an active encrypted same-account copy or plain TCP transfer, allow
+   one 500 ms recheck after the first pending reply without a signed decision.
+   Release the socket and scheduling slot while parked. Further pending
+   answers use the 30-second fallback. Add no timer or idle work. Verify
+   `file_scheduler_rechecks_only_first_unconfirmed_plain_or_own_copy_pending`
+   and `account_file_own_copy_first_recovers_when_consent_precedes_manifest_open`.
    See `failed_file_routes_release_capacity_and_do_not_retry_on_unrelated_wakes`.
+   Require one file receive and media pass for a direct repair and the
+   matching endpoint observation. A different endpoint inside the cooldown
+   must wake a new pass. Exercise
+   `file_producer_coalesces_repair_and_route_but_keeps_the_next_endpoint`
+   and `route_change_during_file_work_survives_until_the_next_wait`.
+   On a blocked receive queue with complete coverage, a route interruption
+   costs one immediate pass. Reuse the pending deadline on the same worker.
+   In a 900-second simulated window with instantaneous passes and an event
+   every 20 seconds, require 44 route wakes and 8 deadline wakes, down from
+   44 and 90. The deadline times must match the run without those events.
+   Use one in-memory deadline and the existing queue lookahead without new
+   database reads or subscriptions. A ninth job, fourth eligible source or
+   incomplete inspection keeps a prompt continuation. With the same input
+   and every inspection incomplete, require 44 route wakes and 46 deadline
+   wakes. The first interruption at 20 seconds keeps the 21-second repair.
+   Each later interruption advances one repair to three seconds after the
+   pass. Exercise
+   `route_passes_preserve_the_blocked_queue_deadline`,
+   `partial_route_passes_advance_one_repair_without_restarting_backoff`,
+   `receive_repairs_respect_publication_local_work_and_partial_pages`,
+   `download_turn_checks_one_owner_and_keeps_the_pre_rotation_frontier`,
+   `attachment_recovery_keeps_current_members_replica_policy_and_rotation` and
+   `file_producer_retries_accepted_download_on_same_address_recovery`.
+   Compare actual wake causes and file receive database calls on a settled
+   host. Scheduling counts alone cannot predict physical reads.
+   A duplicate installed file card must check erasure and binding without
+   enumerating pending journal entries. For new cards, count distinct
+   pending reservations only if the transaction count could fill capacity.
+   A pending reservation still needs installation. Exercise
+   `duplicate_group_file_reservation_does_not_resync_confirmed_outbox` and
+   `incoming_file_wal_reserves_completion_and_erase_exactly_once_at_tight_cap`.
    Delivery recovery validates the installed outbox against the device and
    account once per replay. Qualify new message and receipt rows on insertion
    and pending journal intents on each recovery. Repeated idle recovery must
@@ -2026,6 +3946,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Track the previous public lease separately from private reachability.
    Recheck current private evidence before granting a reconnect pull on
    the same endpoint. Presentation tolerance must not mask a real lapse.
+   A private recovery registers one of at most 64 directed demands before
+   waking the account owner via its availability watch. A continuous lease
+   renewal requires zero extra turns. Exercise the startup snapshot, a new
+   lease and an independent pull without periodic repair in
+   `private_evidence_wakes_account_maintenance_once_and_preserves_independent_pulls`.
    Separate expensive provider inventory reads from lightweight protocol lease
    probes; cached endpoint hints grant neither presence nor admission. Events
    refresh the inventory promptly; providers without topology events need an
@@ -2038,6 +3963,15 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    one read at expiry. The fake-clock DriveActions test observes one initial
    read, one at expiry and no additional reads over the next minute. This
    bounds renderer requests, leaving native I/O cost to separate measurement.
+   In the group operation journal, select local source turns and remote
+   priorities from admitted nonterminal IDs. The pending budget is 128 across
+   operations and reservations. Empty selection must visit zero retained
+   operations even after restart. A pending status page may additionally
+   inspect lookup records and committed leaves. Keep at most one derived
+   ID per retained committed leave within the existing journal bounds.
+   Never copy unrelated terminal statuses for that page. Verify with
+   `source_selection_skips_terminal_history_after_failure_compaction_and_restart`
+   and `group_cleanup_waits_for_committed_leave_and_survives_reopen`.
    Retained terminal records do not justify fast observation. Use actionable
    demand and unfinished cursors, retain failed or capacity-deferred work and
    changes arriving during reads, then fall back to sparse discovery when quiet.
@@ -2053,6 +3987,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    pending keys before reading, decrypting, cloning or decoding bodies.
    Reject impossible attachment candidates before canonical history projection;
    selected candidates still require fresh protection and final eligibility.
+   Select locally authored keys before resolving custody candidates. Empty
+   pages and device-only rosters require zero full identity-history reads in
+   `channel_custody_empty_page_and_device_only_roster_skip_history`. Check
+   account acceptance in one pass over the current roster. Drop the temporary
+   account and device sets after candidate selection.
    A custody repair page can rule out a transfer when every reachable eligible
    member already has a verified witness. Keep the report cursor moving and
    recheck policy and route before sending. Read receipts and display-only
@@ -2073,13 +4012,163 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Exercise the actual turn in
    `channel_custody_retry_turn_verifies_shared_certificate_once_across_rows`.
    Display reads and subsequent repair pages check the stored bytes again.
+   After settling, read receipts, drafts, private notes, device labels and
+   information, call history, recall agreements, customization packs and
+   avatar overrides alone must cause zero extra group publication body reads.
+   Keep sync and UI notifications and the original repair deadline. Share
+   the membership document revision without retaining documents, starting a
+   timer or adding startup work. Require a fresh check on an unknown change,
+   a public profile edit, a group control update or a due repair. Exercise
+   `unchanged_local_publication_reads_no_document_bodies_after_settle`,
+   `private_device_and_personal_changes_leave_group_publication_asleep`
+   and `read_receipt_publication_only_invalidates_receipt_observers`.
+   With three settled groups, a device rename and five private change
+   notifications previously reopened nine bodies each. Require zero
+   on each turn. Count physical file reads separately.
    An identical local publication still checks its durable bytes
-   and repairs a missing or unreadable payload. For sticker proofs,
+   and repairs a missing or unreadable payload. A group access publication
+   reads its unchanged local control document once per turn. Keep the signed
+   revision floor if its body is missing or corrupt, and recheck on retry.
+   A pending directory preparation checks the tombstone without opening the
+   previous inventory body. Once ready, check the same revision before
+   loading its signed bytes and receipt together. Verify pending turns in
+   `group_inventory_directory_wide_frontier_receipt_is_atomic_and_recovers_after_merge`.
+   With optional history enabled and no sibling sources, an unchanged
+   directory publication reads one local inventory body and one activity
+   body. A wide directory without its local receipt still needs the merge.
+   Exercise `local_inventory_reads_once_with_activity_and_reopens_replaced_heads`
+   and `group_inventory_restored_exact_wide_head_recovers_its_local_receipt`.
+   For sticker proofs,
    compare the indexed chunk count with the manifest before opening chunk bodies.
+   At startup, after file changes and on five-minute recovery, group file
+   discovery looks up authored headers in batches of at most 16 within the
+   existing transcript page. Do not fetch bodies for this step. Missing IDs
+   cannot borrow another row's header. On error use ordered point reads.
+   Stop at the first incomplete admission and discard unused results.
+   In `group_file_sparse_repair_batches_authored_headers_in_transcript_order`,
+   32 additional missing headers cost two additional database reads.
+   Private destination retirement must leave the quiet deadline intact.
+   Exercise stale, failed and committed retirement in
+   `file_scheduler_preserves_candidates_and_clean_same_phase_boundaries`.
+   When a new signed relay acceptance has no completion and its exact
+   recipient job is queued, wake that job and publish progress. The next
+   refill at a quiet EOF must read zero historical headers. Keep the scan
+   wake for overflow, direct answers and other semantic changes. Exercise
+   `group_file_quiet_discovery_reopens_for_semantics_and_exact_request`
+   and `group_file_full_queue_request_survives_older_discovery_eof`.
+   An inbound decision must leave the authored scan asleep. Sampling its
+   inputs adds zero database reads beyond group authority. A preference
+   change still wakes the scan through the existing file watch.
+   Each download turn checks its owner once and selects at most eight jobs
+   with one validated lookahead that must not grow the result buffer.
+   Warm file selection, ticket ranges and rotation reads must reuse compiled
+   statements as bounds change. Check actual execution and reprepare counts
+   in `download_pages_reuse_prepared_queries_with_fresh_ticket_bounds`.
+   A completed policy scan with zero to eight pending
+   files changes no rows. A ninth requires one ticket counter update and
+   eight row rotations. On policy changes, reserve tickets once per nonempty
+   page of at most 128 offers. Keep manifest bodies and network work outside
+   this transaction. Exercise `download_turn_checks_one_owner_and_keeps_the_pre_rotation_frontier`
+   and `durable_download_work_is_bounded_fair_and_survives_reopen`.
+   One explicit decision on a settled queue costs one write commit with one
+   file ticket and zero unrelated rediscoveries. Read the policy generation
+   inside the download turn with no separate read guard. Fail the ticket
+   write and require no decision, generation advance or wake. A broad
+   preference change that missed its wake must still revisit both offers.
+   Exercise `one_attachment_decision_does_not_rediscover_other_offers`.
+   Select a signed download source within one complete consent scan before
+   dialing and one fresh scan afterward. Each scan keeps one candidate and
+   a page of at most 128 offers. The warm single-offer fixture takes five
+   connection reads per stage (down from nine), one metadata page and one
+   manifest body. No additional writes, timers or retained decisions.
+   Exercise `download_admission_selects_the_source_once_and_rechecks_after_dial`
+   and `download_admission_checks_every_equivalent_offer_before_routing`.
+   On a queued encrypted receive, count retained chunks even if a restored
+   group copy makes UI progress complete. Recognize a concurrent verified
+   save after chunk reclamation. Avoid reloading export rows to decide
+   transport progress. For cached media below the short custody threshold,
+   retain at most 256 file and peer retry hints in memory. Check only the
+   existing three-source page. After two unchanged attempts, eight unrelated
+   wakes inside the next minute must cause zero new source admissions.
+   Explicit pulls, a new revision and fresh demand for that file each admit
+   a new attempt. Keep up to 256 distinct file stamps on the existing watch.
+   Repeated demand for one file uses one entry. Eviction can advance the
+   fallback stamp. A late result must leave newer demand eligible. Exercise
+   `file_download_demand_preserves_late_wakes_and_bounds_history`.
+   With a returning sender, recover a three-chunk file in at most eight
+   background turns and keep its download retired after rediscovery. See
+   `cached_group_media_without_completion_recovers_signed_chunks_and_retires_work`.
+   Share the same 256 entries with signed downloads using ordinary
+   reconciliation, including files over 64 MiB. Keep range repair separate.
+   In `empty_signed_window_paces_large_source_without_parking_short_custody`,
+   two immediate background turns for an accepted large offer must make one
+   direct attempt (previously two) and admit the office on both turns.
+   An explicit pull must reach the direct source again. A decline must
+   prevent both attempts. For an already paced single-offer download with
+   no office fallback, the job after queue selection should take two
+   manifest body reads and 11 connection reads (previously three and 14)
+   in `download_admission_selects_the_source_once_and_rechecks_after_dial`.
+   These fixture counts measure local admission only. Keep live consent
+   and progress checks and check space before a transfer.
+   Scope a confirmed empty result to one source.
+   Leave the first 500 ms repair available. Eight unrelated wakes in the next
+   three seconds must add zero admissions for that peer. A queued turn
+   that discovers completion must read the active manifest once, as in
+   `encrypted_signed_pull_commits_a_window_in_one_transaction`. Recheck
+   progress and the original author prefix before each new request.
+   On consecutive empty rounds, double the 3-second per-source delay up to the receiver's
+   300-second idle repair interval without recording peer failures. In 9,000
+   simulated wakes 100 ms apart, admit ten attempts (63 at the previous
+   15-second cap). Ordinary wakes can be less frequent. Silent availability
+   changes can wait up to 285 seconds longer for eligibility at the cap. Explicit pull, fresh demand, progress and
+   route recovery bypass it. Selection of a new revision, author or retained
+   count must require zero database reads from the pacing check. A fresh
+   handshake observed between selection and the request can queue a recovery
+   wake. Require one source attempt across the initial turn and that immediate
+   wake, then a second after the publication grace. Verify that a fallback
+   address and a route arriving during the exchange remain distinct without
+   additional database reads. Exercise
+   `empty_signed_window_paces_only_the_unchanged_background_source`,
+   `empty_file_source_covers_only_the_route_used_before_the_request` and
+   `empty_file_source_skips_do_not_slide_the_deadline_or_block_new_work`.
+   Check the retained wait as well as source admission. Six directory
+   additions and one more observation of an existing listener should cause
+   zero download wakes. A new listener must wake the worker. With no
+   download pending, 32 participant observations in two bursts should
+   take zero database read guards. Preserve an office wake, new demand and
+   the first new listener after resuming. Exercise
+   `file_producer_ignores_directory_churn_until_a_listener_changes` and
+   `file_producer_empty_queue_watches_offices_and_retains_fresh_demand`.
+   Reuse the bounded roster and existing deadlines. Keep no extra
+   participant list across waits, startup scan or durable state.
+   Measure receiving and serving hosts separately when assessing live traffic.
+   Peers running older downloaders can still issue repeated requests.
    During one group attachment admission pass, read the signed decision once per
-   recipient and verify the retained file source once per manifest. A decline or
-   completion ends admission before custody lookup. Each network attempt checks
+   candidate and verify the retained file source once per manifest. Skip queued
+   recipients. Check the publication file and participant owner once per
+   16 manifest and recipient pairs, copying at most 32 KiB of signed bodies
+   with indexed lookups. Group consecutive offers only for the same author,
+   channel and ordered recipients. Release the database guard before verification.
+   Four manifests for five peers need two checks per repair and none at a
+   quiet end of scan. For open pairs, batch the exact dispatch lookups
+   under a separate file-book owner check after releasing consent. The
+   same 20 pairs need two dispatch reads instead of 20, with zero writes
+   and zero reads for an entirely closed page. A page of 16 checks against
+   64 offers must average fewer than 1,200 SQLite VM steps with zero
+   statement recompilations across changed bindings in
+   `group_custody_dispatch_queries_seek_the_exact_offer_and_file`.
+   Exercise
+   `group_file_refill_shares_one_consent_read_per_bounded_set_of_pairs` and
+   `admission_page_bounds_pairs_and_isolates_errors_in_manifest_order`.
+   Discard unused rows on suspension. Preserve per-recipient errors in scan
+   order and reload on the next pass. A decline or completion ends admission
+   before custody lookup. Each network attempt checks
    current consent, retained bytes and group membership again.
+   A signed relay replay at or below the stored recipient sequence must
+   hydrate zero group projections and write zero rows. Check the current
+   account, manifest and device first. Direct answers keep their separate
+   ordering rule. See
+   `group_file_refused_and_completed_cold_recipients_skip_outgoing_preparation`.
    Within one group upload attempt, repeat checks of an unchanged encrypted
    chunk source rehash the live manifest and read current retention in the same
    database callback. Decode and compute its transfer binding once per attempt.
@@ -2101,15 +4190,38 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Compute bounded metadata content digests at their mutation owner, lazily after
    invalidation, rather than cloning and sorting unchanged inputs on every query.
    Retain only the digest; include complete canonical content and owner identity.
+   For participant validation, cache the last historical announcement digest
+   or absence under both public device keys in the roster. Drop it on any
+   roster metadata invalidation or peer replacement. Eight unchanged checks
+   must require one lookup, including a missing proof. Verify the canonical
+   digest, conflict and authorized transition in
+   `historical_digest_reuses_only_the_same_peer_and_unchanged_proof`.
+   Continue to check live policy and all other authority revisions.
    For historical endpoints, share one digest of the full device keys and IP set
    across scheduling consumers. Invalidate it only after the encrypted save succeeds.
    Keep lease/route notifications, current permission and source checks independent.
+   For route discovery, private probes and account fanout, select one candidate
+   per cached device before proof and membership reads. A roster or persisted
+   snapshot winner requires zero fallback checks. One device with eight IPs
+   requires at most one shared-group decision per lookup, which can still visit
+   multiple groups. After eviction, recheck current authority. The dialer must
+   retain every verified alternate. Check
+   `invisible_cached_group_routes_do_not_hydrate_stamp_inputs` and
+   `routing_point_preserves_live_precedence_cached_ip_order_and_missing_results`.
    Poll the first candidate without waiting for a race tick. Check the
    first poll of a cooled route with both free and occupied endpoint admission in
    `historical_authentication_failures_are_paced_across_callers_and_fresh_discovery_recovers`.
    Keep the real fallback and cancellation cases for stalled handshakes.
    Reuse bounded endpoint history across producers. Skip fully cooled speculative
    work before launch and recheck at admission without a per-route timer.
+   Test host and network unreachable at 1,999 and 2,000 ms, both sides of
+   TCP establishment and protected admission in `slow_route_cooldown_`.
+   For one unchanged speculative endpoint with a four-second failed TCP
+   attempt and a producer every second, allow 18 to 21 attempts per
+   simulated hour in `slow_connect_retry_bounds_one_hour_of_repeated_speculative_tcp_failures`.
+   Check the successful connection reset, alternate endpoint and network,
+   short handshake ceiling and expiry without new work. Keep the existing
+   256 transient slots, without startup scans, persistence or extra timers.
    Test a stalled scheduled historical TCP connect against its eight-second
    limit within the ten-second round. Preserve the handshake budget on connect,
    and leave fresh, forced and ordinary dials outside this shorter limit.
@@ -2217,9 +4329,10 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    active history window. Loading feedback must settle without timers or recurring
    frame callbacks when bytes are delayed. Qualify cold upward scrolling by the
    movement of visible rows as well as the dimensions of the decoded image.
-   Reuse the viewport mutation observer for wheel reversals. Check the retained
-   row at most once per direct list mutation batch during active wheel input,
-   without scheduling another frame or timer. Match estimates to the
+   Reuse the viewport mutation observer for wheel reversals and late virtual
+   item measurements. Limit attribute observation to `data-known-size`.
+   Check the retained row at most once per list mutation batch. A measurement
+   alone must schedule no frame or timer. Match estimates to the
    virtualizer's rounded row measurements. On a fresh
    open, verify that reading starts at the newest rows without loading the
    oldest media to reach them.
@@ -2241,8 +4354,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    per cleanup transaction and one fixed interval per repository. It adds no
    startup scan, background wake or durable write. Check zero additional relay
    body reads for already classified Profile and consent controls during cleanup.
-   For one ordinary incoming envelope, query the Profile and consent keys
-   under one read guard. Authenticate each candidate separately after release.
+   For one ordinary incoming envelope, a miss on both Profile and consent
+   uses one read guard. Stop the pair statement on a Profile candidate and
+   check it after release. Require fewer VM steps than stepping both arms
+   on a cold Profile hit. A repeated warm Profile requires zero mapping SQL.
+   Check `semantic_page_defers_consent_without_caching_an_absence_on_rotation`
+   and `semantic_pair_reopens_consent_after_unusable_profile`. Keep both
+   256-key batches, the existing invalidation rules and all live checks.
    On an unreadable pair, allow one independent lookup per key. Check warm and
    cold misses and a malformed sibling with
    `semantic_pair_misses_share_one_read_and_corrupt_consent_does_not_hide_profile`.
@@ -2307,8 +4425,39 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Verify that they do not schedule continuous animation frames or compositor
    work. Use the [presence browser scenario](../frontend/e2e/person-presence.spec.ts)
    and native renderer sampling when the state is shown by a desktop WebView.
+   For foreground list recovery, reuse a single session-scoped grouping input
+   and the shared recovery scheduler. An unchanged order should trigger zero
+   layout measurements or animations. Measure mounted rows only on structural
+   changes in a visible window. Cancel motion on hide, minimize, retirement or
+   reduced motion. Start zero sidebar preview reads while hidden or minimized.
+   Reconcile each accepted presence snapshot in one pass. Renew deadlines
+   without notifying subscribers when the displayed state is unchanged.
+   Count online members once after applying all evidence to a group
+   snapshot. Avoid temporary arrays of online members. Check a 256-member
+   group, late metadata, expiry and replacement in
+   `frontend/src/store/presence.test.ts`.
+   Verify expiry, failure recovery and restoration with the
+   [sidebar bounds](decisions.md#show-online-contacts-first-in-the-sidebar).
 
 ### Chat view loading
+
+Keep a roster selector local to the mounted view. Reuse its result on an
+unchanged input array. On replacement, compare effective labels and bindings
+in one pass using the roster index. A route-only change must preserve the
+transcript and distinct contact count even when the device order changes.
+Preserve the first eligible account contact when resolving fallback names.
+Use the current raw roster for calls. A group photo needs no device fallback.
+For a montage, signed members keep their bindings and only the first nine
+account tiles affect rendering.
+
+Exercise twelve alternating route changes in `ConversationViewIdle.test.ts`
+and ten route or order changes in `Sidebar.test.ts`. Require zero extra
+viewport renders and sidebar commits with unchanged presentation. Check
+renames, sibling devices, offline folding and signed account changes.
+Search and invitation dialogs must open with current data after a renewal.
+Compare equal numbers of roster requests in a visible unfocused WebView and
+measure process CPU and physical reads separately. A React commit count
+cannot establish the installed application's idle budget.
 
 Keep conversation input, call controls and dialog triggers in the chat shell.
 After a conversation becomes usable, schedule at most three code imports
@@ -2499,6 +4648,14 @@ text, parameters and message content. IPC diagnostics count registered dispatch
 attempts by bounded command name, without arguments or results; they do not prove
 command completion or CPU attribution. Keep their collector and output disabled
 by default, and emit after releasing observation guards without adding a timer.
+During the [opt-in site breakdown](ARCHITECTURE.md#operational-logging-and-diagnostic-exports),
+sample existing connection counters under the guard and report only after
+release. Use at most four scalar status calls per measured guard and none
+outside the site budget. Preserve the normal rankings, the 1,024-site bound
+and observer loss accounting. Check cold and warm reads with
+`pager_writes_distinguish_committed_updates_from_reads_and_noops` and
+ranking and resets with `pager_details_keep_cache_activity_separate_from_call_frequency`.
+
 Operational logging performs no idle sweep. Desktop retention uses two ordered archives
 plus the active volume, and diagnostic reads consume at most 64 KiB of input across
 those files. Desktop records are capped at 8 KiB and a failed write retains only a counter.
@@ -2581,8 +4738,19 @@ Retain at most 4,096 temporary matches per selection and reuse the existing
 members in a scope, widen to the affected group. Full repair remains the
 fallback for queue overflow. No timer or persistent state is added.
 `group_recovery_unrelated_routes_leave_quiet_groups_parked` exercises the
-real scheduler and loopback connection. `group_recovery_route_scope_coalesces_and_keeps_fresh_group_work`
+real scheduler and loopback connection. After initial settlement, require
+zero further plaintext, group metadata and join history scan entries on
+both arrival and removal of an unrelated device. Both wakes must still
+check sibling membership. A matching member must still receive a dial.
+`group_recovery_route_scope_coalesces_and_keeps_fresh_group_work`
 covers member selection and concurrent queue entries.
+
+In `failed_group_repair_does_not_revisit_a_quiet_group_before_its_deadline`,
+one refused loopback connection must retry its own group with zero new
+plaintext discovery passes and zero join-history selections for a quiet
+group after both scans settle. Advance through the five-minute deadline
+and require both scans and the quiet group's own repair to run again.
+Measure connection visits and physical reads separately on the desktop.
 
 Production `node::session::request_sync_turn_paged` negotiates bounded range turns.
 Only unsupported old peers use private `request_legacy_turn_paged`, capped at 200
@@ -2615,9 +4783,28 @@ children, drain pending batches through the existing continuation deadline.
 An internal comparison page must not notify local input or restart plaintext,
 metadata, join history and membership work. Count both the final response
 and the start of its queued continuation. Neither may rescan retained
-messages or files solely for comparison progress. The two-batch loopback
-regression requires one local pass across eight empty More replies and
-a second pass on fresh input even after the peer disappears.
+messages or files solely for comparison progress. The loopback regression
+requires one local pass across twelve empty preparation replies and a
+second pass on fresh input even after the peer disappears.
+The initial batch and its first continuation may run immediately. When
+all four replies in a targeted continuation say the remote range is still
+being prepared and there was no reception, defer that group's next narrow
+turn for 500 ms on the existing scheduler. If the whole batch following
+that delay again reports only remote preparation, require a three-second
+wait before each further unchanged batch. Check both deadlines and the
+local work count in
+`group_recovery_continuation_skips_both_local_scans_until_fresh_input`.
+A preparation reply can advance the remote index. Measure time to
+convergence on large histories separately from callback reductions.
+Skip delayed groups before selecting the eight ready groups. Fresh input, route repair and ordinary
+comparison progress can advance the deadline. A local retry at the same
+time still runs local work. Exercise
+`group_recovery_continuation_paces_only_remote_preparation`.
+Measure zero-apply continuations by preparation side and pending direction
+using the [group counters](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+Use one existing collector update per turn, with no extra wake, storage read
+or protocol round trip. Check `group_continuation_separates_forward_reverse_and_both_after_the_reply`
+and `group_more_phases_are_sparse_and_reconcile_in_the_same_window`.
 A fresh notification still
 advances local work while a remote exchange is held. Recheck membership,
 sharing, live presence and current routes before dialing. Preserve independent
@@ -2659,11 +4846,13 @@ own bounded preparation path.
 In `exhausted_recent_page_returns_warm_range_before_disconnect`, a ready
 recent page without a cursor must allow the next same-scope range checkout
 to reuse its original token without rebuilding any pages. Retain the
-snapshot for outstanding older-page cursors. A concurrent recent-only
-return with untouched source and receiver builders and no checkpoint must
-preserve an already parked complete source for the same scope and exact
-metadata stamp. Check the original range token after both requests finish
-in reverse order. Preserve checkout validation, cache charges and age.
+snapshot for outstanding older-page cursors. Return a concurrent recent
+page or unfinished range after a complete source for the same scope,
+exact stamp and repository binding. Require the original range token when
+the returning selection has no snapshots, checkpoint or unique receiver
+progress. In `range_partial_preparation_survives_reconnection`, require
+a returning remote checkpoint to survive instead. Preserve checkout
+validation, cache charges and age.
 Add no cache slots or timers.
 In `production_pull_finish_is_acknowledged_and_stream_remains_reusable`,
 a separate responder for the same peer must check out the completed index
@@ -2671,6 +4860,17 @@ as soon as the pull acknowledgement arrives. Require the same token and
 zero additional preparation pages across repeated pulls on the open stream.
 For bidirectional turns, release only after both sides report completion.
 Keep partial and limited continuations pinned and revalidate on reuse.
+For a new receiver checkpoint, read the pinned root once at construction.
+Recheck a retained checkpoint before reuse. After a reply, validate the
+reader again and use the matching root for a root reply only. Descendants
+still require their own lookup. Preserve the retry frontier on read failure.
+Exercise `failed_reader_does_not_consume_frontier_or_claim_equality` and
+`reader_retry_does_not_double_count_overlap_or_mark_cold_repair_warm`.
+For a SQL range point read, qualify the live view in the same statement
+as the summary or membership test. Only a live view can yield an empty
+result or require compressed path reconstruction. Exercise
+`sql_range_distinguishes_missing_nodes_from_retired_views_in_one_lookup`.
+
 A page inserts at most 32 IDs in one transaction; failure leaves the prior root
 unchanged. Sort only the incoming page and insert its IDs. A fresh lane
 gets both bounds from that page and needs no neighbor queries. Otherwise
@@ -2748,7 +4948,12 @@ verified runtime scope, test profile and remaining cold-index limitations.
 Retained range plans account heap separately from derived SQL storage: enforce
 32 MiB idle heap, use a 512 MiB soft disk LRU and permit one oversized SQL plan
 to progress. Cache charges must be indexed scalar lookups, not repeated COUNT
-or SUM scans. Cap pending and blocked range frontiers at 4,096. Negotiated
+or SUM scans. Charge the ID and node tables once per nonempty committed
+page. Count new rows at 256 bytes each, including the first leaf in every
+lane. Replacing an ancestor adds no storage. Verify against actual row counts
+on both lanes, including rollback and bounded clearing, in
+`cache_charge_covers_sql_range_rows_without_recharging_replaced_nodes`.
+Cap pending and blocked range frontiers at 4,096. Negotiated
 ordered causal repair uses at most 32 dependency anchors and bounded ascending
 source-rank windows; it must not replay an entire old prefix for every warm gap
 or declare equality before a fresh Merkle check.
@@ -2766,6 +4971,55 @@ Only the current owner schedules continuation, so account fanout does not also
 wake generic group recovery for the same unfinished exchange. Phase coalescing
 must yield before a remaining allowance falls below the next phase's minimum;
 it must never turn a valid full budget into an invalid sub-budget.
+
+After selecting the last journal page, require zero additional local
+maintenance turns solely from fanout completion, deferral or retry. Inspect
+at most 128 entries and one lookahead key per page. Retain one refill flag
+for outstanding work until there is queue space. Exercise
+`account_fanout_retirement_does_not_rescan_a_settled_journal`,
+`account_fanout_refill_tracks_unread_pages_and_overflow_only_while_admissible`,
+`journal_refill_cannot_starve_behind_unfinished_groups` and
+`stale_fanout_handoff_preserves_concurrent_overflow_rewind`. Coalesce
+ordinary refills across 32 released slots and count the two active workers
+against the available space. The stalled queue exception keeps the same
+128 queued and two active limits with one saturating deferral counter.
+Bound their combined occupancy to 129 even across an independent dirty
+turn. At the limit, require zero additional capacity-driven scans. Keep
+the cursor at the first gap while still refreshing newer revisions of
+pending groups within the same 128-row page.
+Keep at most one return cursor across worker overflows. Exercise a second
+deadline with 128 limited groups and require the next unseen group to run
+before the first overflow retries.
+
+On startup and during retries the two account workers together admit at
+most 64 selected history IDs and 64 pre-upload probes per rolling 30 seconds.
+This window is independent of the channel control worker. Apply the same
+two-page background pace and upload rule. Keep two bounded timestamp queues,
+one last upload time and one deadline for the account queue, one fixed-size
+relay cursor per pending group and at most two active decisions. The cursor
+retains a count and source binding for up to five minutes without renewal.
+When 128 retries already depend on history and the first worker exhausts
+the next window, admit zero of the other 127 on the old deadline. Select
+the new release for the timer. Verify new revisions, route changes and
+eventual resumption in
+`account_fanout_parked_groups_follow_the_shared_history_deadline`.
+A multi-recipient recovery can read one channel source before selection.
+A refusal before selection must avoid even this read. No periodic work runs
+for an empty queue. Grant live priority only to the original 15-second
+request. A long recovery can take more windows. On budget refusal, resume at
+the first unfinished recipient, including when the other worker exhausts the
+window between recipients. A failed route yields its place. Neither position
+grants authority or proves delivery. Check this separately from interactive
+delivery. Exercise
+`account_recovery_shares_history_limits_and_rotates_only_attempted_relays`
+and `account_recovery_keeps_completed_prefix_when_another_worker_exhausts_the_window`
+and `account_recovery_resumes_partial_recipient_beyond_view_capacity`.
+Require a stable three-recipient traversal to visit only the remaining
+three, two and one positions across budget interruptions in
+`account_recovery_budget_resumes_a_finite_relay_suffix`. Keep the full
+rotation on scope changes and failure. Run the loopback check
+`control_history_budget_limits_account_recovery_even_with_a_confirmation_target`
+alongside the interrupted publication and segmented repair fixtures.
 
 Relay mailbox delta cutoffs use the mailbox's indexed maximum commit ordinal,
 not the event domain's global ordinal. An append to another mailbox therefore
@@ -2793,9 +5047,46 @@ limits until the first remote page. Add no persistent records or idle work.
 Exercise source and epoch rollback, session and scope mismatch in
 `publication_rejection_distinguishes_stale_proof_from_unreadable_bytes`.
 
+For initial account and group control publications, keep at most one
+optional partial hint per mailbox in a separate FIFO of 64 entries,
+128 KiB total keys and values and 2 KiB per sealed value. Keep the
+128-entry, 2 MiB completion reserve intact. Attempt one save only on budget refusal after at
+least 16 acknowledged history rows in that stream on an established mailbox.
+Use three sparse counters in the existing host work summary. Add no timer, startup
+scan or per-row writes. Use one read guard across all three buckets
+and one transaction for each promotion or removal. An identical save
+must leave warmed SQL statements reusable. Exercise isolated eviction,
+rollback and recovery in
+`interrupted_publications_evict_only_prefixes_and_promote_atomically`
+and `legacy_prefix_moves_only_if_the_validated_bytes_still_match`.
+In `control_history_budget_reopens_after_confirmed_prefix_without_claiming_completion`,
+stop at 64 of 71 rows and reopen the sender's profile. Fill all 128 reserve
+slots in the upload case and check each one after reopening. Require seven
+remaining probes, then zero on the completed retry. Check gaps, rollback
+and cache pressure in
+`interrupted_dispatch_cannot_certify_a_receipt_or_bridge_unacknowledged_ranks`
+and `completed_publication_prefers_free_reserve_space_and_preserves_fifo_at_capacity`.
+
+For optional history tracing, reuse the existing 1,024 custody slots and
+nonblocking observer. Allow five flags per slot and eleven cumulative
+counters. Add no persistence, wake or query. Check collisions and disabled
+observation in `held_log_keeps_captured_work_counts_and_disabled_owner_emits_nothing`.
+In `control_history_budget_reserves_one_pair_for_cold_and_cached_segment_repairs`,
+require six probe admissions, two repeat probes after revocation, four
+confirmed uploads across two relays and zero repeated confirmed uploads.
+On the third relay require three account probes with one repeat, three
+negative replies and two confirmed parts. A previous group observation
+cannot establish a prior account upload. Count overlap only on the first
+probe by the second recovery worker for the exact tuple in a resident slot.
+
 Exercise `interrupted_publication_keeps_contiguous_dispatch_across_append`
 with a break after 19 acknowledgements, completion, cache eviction and one
 append. The new message must arrive with zero probes for the 37 older messages.
+Repeat with the append between cancellation and resume in
+`interrupted_publication_preserves_ranks_when_append_precedes_resume`.
+Finish the old cut, publish the concurrent append, then evict and append again.
+Require zero probes for the acknowledged prefix during recovery and for all
+38 older messages after eviction. Keep the existing rank and receipt limits.
 
 Ordinary signed-control replay also retains More/Limited in its existing pending
 sweep. Clean continuation uses 500 ms without spending failure backoff; blocked
@@ -2804,10 +5095,33 @@ failure policy. Completion alone removes that group's pending control work.
 For metadata wakes retain at most one active page of 32 group IDs and one
 page of subsequent changes. Retire the selected IDs when the page finishes.
 A single metadata wake after settling must dispatch only the named group.
+Consume at most 256 notifications per wake. The `control_metadata_` tests
+require one dispatch per distinct group in a queued burst, a second pass for
+a change during preparation and one broad repair on lag or a 33rd group.
 `accept_owner_metadata_replays_one_group_without_postponing_full_repair`
 checks dispatch counts through the original five-minute deadline.
 `control_metadata_keeps_unrelated_retry_and_broadens_on_lag` covers the
 pending cursor and missed inputs. The owner adds no timer or database state.
+Exercise both wake orders in
+`direct_control_routes_keep_metadata_independent_of_roster_cooldown`.
+An ordinary route change cannot consume the immediate metadata scope or
+turn a retained group into a full replay.
+
+Exercise `control_retry_targets_` for mixed healthy and failed members
+and for 33 unfinished groups with 33 members across hint expiry. Keep
+one numeric offset, a history dependency flag and an optional retry
+deadline with each existing pending group. When another group spends
+the next history window, require zero metadata preparations and zero
+dispatches across 33 parked groups. Resume on release. Fresh inputs and
+independent direct retries still run. A 500 ms continuation in one group must perform zero
+preparations for another group on its five-minute limit, including when
+the skipped IDs span a page. Expiry or overflow
+may cause a fresh check, but cannot restart every sweep at the same peer.
+A retry should make zero new connections to the completed direct peer.
+A fresh sweep must reach it. The control worker can hold at most 1,024
+device identities (64 KiB of keys), released with its bounded retry state.
+Keep direct and relay work independent and rotate a blocked relay recipient
+under the [existing scheduler](architecture/scheduled-work.md).
 
 For direct control routes retain one endpoint observation per ordinary device
 in the current bounded roster. Replace the snapshot on each observation.
@@ -2815,9 +5129,82 @@ Compare only changed routes against the in-memory book, with at most 32
 groups per lock and 4096 group and member entries per wake. Fall back to
 paged recovery on contention or overflow. An unrelated device must cause
 zero control dispatches on an available book within budget.
-`direct_control_routes_ignore_strangers_and_select_exact_recipients`
-checks route scope and credit. The failed-control loopback test checks that
+`direct_control_routes_ignore_strangers_and_select_exact_recipients` and
+`direct_control_routes_keep_scope_when_maintenance_observes_the_change_first`
+check route scope and credit under both wake orders. The failed-control loopback test checks that
 one member's return leaves the healthy group at its startup count.
+
+Private proof and route writers each keep at most 32 changed device key pairs
+in memory, 4 KiB of keys and at most 64 one-byte change tags in total.
+Record them after successful commits only.
+Retire old keys on overflow, shared invalidation or owner drop. A control
+observation examines at most 64 changes and does no additional database I/O.
+Keep custody's private route observation independent. For live roster changes,
+exercise `channel_custody_relay_endpoint_changes_leave_member_repair_settled`.
+Eight endpoint changes for one unchanged office must cost zero extra member
+repair turns and zero blocking projection reads. Control publication still
+observes each route change. A signed role change must reopen repair. Exercise
+`direct_control_routes_scope_persisted_proofs_and_endpoint_changes` and
+`route_changes_preserve_independent_cursors_and_report_gaps` with startup,
+coalesced writes, identical observations and recovery after a gap.
+
+Also exercise a stable ordinary participant with six added directory
+addresses in `channel_custody_member_introductions_keep_settled_repair_asleep`.
+Require zero extra projection reads and zero custody sweeps, down from
+six of each, while control publication observes all six. A listener
+move must still reopen repair. In
+`group_recovery_local_pressure_defers_repeat_wakes_without_losing_route_change`,
+require zero new connections after a directory introduction during local
+deferral and a successful connection after a network change. Reuse the
+bounded roster, current retry table and existing deadlines. Keep no
+additional snapshot after computing the scheduling digest. These counts
+measure work admission, not disk bytes.
+
+Use the same journal to count writes under the existing guard. Retain
+three counters per writer batch and six per summary window. Report at
+most once per changed batch after releasing the guards, with no extra
+storage reads. Verify duplicate and rejected proofs in
+`discovery_snapshot_classifies_only_committed_proof_writes` and the
+288-byte limit for all six fields in
+`proof_writes_are_sparse_and_independent_of_sweep_admission`.
+
+In `direct_control_routes_ignore_signed_renames_but_keep_simultaneous_endpoint_changes`,
+eight rounds of sibling, member and office renames must yield 24 visible
+directory revisions, no control work and no deadline. A simultaneous
+member move selects its group. A gap after 33 writes requires full repair.
+In `direct_control_routes_coalesce_known_sibling_ports_without_hiding_new_bindings`,
+eight more signed sibling port changes and one observed by a group edit
+share one follow-up at 30 seconds, within 1 ms. Keep the edit immediate.
+A new IP or sibling binding bypasses this delay. Reuse the office deadline.
+No additional startup scan, database read or worker is allowed.
+
+During a blocked control history window, eight new cached addresses for
+one office must require zero immediate group preparations and one full
+repair at the original release. Include a ninth cached address in the
+same maintenance notification as a direct member move. Select only the
+member's group before release. Retain one pending deadline and one eligibility time
+on the existing subscriber. Reuse its timer and clear pending work on
+full invalidation, release or owner drop.
+
+Exercise `office_endpoint_bursts_coalesce_without_postponing_members_or_role_changes`
+with credits available. Start with an existing office. After the first
+prompt address change, eight more live address or signed port changes
+must trigger zero immediate full sweeps and a single follow-up at 30 s
+(within 1 ms of timer resolution). A member move and one more address
+change in the same roster notification still select only that member's
+group immediately and leave the original office deadline unchanged.
+A second office or role change must bypass this delay. After settling,
+61 seconds without another input must produce no additional wake.
+Use the existing control roster map, at most 1,024 entries including
+offices. Keep only the account and online state for each office key.
+Do no extra database reads or startup scans.
+
+The control worker retains at most 32 additional group IDs (1 KiB of keys)
+while roster work is delayed. Merge them at the existing deadline and
+discard them on release or broad invalidation. The union with ready groups
+must still fit one page. Overflow uses the normal full sweep.
+`direct_control_routes_coalesce_only_affected_groups_during_cooldown`
+checks that duplicates fit and a shared change cannot be lost.
 
 Destination recovery separates positive remote storage evidence from signed
 recipient confirmation. After a fresh exact-event Have, subsequent unfinished
@@ -2884,6 +5271,38 @@ retirement checks. A candidate without a cache stamp cannot satisfy an exact
 stamp lookup. Exercise both sides of the handoff in
 `range_partial_preparation_survives_reconnection`.
 
+When a second control mailbox for the same recipient and conversation
+can use the first mailbox's completed selection, require zero additional
+selection row inserts. Confirm both deliveries independently in
+`control_history_reuses_the_local_selection_across_mailboxes`. Keep
+the four upload slots and existing prepared view limits. Measure actual
+replay traffic and physical reads separately from these fixture counts.
+
+Exercise the same local history with two independent authenticated routes
+while the first publication is still waiting for capacity. In
+`interleaved_control_replays_share_preparation_but_keep_independent_receipts`,
+start with a ready 39-row selection. Each route must check 16, 16, 7
+and then zero wrappers. Count all metadata work, including candidate
+pages examined before budget refusal. Allow at most 16, 16, 7 and zero
+row visits per route. In the loopback fixture the second route's first
+attempt takes 16 visits and 44 read guards. With a shared selection but
+speculative lookahead it took 32 visits and 47 guards.
+Both routes must discover a subsequent append without probing earlier
+wrappers. Shared readers occupy existing slots and add no timer,
+persistent hint or startup scan.
+
+In `control_history_budget_keeps_a_parked_page_across_unrelated_route_refreshes`,
+interrupt a 55-row publication after each of three 16-row pages. Evict all
+four upload owners between attempts. Rename another device after parking
+and change its nonzero port before the next eviction. Require exactly 16
+metadata visits on each of the first three attempts without another
+selection pass. A new device requires fresh preparation. Expect 16, 16, 16,
+7 and zero remote probes. Exercise append, departure and physical erasure
+on both ordinary and interrupted plans in
+`ready_history_retention_revalidates_append_leave_and_physical_erase`.
+Keep the existing scope and byte limits. No new worker, startup scan,
+stored data or additional binding query is needed.
+
 Preparing an already committed Ready selection is read-only. Parking may release
 its in-memory reducers, but a subsequent no-op preparation must not serialize that
 compact shell over the persisted classified/legacy resume capsule. Restoring a
@@ -2891,17 +5310,79 @@ parked owner reloads the committed capsule before extending its finite source cu
 Failed saves remain unready and follow the existing fail-closed reload path.
 
 Group inventory and name-only UI lookups read the descriptive header installed
-by signed profile admission. Publishing a member name loads zero profile bodies
-regardless of avatar size. Bindings for those members and a known custody holder
+by signed profile admission. The desktop nickname repair reads one header
+when both local names agree. Eight unchanged checks require eight connection
+reads and zero profile bodies, with no new cache, timer or startup work. A
+changed value must pass body verification before projection. Check
+`own_profile_name_repair_reads_no_unchanged_bodies_and_verifies_changes`.
+Publishing a member name loads zero profile bodies regardless of avatar size.
+For the first 256 selected devices, resolve current bindings in member order.
+Deduplicate accounts within this publication and read one indexed header
+page per 64 distinct keys. A page uses one connection guard and one SELECT.
+Empty input needs neither. Keep only seven SQL shapes, rebind all slots
+and discard the answers at the end of the group. Use the original device
+order and per-device fallbacks for missing names. A storage failure defers
+the whole publication. No startup scan, maintenance timer or persistent
+cache is added. In
+`inventory_profile_names_deduplicate_accounts_and_recheck_each_publication`
+256 occurrences of one account need one guard and 256 distinct keys need
+four. Exercise the indexed plan, shorter padded page and storage recovery
+in `inventory_profile_name_page_rebinds_and_recovers_after_storage_failure`.
+Check the real publication, lock order, distinct names on two devices
+of one account and their replacement by a signed profile in
+`group_inventory_releases_channels_before_profile_lookup`.
+Bindings for those members and a known custody holder
 use exact identity lookups, preserving conflict and role checks as unrelated
 discovery history grows. Mailbox watch setup derives only the locator; file
 custody confirmation uses the ID of the exchange that supplied the outer event.
 
-An opened retained receipt whose original is absent can retain its three immutable
-IDs in the profile delivery owner (at most 128 entries). Receive turns consult
-current delivery indexes before loading the body again. Finding the original
-requires authentication again. Eviction or reopening resumes normal processing.
-Only a durable terminal outcome retires the pending receipt.
+Before opening bodies, the receive repository may reuse up to eight complete
+ID pages of at most 128 entries for the current source epoch. Match the
+owner, conversation, purpose and both limits. In
+`receive_retry_overflow_preserves_eight_unchanged_pages`, nine unchanged
+requests in cyclic order require nine metadata selections initially and
+one per subsequent pass, with zero body reads or write commits. Keep
+excess requests eligible. On a changed source, select again.
+
+After failed DM opens, keep at most eight volatile receive scopes of 128
+immutable event IDs per node. Each scope records one peer's public identity,
+sibling eligibility and a fixed 30-minute recheck deadline. On existing
+receive wakes, skip a repeat only while these inputs and both session chains
+are unchanged. A durable session advance, including a recovered send or a
+sibling copy, releases that peer's hints. A new event bypasses the wait.
+Expiration and restart return to ordinary admission. Never defer
+on a storage error or infer processing, permission or delivery from a hint.
+
+In `quiet_relay_pull_skips_only_blocked_sibling_messages_until_session_change`,
+after the initial 57 reads, three quiet offices must add zero body reads
+per turn (previously 171). Keep all 57 pending and recheck on session change.
+In `deferred_dm_rechecks_a_real_reply_after_the_sender_session_is_installed`,
+eight unchanged retries add zero reads and the first retry after commit
+delivers the response once. Queue selection and control projection still run.
+Measure actual host reads separately using the
+[aggregate receive counters](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+
+When several relays return the same receipt work, consult one current author
+binding per waiting conversation before reading any retained body. The delivery
+owner can defer at most 128 exact IDs in each of eight conversations for up to
+30 minutes from the first observation. Hold no payload or delivery authority.
+Recheck on proof or account changes, original mapping changes, and delivery
+or remaining-destination updates. Do not defer a failed storage operation,
+an incomplete referenced event lookup, a new ID, or an incoming direct control.
+Expiry and restart restore ordinary admission. Keep the pending queue
+and its fair rotation. Only durable terminal evidence retires work.
+
+Both receive owners use the same bounded admission rule, with independent
+storage and invalidation. On overflow, process excess work normally and
+leave unexpired waits intact. A cyclic scan of nine conversations with 129
+IDs each should revisit only the 137 overflow entries on each warm pass.
+Exercise `cyclic_overflow_rechecks_only_excess_work_and_reclaims_expired_pages`.
+
+In `quiet_relay_pull_skips_only_blocked_sibling_messages_until_session_change`,
+three quiet offices must add zero body reads for 44 previously examined
+receipt envelopes. Check expiry, proof replacement, missing originals, fresh
+evidence and errors in the `retained_receipt_` and `receipt_retirement` tests.
+The test counts body loads separately from selection and control work.
 
 Receipt collection can retain its authenticated stream across the same finite
 four-turn continuation batch. It releases the stream on completion, Limited,
@@ -2939,6 +5420,61 @@ This bounds binding lookups only. It does not cap the number of history refreshe
 
 ### Group evidence and direct offer reads
 
+Use one read guard for the revision, kind index, published order and
+destructive revision of a raw group selection and its derived receipt when
+they share one connection. Release a separate source connection before
+reading the receipt. On demand retain one page of up to 16 complete raw
+observations per open repository (at most 8 KiB for the page and entries).
+Check the exact conversation, writer epoch and MAIN version at every use.
+Evict the oldest entry at capacity, clear the page before admitting a new
+source and release it with the repository. Unavailable evidence requires
+fresh reads. For the two ordered passes over 16 unchanged groups, require
+16 then zero conversation metadata queries. One additional group must
+evict only the oldest. Check retirement and independent owners in
+`group_selection_reuses_one_publication_page_without_hiding_source_changes`.
+Retain one schema version per open node after successful validation.
+No startup scan, timer, persisted record or authorization decision is needed.
+
+In `warm_group_views_check_each_source_once_and_refuse_stale_publication`,
+eight warm directory reads including the final inventory checks must use
+24 read guards. Eight authorization views with an inline
+frontier must use eight with no schema validation transactions
+or event body reads. Check [SQLite's schema version](https://www.sqlite.org/pragma.html#pragma_schema_version)
+alongside the lookup. A missing companion table must still fail the read.
+Preserve the separate receipt lookup for wide frontiers. Test a changed
+raw control, retirement and repair. Across 16 unchanged repository source
+checks, require a single metadata query including the cold observation.
+Exercise index loss, order withdrawal and rebuild in
+`published_generation_observes_committed_source_and_retirement`.
+These limits cover synchronous local work. Attribute installed-app traffic
+and physical I/O independently.
+
+For a local group observation, reuse the directory proofs in history and
+owner lookup. Check the visibility mode once under the privacy guard.
+Keep only eligible roster additions and, in invisible mode, the full
+identities of eligible owners. Drop this working set after the observation.
+Exercise public, hidden, granted and revoked access in
+`group_proof_snapshot_borrows_directory_proofs_and_rechecks_owner_visibility`.
+An unchanged maintenance turn still reads zero document bodies after settling.
+Repair and a change of inputs must re-evaluate the evidence.
+
+A file offer can request either the first retained alias or an exact
+conversation. Rebind each transcript header lookup to the current key.
+In `received_lookup_alias_and_conflicts_remain_exact`, require zero
+recompilations and sorts and fewer than 100 VM steps per lookup on
+average for each shape, including misses. Deleting the first alias
+must expose the next one. Check an indexed plan before and after
+collecting statistics. This budget covers the header search only.
+
+Exercise global, conversation and file header pages in
+`file_selector_is_scoped_metadata_and_deleted_ordinals_cascade`.
+Vary the page budget and seek past the final ordinal. Each page must run
+the current query with no recompile, sort, full scan or body read.
+The small alias fixture allows fewer than 150 VM steps per call on average.
+In `metadata_page_misses_seek_past_concentrated_history`, a missing scope
+among 2,048 headers must cost fewer than 100 VM steps before and after
+planner statistics are collected.
+
 Count zero-apply rounds by outcome before tuning recovery. Compare completed
 rounds separately from continuation, limit and rejection counts. Exercise
 `zero_apply_turns_partition_the_total_once_even_when_flags_overlap`.
@@ -2947,10 +5483,53 @@ For an unchanged author with ten offers, 32 repeated first-page requests
 must execute zero additional offer selects. Continue checking the owner and
 source on every request. Overlapping and trailing pages must see the suffix.
 Exercise `consent_offer_scan_reuses_small_author_window_and_observes_changes`.
+Seek the file or author ordinal index for a single-filter offer page.
+Keep the combined file and author query eligible for its compound index.
+Preserve the original row and byte limits.
+In `offer_pages_seek_past_unrelated_files_without_recompiling`, require
+fewer than 200 SQLite VM steps per unfiltered or single-filter query shape
+across the 64-file fixture, no sorting or recompilation for those shapes,
+and no manifest bodies for any shape. Check the last file,
+absent keys, first and subsequent pages, and deletion on a warm connection.
+The same bounds apply when starting or resuming a transfer after idle.
+
 Single manifest reads copy at most one bounded body and its digests inside
 the guard. Verify and decode the owned bytes after release. Keep page reads
 bounded to one raw body at a time. Exercise
 `manifest_body_statement_reuses_compilation_and_rechecks_current_binding`.
+After the active owner check, use one indexed statement for the exact event,
+canonical snapshot and bounded body. Return no body on an event mismatch
+or an invalid size. In the 64-file fixture, a hit and miss together must
+take fewer than 400 SQLite VM steps. Check the current
+account, deletion, aliases and binding corruption with
+`exact_offer_manifest_checks_one_owner_before_reading_the_body`,
+`display_aliases_keep_the_established_file_transfer_binding` and
+`account_adoption_fences_old_book_without_importing_former_account_offers`.
+
+Changing file keys must not recompile either the manifest lookup or the
+explicit decision query. Check SQLite's reprepare counter on the bundled
+library with \`file_decision_reuses_the_plan_across_missing_offers\` and
+verify live policy changes in \`consent_publication_reads_current_policy_once_per_offer\`.
+Cache only the query plan. Preserve the current decision and repair deadline.
+
+A receive turn reads download and local preparation demand under one
+account guard. Empty or expired withdrawal queues require no per-office
+lookups. Follow the transcript continuation without an extra terminal
+file deadline read. Each media index can retain one inactive collection
+observation until the next source commit or the five-minute repair
+deadline. Check the writer fence without waiting. A busy fence falls
+back to storage. An active empty page still requires durable completion.
+Exercise `withdrawal_turn_skips_empty_and_expired_queues_but_checks_live_relay_receipts`,
+`idle_gc_rechecks_after_repair_or_another_handle_schedules_work` and
+`file_deadlines_check_the_last_header_without_an_empty_tail_read`.
+
+For up to 128 pending file receives, size the runtime order to the pending
+IDs. An empty queue allocates no ID slots. Listing conversations must skip
+completion probes. Only the selected conversation checks its completions.
+Keep fair rotation, cleanup rollback and the larger queue's indexed fallback.
+Exercise `file_receive_empty_candidate_turns_do_not_commit_or_rewrite_scan`,
+`file_receive_idle_tail_preserves_order_without_durable_rewrites` and
+`file_receive_interleaved_tail_retains_cross_conversation_fairness`.
 
 When comparing a group frontier, receipt or source proof, collect up to 32
 IDs outside the connection lock. Check them in order under one read guard
@@ -2968,9 +5547,41 @@ document invalidations require zero migration pages, certificate builds
 and body reads. If event history is missing, keep following projection
 changes and publish only uncovered rows when history arrives. Retain the
 independent five-minute, one-page repair deadline across projection changes.
-Changed journal revisions, restart, live observations and integrity repair
-still take the normal validation path. See
+Only unbacked journal changes restart migration. An online confirmation or
+revocation already has a signed document. Keep the journal revision for
+live readers and track migration invalidation separately. After settling,
+16 alternating live changes must add zero migration read guards, body reads
+or certificate builds and must preserve the repair deadline. Before settling,
+holder reports alone cannot supply missing history. Restart still checks
+the journal and each repeated live confirmation checks the actual payload.
+Exercise `published_custody_updates_refresh_live_readers_without_restarting_migration` and
 `migrated_custody_ignores_projection_churn_but_repairs_and_follows_missing_history`.
+Run the full local maintenance turn after each of the 16 changes. After
+settlement it must read zero extra group document bodies and schedule no
+follow-up inventory pass. A single holder change previously reopened three
+bodies in this fixture. The publication owner adds one node-local 64-bit
+revision. It retains no documents and creates no timer.
+In `unchanged_channel_maintenance_does_not_rehydrate_projection_or_distributions`,
+eight holder notifications previously caused eight extra group listings.
+Require zero and preserve the parked deadline. Early wakes and due decisions
+share the membership revision. Group inventory, control and unclassified
+changes still invalidate it. A due repair still lists current groups.
+Measure live report frequency separately before estimating disk savings.
+After cold migration settles, compare `custody_live_changes` with
+`custody_migration_pages` in complete desktop windows. Live changes alone
+must produce zero new migration pages. Keep gap and periodic repair pages
+separate. The four sparse counters add at most 176 bytes per summary.
+Exercise `custody_work_separates_live_changes_from_nonempty_pages_and_resets`.
+
+For account roster changes use one peer snapshot per observation.
+After settling the account owner, six new introductions of an existing
+device must admit zero extra local maintenance turns. Keep the sibling
+retry deadline stable and allow a new listening port immediately. No
+additional retained snapshot, timer, or storage lookup is needed. Verify
+`unchanged_roster_heartbeat_does_not_admit_local_maintenance`,
+`sibling_wake_retry_only_reopens_for_a_changed_participant_listener`
+and `presence_return_wakes_without_an_intermediate_offline_observation`.
+Measure live guard counts separately from admitted turns.
 
 During account custody migration, select scopes for at most 32 journal rows
 under one read guard. Preserve missing IDs and repeated holders in position.
@@ -2979,9 +5590,196 @@ leaves the page cursor unchanged. Release storage before checking membership
 or signing. Before a migration write, release the document lock, read live
 event scope and retirement again, then compare the latest document head
 under its own lock. An unchanged readable positive observation needs no
-second scope read. This keeps cold selection and the existing sparse repair
+second scope read. Build the local observer certificate at most once per
+page. Reuse successful body checks by content hash and length only after
+checking each signed key, holder, role and completeness. Drop the evidence
+at page exit or error. In
+`sparse_custody_repair_visits_only_one_page_and_retains_failed_cursor`,
+65 complete heads for one holder require three body reads and three
+observer certificates across pages of 32, 32 and one. This keeps cold selection and the existing sparse repair
 bounded without retaining evidence between turns. See
 `custody_scope_page_preserves_positions_and_rechecks_before_publish`.
+
+For a ready inbound range continuation, the participant adapter owns
+the initial live check. A ready root requires three checks in total, at
+entry, after preparing the root and after encoding the reply. An expired
+policy must fail at the first check. See
+`range_continuation_checks_entry_once_and_rejects_policy_changes`.
+
+For inbound sync, skip unrelated extension decoders on ordinary frames.
+Preserve the original range and file capability flags across all five
+fingerprint versions. Check
+`inbound_frame_routing_preserves_legacy_tags_and_rejects_trailing_data`,
+`range_probe_preserves_versioned_capability_flags_and_strict_decoding` and
+`inbound_frame_counts_are_sparse_subsets_of_the_same_guard_totals`.
+Count each classified frame once at dispatch and each database callback
+separately inside the existing work window. Allow zero or many callbacks
+per frame across yields. Use five fixed frame counters with matching callback
+counters and one nonblocking collector update per classified frame. Derive
+chunk totals from availability and individual requests in the same window.
+For a successful availability send in this scope, classify the existing
+bitmap of at most 32 slots and make one nonblocking update after the send.
+Never retain a copy of the bitmap. The three optional outcomes add at most
+122 bytes per summary. In the same update, group empty responses by
+[request shape](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+Compare at most 64 entries of three 64-bit tags. Allocate the table only
+on the first empty response. Release it when detaching the window. The
+five sparse counters add at most 195 bytes and no database work.
+Exercise `chunk_replies_require_an_inbound_map_and_do_not_count_as_requests`
+and `empty_chunk_observations_separate_peers_files_and_ranges_then_expire`.
+Two additional counters track profile relay changes and retained direct
+completions. Aggregate retained targets once per reconciliation. Record
+no payloads, peer identifiers or extra database queries.
+When live view validation fails, reuse its existing reason observations.
+Keep nine fixed counters in the ordinary summary after site sampling ends.
+Check independent checkout counts and per-window reset in
+`view_validation_evidence_is_sparse_and_independent_of_checkout_counts`.
+
+An empty duplex offer page needs no consent context. Keep the nonempty
+page check before hint lookup and the second check before storing a result.
+Require zero context reads during settled rotation of six empty scopes in
+`incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet`.
+Check policy changes during preparation and a page with all hints present in
+`incremental_pending_consent_without_publication_stays_quiet_until_decision_changes`.
+After an append to that established mailbox, require one actual custody
+probe for the confirmed control, with zero local offer preparations on
+a positive reply and zero for the seven unpublished pending offers. Expire
+only the first pending hint and append again. Require one local preparation
+and one probe for the still-confirmed control. Check all eight previously
+confirmed wrappers in
+`unrelated_relay_mailbox_keeps_send_only_consent_quiet`.
+On a guarded TCP drain with no competing work, send those eight probes
+before consuming a reply. Require ten producer observations for the
+all-positive case (discovery, eight selections and one final check),
+one session progress page and no repeated probe at the same revision.
+With cold session comparisons the loopback fixture measured ten read
+callbacks across both peers in single-request mode and three in window
+mode. Require at least seven saved callbacks on equivalent requests.
+Retry all eight after truncation or a duplicate reply. Two misses cost
+two fresh offer preparations and exactly two uploads while both decisions
+remain live. Replace the second during the first upload and require only
+one upload. No probe or repair renews the drain deadline. Count frames
+and producer checks separately from SQL callbacks and physical disk reads.
+Allow two IDs and a remote floor per live confirmation within the 512-offer
+limit. Keep no bodies. Check replacement during a wait, independent floors
+and the original five-minute deadline in
+`quiet_consent_recheck_updates_only_the_live_confirmation_without_renewing_it`
+and `duplex_control_miss_rechecks_a_replaced_consent_before_upload`.
+Count successful in-place floor updates as `consent_rechecked`, separate
+from fresh admissions and discovery misses. Check expiry across 64 appends in
+`quiet_consent_mailbox_append_only_preserves_unpublished_pending_work`.
+
+Keep at most one optional instant and two observed counters per offer
+within the existing 512 entries. No extra task, store read or timer is
+needed. On 90 successive one-second appends to a stable mailbox, require
+three positive rechecks of a confirmed offer at seconds 1, 31 and 61 in
+`quiet_consent_watch_burst_keeps_the_first_probe_and_fixed_repair_deadlines`.
+An interrupted full pass, rollback, missing evidence, source change or
+expiry must restore work. On real TCP, after eight successful rechecks
+and a second append, require zero old HAVE requests and one producer
+observation on the watch delta. A full drain of the same revision still
+requires all eight probes. Compare with
+`unrelated_relay_mailbox_keeps_send_only_consent_quiet`. Measure physical
+I/O separately from the number of probes avoided.
+
+When diagnosing repeated consent work, separate lookups from removals.
+Compare `consent_absent` with expiry cleanup (`consent_pruned`) and
+capacity removals (`consent_evicted`) across consecutive windows. Keep
+these counts sparse and bounded in
+`consent_hint_counts_are_sparse_bounded_and_reset_with_the_window`.
+
+For consent hints, rotate 256, 257, 320, 512, 513, 640 and 1,024 offers
+across eight exact scopes in
+`quiet_consent_repeated_scans_keep_confirmations_without_extending_expiry`.
+With 512 offers and 193-byte keys the three warm passes require zero
+preparations instead of 394, 406 and 409 in the former inline layout.
+This is a deterministic cache exercise. Count live misses and timeouts
+separately. The 512-offer queue has a separate 128 KiB scope budget.
+Exercise shared ownership and byte refusal with
+`quiet_consent_shares_exact_scopes_and_reclaims_all_charges` and
+`quiet_consent_scope_pressure_does_not_spend_live_confirmations_on_refusal`.
+Keep the initial five-minute expiry and fresh send authorization. For an
+established mailbox and a non-pending encrypted decision, back off only
+after full selection and a fresh positive HAVE for the same due item under
+unchanged authority. Recheck after 5, 10, 20 and then 30 minutes. A missed
+signal can cost up to 25 more minutes before eligibility. Keep ordinary
+checks for external files and unpublished or revoked pending decisions.
+Allow one optional interval per offer within the existing 512 entries.
+Only the first hour after a positive check can inform another interval.
+Reclaim due entries first under pressure. Exercise
+`quiet_consent_only_fresh_encrypted_have_can_extend_a_due_repair` and
+`quiet_consent_reclaims_due_history_before_live_offers`.
+
+In `incremental_mailbox_revalidates_only_the_selected_consent_offer`, run
+12 loopback exchanges after the profile refresh, advancing only hint ages
+by 301 seconds each time. For eight unchanged encrypted decisions, require
+24 local selections and 24 HAVE requests (previously 96 each), zero uploads
+and immediate recovery on relay replacement and policy changes. The fixture
+measured 168 connection reads across the two participants, down from 528.
+Measure host callbacks and physical disk reads independently. A background
+turn may also process new messages or repair unrelated streams.
+In `quiet_consent_pending_sweeps_keep_hits_without_displacing_confirmations`
+reserve all but 7, 8 or 512 slots for confirmations and rotate one more
+pending offer than each remaining capacity. Require at most four misses
+per warm sweep and preserve each original confirmation and expiry.
+
+Exercise a repeated private settlement in
+`relay_held_quiet_deadline_repairs_actual_silent_custody_loss`. Preserve
+five-minute recovery of a lost copy with no redundant progress notification.
+For group files check the final pending transition, competing demand and
+missing-offer handling in the authorization and file book tests.
+Measure dispatch and card lookup steps against unrelated recipients and
+files in the same account. Include absent events, NULL and changed demands.
+A repeated settlement needs one owner check. A changed settlement needs a
+second check inside its write transaction.
+
+Writing encrypted media must not force a rescan of settled consent offers.
+Reserve both streamed locators in one commit, then finish the destination
+and retire the temporary locator in one commit after durable replacement.
+No database guard spans encryption or filesystem sync. At capacity, failure
+to admit the part must roll back the destination reservation. Exercise
+`indexed_media_stream_reservations_roll_back_together_at_capacity` and
+`indexed_media_failed_completion_flag_never_exposes_ciphertext_as_plaintext`.
+In `incremental_mailbox_revalidates_only_the_selected_consent_offer`,
+one unrelated media write followed by a settled eight-offer round previously
+cost four index commits, eight selections and eight HAVE requests. Require
+two commits and zero repeat selections or HAVE requests at 75 seconds.
+Preserve source notifications, real policy changes and five-minute repair.
+These counts cover one fixture. Measure disk activity independently.
+
+On a warm database, appending an unrelated local profile must also keep
+those eight offers quiet. In the same loopback at 75 seconds, repeated
+preparations and HAVE requests each fell from eight to zero. The pending
+case in `incremental_pending_consent_without_publication_stays_quiet_until_decision_changes`
+needs one current scope read, down from two. Retain one extra generation
+per work stamp and clock. Charge it to the existing scope byte limit.
+Observe the publication under the existing connection guard, with one
+temporary flag and no additional SQL or polling. First-time schema creation,
+unexpected writes and reopening still invalidate the hints. A quiet lookup
+cannot postpone the five-minute repair.
+
+For a page of at most eight consent controls, restore a repeated group's
+projection once per unchanged source. At most four groups can repeat.
+Release the projections at page exit, including errors. Recheck each manifest's
+visibility, exact file, sender, device and policy. The two-offer loopback in
+`consent_page_shares_only_the_current_group_projection` counts restorations
+on two consecutive pages and compares both controls with single-offer results.
+The count excludes per-file validation and says nothing about physical reads.
+
+One scalar offer route needs one database read guard, including parent
+lookup. In `scalar_offer_routing_reads_one_guard_and_propagates_storage_errors`
+eight direct offers on the group lookup path previously took 24 callbacks.
+Require eight and preserve read errors and retirement. The incremental
+consent owner also uses this route, with fresh checks after each wait.
+A batch still reads one parent page. No routing evidence outlives the step.
+
+For a signed local Profile echo retain the owner and repair revision checks.
+Only foreign events require a processed fact. Across eight warm hits,
+`incremental_receive_own_profile_transport_mapping_survives_fresh_operation_and_reopen`
+requires zero VM steps on that fact statement. Its foreign counterpart
+`incremental_receive_processed_profile_transport_mapping_survives_fresh_operation_and_reopen`
+requires positive steps and a fresh fetch after removal. Both retain their
+account check, so the guard count alone cannot distinguish them.
 
 When preparing consent for a direct attachment, inspect membership events
 and the local channel checkpoint together. A foreign profile fails closed.
@@ -2990,7 +5788,227 @@ and the local channel checkpoint together. A foreign profile fails closed.
 change. These counts exclude manifest lookup and all subsequent receive
 policy checks. Neither path schedules work at startup or after demand ends.
 
+Retain one indexed kind result per leased repository, including absence.
+Reuse requires the exact conversation, kind, committed MAIN version and
+source epoch. Keep the database guard and the direct offer's account and
+local checkpoint checks. An unchanged sequence of 32 probes after warmup
+must add zero scope queries and zero kind statement steps. Exercise busy
+hints, uncommitted appends, rollback and retirement in
+`kind_probe_reuses_only_committed_scope_and_kind`.
+
+When classifying a scalar receipt candidate, resolve the retained event's
+conversation and BLOB rowid in one cached statement before checking the
+conversation lifecycle. A ranked scan can use its own joined rowid only
+for the same validated conversation under the current guard. Keep both facts within the same read guard.
+Require one lookup per prefix, no separate scope query and no full event
+decode in `participant_ciphertext_prefix_resolves_the_live_scope_and_rowid_once`.
+Keep the 64-byte limit and large-parent and attachment extent coverage.
+
+For a scalar offer recheck, retain at most one active event and conversation
+per repository. After reading the manifest, repeat the parent lookup under
+a fresh guard. The same committed version must add zero conversation and
+scope queries. Keep body verification and current file permissions live.
+Never retain a missing result. Exercise contention, rollback, deletion,
+replacement and retirement in
+`event_conversation_reuses_only_a_committed_active_event`.
+
+For a conversation with no file offers, an exhausted all-author lookup
+also excludes sent scopes for that traversal. Require one offer read and
+zero sent-scope reads per empty conversation. Recheck on the next traversal
+and preserve error propagation. For one private offer and five live
+candidates, read one offer page and one sent-scope page in two database
+callbacks (previously seven). Removing the offer leaves one callback and
+no source. Limit author matches to the current routing candidates and drop
+them after the pass. Check both page counters and total reads in
+`attachment_recovery_scans_file_scopes_once_for_multiple_peers`. After
+validation, retire an erased DM manifest with its processing marker in
+one transaction. A failed retirement must remain retryable. Verify that
+a second retry after success performs zero writes and sends no receipt in
+`erased_file_receive_retires_only_after_checked_commit`.
+
+A discovery checkpoint can insert its own cursor or advance its ordinal.
+Reject indirect writes and leave the transaction retryable on failure.
+Only the guarded checkpoint may preserve a warm work stamp. In
+`incremental_pending_consent_without_publication_stays_quiet_until_decision_changes`,
+another peer advancing that cursor must cause zero extra offer preparations
+for eight previously checked offers. A real decision still invalidates them.
+Ordinary rotation of old positions adds no guard or statement reprepare.
+
+The consent discovery cursor alone may wrap to the first eight offers.
+For a warm, complete first page of zero to seven offers with no cursor
+movement, budget one checked read guard per discovery, zero offer SELECT statements
+and zero writes. `stationary_consent_discovery_shares_one_checked_cursor_guard`
+exercises 32 repeats and removal. This counts callbacks, excluding later
+control selection. Keep the separate cursor validation when moving. Test
+tail order and wrapping with `consent_offer_scan_reuses_small_author_window_and_observes_changes`
+and `consent_discovery_never_treats_a_short_suffix_as_complete`.
+For the same checked owner, use two read guards per moving page, including
+cold discovery, the two-offer tail and the wrap in the ten-offer case.
+The first guard covers discovery and the second rechecks progress. An
+exact eight-offer wrap still checks for a suffix but needs one guard when
+the position is unchanged. Exercise that boundary and a distinct profile
+in `consent_discovery_checks_full_wrap_and_declines_another_profile`.
+
+For private attachment history with negotiation, remote delta and controls
+already finished, run live admission immediately after the cooperative
+yield, ahead of any payload or wire work. Preserve the checks at every
+external boundary. A declined or failed check aborts the transfer.
+`private_file_history_continuation_rechecks_consent_after_yield_before_io`
+checks three consent reads on a cold single wrapper, two on a cached hit,
+four on a cached miss and one on refusal after yielding. Recheck consent
+at the HAVE reply. On a miss the selected body reader checks the history
+view before loading and after local preparation. Wrapping adds no consent read. Check
+both the view and live permission before sending and after acknowledgement.
+A refusal or a stale view at the reply must leave the remote and the
+cursor unchanged. For a two-part dispatch the head admission also
+validates a positive tail reply. Exercise three checks on two positive replies,
+missing parts and withdrawal with
+`file_dispatch_segment_probes_recheck_each_reply_before_progress`.
+A cached two-part dispatch sends two existence probes, one per part, on
+file, publication and duplex paths. Count
+write confirmations separately. Both parts held, only the tail held and
+both parts missing require two, three and four HAVE requests respectively.
+Charge the second existence probe even if a tail miss prepared the pair.
+Check terminal custody independently.
+
+In `cached_history_miss_shares_the_body_read_admission`, visit a second
+office with a known wrapper and an empty mailbox. From the first individual
+miss to the next send, require two history view checks and three database
+read guards for one wrapper. Validate before reading the body and again
+after synchronous wrapping. A cached segmented repair needs three checks
+and four guards through the first send, including separate part admission.
+Keep live sender permission at the reply and the send. No permission, body
+or reply is cached across requests. Count a probe window separately.
+
+For a private manifest, retain at most 64 acknowledged rank ranges in
+the existing file dispatch receipt. Keep the selection page bounded even
+when every rank is skipped. Interrupt after a neighbor is acknowledged.
+The exclusive owner can retain up to 64 pending ranges, using the existing
+bounded dispatch progress. After resumption, completion and cache eviction,
+a fresh authority observation on the same relay must cause zero probes for
+acknowledged neighbors from either stream and still check the requested
+manifest. Replacing the store under the same key must recover both
+predecessors when requesting the third manifest. On an empty store,
+request the first, second, second again after eviction, then the third.
+Require zero probes or uploads for later rows, zero replay for the completed
+retry and durable confirmation of each new target. After each in-memory
+eviction, cycling through the three completed targets requires zero
+history probes. Delete an unrelated conversation, cancel after negotiation
+and retry the last target. Require one target probe and zero probes for
+its 18 predecessors. Keep one bounded hint per existing DM and relay scope
+with the existing 64 target pairs and 64 rank ranges. Add no timers,
+extra checkpoint reads or startup work.
+Exercise this in
+`file_dispatch_sends_only_the_requested_manifest_identity`.
+Count an earlier DM row or the requested manifest once per admitted probe,
+using the selected ID already in hand. Reconstruct the existing DM total
+from both buckets. The earlier-row subset adds at most 41 bytes per
+summary and no additional collector update. Exercise
+`file_dispatch_has_a_distinct_publication_priority_key` and
+`probe_intents_reconcile_and_colliding_sites_use_only_static_labels`.
+When an old store's completion survives a replacement, check the interrupted
+cursor against its own store, mailbox, epoch, first-seen marker and both
+progress floors. For nine selected rows on the replacement require three
+successive disjoint runs of three across a reconnect and a view eviction,
+then zero history probes on the completed retry. Exercise
+`stale_file_completion_does_not_rewind_replacement_progress`.
+Record one cause for a discarded file completion in the existing summary
+update. Compare only in-memory delta fields. The eight optional counters
+add at most 312 bytes per window. Exercise
+`file_clear_reports_the_first_changed_component` and
+`file_clear_reasons_share_the_parent_window`.
+Replaying an identical sent scope changes neither durable nor runtime
+revision in `sent_scope_repair_failure_installs_no_permission_and_retry_recovers`.
+These limits concern repeat probes and invalidations. A changed authorization
+can still require a new local selection.
+
 ### Account channel invalidations
+
+Within one eligibility turn, merge live and cached devices before checking
+shared membership. Retain roster precedence even for post offices. Skip the
+scan when only siblings remain. Resolve both device keys with one shared
+preparation allowance. Two cached members of one current group require one
+state decode, including when an unrelated live device shares a member's
+account. Defer unresolved private hints on error. Propagate incomplete
+required decisions to the usual retry owner. No membership decision
+survives the turn or replaces pinned dial authorization. Exercise
+`account_maintenance_resolves_live_and_cached_members_in_one_pass`.
+
+Before an existing retry or refresh deadline, notification handling may
+reuse the repository's last committed source and destructive revisions.
+Copy the pair before trying the leased writer's in-memory epoch check.
+Do not wait on the hint lock or call SQLite on a hit. A changed source,
+busy writer, fault or missing hint takes the ordinary observation path.
+Recompute policy, roster, device, document and capability inputs as before.
+The hint cannot grant authority or acknowledge a cycle. Due work, explicit
+drivers and completion still check MAIN. No additional cache, wake or timer
+is needed. `account_maintenance_wakes_skip_storage_but_observe_live_changes`
+requires zero database read callbacks for 64 unchanged warm notifications
+and one for the next full observation.
+
+Keep one additional 32-byte candidate digest per retained input. Before
+the existing deadline, a new IP for an unrelated unchanged announcement may run
+eligibility once but must cause zero local list reads, projection rebuilds
+or earlier inventory polls if both observations agree after qualification.
+Exercise `account_maintenance_unrelated_route_preserves_successful_inventory_deadlines`
+and `unchanged_channel_maintenance_does_not_rehydrate_projection_or_distributions`.
+The same endpoint change on a sibling must invalidate its capability.
+
+After a failed sibling inventory continuation, use the existing 60-second
+poll deadline. With local work settled and other lanes idle, require zero
+extra eligibility scans and zero group state decodes on four early turns.
+Hold only the existing cursor. A ready binding continuation or a channel
+already in the queue can still advance. No startup work or new timer is
+needed. Check the due loopback poll in
+`failed_sibling_page_parks_its_cursor_until_the_retry_is_due`.
+
+For an unfinished rotation, six unrelated address updates before the
+retry previously caused six inventory body reads. Require zero and leave
+the deadline and cursor unchanged. Qualify changed routes and keep the
+cycle incomplete.
+Check sibling, privacy, missing body, explicit and due turns in
+`deferred_inventory_ignores_unrelated_routes_but_rechecks_live_sources` and
+`deferred_account_maintenance_requalifies_routes_without_settling_or_sliding`.
+
+Use current IDs for account maintenance without resolving display member
+counts. With a verified ordinary archive and a sibling reference, eight
+explicit listings previously read the inventory body eight times. Require
+zero reads for those listings and one for a display query. Exercise
+`maintenance_uses_archived_checkpoint_ids_without_rereading_display_inventory`
+and `temporary_chat_rules_and_terminal_cleanup`. A sibling page stops
+checking authority at the first eligible group beyond 64. Recheck that
+candidate on resume. Ineligible IDs still require a decision and a sparse
+page can visit every remaining candidate. Building the ordered ID list
+still visits the current book, archive metadata and uncovered references.
+Do not add a cache, timer or startup scan to maintain this list.
+
+When listing channels for maintenance or display, the ordered IDs group
+temporary chats by their common prefix. Skip dissolved temporary chats
+and page the remaining temporary IDs by 32. Resolve only their deadlines
+by primary key, then release the connection before checking the clock.
+Ordinary channels require no deadline lookup. Preserve list order, omit
+missing and expired rows and propagate a page error without returning a
+partial list. Retain no visibility decisions across listings. At 0, 1, 32,
+33 and 34 eligible temporary IDs require 0, 1, 1, 2 and 2 deadline reads
+in `temporary_chat_listing_pages_live_deadlines_and_retries_storage_errors`.
+This bounds work per page. It leaves the number of listings and the
+cost of assembling the candidate list unchanged.
+
+For archived metadata, filter in the ordered checkpoint query before
+limiting the page to 32. Consume a short final page without an empty
+follow-up query. With 0, 1, 32 and 33 archived groups, require 1, 1, 2
+and 2 executions respectively. Exercise
+`archived_metadata_short_tail_needs_no_empty_query`.
+
+For a live post office, retain its identity, role and account in the existing
+candidate digest. Omit its addresses from this worker's comparison. In
+`account_maintenance_ignores_only_relay_address_changes`, four address
+changes with three local groups previously ran four eligibility passes
+and decoded twelve states. Require zero of both before the deadline.
+A new ordinary address must still check all three groups for a non-member.
+Removing the office must recheck eligibility because a cached participant
+may become visible. This budget excludes changes to signed announcements,
+private route storage and other inputs. Measure their frequency separately.
 
 Use one initial scheduling observation for a burst of already queued
 invalidations. Keep the retry deadline for incomplete work. No per-channel
@@ -3019,25 +6037,89 @@ Exercise 32 custody changes in
 `inventory_turns_skip_settled_profile_pages_and_reopen_on_changes` and partial
 failure in `failed_profile_page_cannot_acknowledge_a_partial_pass`.
 
+During repair, seek the next 16 accepted revisions plus one lookahead and
+match only the selected account and source pairs against scoped receipts.
+An unchanged full page requires two database read guards for publication
+and one for projection, with zero profile bodies. Within each direction,
+reuse one prepared statement for at most 16 exact receipt probes. Count
+these probes separately from database guards and physical reads. Keep the locked
+per-head checks on a miss or a failed batch. Exercise exact completion and
+a missing middle receipt in
+`periodic_publication_finishes_an_exact_sixteen_profile_page`. Check the
+primary-key seeks in `publication_revisions_seek_a_single_page_and_one_lookahead`
+and `receipt_page_seeks_exact_scoped_keys_and_preserves_sparse_slots`.
+
 ### Current channel membership reads
 
-Read a published job with its account and source checks. Load the projection
-and authority rows against one exact source under a second guard. Decode
-outside the guard, retain bounded member pages and independently revalidate
-the published job after reconstruction. The two-member fixture in
+For device eligibility, inspect at most eight groups per log and database
+guard. A full miss across nine ready groups takes two guards. In three
+passes, require six guards (previously 27), six account checks and all 27
+source validations and state decodes. A first-group hit reads one state.
+Release the guards at a stale source and resume after that group using the
+same bounded preparation allowance. No membership answer survives the call.
+The scan still scales with the number of groups on a miss. There is no new
+startup work, timer or idle scan. Exercise
+`membership_pages_stop_at_first_match_and_recheck_every_group_on_a_miss`
+and `current_group_membership_unapplied_leave_fails_closed_and_advances_boundedly`.
+
+Read the published job, projection and authority rows under one guard with
+account and exact source checks. Reuse the published revision only for this
+read. Independent replay loads must resolve their own source revision. Decode
+outside the guard. Read at most eight member lifetimes and eight revocations
+per page. Validate the canonical source before reading each page. On the last
+page, recheck the account and any required exact publication after the fact
+queries. An empty publication still needs this guard. Only an unchanged
+committed MAIN version and writer epoch on this connection allow the entry
+source check to cover the final check. If either is unknown or changes,
+repeat the canonical query. No permission survives the read.
+Exercise stale entry, a change within the page and missing version evidence in
+`legacy_member_final_page_rejects_old_and_changed_sources`.
+
+The two-member fixture in
 `channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state` checks
-four guards, one source revision query, append invalidation and owner turnover.
+two guards per hit, one per miss, zero standalone revision queries on the
+published path, one per independent load, append invalidation and owner turnover.
+For visibility with capture, expect three canonical source queries across two
+guards on an unchanged one-page hit in
+`visible_projection_shares_capture_and_rechecks_the_published_row`.
+For direct local membership checks, four hits and four misses must share
+one compiled statement across eight executions with no recompilation.
+Read the current account and source on every hit before decoding the row.
+Use that same row for the receive name and publication. Finish each runtime
+turn with one account check per guard, including an absent queue entry.
+Repeat validation in the deletion transaction. Check eight quiet completions
+against eight account statement executions in
+`runtime_scheduling_keeps_work_hints_and_quiet_cached_plans_but_reopen_invalidates`.
 No new cache, background wake or durable mutation is needed.
 
 ### Channel presentation ranks
 
 When checking or rebuilding channel metadata, use one checked read guard
-for the ten control kind probes and one replica probe. Reuse the indexed
-rank statement. Missing ranks remain -1. Startup, background refresh and
-active changes share this bound and schedule no additional work. Check
+for the ten control kind probes and optional replica probe. Execute one
+cached rank statement per stamp set, with one bounded index seek per kind.
+Missing ranks remain -1. Startup, background refresh and active changes
+share this bound and schedule no additional work. Keep the probes below
+500 VM steps per set on average with 1,020 additional rows of the same
+kind, without sorting, a table scan or recompilation. Check
+`channel_rank_queries_bound_execution_and_keep_replica_separate` and
 `presentation_stamps_share_one_checked_read_and_reject_stale_sources`.
-This is a connection budget. It leaves the indexed probes and separate
-publication check in place.
+On a prepared channel, each readiness check, history policy lookup or
+presentation install uses one read guard including account, published
+source, log revision and the required ranks. Decode outside the guard.
+Recheck independently supplied sources and all writes. Check
+`prepared_channel_reads_each_use_one_fresh_source` and the VM counts in
+`channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state`.
+
+A prepared presentation checks for residual work in the metadata lookup.
+On a clean hit require one guarded read and no write transaction. Recheck
+the source before deleting residual progress. Exercise both paths with
+`prepared_channel_cache_avoids_empty_delete_and_retires_residual_work`.
+
+Count the runtime scheduling decision in the same single read on a full
+local presentation hit. Check the canonical tail and local membership with
+the matching book, even when no runtime entry exists. A miss still runs
+the scheduling check before any selector work or stale return. Exercise
+`presentation_turn_keeps_repair_demand_on_incomplete_or_stale_projection`.
 
 ### Channel decision replacement
 

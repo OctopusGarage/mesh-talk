@@ -91,6 +91,14 @@ path even when the missing URL is several directories deep. Queries, fragments,
 credentials and non-HTTPS publication bases are rejected; local HTTP preview is
 separate from the canonical publication base.
 
+Pages installs `tools/help` dependencies. Public-site browser tests and native
+PWA enrollment install `frontend` dependencies without `tools/help/node_modules`.
+Resolve shared build tools from either installation. Pin the same `esbuild` in
+both manifests because it transforms the QR decoder and application scripts
+before the offline shell is hashed. Verify each installation separately when
+changing the builder. A checkout with both dependency trees can hide a missing
+package in one of them.
+
 The landing page advertises its Markdown representation and documentation index.
 Its generated SoftwareApplication data uses the manual's product summary and
 declares no release version, ratings or fabricated publication dates. The

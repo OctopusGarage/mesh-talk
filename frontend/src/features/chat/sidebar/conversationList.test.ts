@@ -4,6 +4,7 @@ import type { AccountInfo, ChannelInfo } from "@/lib/types";
 import {
   conversationList,
   groupContacts,
+  selectSidebarAccounts,
   sidebarPeopleCounts,
 } from "./conversationList";
 
@@ -101,7 +102,11 @@ it("prioritizes dissolved, archived, left and invitation states over message pre
 });
 
 it("deduplicates people across devices, excludes relays and self, and keeps hidden people in network availability only", () => {
-  const peer = (user_id: string, account_id: string, post_office = false) => ({
+  const peer = (
+    user_id: string,
+    account_id: string | null,
+    post_office = false,
+  ) => ({
     user_id,
     account_id,
     post_office,
@@ -122,10 +127,40 @@ it("deduplicates people across devices, excludes relays and self, and keeps hidd
       { online: true, last_seen_secs: 0 },
     ]),
   );
-  expect(
-    sidebarPeopleCounts(peers, presence, "self", { bob: true }, true),
-  ).toEqual({ networkPeople: 2, onlinePeople: 1 });
-  expect(sidebarPeopleCounts(peers, presence, "self", {}, false)).toEqual({
+  const select = selectSidebarAccounts("self");
+  const people = select({ peers });
+  expect(people).toEqual(new Set(["alice", "bob", "offline"]));
+  expect(select({ peers })).toBe(people);
+  // A different device for the same account and a legacy device with
+  // the same presentation key do not change the set of people.
+  const replaced = [
+    peer("o", "offline"),
+    peer("bob", null),
+    peer("a3", "alice"),
+  ];
+  expect(select({ peers: replaced })).toBe(people);
+  expect(select({ peers: [...replaced].reverse() })).toBe(people);
+  const rebound = select({
+    peers: [...replaced.slice(0, 2), peer("a3", "carol")],
+  });
+  expect(rebound).toEqual(new Set(["offline", "bob", "carol"]));
+  expect(sidebarPeopleCounts(rebound, presence, {}, true)).toEqual({
+    networkPeople: 1,
+    onlinePeople: 1,
+  });
+  expect(sidebarPeopleCounts(people, presence, { bob: true }, true)).toEqual({
+    networkPeople: 2,
+    onlinePeople: 1,
+  });
+  expect(sidebarPeopleCounts(people, presence, {}, true)).toEqual({
+    networkPeople: 2,
+    onlinePeople: 2,
+  });
+  expect(sidebarPeopleCounts(people, {}, {}, true, presence)).toEqual({
+    networkPeople: 2,
+    onlinePeople: 0,
+  });
+  expect(sidebarPeopleCounts(people, presence, {}, false)).toEqual({
     networkPeople: 2,
     onlinePeople: 0,
   });

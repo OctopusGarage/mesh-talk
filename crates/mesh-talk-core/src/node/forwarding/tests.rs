@@ -703,7 +703,12 @@ async fn forwarding_to_group_delivers_ordered_text_and_independent_merged_file()
             .await?;
             let path = directory.path().join("original.png");
             let mut seed = 1u32;
-            let image = image::RgbImage::from_fn(1280, 720, |_, _| {
+            // Keep the original resolution and cross the large-download boundary
+            // without making this ordering test a sustained throughput test.
+            let image = image::RgbImage::from_fn(1280, 720, |_, y| {
+                if y >= 80 {
+                    return image::Rgb([0, 0, 0]);
+                }
                 seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
                 image::Rgb([(seed >> 24) as u8, (seed >> 16) as u8, (seed >> 8) as u8])
             });
@@ -801,6 +806,13 @@ async fn forwarding_to_group_delivers_ordered_text_and_independent_merged_file()
                     }
                     let received = recipient.read_media(archive).unwrap();
                     verified_bytes = Some(received.len());
+                    let batch =
+                        crate::file::CHUNK_SIZE * crate::eventlog::repository::STAGING_BATCH;
+                    assert!(
+                        received.len() > batch && received.len() <= 2 * batch,
+                        "merged record must span two staging batches, got {} bytes",
+                        received.len()
+                    );
                     let record: serde_json::Value = serde_json::from_slice(&received).unwrap();
                     assert_eq!(record["format"], "MTCHAT1");
                     assert!(record::attachment(&received, 1).unwrap() == small);
@@ -940,12 +952,58 @@ fn protected_and_expired_canonical_sources_are_not_inspectable() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[derive(Default)]
+struct ForwardingControls {
+    latest: [Option<std::sync::Weak<()>>; 2],
+}
+
+impl ForwardingControls {
+    fn ready_to_hold(&self, supports_both: impl FnOnce() -> bool) -> bool {
+        self.latest.iter().all(|child| {
+            child
+                .as_ref()
+                .is_some_and(|child| child.strong_count() == 0)
+        }) && supports_both()
+    }
+}
+
+#[test]
+fn forwarding_hold_requires_both_control_children_to_retire_before_checking_support() {
+    let mut controls = ForwardingControls::default();
+    let first = Arc::new(());
+    controls.latest[0] = Some(Arc::downgrade(&first));
+    drop(first);
+    assert!(
+        !controls.ready_to_hold(|| true),
+        "missing reverse comparison"
+    );
+
+    let reverse = Arc::new(());
+    controls.latest[1] = Some(Arc::downgrade(&reverse));
+    assert!(!controls.ready_to_hold(|| panic!("reverse comparison still active")));
+    drop(reverse);
+    assert!(controls.ready_to_hold(|| true));
+
+    let replacement = Arc::new(());
+    controls.latest[0] = Some(Arc::downgrade(&replacement));
+    assert!(
+        !controls.ready_to_hold(|| true),
+        "a new comparison supersedes the old one"
+    );
+    drop(replacement);
+    assert!(
+        !controls.ready_to_hold(|| false),
+        "an error retired support"
+    );
+    assert!(controls.ready_to_hold(|| true));
+}
+
+#[tokio::test]
 async fn reference_owner_forwards_with_one_retained_account_intent() {
     reference_forwarding(crate::node::AccountGroupRole::Owner).await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test]
 async fn reference_member_forwards_with_one_retained_account_intent() {
     reference_forwarding(crate::node::AccountGroupRole::Member).await;
 }
@@ -953,9 +1011,11 @@ async fn reference_member_forwards_with_one_retained_account_intent() {
 async fn reference_forwarding(role: crate::node::AccountGroupRole) {
     use crate::{
         channel::ChannelMeta,
-        discovery::Announce,
         eventlog::{Event, EventKind},
-        node::{AccountDevice, SyncCategory},
+        node::{
+            AccountDevice, SyncCategory, account_group::ColdReferencePair,
+            test_support::IndependentPeerRuntime,
+        },
     };
     use std::time::Duration;
     let directory = tempfile::tempdir().unwrap();
@@ -1005,87 +1065,112 @@ async fn reference_forwarding(role: crate::node::AccountGroupRole) {
             })
             .unwrap();
     }
-    let mut servers = tokio::task::JoinSet::new();
-    let mut addresses = Vec::new();
-    for (label, node) in [("executor", &source), ("reference", &reference)] {
+    // Record the Control child before it can open a page. Both nodes share
+    // the registration lock with the transition to held dispatch below.
+    let controls = Arc::new(Mutex::new(ForwardingControls::default()));
+    let mut hosts = Vec::new();
+    for (index, (label, node, peer)) in [
+        ("executor", &source, &reference),
+        ("reference", &reference, &source),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         node.set_device_sync_category(SyncCategory::History, false)
             .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
+        let proof = node.signed_announce("Forwarding", address.port());
         node.configure_privacy(
             &directory.path().join(label),
             "pw",
-            &node.signed_announce("Forwarding", address.port()),
+            &proof,
             Arc::new(crate::discovery::DiscoveryVisibility::default()),
         )
         .unwrap();
-        addresses.push(address);
-        let node = node.clone();
-        servers.spawn(async move {
-            Box::pin(node.run_accept_loop(listener)).await;
-        });
-    }
-    for (left, right, address) in [
-        (&source, &reference, addresses[1]),
-        (&reference, &source, addresses[0]),
-    ] {
-        left.roster.lock().unwrap().update(
-            &Announce::new_with_account(&right.identity, &account, "Forwarding", address.port()),
-            address.ip(),
-            &left.user_id(),
-        );
-        left.account_sync_notify.notify_one();
+        peer.roster
+            .lock()
+            .unwrap()
+            .update(&proof, address.ip(), &peer.user_id());
+        *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+            let exact = peer.identity.public();
+            let controls = controls.clone();
+            move |public, event| {
+                if public == exact && event.starts_with("control_task ") {
+                    controls.lock().unwrap().latest[index] =
+                        crate::node::account_session::observed_control_task_lifetime();
+                }
+            }
+        }));
+        hosts.push(IndependentPeerRuntime::start_multithreaded(node.clone(), listener).await);
     }
     source.publish_account_group_access_for(group);
     source.publish_account_group_operations_for(group);
-    tokio::time::timeout(Duration::from_secs(30), async {
-        while !reference
-            .account_group_access(group)
-            .is_ok_and(|access| access.role == role)
-            // The gate below blocks document reads on both devices. Wait for
-            // reverse negotiation too, so it cannot strand the first receipt.
-            || ![(&reference, &source), (&source, &reference)]
+    let startup = ColdReferencePair::install(&reference, &source);
+    for host in &mut hosts {
+        host.launch();
+    }
+
+    // Dropping the sender releases every parked dispatch, including on panic.
+    let (release_reads, hold) = tokio::sync::watch::channel(());
+    let try_hold = || {
+        if !startup.ready()
+            || !reference
+                .account_group_access(group)
+                .is_ok_and(|access| access.role == role)
+        {
+            return false;
+        }
+        let controls = controls.lock().unwrap();
+        if !controls.ready_to_hold(|| {
+            [(&reference, &source), (&source, &reference)]
                 .into_iter()
                 .all(|(node, peer)| {
-                    [AccountGroupOperationKind::Text, AccountGroupOperationKind::File]
-                        .into_iter()
-                        .all(|kind| node.account_group_operation_ready_for(&peer.identity.public(), kind))
+                    [
+                        AccountGroupOperationKind::Text,
+                        AccountGroupOperationKind::File,
+                    ]
+                    .into_iter()
+                    .all(|kind| {
+                        node.account_group_operation_ready_for(&peer.identity.public(), kind)
+                    })
                 })
-        {
+        }) {
+            return false;
+        }
+        // A responder hook misses requests already in flight. Hold both
+        // schedulers before I/O while no earlier Control child can still
+        // retire the negotiated support or import the first forwarding leg.
+        for node in [&source, &reference] {
+            *node.account_control_dispatch_test_hook.lock().unwrap() = Some(Arc::new({
+                let hold = hold.clone();
+                move |_, _| {
+                    let mut hold = hold.clone();
+                    Box::pin(async move {
+                        let _ = hold.changed().await;
+                    })
+                }
+            }));
+        }
+        drop(controls);
+        true
+    };
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !try_hold() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("real authenticated account control must establish the reference role");
+    .expect("authenticated startup and both Control readers must settle before forwarding");
+    drop(startup);
+    for node in [&source, &reference] {
+        *node.account_client_test_hook.lock().unwrap() = None;
+    }
     assert!(reference.channels.lock().unwrap().state(&group).is_none());
     let selected = self::source(&reference);
     // Queue both real intents before allowing another private document read.
     // Choose the ordinary stable item IDs in reverse scheduler order so the
     // old independent-request publication deterministically exposes the bug.
-    let reads = Arc::new(tokio::sync::Semaphore::new(0));
-    struct ReleaseReads(Arc<tokio::sync::Semaphore>);
-    impl Drop for ReleaseReads {
-        fn drop(&mut self) {
-            self.0.add_permits(16);
-        }
-    }
-    let release_reads = ReleaseReads(reads.clone());
-    for node in [&source, &reference] {
-        *node.account_session_test_hook.lock().unwrap() = Some(Arc::new({
-            let reads = reads.clone();
-            move |_, frame| {
-                let reads = reads.clone();
-                Box::pin(async move {
-                    if matches!(
-                        frame,
-                        crate::node::account_sync_wire::AccountHistoryFrame::DocumentsRequest { .. }
-                    ) {
-                        let _permit = reads.acquire().await.unwrap();
-                    }
-                })
-            }
-        }));
-    }
     let target = ForwardTarget {
         kind: "channel".into(),
         target: hex::encode(group.as_bytes()),
@@ -1111,12 +1196,13 @@ async fn reference_forwarding(role: crate::node::AccountGroupRole) {
         .forward_messages_if(text_request.clone(), |commit| commit())
         .await
         .unwrap();
+    assert_eq!(first.items.len(), 2);
     assert!(
         first
             .items
             .iter()
-            .all(|item| item.status == "pending" || item.status == "accepted"),
-        "logical forwarding must be pending or accepted"
+            .all(|item| item.status == "pending" && item.message_id.is_none()),
+        "neither leg may report acceptance while the executor is gated"
     );
     let first_id = reference.forwarding_group_id(&item_identity(
         &text_request.operation_id,
@@ -1137,6 +1223,13 @@ async fn reference_forwarding(role: crate::node::AccountGroupRole) {
                 |status| status.phase == AccountGroupOperationPhase::AwaitingAcceptance
             ),
             "both gated real intents must await acceptance"
+        );
+        assert!(
+            source
+                .retained_account_group_operation_status(&source.account_id(), id)
+                .unwrap()
+                .is_none(),
+            "the held executor cannot have admitted a forwarding leg"
         );
     }
     assert_eq!(
@@ -1187,7 +1280,7 @@ async fn reference_forwarding(role: crate::node::AccountGroupRole) {
         "passive document sync cannot export a later leg"
     );
     for node in [&source, &reference] {
-        *node.account_session_test_hook.lock().unwrap() = None;
+        *node.account_control_dispatch_test_hook.lock().unwrap() = None;
     }
     drop(release_reads);
     let text_result = wait_forward_receipts(&reference, &text_request).await;
@@ -1319,15 +1412,12 @@ async fn reference_forwarding(role: crate::node::AccountGroupRole) {
         merged_result,
         "observing an admitted operation never reopens recalled source contents"
     );
-    for node in [&source, &reference] {
-        node.runtime_work.close();
-    }
-    servers.shutdown().await;
-    for node in [&source, &reference] {
-        tokio::time::timeout(Duration::from_secs(5), node.runtime_work.drain())
-            .await
-            .unwrap();
-    }
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        futures_util::future::join_all(hosts.into_iter().map(IndependentPeerRuntime::stop)),
+    )
+    .await
+    .expect("both forwarding hosts must retire before reopening the profile");
     assert_eq!(count, 4, "one original effect per text/file/merged leg");
     assert!(reference.channels.lock().unwrap().state(&group).is_none());
     drop(reference);
@@ -1440,12 +1530,7 @@ async fn wait_forward_receipts(node: &Node, request: &ForwardRequest) -> Forward
         }
     })
     .await
-    .unwrap_or_else(|error| {
-        panic!(
-            "forwarding must expose verified committed receipts: {error:?}; batches={:?}",
-            node.list_forward_batches()
-        )
-    })
+    .expect("forwarding must expose verified committed receipts")
 }
 
 #[tokio::test]

@@ -77,6 +77,16 @@ impl LegacyEventLog {
     }
     /// Open (or create) the log at `path`, replaying any stored events.
     pub fn open(path: &Path, password: &str) -> Result<Self, LogError> {
+        Self::open_observing(path, password, |_| {})
+    }
+
+    /// The compatibility office needs physical admission order. Ordinary
+    /// participant profiles need no extra index or second pass over the file.
+    pub(crate) fn open_observing(
+        path: &Path,
+        password: &str,
+        mut observe: impl FnMut(&Event),
+    ) -> Result<Self, LogError> {
         let (file, events) = EncryptedRecordLog::<Event>::open(path, password, MAGIC)?;
         let mut log = EventLog::default();
         // Normal appends are already causal. Earlier versions could compact by
@@ -84,6 +94,7 @@ impl LegacyEventLog {
         // Only that exceptional subset needs topological sorting on startup.
         let mut deferred = Vec::new();
         for event in events {
+            observe(&event);
             if event.parents.iter().all(|parent| {
                 log.get(parent)
                     .is_some_and(|prior| prior.conversation_id == event.conversation_id)
@@ -434,6 +445,28 @@ impl LegacyEventLog {
             .expect("fingerprint cache lock not poisoned")
             .clear();
         Ok(dropped)
+    }
+
+    /// Compact independent relay records in their physical append order.
+    /// A generic graph rewrite would reorder them by Lamport clock and ID.
+    pub(crate) fn retain_relay_envelopes(&mut self, keep: &[EventId]) -> Result<(), LogError> {
+        let mut rebuilt = EventLog::default();
+        let mut ordered = Vec::with_capacity(keep.len());
+        for id in keep {
+            let event = self.get(id)?.ok_or(LogError::StaleCursor)?;
+            if !event.parents.is_empty() || rebuilt.has(id) {
+                return Err(LogError::StaleCursor);
+            }
+            rebuilt.index_trusted(event.clone());
+            ordered.push(event);
+        }
+        self.file.rewrite(&ordered)?;
+        self.log = rebuilt;
+        self.fingerprint_cache
+            .get_mut()
+            .expect("fingerprint cache lock not poisoned")
+            .clear();
+        Ok(())
     }
 
     /// Drop a single WHOLE conversation, compacting the on-disk log to match. Used by a

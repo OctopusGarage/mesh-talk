@@ -29,7 +29,7 @@ import { rosterProjection } from "@/lib/rosterProjection";
 import { fadeSlideUp, useMotionOK } from "@/lib/motion";
 import { useChat } from "@/store/chat";
 import { useAuth } from "@/store/auth";
-import { presenceStatus, usePresenceFor } from "@/store/presence";
+import { OFFLINE, presenceStatus, usePresence } from "@/store/presence";
 import type { SafetyNumber as SafetyNumberInfo, TrustInfo } from "@/lib/types";
 
 /**
@@ -58,14 +58,15 @@ export function VerifyContactDialog({
   const [trustFailed, setTrustFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const motionOK = useMotionOK();
-  const peers = useChat((s) => s.peers);
-  const presence = usePresenceFor(accountId);
-  const status = presenceStatus(presence);
-  // The current device fingerprint presenting this account (any of its devices).
-  const fingerprint =
-    rosterProjection(peers).contactForAccount(accountId)?.user_id ?? "";
-
+  // The closed trigger still needs the current fingerprint for its trust badge.
+  const fingerprint = useChat(
+    (s) =>
+      rosterProjection(s.peers).contactForAccount(accountId)?.user_id ?? "",
+  );
   const [open, setOpen] = useState(false);
+  const status = usePresence((s) =>
+    open ? presenceStatus(s.map[accountId] ?? OFFLINE) : undefined,
+  );
   const [trustState, setTrustState] = useState<{
     owner: string;
     sessionGeneration: number;

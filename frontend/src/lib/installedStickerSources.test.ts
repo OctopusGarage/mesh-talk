@@ -1,3 +1,4 @@
+import { personal } from "./personalStickers";
 import { notifySyncInvalidation } from "./syncInvalidation";
 import { encodeStickerMediaName } from "./stickerMedia";
 import { RECOVERY_REFRESH_MS } from "./recoveryRefresh";
@@ -90,7 +91,177 @@ const demand = (n = 1, id = "wave") => ({
   size: 3,
 });
 const wake = () => notifySyncInvalidation({ owner: "owner", kind: "files" });
-const page = (items = [demand()]) => ({ items, next_cursor: null });
+const page = (
+  items: (ReturnType<typeof demand> & { checksum?: string })[] = [demand()],
+) => ({ items, next_cursor: null });
+function holdLoad() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+const saved = (n = 1) => ({
+  hash: demand(n).file_conv,
+  name: demand().name,
+  mime: "image/png",
+  size: 3,
+  rank: null as number | null,
+  recent: null as number | null,
+  version: null,
+  pending: false,
+});
+it("never opens pending pages without usable local artwork, even on repair", async () => {
+  mocks.state.packs = [];
+  const lib = personal()!;
+  await lib.edit(({ rows }) => {
+    rows.push(
+      { ...saved(), pending: true },
+      {
+        ...saved(2),
+        undo: { rank: 0, recent: null, until: Date.now() + 10_000 },
+      },
+    );
+    return true;
+  });
+  const read = vi.spyOn(lib, "read");
+  stop = startInstalledStickerSources("owner");
+  await settle();
+  wake();
+  await settle();
+  notifySyncInvalidation({ owner: "owner", kind: "state" });
+  await settle();
+  await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS);
+  expect(mocks.pending).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+  mocks.state.packs = [pack()];
+  changed();
+  await settle();
+  expect(mocks.pending).toHaveBeenCalledOnce();
+  mocks.state.packs = [];
+  changed();
+  wake();
+  await settle();
+  expect(mocks.pending).toHaveBeenCalledOnce();
+});
+it("wakes for newly usable personal sources, including silent linked edits, but not metadata churn", async () => {
+  mocks.state.packs = [];
+  const lib = personal()!;
+  stop = startInstalledStickerSources("owner");
+  await settle();
+  expect(mocks.pending).not.toHaveBeenCalled();
+  await lib.edit(
+    ({ rows }) => {
+      rows.push({ ...saved(), recent: 0 });
+      return true;
+    },
+    undefined,
+    false,
+  );
+  await settle();
+  expect(mocks.pending).toHaveBeenCalledOnce();
+  await lib.edit(({ rows }) => {
+    rows[0].recent = 5;
+    return true;
+  });
+  await settle();
+  expect(mocks.pending).toHaveBeenCalledOnce();
+  await lib.edit(({ rows }) => {
+    rows.push({ ...saved(2), rank: 0 });
+    return true;
+  });
+  await settle();
+  expect(mocks.pending).toHaveBeenCalledTimes(2);
+  await lib.edit(({ rows }) => {
+    rows.length = 0;
+    return true;
+  });
+  wake();
+  await settle();
+  expect(mocks.pending).toHaveBeenCalledTimes(2);
+});
+it("retries unreadable personal metadata on a later wake and retires late completions", async () => {
+  mocks.state.packs = [];
+  const lib = personal()!;
+  await lib.edit(({ rows }) => {
+    rows.push({ ...saved(), rank: 0 });
+    return true;
+  });
+  const load = vi
+    .spyOn(lib, "load")
+    .mockRejectedValueOnce(new Error("unavailable"));
+  stop = startInstalledStickerSources("owner");
+  await settle();
+  expect(mocks.pending).not.toHaveBeenCalled();
+  wake();
+  await settle();
+  expect(mocks.pending).toHaveBeenCalledOnce();
+  const held = holdLoad();
+  load.mockReturnValueOnce(held.promise);
+  wake();
+  stop();
+  held.resolve();
+  await settle();
+  expect(mocks.pending).toHaveBeenCalledOnce();
+});
+it("admits a newly installed pack even if a personal catalog read is stalled", async () => {
+  mocks.state.packs = [];
+  const lib = personal()!;
+  const held = holdLoad();
+  const load = vi.spyOn(lib, "load").mockReturnValue(held.promise);
+  mocks.pending.mockResolvedValue(
+    page([{ ...demand(), checksum: saved().hash }]),
+  );
+  stop = startInstalledStickerSources("owner");
+  await settle();
+  wake();
+  expect(mocks.pending).not.toHaveBeenCalled();
+  expect(load).toHaveBeenCalledOnce();
+  mocks.state.packs = [pack()];
+  changed();
+  await settle();
+  expect(mocks.register).toHaveBeenCalledOnce();
+  held.resolve();
+  await settle();
+  expect(mocks.pending).toHaveBeenCalledOnce();
+});
+
+it("rechecks personal sources that finish loading during a pack sweep", async () => {
+  mocks.state.packs = [];
+  const lib = personal()!;
+  await lib.edit(({ rows }) => {
+    rows.push({ ...saved(), rank: 1 });
+    return true;
+  });
+  const held = holdLoad();
+  vi.spyOn(lib, "load").mockReturnValueOnce(held.promise);
+  const registering = holdLoad();
+  mocks.register.mockReturnValueOnce(registering.promise);
+  mocks.pending.mockResolvedValueOnce(page());
+  stop = startInstalledStickerSources("owner");
+  mocks.state.packs = [pack()];
+  changed();
+  await settle();
+  expect(mocks.register).toHaveBeenCalledOnce();
+  held.resolve();
+  await settle();
+  expect(mocks.pending).toHaveBeenCalledOnce();
+  registering.resolve();
+  await settle();
+  expect(mocks.pending).toHaveBeenCalledTimes(2);
+});
+it("does not continue paging when the last source disappears", async () => {
+  mocks.pending.mockResolvedValueOnce({
+    items: [],
+    next_cursor: demand().file_conv,
+  });
+  stop = startInstalledStickerSources("owner");
+  await settle();
+  mocks.state.packs = [];
+  changed();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(mocks.pending).toHaveBeenCalledOnce();
+});
 it("reads only the exact demanded asset among many installed assets", async () => {
   const p = pack();
   if (p.kind === "sticker")
@@ -355,7 +526,6 @@ it("bounds self-wakes while retaining late demand for sparse repair", async () =
 });
 
 it("supplies a personal image across pack aliases only on a verified checksum demand", async () => {
-  const { personal } = await import("./personalStickers");
   const { digest } = await import("./marketplace");
   mocks.state.packs = [];
   const lib = personal()!;

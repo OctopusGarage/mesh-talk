@@ -118,6 +118,7 @@ async fn serve_with_wait_timeout<IO: AsyncRead + AsyncWrite + Unpin>(
         return Ok(());
     };
     send_server_frame(channel, &Frame::Supported).await?;
+    let participant = store.participant_watch();
     loop {
         let bytes = tokio::time::timeout(Duration::from_secs(30), channel.recv())
             .await
@@ -131,6 +132,9 @@ async fn serve_with_wait_timeout<IO: AsyncRead + AsyncWrite + Unpin>(
             _ => return Err(SessionError::UnexpectedMessage),
         };
         validate(&scopes)?;
+        // Retire the previous set on replacement or when this authenticated
+        // connection drops. Watching never authorizes access to an envelope.
+        participant.replace(scopes.iter().map(|scope| *scope.as_bytes()));
         // Subscribe before the first snapshot; changed() consumes only committed
         // publications. No watch Ref or storage guard crosses an await.
         let mut changes = store.subscribe_changes();
@@ -223,6 +227,32 @@ mod tests {
         assert!(task.await.unwrap_err().is_cancelled());
         assert_eq!(permits.available_permits(), 1);
         assert!(channel.recv().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn watch_scopes_retire_on_replacement_and_disconnect() {
+        let root = tempfile::tempdir().unwrap();
+        let store = office(&root);
+        let endpoint =
+            crate::postoffice::federation::IndexedRelayEndpoint::new(store.clone(), None, None);
+        let mut tasks = tokio::task::JoinSet::new();
+        let mut channel = endpoint_channel(endpoint, &mut tasks).await;
+        assert!(negotiate(&mut channel).await.unwrap());
+        let first = ConversationId::new([1; 32]);
+        let second = ConversationId::new([2; 32]);
+        observe(&mut channel, &[first]).await.unwrap();
+        assert!(store.has_live_participant(&first));
+        assert!(!store.has_live_outlet(&first));
+        observe(&mut channel, &[second]).await.unwrap();
+        assert!(!store.has_live_participant(&first));
+        assert!(store.has_live_participant(&second));
+        drop(channel);
+        tokio::time::timeout(Duration::from_secs(2), tasks.join_next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(!store.has_live_participant(&second));
     }
 
     #[tokio::test]

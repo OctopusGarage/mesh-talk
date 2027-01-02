@@ -2,7 +2,8 @@ import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useState } from "react";
 import { chat } from "@/lib/api/chat";
-import type { ChannelMemberInfo } from "@/lib/types";
+import { humanSize } from "@/lib/format";
+import { listen } from "@tauri-apps/api/event";
 import {
   LockKeyhole,
   ShieldCheck,
@@ -212,10 +213,30 @@ function Preferences({
     </SettingsSection>
   );
 }
-function FileProtection({ owner }: { owner: string }) {
+function NetworkActivity({
+  owner,
+  automatic = false,
+  mailbox = false,
+}: {
+  owner: string;
+  automatic?: boolean;
+  mailbox?: boolean;
+}) {
   const { t } = useTranslation();
-  const [status, setStatus] = useState<ChannelMemberInfo["file_sharing"]>();
+  const [status, setStatus] =
+    useState<Awaited<ReturnType<typeof chat.groupFileSharingStatus>>>();
   const [request, refresh] = useState(0);
+  useEffect(() => {
+    if (mailbox) return;
+    let active = true;
+    const subscription = listen("assistance-pause-changed", () => {
+      if (active) refresh((n) => n + 1);
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+      void subscription.then((stop) => stop?.());
+    };
+  }, [mailbox]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -259,7 +280,77 @@ function FileProtection({ owner }: { owner: string }) {
         </Button>
       </div>
     );
-  if (!status || status.network_cost === "unrestricted") return null;
+  if (!status) return null;
+  const activity = status.activity;
+  const time = (seconds: number) =>
+    seconds
+      ? new Date(seconds * 1000).toLocaleString()
+      : t("settings.assist.none");
+  const paused = activity && activity.pause_until * 1000 > Date.now();
+  const rows = activity
+    ? mailbox
+      ? [
+          [t("settings.assist.grant"), time(activity.grant)],
+          [t("settings.assist.held"), time(activity.held)],
+        ]
+      : [
+          [t("settings.assist.messages"), humanSize(activity.history)],
+          [t("settings.assist.files"), humanSize(activity.files)],
+          [t("settings.assist.calls"), humanSize(activity.calls)],
+          [t("settings.mailbox.title"), humanSize(activity.mailbox)],
+        ]
+    : [];
+  const summary = activity && (
+    <section className="space-y-2 rounded-lg bg-muted/50 px-4 py-3 text-[13px]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <strong>
+          {mailbox
+            ? t("settings.assist.confirmations")
+            : t("settings.assist.uploaded", {
+                size: humanSize(
+                  activity.history +
+                    activity.files +
+                    activity.calls +
+                    activity.mailbox,
+                ),
+              })}
+        </strong>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            refresh((n) => n + 1);
+          }}
+        >
+          {t("settings.assist.refresh")}
+        </Button>
+      </div>
+      {!mailbox && paused && (
+        <p role="status">
+          {t("settings.assist.until", { time: time(activity.pause_until) })}
+        </p>
+      )}
+      <dl className="space-y-1">
+        {rows.map(([name, value]) => (
+          <div key={name} className="flex flex-wrap justify-between gap-x-3">
+            <dt>{name}</dt>
+            <dd className="tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="text-xs text-muted-foreground">
+        {t(
+          mailbox
+            ? "settings.assist.deliveryHint"
+            : "settings.assist.trafficHint",
+        )}
+      </p>
+    </section>
+  );
+  if (mailbox || !automatic || paused || status.network_cost === "unrestricted")
+    return summary ?? null;
   const change = async () => {
     setBusy(true);
     try {
@@ -275,33 +366,36 @@ function FileProtection({ owner }: { owner: string }) {
     }
   };
   return (
-    <div className="space-y-2 rounded-lg bg-muted/50 px-4 py-3 text-[13px]">
-      <p role="status">
-        {t(
-          status.override_enabled
-            ? "members.fileSharingAllowed"
-            : status.network_cost === "unknown"
-              ? "members.fileSharingUnknown"
-              : "members.fileSharingMetered",
-        )}
-      </p>
-      <p className="text-xs text-muted-foreground">
-        {t("members.fileSharingHelp")}
-      </p>
+    <>
+      {summary}
+      <div className="space-y-2 rounded-lg bg-muted/50 px-4 py-3 text-[13px]">
+        <p role="status">
+          {t(
+            status.override_enabled
+              ? "members.fileSharingAllowed"
+              : status.network_cost === "unknown"
+                ? "members.fileSharingUnknown"
+                : "members.fileSharingMetered",
+          )}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {t("members.fileSharingHelp")}
+        </p>
 
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={busy}
-        onClick={() => void change()}
-      >
-        {t(
-          status.override_enabled
-            ? "members.fileSharingProtect"
-            : "members.fileSharingAllow",
-        )}
-      </Button>
-    </div>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          onClick={() => void change()}
+        >
+          {t(
+            status.override_enabled
+              ? "members.fileSharingProtect"
+              : "members.fileSharingAllow",
+          )}
+        </Button>
+      </div>
+    </>
   );
 }
 export function AssistanceSettings(props: Props) {
@@ -311,13 +405,13 @@ export function AssistanceSettings(props: Props) {
     <>
       <Preferences {...props} />
       <PeerMailboxSettings {...props} host />
-      {owner &&
-        settings &&
-        policy.enabled &&
-        policy.files &&
-        !policy.metered_files && (
-          <FileProtection key={identity} owner={owner} />
-        )}
+      {owner && settings && (
+        <NetworkActivity
+          key={identity + owner}
+          owner={owner}
+          automatic={policy.enabled && policy.files && !policy.metered_files}
+        />
+      )}
     </>
   );
 }
@@ -705,6 +799,13 @@ export function NetworkSettings({
           )}
           <Preferences controller={c} receive />
           <PeerMailboxSettings controller={c} />
+          {c.owner && s?.peer_mailbox?.send && (
+            <NetworkActivity
+              key={c.identity + c.owner}
+              owner={c.owner}
+              mailbox
+            />
+          )}
         </>
       )}
     </>

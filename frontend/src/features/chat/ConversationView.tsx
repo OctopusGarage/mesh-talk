@@ -47,11 +47,12 @@ import { canForward, forwardSource } from "./forwarding/selection";
 import type { ForwardSource } from "@/lib/api/messageForwarding";
 import {
   canCollect,
+  copyableSelection,
   MAX_FAVORITE_MESSAGES,
   selectionSource,
 } from "./favorites/selection";
 import { useFavoriteMembership } from "./favorites/useFavoriteMembership";
-import { displayIdentity } from "@/lib/displayIdentity";
+import { selectConversationRoster } from "@/lib/displayIdentity";
 import {
   useCallback,
   useEffect,
@@ -103,7 +104,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { rosterProjection } from "@/lib/rosterProjection";
 import { mentionIndex, mentionsName } from "@/lib/mentions";
 import { useCalls } from "@/store/calls";
 import { formatDay, formatTime } from "@/lib/format";
@@ -283,9 +283,8 @@ export function ConversationView() {
   const sendSticker = useChat((s) => s.sendSticker);
   const myId = useChat((s) => s.myId);
   const members = useChat((s) => s.members);
-  const peers = useChat((s) => s.peers);
+  const roster = useChat(useMemo(selectConversationRoster, []));
   const accounts = useChat((s) => s.accounts);
-  const roster = rosterProjection(peers);
   // Resolve a channel author's device user_id → display name, so bubbles show names, not raw
   // ids. Channel members win over the general roster (channel-specific naming).
   const memberByDevice = useMemo(() => {
@@ -421,6 +420,22 @@ export function ConversationView() {
     publications,
     myAccountId,
   ]);
+  const copyRows = useMemo(
+    () =>
+      collection.selecting
+        ? copyableSelection(collection.selected, messages, (id) =>
+            isConcealed(concealmentKey(owner ?? undefined, key, id)),
+          )
+        : null,
+    [
+      collection.selecting,
+      collection.selected,
+      messages,
+      isConcealed,
+      owner,
+      key,
+    ],
+  );
   // Retire recalled search snapshots before the bounded live log evicts
   // their replacement. Only this exact search owns the retained rows.
   useLayoutEffect(() => {
@@ -575,7 +590,7 @@ export function ConversationView() {
   const replyAuthorName = (message: ChatMessage) =>
     message.fromMe
       ? myName
-      : displayIdentity({
+      : roster.identify({
           accountId:
             active?.kind === "channel"
               ? roster.accountForMember(
@@ -588,7 +603,6 @@ export function ConversationView() {
               ? memberByDevice.get(message.who)?.name
               : active?.name,
           accounts,
-          peers,
           favorites,
         }).name;
 
@@ -692,11 +706,10 @@ export function ConversationView() {
       ? active.id
       : capabilities.directPeer;
   const peerName = peer
-    ? displayIdentity({
+    ? roster.identify({
         accountId: peer,
         fallbackName: active.kind === "account" ? active.name : undefined,
         accounts,
-        peers,
         favorites,
       }).name
     : undefined;
@@ -710,9 +723,16 @@ export function ConversationView() {
 
   const more = (verify: React.ReactNode, settings?: React.ReactElement) =>
     !isPersonal &&
-    (settings || recipient || (owner && myAccountId && !readOnly)) ? (
+    (settings ||
+      recipient ||
+      (isChannel && !readOnly) ||
+      (owner && myAccountId && !readOnly)) ? (
       <ConversationMore key={conversationScope} triggerRef={moreTrigger}>
-        {recipient && <AttachmentReceiveSettings account={recipient.account} />}
+        {active.kind === "channel"
+          ? !readOnly && <AttachmentReceiveSettings group={active.id} />
+          : recipient && (
+              <AttachmentReceiveSettings account={recipient.account} />
+            )}
         {owner && myAccountId && !readOnly && (
           <CloseMore asChild>
             <Button
@@ -927,6 +947,7 @@ export function ConversationView() {
       )}
       {collection.selecting && (
         <CollectionToolbar
+          copyRows={copyRows}
           inspecting={collection.inspecting}
           selected={collection.selected}
           onCancel={collection.cancel}
@@ -1016,7 +1037,7 @@ export function ConversationView() {
           )
             focusedRow.current = null;
         }}
-        className="conversation-log-surface relative flex-1 overflow-hidden"
+        className="conversation-log-surface relative flex-1 overflow-hidden outline-none"
       >
         <HistorySelectionAction
           context={
@@ -1235,14 +1256,13 @@ export function ConversationView() {
                   !m.fromMe &&
                   mentionsName(m.text, myName, mentionRoster);
                 const authorMember = memberByDevice.get(m.who);
-                const authorIdentity = displayIdentity({
+                const authorIdentity = roster.identify({
                   accountId: roster.accountForMember(
                     authorMember ?? { user_id: m.who },
                   ),
                   deviceId: m.who,
                   fallbackName: authorMember?.name,
                   accounts,
-                  peers,
                   favorites,
                 });
                 const authorName = authorIdentity.name;
@@ -1252,7 +1272,8 @@ export function ConversationView() {
                     tabIndex={-1}
                     data-message-id={messageRowKey(m, i)}
                     className={cn(
-                      "mx-auto max-w-[820px] px-0 pb-1 transition-colors duration-500 motion-reduce:transition-none",
+                      // This row is a focus fallback. Only its interactive children draw focus.
+                      "mx-auto max-w-[820px] px-0 pb-1 outline-none transition-colors duration-500 motion-reduce:transition-none",
                       viewport.highlightedKey === messageRowKey(m, i) &&
                         "rounded-md bg-signal/10",
                     )}
@@ -1288,6 +1309,7 @@ export function ConversationView() {
                       </label>
                     )}
                     <ArrivalBubble
+                      selecting={collection.selecting}
                       readHistory={
                         (active.kind === "account" ||
                           (currentGroup &&
@@ -1366,6 +1388,14 @@ export function ConversationView() {
                       isChannel={isChannel}
                       isPersonal={isPersonal}
                       readOnly={readOnly || !!exactContext}
+                      allowContextReply={
+                        !!searchTarget &&
+                        "reference" in searchTarget &&
+                        searchTarget.followUp &&
+                        !readOnly &&
+                        !m.protection &&
+                        !m.recalled
+                      }
                       authorAvatarId={authorAccount ?? m.who}
                       authorName={authorName}
                       onViewAuthor={() =>

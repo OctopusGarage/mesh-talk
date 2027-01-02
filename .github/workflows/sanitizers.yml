@@ -15,9 +15,10 @@ on:
   merge_group:
     types: [checks_requested]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [main]
   schedule:
-    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+    - cron: "17 7 * * 1" # Mondays at 07:17 UTC.
   workflow_dispatch:
 
 # Read-only: just checks out and runs the test suite under the sanitizer.
@@ -43,6 +44,7 @@ concurrency:
 
 jobs:
   scope:
+    if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -50,6 +52,7 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
+      limits: ${{ steps.scope.outputs.limits }}
       full: ${{ steps.scope.outputs.full }}
       source: ${{ steps.evidence.outcome == 'success' && steps.evidence.outputs.source || '' }}
     steps:
@@ -61,6 +64,7 @@ jobs:
         uses: ./.github/actions/ci-scope
         with:
           full: auto
+          capacity: true
       - id: evidence
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && steps.scope.outputs.full == 'true' && vars.MAIN_CI_REUSE != 'off'
         continue-on-error: true
@@ -181,6 +185,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: ${{ fromJSON(needs.scope.outputs.limits || '{}').asan || 8 }}
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
@@ -229,9 +234,9 @@ jobs:
           if-no-files-found: error
 
   asan:
-    name: ASan + LeakSanitizer (core)
+    name: ASan + LeakSanitizer (core)${{ github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft && ' (draft)' || '' }}
     needs: [cohort, shards, scope]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     env:
       MESH_ASAN_TOOLCHAIN: ${{ needs.cohort.outputs.toolchain }}
@@ -280,23 +285,3 @@ jobs:
           test "$MESH_ASAN_BUILD_RESULT" = skipped
           test "$MESH_ASAN_SHARDS_RESULT" = skipped
           echo "Full ASan union and eight instrumentation controls passed on $VERIFIED_SOURCE." >> "$GITHUB_STEP_SUMMARY"
-
-  reuse-audit:
-    name: Observe recent main ASan comparisons
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: 22
-      - name: Compare retained PR evidence with independent main executions
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: timeout 5m node scripts/ci/asan-reuse-audit.mjs >> "$GITHUB_STEP_SUMMARY"

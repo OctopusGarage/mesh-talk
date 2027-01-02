@@ -48,6 +48,26 @@ const MAX_DEADLINE: Duration = MAX_AUTHENTICATION_DEADLINE;
 const MIN_CONTROL_DEADLINE: Duration = Duration::from_secs(15);
 pub(super) const MAX_CONTROL_DEADLINE: Duration = Duration::from_secs(60);
 
+/// Do not resume network work when a delayed wake made both the timer and
+/// the operation ready. The owner decides whether to extend a soft deadline.
+/// Preserve work completed by a poll that started on time, including commits.
+/// Borrow the pinned operation so a large dial only occupies its caller's frame.
+pub(super) async fn poll_before<F: Future>(
+    deadline: tokio::time::Instant,
+    mut work: std::pin::Pin<&mut F>,
+) -> Option<F::Output> {
+    let guarded = std::future::poll_fn(|cx| {
+        if tokio::time::Instant::now() >= deadline {
+            return std::task::Poll::Ready(None);
+        }
+        work.as_mut().poll(cx).map(Some)
+    });
+    tokio::time::timeout_at(deadline, guarded)
+        .await
+        .ok()
+        .flatten()
+}
+
 struct Estimate {
     observed_at: Instant,
     authentication: Option<Sample>,

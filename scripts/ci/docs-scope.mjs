@@ -46,6 +46,19 @@ export function parseRawDiff(raw) {
   }
   return records;
 }
+// Policy and operational inputs keep full verification after guide moves.
+const fullVerificationGuides = new Set([
+  "docs/ci-maintenance.md",
+  "docs/quality-gates.md",
+  "docs/testing-feedback-loop.md",
+  "docs/ai-coding-reliability.md",
+  "docs/implementation-status.md",
+  "docs/development/documentation-guidelines.md",
+  "docs/development/conventions.md",
+  "docs/development/completion-criteria.md",
+  "docs/development/testing-guidelines.md",
+]);
+
 export function isProseChange(record, { nestedReadmes = false } = {}) {
   const file = record.path;
   return (
@@ -60,9 +73,7 @@ export function isProseChange(record, { nestedReadmes = false } = {}) {
     (file === "README.md" ||
       (nestedReadmes && /^(?:[\w-]+\/)+README\.md$/u.test(file)) || /^docs\/.+\.md$/u.test(file)) &&
     !/^docs\/(?:help|evals)(?:\/|$)/u.test(file) &&
-    !/^docs\/(?:ci-maintenance|quality-gates|testing-feedback-loop|ai-coding-reliability|DOCUMENTATION_GUIDELINES)\.md$/u.test(
-      file,
-    )
+    !fullVerificationGuides.has(file)
   );
 }
 // Dependency scope is an acceptance profile, never an actor-only exemption.
@@ -126,7 +137,7 @@ export function dependencyProfile({
   if (!changed || lock.lockfileVersion !== 3) return null;
   return directory === "frontend" ? "frontend" : "help";
 }
-const versionFiles = ["Cargo.toml", "Cargo.lock", "package.json", "package-lock.json"];
+const versionFiles = ["Cargo.toml", "Cargo.lock", "fuzz/Cargo.lock", "package.json", "package-lock.json"];
 async function developmentPatch(root, run, decision, records) {
   if (records.length !== versionFiles.length || !records.every(record =>
     versionFiles.includes(record.path) && record.status === "M" &&
@@ -166,6 +177,19 @@ export async function developmentPush(before, after, root = process.cwd()) {
   }
 }
 
+// Use the exact NUL-delimited inventory already verified by the selector.
+// Failure, an empty delta, external changes and queue candidates retain both lanes.
+export function macosWork(files, sameRepository) {
+  if (!sameRepository || !files.length || files.some(file => /[\x00-\x1f\x7f\uFFFD]/u.test(file)))
+    return { native: true, remaining: true };
+  const remaining = files.some(file =>
+    /^(?:crates\/|Cargo\.(?:toml|lock)$|\.cargo\/|\.config\/nextest\.toml$|rust-toolchain(?:\.toml)?$|\.github\/(?:workflows\/ci\.yml|actions\/ci-scope\/action\.yml)$)/u.test(file) ||
+    /^scripts\/(?:ci\/(?:docs-scope|pr-capacity|native-workspace|windows-coverage|macos-remaining-cli\.test)|diagnostics\/(?:native-workspace|windows-coverage|ci-latency|main-first-failure|pr-first-failure|verified-main-results)\.test)\.mjs$/u.test(file));
+  const native = remaining || files.some(file =>
+    /^(?:src-tauri\/|frontend\/src\/assets\/default-icons\/|scripts\/ci\/|\.github\/workflows\/(?:windows-workspace|e2e-ui)\.yml$)/u.test(file));
+  return { native, remaining };
+}
+
 export async function resolveScope({
   root = process.cwd(),
   env = process.env,
@@ -173,10 +197,11 @@ export async function resolveScope({
   expectedFull = "auto",
   upstreamResult = "success",
 } = {}) {
-  if (!["auto", "true", "false"].includes(expectedFull))
-    throw Error("expected-full must be auto, true or false");
+  // A cancelled producer can leave its full output empty. Report the cause first.
   if (upstreamResult !== "success")
     throw Error(`Upstream scope did not succeed: ${upstreamResult}`);
+  if (!["auto", "true", "false", "windows-web"].includes(expectedFull))
+    throw Error("expected-full must be auto, true, false or windows-web");
   const deadline = Date.now() + 30000;
   const run = (args) => git(root, args, deadline);
   let decision = {
@@ -188,6 +213,20 @@ export async function resolveScope({
     reason: "event requires full verification",
     full: true,
   };
+  if (env.GITHUB_EVENT_NAME === "merge_group") {
+    event ??= JSON.parse(await readFile(env.GITHUB_EVENT_PATH, "utf8"));
+    const group = event?.merge_group;
+    if (!sha(group?.head_sha) || !sha(group?.base_sha) ||
+        group.head_sha === group.base_sha || group.head_sha !== env.GITHUB_SHA ||
+        !env.GITHUB_REPOSITORY || event.repository?.full_name !== env.GITHUB_REPOSITORY ||
+        !/^refs\/heads\/.+/u.test(group.base_ref ?? "") ||
+        !group.head_ref || group.head_ref === group.base_ref || group.head_ref !== env.GITHUB_REF ||
+        (await run(["rev-parse", "--verify", "HEAD"])).trim() !== group.head_sha)
+      throw Error("Merge group does not match the checked-out queue candidate");
+    decision.source = group.head_sha;
+    decision.base = group.base_sha;
+    decision.reason = "merge queue requires complete verification";
+  }
   if (env.GITHUB_EVENT_NAME === "pull_request") {
     if (!event) {
       if (!env.GITHUB_EVENT_PATH) throw Error("Missing PR event payload");
@@ -248,11 +287,13 @@ export async function resolveScope({
       files: records.map((item) => item.path),
       reason: "non-prose or empty delta requires full verification",
     };
+    decision.macos = macosWork(decision.files, sameRepository);
+    decision.preview = pr.base.ref === "main" && pr.draft === true;
     // Validate the complete inventory, including contracts not matched by this delta.
     const contracts = await loadContracts(root);
     const plan = buildAffectedPlan([], { contracts });
     if (
-      sameRepository &&
+      (sameRepository || decision.preview) &&
       pr.base.ref === "main" &&
       records.length &&
       records.every((record) => isProseChange(record, { nestedReadmes: true }))
@@ -279,10 +320,15 @@ export async function resolveScope({
         affected.escalation.length ||
         plan.blockers.length ||
         decision.files.some((file) => authority.has(file));
-      decision.full = !!selected;
-      decision.reason = selected
-        ? "validation owner or authority requires full verification"
-        : "unowned prose-only PR delta; product tests not executed";
+      // A fork may save a draft-only unit run. Its protected scope stays full
+      // even for documentation, including Health and coverage on promotion.
+      if (decision.preview && !selected) decision.draftProse = true;
+      if (sameRepository) {
+        decision.full = !!selected;
+        decision.reason = selected
+          ? "validation owner or authority requires full verification"
+          : "unowned prose-only PR delta; product tests not executed";
+      }
     }
     if (
       sameRepository &&
@@ -348,10 +394,25 @@ export async function resolveScope({
       decision.profile = "version-only";
       decision.reason = "exact next patch generated from base version metadata";
     }
+    // Only a verified same-repository main PR can skip native Windows execution.
+    // Windows web-only admission is narrower than the general macOS path rule.
+    if (decision.full && sameRepository && pr.base.ref === "main" && !decision.preview &&
+        records.length && !plan.blockers.length) {
+      const web = records.every(({ path, status, oldMode, newMode }) =>
+        /^frontend\/src\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:css|tsx?)$/u.test(path) &&
+        newMode === "100644" && ((status === "A" && oldMode === "000000") ||
+          (status === "M" && oldMode === "100644")));
+      if (web && decision.macos?.native === false) decision.nativeProfile = "web";
+    }
     if (!sameRepository)
       decision.reason = "fork PR requires full protected provider verification";
   }
+  if (decision.full && !decision.preview) decision.nativeProfile ??= "native";
   if (!decision.full && decision.profile === "full") decision.profile = "docs";
+  if (expectedFull === "windows-web") {
+    if (decision.nativeProfile !== "web") throw Error("Windows web-only hint requires a verified frontend delta");
+    return { ...decision, full: false, profile: "windows-web", reason: "only frontend source changed" };
+  }
   if (expectedFull === "false" && decision.full)
     throw Error(
       "Unsafe docs-only hint: independent classification requires full verification",
@@ -382,20 +443,40 @@ async function main() {
       args[i + 1];
   }
   const decision = await resolveScope(options);
+  // Scope classification must still detect e.g. a whitespace-only lock drift.
+  // Reject the actual merge before emitting any admission outputs to consumers.
+  if (process.env.GITHUB_EVENT_NAME === "pull_request" && options.expectedFull === "auto") {
+    try {
+      await git(process.cwd(), ["diff", "--check", "--no-ext-diff", "--no-textconv",
+        decision.base, decision.source, "--"], Date.now() + 30000);
+    } catch {
+      throw Error("PR whitespace or conflict marker check failed. Run git diff --check against the base.");
+    }
+  }
   if (process.env.GITHUB_STEP_SUMMARY)
     await appendFile(
       process.env.GITHUB_STEP_SUMMARY,
-      decision.full
+      decision.preview
+        ? "Draft feedback only. Mark ready for review to run protected checks on the current merge.\n"
+        : decision.full && decision.nativeProfile
+        ? `CI scope: complete Ubuntu suite and ${decision.nativeProfile === "web" ? "frontend-only workspace validation" : "native platform validation"}.\n`
+        : decision.full
         ? "CI scope: full verification required.\n"
         : decision.profile !== "docs"
           ? `CI scope: ${decision.profile} scoped acceptance. Full product/native matrices not executed; selected checks remain required.\n`
           : "CI scope: documentation only. N/A: product tests not executed. Structural policy checks remain required.\n",
     );
-  if (process.env.GITHUB_OUTPUT)
-    await appendFile(
-      process.env.GITHUB_OUTPUT,
-      `full=${decision.full}\nprofile=${decision.profile}\n`,
-    );
+  if (process.env.GITHUB_OUTPUT) {
+    const inline = decision.nativeProfile === "native" && (decision.macos?.remaining ?? true);
+    const macos = (decision.macos || inline) && options.expectedFull === "auto"
+      ? `macos_required=${decision.macos?.native ?? true}\nmacos_remaining_required=${(decision.macos?.remaining ?? true) && !inline}\n`
+      : "";
+    const native = decision.nativeProfile
+      ? `native_profile=${decision.nativeProfile}\nmacos_inline=${inline}\n`
+      : "";
+    const draft = decision.draftProse && options.expectedFull === "auto" ? "draft_prose=true\n" : "";
+    await appendFile(process.env.GITHUB_OUTPUT, draft + `full=${decision.full}\nprofile=${decision.profile}\n${macos}${native}`);
+  }
   process.stdout.write(`${JSON.stringify(decision)}\n`);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

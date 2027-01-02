@@ -301,6 +301,124 @@ async fn pairing_connection_failure_preserves_network_error_with_history_off() {
 }
 
 #[tokio::test]
+async fn v4_pairing_waits_for_local_authentication_before_using_the_code() {
+    use futures_util::FutureExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = open(dir.path(), "source");
+    let target = open(dir.path(), "target");
+    let expected = source
+        .publish_account_access_if(b"source credentials".to_vec(), |commit| commit())
+        .unwrap();
+    let code = source.start_linking();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let peer = source.identity.public();
+    let owner = target
+        .sessions
+        .authentication_admission(target.peer_endpoint_key(address, &peer))
+        .await
+        .unwrap();
+    let capacity = target.sessions.test_capacity_snapshot();
+    let mut checked = 0;
+    let mut link = Box::pin(target.link_to_device_with_account_access_checked_if(
+        address,
+        &peer,
+        &code,
+        |snapshot| {
+            assert_eq!(*snapshot, expected);
+            checked += 1;
+            Ok(())
+        },
+        |commit| commit(),
+    ));
+    tokio::time::pause();
+    assert!(link.as_mut().now_or_never().is_none());
+    // Cross ordinary backpressure while the same endpoint is still busy.
+    tokio::time::advance(Duration::from_millis(2100)).await;
+    if let Some(result) = link.as_mut().now_or_never() {
+        panic!("pairing ended before admission: {:?}", result.err());
+    }
+    assert_eq!(target.sessions.test_capacity_snapshot(), capacity);
+    assert!(listener.accept().now_or_never().is_none());
+    assert!(
+        source
+            .pending_link
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|pending| pending.attempts == 0)
+    );
+    tokio::time::resume();
+    drop(owner);
+
+    let serving = async {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut channel = SecureChannel::accept(socket, &source.identity)
+            .await
+            .unwrap();
+        let (request, history) =
+            PairingRequest::decode_access(&channel.recv().await.unwrap()).unwrap();
+        source
+            .serve_pairing_access(&mut channel, request, history)
+            .await;
+    };
+    let (linked, ()) = tokio::time::timeout(PAIRING_CONNECT_TIMEOUT, async {
+        tokio::join!(link, serving)
+    })
+    .await
+    .unwrap();
+    assert_eq!(linked.unwrap().account_id, source.account_id());
+    assert_eq!(checked, 1);
+    assert!(source.pending_link.lock().unwrap().is_none());
+    assert!(listener.accept().now_or_never().is_none());
+}
+
+#[tokio::test]
+async fn pairing_admission_expires_without_dialing_or_sending_a_code() {
+    use futures_util::FutureExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = open(dir.path(), "target");
+    let peer = DeviceIdentity::generate().public();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let key = target.peer_endpoint_key(address, &peer);
+    let owner = target
+        .sessions
+        .authentication_admission(key.clone())
+        .await
+        .unwrap();
+    let capacity = target.sessions.test_capacity_snapshot();
+    let code = PairingCode::generate().as_hex();
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
+    let error = target
+        .link_to_device(address, &peer, &code)
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        matches!(error, NodeError::Linking(LinkingError::Connection(ref cause))
+        if super::super::session_pool::local_capacity_busy(cause)),
+        "{error}"
+    );
+    assert!(start.elapsed() < PAIRING_CONNECT_TIMEOUT);
+    assert!(target.privacy.gate.try_write().is_ok());
+    assert_eq!(target.sessions.test_capacity_snapshot(), capacity);
+    assert!(listener.accept().now_or_never().is_none());
+    drop(owner);
+    assert!(
+        target
+            .sessions
+            .authentication_admission(key)
+            .now_or_never()
+            .unwrap()
+            .is_ok()
+    );
+}
+
+#[tokio::test]
 async fn pairing_authentication_timeout_does_not_retry_legacy() {
     let dir = tempfile::tempdir().unwrap();
     let joiner = open(dir.path(), "joiner");

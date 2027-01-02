@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { chat } from "@/lib/api/chat";
+import { deviceSummary } from "../personalDevice";
 import { readWithDeadline } from "@/lib/readDeadline";
 import {
   isDeviceSyncInvalidation,
@@ -90,8 +91,19 @@ function RecentVisits({ owner }: { owner: string }) {
   );
 }
 
+function focusAfterRevocation(button: HTMLButtonElement) {
+  if (document.activeElement !== button) return;
+  (
+    button
+      .closest("section")
+      ?.querySelector<HTMLElement>("#setting-remote-view") ??
+    document.querySelector<HTMLElement>('[data-testid="sidebar-overflow"]')
+  )?.focus();
+}
+
 function AccessStatus() {
   const { t } = useTranslation();
+  const summary = useRef<HTMLDivElement>(null);
   const status = usePreparedView((s) => s.status);
   if (!status) return null;
   const policy = useDesktopPolicy.getState();
@@ -100,21 +112,28 @@ function AccessStatus() {
   );
   const activity = status.activeInput
     ? t("linkedView.controlActive")
-    : status.phase === "sharing"
-      ? t("linkedView.sharing")
-      : status.phase === "connecting"
-        ? t("call.connecting")
-        : undefined;
+    : status.controlPending
+      ? t("linkedView.control") + " · " + t("call.connecting")
+      : status.phase === "sharing"
+        ? t("linkedView.sharing")
+        : status.phase === "connecting"
+          ? t("call.connecting")
+          : undefined;
   return (
     <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-      <div role="status" className="min-w-0 flex-1 basis-52 text-sm">
+      <div
+        role="status"
+        ref={summary}
+        tabIndex={-1}
+        className="min-w-0 flex-1 basis-52 text-sm"
+      >
         <div className="flex flex-wrap items-baseline gap-x-2">
           {status.peerName && (
             <bdi className="truncate font-medium" title={status.peerName}>
               {status.peerName}
             </bdi>
           )}
-          <bdi className="truncate font-mono text-xs" title={status.peer}>
+          <bdi className="min-w-0 select-text break-all font-mono text-xs">
             {status.peer}
           </bdi>
         </div>
@@ -153,23 +172,40 @@ function AccessStatus() {
       <div className="flex flex-wrap items-center gap-2">
         {status.activeInput && <LinkedClipboard />}
         {status.control && !status.saved && status.phase !== "choosing" && (
-          <Button size="sm" variant="outline" onClick={pausePreparedInput}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={(event) => {
+              const focused = document.activeElement === event.currentTarget;
+              pausePreparedInput();
+              if (focused) summary.current?.focus();
+            }}
+          >
             {t("linkedView.pauseInput")}
           </Button>
         )}
         {status.disconnect && (
-          <Button size="sm" variant="outline" onClick={status.disconnect}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={(event) => {
+              const focused = document.activeElement === event.currentTarget;
+              status.disconnect?.();
+              if (focused) summary.current?.focus();
+            }}
+          >
             {t("linkedView.disconnect")}
           </Button>
         )}
         <Button
           size="sm"
           variant="outline"
-          onClick={() =>
-            status.saved && policy.owner
-              ? void desktopPolicy(policy.owner, "forget")
-              : revokePreparedView()
-          }
+          onClick={(event) => {
+            focusAfterRevocation(event.currentTarget);
+            if (status.saved && policy.owner)
+              void desktopPolicy(policy.owner, "forget");
+            else revokePreparedView();
+          }}
         >
           {t("linkedView.revoke")}
         </Button>
@@ -186,8 +222,16 @@ function RevocationNotice({
   pending: boolean;
 }) {
   const { t } = useTranslation();
+  const peer = useDesktopPolicy((s) =>
+    s.owner === owner ? s.saved?.peer : undefined,
+  );
   return (
     <div className="shrink-0 border-b bg-accent px-4 py-2">
+      {peer && (
+        <p className="break-all text-sm">
+          {t("linkedView.remembered")} · <bdi>{peer}</bdi>
+        </p>
+      )}
       {pending ? (
         <p role="status">{t("linkedView.revoking")}</p>
       ) : (
@@ -196,7 +240,10 @@ function RevocationNotice({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void desktopPolicy(owner, "forget")}
+            onClick={(event) => {
+              focusAfterRevocation(event.currentTarget);
+              void desktopPolicy(owner, "forget");
+            }}
           >
             {t("linkedView.revoke")}
           </Button>
@@ -207,6 +254,8 @@ function RevocationNotice({
 }
 
 export function PreparedViewBanner({ owner }: { owner: string }) {
+  const { t } = useTranslation();
+  const lostMembership = usePreparedView((s) => s.lostMembershipFor === owner);
   const enabled = useSettings((s) => s.owner === owner && s.callsEnabled);
   const active = usePreparedView((s) => s.status !== null);
   const revocation = useDesktopPolicy((s) =>
@@ -228,7 +277,23 @@ export function PreparedViewBanner({ owner }: { owner: string }) {
     return (
       <RevocationNotice owner={owner} pending={revocation === "pending"} />
     );
-  if (!active) return null;
+  if (!active) {
+    if (!enabled || !ready || !lostMembership) return null;
+    return (
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-accent px-4 py-2 text-sm">
+        <p role="status">{t("linkedView.devicesFailed")}</p>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() =>
+            usePreparedView.setState({ lostMembershipFor: undefined })
+          }
+        >
+          {t("common.close")}
+        </Button>
+      </div>
+    );
+  }
   return (
     <div className="shrink-0 border-b bg-accent px-4 py-2">
       <RemoteViewStage />
@@ -329,6 +394,23 @@ function AccessSetup({
   const [allowRestart, setAllowRestart] = useState(false);
   const [limits, setLimits] = useState<LinkedLimits>(defaultLimits);
   const [failure, setFailure] = useState<PreparationFailure>();
+  const [cancelled, setCancelled] = useState(false);
+  const loadButton = useRef<HTMLButtonElement>(null);
+  const deviceSelect = useRef<HTMLSelectElement>(null);
+  const focusDevices = useRef(false);
+  useLayoutEffect(() => {
+    if (!devices || !focusDevices.current) return;
+    focusDevices.current = false;
+    if (document.activeElement === document.body) deviceSelect.current?.focus();
+  }, [devices]);
+  useLayoutEffect(() => {
+    if (
+      (cancelled || failure) &&
+      !active &&
+      document.activeElement === document.body
+    )
+      loadButton.current?.focus();
+  }, [cancelled, failure, active]);
   const [busy, setBusy] = useState(false);
   const controls: Pick<SettingsController, "settings" | "saving" | "update"> =
     controller ?? {
@@ -387,6 +469,8 @@ function AccessSetup({
   }
   const load = async () => {
     if (subscription.current || !current()) return;
+    const fromButton = document.activeElement === loadButton.current;
+    setCancelled(false);
     approval.current = null;
     setBusy(true);
     setFailure(undefined);
@@ -395,15 +479,17 @@ function AccessSetup({
       if (
         isDeviceSyncInvalidation(change, owner) ||
         (change.owner === owner && isDocumentInvalidation(change))
-      )
+      ) {
         discard();
+        setFailure("devicesFailed");
+      }
     });
     subscription.current = unsubscribe;
     const deadline = linkedDeadline(10_000);
     try {
-      const [rows, names] = await Promise.all([
+      const [rows, directory] = await Promise.all([
         readWithDeadline(() => chat.getDeviceSyncStatus(owner)),
-        readWithDeadline(() => chat.getDeviceHostnames(owner, account)),
+        readWithDeadline(() => chat.getDeviceDirectory(owner, account)),
       ]);
       if (subscription.current !== unsubscribe) return;
       if (!current() || deadline.remaining() === 0) {
@@ -413,10 +499,18 @@ function AccessSetup({
       }
       const choices = Object.fromEntries(
         rows
-          .filter((d) => d.device_id !== self)
+          .filter(
+            (d) =>
+              d.device_id !== self &&
+              !directory.phones.includes(d.device_id) &&
+              !directory.revoked.includes(d.device_id),
+          )
           .map((d) => [
             d.device_id,
-            names[d.device_id] || t("personal.linkedDevice"),
+            deviceSummary(
+              directory.names[d.device_id] || t("personal.linkedDevice"),
+              directory.info[d.device_id],
+            ),
           ]),
       );
       if (!Object.keys(choices).length) {
@@ -424,6 +518,12 @@ function AccessSetup({
         subscription.current = null;
       }
       snapshot.current = choices;
+      // Disabling the button during lookup can move focus to the document.
+      // Respect any other destination selected while the lookup was pending.
+      focusDevices.current =
+        fromButton &&
+        (document.activeElement === loadButton.current ||
+          document.activeElement === document.body);
       setDevices(choices);
       setBusy(false);
     } catch {
@@ -441,7 +541,8 @@ function AccessSetup({
     void attempt.then((result) => {
       if (approval.current !== attempt) return;
       approval.current = null;
-      if (result !== "ready" && result !== "cancelled") setFailure(result);
+      if (result === "cancelled") setCancelled(true);
+      else if (result !== "ready") setFailure(result);
     });
   };
   return (
@@ -480,7 +581,10 @@ function AccessSetup({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => void desktopPolicy(owner, "forget")}
+            onClick={(event) => {
+              focusAfterRevocation(event.currentTarget);
+              void desktopPolicy(owner, "forget");
+            }}
           >
             {t("linkedView.revoke")}
           </Button>
@@ -496,19 +600,27 @@ function AccessSetup({
           </p>
           {!devices || Object.keys(devices).length === 0 ? (
             <>
+              {cancelled && <p role="status">{t("call.shareNotStarted")}</p>}
               <Button
+                ref={loadButton}
                 size="sm"
                 variant="outline"
                 disabled={busy}
+                aria-busy={busy}
                 onClick={() => void load()}
               >
                 {t("personal.devices")}
               </Button>
-              {devices && <p>{t("personal.noOtherDevices")}</p>}
+              {busy ? (
+                <p role="status">{t("common.loading")}</p>
+              ) : (
+                devices && <p>{t("personal.noOtherDevices")}</p>
+              )}
             </>
           ) : (
             <>
               <AppSelect
+                ref={deviceSelect}
                 className={SELECT_CLASS + " w-full"}
                 value={peer}
                 aria-label={t("personal.devices")}

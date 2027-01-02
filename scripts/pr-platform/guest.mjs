@@ -20,7 +20,7 @@ export async function digestFile(filename) {
   return hash.digest("hex");
 }
 
-export async function runCommand(program, args, { cwd, env = process.env, timeoutMs = 1_800_000, logPath, detached = process.platform !== "win32", maxOutputBytes = 128 * 1024 * 1024, outputLimitIsFailure = false, signal, terminationGraceMs } = {}) {
+export async function runCommand(program, args, { cwd, env = process.env, timeoutMs = 1_800_000, logPath, detached = process.platform !== "win32", maxOutputBytes = 128 * 1024 * 1024, outputLimitIsFailure = false, signal, terminationGraceMs, onStderr } = {}) {
   if (!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes <= 0) throw Error("Output byte limit must be a positive safe integer");
   const started = Date.now();
   let output = "", bytes = 0, timedOut = false, failure, outputTruncated = false;
@@ -78,6 +78,10 @@ export async function runCommand(program, args, { cwd, env = process.env, timeou
         output = keep ? output.slice(-keep) : "";
       }
       capture(chunk, channel);
+      if (channel === "stderr" && onStderr && !controller.signal.aborted) {
+        try { onStderr(chunk); }
+        catch { failure = "Command observation failed"; stop(); }
+      }
     } });
     return { code: controller.signal.aborted && !timedOut ? 130 : result.error && result.exitCode === 0 ? 1 : result.exitCode, timedOut, output, ...channels(), error: failure || result.error, signal: result.signal, cleanupUnverified: result.cleanupUnverified, forcedRetirement: !!result.forcedRetirement, cancelled: controller.signal.aborted && !timedOut && !failure, elapsedMs: Date.now() - started };
   } catch (error) {

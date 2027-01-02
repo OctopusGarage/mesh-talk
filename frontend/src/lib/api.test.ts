@@ -918,6 +918,23 @@ it("reads personal conversation controls under the exact owner and account", asy
   });
 });
 
+it("keeps group and private attachment preferences separate over IPC", async () => {
+  await chat.attachmentReceivePolicy("bob");
+  await chat.attachmentReceivePolicy(undefined, "team");
+  await chat.setAttachmentContactAuto("bob", true);
+  await chat.setAttachmentGroupAuto("team", null);
+  await chat.setAttachmentAutoLimit(50);
+  await chat.setAttachmentAutoLimit(null);
+  expect(invoke.mock.calls).toEqual([
+    ["attachment_receive_policy", { account: "bob", group: null }],
+    ["attachment_receive_policy", { account: null, group: "team" }],
+    ["set_attachment_contact_auto", { account: "bob", auto: true }],
+    ["set_attachment_group_auto", { group: "team", auto: null }],
+    ["set_attachment_auto_limit", { mib: 50 }],
+    ["set_attachment_auto_limit", { mib: null }],
+  ]);
+});
+
 it("opts into video-specific IPC only for the corresponding user actions", async () => {
   await chat.setVideoAuto(false);
   await chat.setAttachmentGlobalAuto(true);
@@ -929,4 +946,31 @@ it("opts into video-specific IPC only for the corresponding user actions", async
     ["save_file", { fileConv: "clip", dest: "/tmp/clip.mov", openVideo: true }],
     ["save_file", { fileConv: "clip", dest: "/tmp/clip.mov" }],
   ]);
+});
+
+it("reads local assistance activity and mailbox observations with only the session owner", async () => {
+  const snapshot = {
+    network_cost: "unrestricted",
+    paused: false,
+    override_enabled: false,
+    activity: {
+      history: 7,
+      files: 8,
+      calls: 9,
+      mailbox: 10,
+      grant: 1700000000,
+      held: 0,
+      pause_until: 0,
+    },
+  };
+  invoke.mockResolvedValueOnce(snapshot);
+  await expect(chat.groupFileSharingStatus("alice")).resolves.toEqual(snapshot);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("group_file_sharing_status", {
+    owner: "alice",
+  });
+  invoke.mockRejectedValueOnce(new Error("locked"));
+  await expect(chat.groupFileSharingStatus("bob")).rejects.toThrow("locked");
+  expect(invoke).toHaveBeenLastCalledWith("group_file_sharing_status", {
+    owner: "bob",
+  });
 });

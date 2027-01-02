@@ -17,8 +17,8 @@ const native = {
   platforms: ["ubuntu-24.04", "windows-2022", "macos-latest"],
   job: nativeJobName,
   steps: os => [
-    "Verify fail-closed evidence validator",
-    os === "ubuntu-24.04" ? "Verify source-pinned Linux native build" : "Build source-pinned frontend, production app, CLI and native driver",
+    ...(os === "ubuntu-24.04" ? ["Verify source-pinned Linux native build"] :
+      ["Require shared frontend proof", "Restore shared frontend", "Build production app, CLI and native driver with verified frontend"]),
     os === "ubuntu-24.04" ? "Run native evaluation (Linux desktop session)" : "Run native evaluation (Windows and macOS desktop)",
     "Upload native evidence even on failure",
   ],
@@ -42,8 +42,13 @@ export async function platformSources(profile, evidence, read, report) {
   const sources = {};
   for (const os of policy.platforms) {
     try {
+      if (policy === native) {
+        for (const step of ["Verify fail-closed evidence validator", "Build native frontend once",
+          "Bind native frontend to source", "Upload native frontend"])
+          assert.equal(requireJob(evidence.jobs, "native-core / Shared native frontend", step).run_attempt, 1, "retried frontend");
+      }
       if (policy === native && os === "ubuntu-24.04") {
-        for (const step of ["Build source-pinned frontend, production app, CLI and native driver", "Bind native build manifest", "Upload Linux native build"]) {
+        for (const step of ["Require shared frontend proof", "Restore shared frontend", "Build production app, CLI and native driver with verified frontend", "Bind native build manifest", "Upload Linux native build"]) {
           assert.equal(requireJob(evidence.jobs, "native-core / Linux native build", step).run_attempt, 1, "retried native build");
         }
       }

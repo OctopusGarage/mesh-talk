@@ -1,19 +1,21 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, Profiler } from "react";
 import { createRoot } from "react-dom/client";
 import { useAuth } from "@/store/auth";
+import { useChat } from "@/store/chat";
+import { usePresence } from "@/store/presence";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
 
-vi.mock("@/store/chat", () => ({
-  useChat: (selector: (state: unknown) => unknown) =>
-    selector({ peers: [{ account_id: "alice", user_id: "device-alice" }] }),
-}));
-vi.mock("@/store/presence", () => ({
-  usePresenceFor: () => null,
-  presenceStatus: () => "offline",
-}));
+vi.mock("@/store/chat", async () => {
+  const { create } = await import("zustand");
+  return {
+    useChat: create(() => ({
+      peers: [{ account_id: "alice", user_id: "device-alice" }],
+    })),
+  };
+});
 vi.mock("@/lib/motion", () => ({ useMotionOK: () => false, fadeSlideUp: {} }));
 
 import { VerifyContactDialog } from "./VerifyContactDialog";
@@ -213,6 +215,92 @@ it("ignores a delayed trust read after explicit verification", async () => {
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reads current presence on opening and ignores lease renewals with the same dot", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const initial = usePresence.getState().map;
+  const peers = useChat.getState().peers;
+  useAuth.setState({
+    user: { id: "owner", username: "owner", display_name: "Owner" },
+  });
+  api.getTrust
+    .mockReset()
+    .mockResolvedValue({ verified: true, fingerprint_changed: false });
+  api.safetyNumber
+    .mockReset()
+    .mockResolvedValue({ grouped: "12345", words: ["one"] });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const onRender = vi.fn();
+  const renew = (seconds: number) =>
+    act(async () =>
+      usePresence.setState({
+        map: {
+          alice: {
+            online: true,
+            last_seen_secs: 0,
+            online_expires_in_secs: seconds,
+          },
+        },
+      }),
+    );
+  const status = () =>
+    document
+      .querySelector('[data-testid="verify-dialog"] [role="status"]')
+      ?.getAttribute("aria-label");
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          Profiler,
+          { id: "verify", onRender },
+          createElement(VerifyContactDialog, {
+            accountId: "alice",
+            name: "Alice",
+          }),
+        ),
+      ),
+    );
+    const closed = onRender.mock.calls.length;
+    expect(closed).toBeGreaterThan(0);
+    for (let i = 0; i < 30; i++) await renew(15 - (i % 3));
+    await act(async () =>
+      useChat.setState({ peers: [{ ...peers[0], name: "New label" }] }),
+    );
+    expect(onRender).toHaveBeenCalledTimes(closed);
+    const trigger = host.querySelector<HTMLButtonElement>(
+      '[data-testid="verify-trigger"]',
+    )!;
+    expect(trigger.dataset.trust).toBe("verified");
+    api.getTrust.mockResolvedValue({
+      verified: false,
+      fingerprint_changed: true,
+    });
+    await act(async () =>
+      useChat.setState({ peers: [{ ...peers[0], user_id: "replacement" }] }),
+    );
+    expect(api.getTrust).toHaveBeenLastCalledWith(
+      "owner",
+      "alice",
+      "replacement",
+    );
+    expect(trigger.dataset.trust).toBe("changed");
+    await act(async () => trigger.click());
+    expect(status()).toBe(i18n.t("presence.online"));
+    const opened = onRender.mock.calls.length;
+    await renew(14);
+    expect(onRender).toHaveBeenCalledTimes(opened);
+    await act(async () => usePresence.setState({ map: {} }));
+    expect(status()).toBe(i18n.t("presence.offline"));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    usePresence.setState({ map: initial });
+    useChat.setState({ peers });
     vi.unstubAllGlobals();
   }
 });

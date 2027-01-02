@@ -12,9 +12,12 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProjectionScope {
     Display,
+    Publication,
     AccountChannelMaintenance,
+    AccountChannelWake,
     FileAuthority,
     ChannelCustody,
+    CustodyMigration,
 }
 
 const MAX_MEMBERS: usize = 256;
@@ -532,6 +535,13 @@ impl Node {
             .await
     }
 
+    pub(in crate::node) async fn observe_account_channel_wake_revision(
+        self: &std::sync::Arc<Self>,
+    ) -> Result<[u8; 32], LogError> {
+        self.observe_projection_scope(ProjectionScope::AccountChannelWake)
+            .await
+    }
+
     pub(in crate::node) async fn observe_channel_custody_revision(
         self: &std::sync::Arc<Self>,
     ) -> Result<[u8; 32], LogError> {
@@ -564,10 +574,14 @@ impl Node {
         self.group_projection_work_revision(ProjectionScope::Display)
     }
 
+    pub(in crate::node) fn group_publication_revision(&self) -> Result<[u8; 32], LogError> {
+        self.group_projection_work_revision(ProjectionScope::Publication)
+    }
+
     pub(in crate::node) fn channel_custody_projection_revision(
         &self,
     ) -> Result<[u8; 32], LogError> {
-        self.group_projection_work_revision(ProjectionScope::ChannelCustody)
+        self.group_projection_work_revision(ProjectionScope::CustodyMigration)
     }
 
     pub(in crate::node) fn group_file_authority_revision(&self) -> Result<[u8; 32], LogError> {
@@ -583,17 +597,26 @@ impl Node {
             let repository = log.repository()?;
             if matches!(
                 scope,
-                ProjectionScope::Display | ProjectionScope::AccountChannelMaintenance
+                ProjectionScope::Display
+                    | ProjectionScope::Publication
+                    | ProjectionScope::AccountChannelMaintenance
+                    | ProjectionScope::AccountChannelWake
             ) {
-                let (source, destructive) = repository.projection_revisions()?;
+                let (source, destructive) = if scope == ProjectionScope::AccountChannelWake {
+                    repository.projection_revisions_for_wake()?
+                } else {
+                    repository.projection_revisions()?
+                };
                 (Some(source), None, destructive)
             } else {
-                let (source, destructive, mut controls) =
-                    if scope == ProjectionScope::ChannelCustody {
-                        repository.custody_work_revisions(&groups)?
-                    } else {
-                        repository.network_authority_revisions()?
-                    };
+                let (source, destructive, mut controls) = if matches!(
+                    scope,
+                    ProjectionScope::ChannelCustody | ProjectionScope::CustodyMigration
+                ) {
+                    repository.custody_work_revisions(&groups)?
+                } else {
+                    repository.network_authority_revisions()?
+                };
                 if let Some(revisions) = &mut controls {
                     for kind in [
                         EventKind::Message,
@@ -609,7 +632,10 @@ impl Node {
                 (controls.is_none().then_some(source), controls, destructive)
             }
         };
-        let display = if scope == ProjectionScope::Display {
+        let display = if matches!(
+            scope,
+            ProjectionScope::Display | ProjectionScope::Publication
+        ) {
             Some((
                 self.profiles.lock().expect("profiles mutex").revision()?,
                 self.account_profiles.revision()?,
@@ -632,11 +658,17 @@ impl Node {
         let policy = self.device_sync_policy_snapshot().1;
         let documents = match scope {
             ProjectionScope::Display => *self.account_document_updates.borrow(),
-            ProjectionScope::FileAuthority => self
-                .group_file_delivery
-                .document_revision
+            // Only the document contribution is shared. Publication still
+            // tracks display profiles above and rechecks current storage on
+            // repair, independently of the membership schedule.
+            ProjectionScope::Publication
+            | ProjectionScope::AccountChannelMaintenance
+            | ProjectionScope::AccountChannelWake
+            | ProjectionScope::FileAuthority
+            | ProjectionScope::CustodyMigration => self
+                .group_authority_document_revision
                 .load(Ordering::Acquire),
-            ProjectionScope::AccountChannelMaintenance | ProjectionScope::ChannelCustody => self
+            ProjectionScope::ChannelCustody => self
                 .channel_custody_document_revision
                 .load(Ordering::Acquire),
         };
@@ -872,7 +904,7 @@ impl Node {
         &self,
     ) -> BTreeMap<String, GroupInventoryReference> {
         let mut store = self.account_documents.lock().expect("documents mutex");
-        let rows = store.inventory_rows();
+        let rows = store.inventory_rows().cloned().collect();
         references_from_rows(self, &mut store, rows)
     }
 
@@ -890,9 +922,9 @@ impl Node {
             .map(|id| hex::encode(id.as_bytes()))
             .collect();
         let mut store = self.account_documents.lock().expect("documents mutex");
-        let rows = store.inventory_rows().into_iter().filter(|meta| {
+        let rows = store.inventory_rows().filter(|meta| {
             !matches!(&meta.key, AccountDocumentKey::GroupInventory { channel, .. } if excluded.contains(channel))
-        }).collect();
+        }).cloned().collect();
         references_from_rows(self, &mut store, rows)
     }
 
@@ -976,17 +1008,13 @@ impl Node {
                 channel: channel_id.clone(),
                 source_device: own.clone(),
             };
-            let (previous, old, receipt) = {
-                let store = self.account_documents.lock().expect("documents mutex");
-                let previous = store.meta(&key);
-                let old = store.get(&key).ok().flatten().and_then(|document| {
-                    serde_json::from_slice::<GroupInventoryReference>(document.payload()).ok()
-                });
-                let receipt = previous.as_ref().and_then(|meta| {
-                    store.local_publication_frontier(meta, &self.identity.public())
-                });
-                (previous, old, receipt)
-            };
+            // A cold directory can need many turns. Check the tombstone now
+            // but defer opening the signed body until preparation succeeds.
+            let previous = self
+                .account_documents
+                .lock()
+                .expect("documents mutex")
+                .meta(&key);
             if previous.as_ref().is_some_and(|meta| meta.tombstone) {
                 continue;
             }
@@ -1006,6 +1034,19 @@ impl Node {
                 };
                 let view = self.directory_observation(&log, *id)?;
                 (state, view, history_policy)
+            };
+            let (old, receipt) = if let Some(meta) = &previous {
+                let store = self.account_documents.lock().expect("documents mutex");
+                if store.meta(&key).as_ref() != Some(meta) {
+                    return Err(LogError::StaleCursor.into());
+                }
+                let old = store.get(&key).ok().flatten().and_then(|document| {
+                    serde_json::from_slice::<GroupInventoryReference>(document.payload()).ok()
+                });
+                let receipt = store.local_publication_frontier(meta, &self.identity.public());
+                (old, receipt)
+            } else {
+                (None, None)
             };
             let fingerprint = hex::encode(view.fingerprint);
             if let Some(directory) = old
@@ -1073,6 +1114,22 @@ impl Node {
                     member.user_id(),
                 )
             });
+            let members: Vec<_> = members
+                .into_iter()
+                .take(MAX_MEMBERS)
+                .map(|public| {
+                    let account = if state.owner_account_id().is_some() {
+                        state
+                            .member_account_id(&public.user_id())
+                            .map(str::to_owned)
+                    } else {
+                        self.account_id_for_device(&public)
+                    };
+                    (public, account)
+                })
+                .collect();
+            let names =
+                self.profile_display_names(members.iter().filter_map(|(_, id)| id.as_deref()))?;
             let mut reference = GroupInventoryReference {
                 channel_id,
                 source_device: own.clone(),
@@ -1086,20 +1143,11 @@ impl Node {
                 legacy_membership: state.owner_account_id().is_none(),
                 members: members
                     .into_iter()
-                    .take(MAX_MEMBERS)
-                    .map(|public| {
-                        let account_id = if state.owner_account_id().is_some() {
-                            state
-                                .member_account_id(&public.user_id())
-                                .map(str::to_owned)
-                        } else {
-                            self.account_id_for_device(&public)
-                        };
+                    .map(|(public, account_id)| {
                         let name = account_id
                             .as_ref()
-                            .map(|account| self.profile_display_name(account))
-                            .transpose()?
-                            .flatten()
+                            .and_then(|id| names.get(id))
+                            .cloned()
                             .or_else(|| {
                                 self.historical_author(&public.ed25519_pub)
                                     .filter(|proof| {
@@ -1116,15 +1164,15 @@ impl Node {
                                     && name.len() <= 512
                                     && !name.chars().any(char::is_control)
                             });
-                        Ok::<_, NodeError>(GroupInventoryMember {
+                        GroupInventoryMember {
                             post_office: self.device_is_post_office(&public),
                             pending: !state.is_accepted_member(&public.user_id()),
                             public,
                             account_id,
                             name,
-                        })
+                        }
                     })
-                    .collect::<Result<Vec<_>, _>>()?,
+                    .collect(),
                 members_complete: state.members().len() <= MAX_MEMBERS,
                 observer: AccountDevice {
                     public: self.identity.public(),
@@ -1166,13 +1214,15 @@ impl Node {
                     .iter()
                     .any(|member| member.public == binding.public)
             });
+            let complete_frontier = directory.complete_frontier;
             reference.sign_directory(&self.identity);
             let payload = serde_json::to_vec(&reference).expect("directory serializes");
+            let hash = content_hash(&payload);
             // Missing local blobs can heal the exact signed body, but cannot
             // discard a later unreadable source floor using a guessed snapshot.
             if previous
                 .as_ref()
-                .is_some_and(|meta| old.is_none() && meta.content_hash != content_hash(&payload))
+                .is_some_and(|meta| old.is_none() && meta.content_hash != hash)
             {
                 return Err(LogError::CorruptFile(
                     "unreadable group inventory source floor".into(),
@@ -1181,40 +1231,56 @@ impl Node {
             }
             let log = self.log.lock().expect("log mutex");
             view.check(log.repository()?)?;
+            // The first get verified the encrypted body and its exact hash.
+            // A restored wide head may still need its private frontier receipt.
+            if let Some(meta) = previous.as_ref().filter(|meta| {
+                old.is_some()
+                    && meta.content_hash == hash
+                    && (complete_frontier || receipt.is_some())
+            }) {
+                let current = self
+                    .account_documents
+                    .lock()
+                    .expect("documents mutex")
+                    .inventory_still_current(meta);
+                if current {
+                    drop(log);
+                    self.try_publish_group_activity_for(*id, Some(meta))?;
+                    continue;
+                }
+            }
             log.sync()?;
-            let changed = {
+            let (changed, published) = {
                 let mut store = self.account_documents.lock().expect("documents mutex");
                 if store.meta(&key) != previous {
                     return Err(LogError::StaleCursor.into());
                 }
-                let meta = if let Some(old) = previous
-                    .as_ref()
-                    .filter(|old| old.content_hash == content_hash(&payload))
-                {
-                    old.clone()
-                } else {
-                    let revision = previous
-                        .map_or(0, |meta| meta.revision)
-                        .saturating_add(1)
-                        .max(super::super::node::now_millis());
-                    AccountDocumentMeta::new(
-                        &self.account,
-                        own.clone(),
-                        key,
-                        revision,
-                        &payload,
-                        false,
-                    )
-                };
-                store.merge_local_group_inventory(meta, &payload, view.frontier)
+                let meta =
+                    if let Some(old) = previous.as_ref().filter(|old| old.content_hash == hash) {
+                        old.clone()
+                    } else {
+                        let revision = previous
+                            .map_or(0, |meta| meta.revision)
+                            .saturating_add(1)
+                            .max(super::super::node::now_millis());
+                        AccountDocumentMeta::new(
+                            &self.account,
+                            own.clone(),
+                            key,
+                            revision,
+                            &payload,
+                            false,
+                        )
+                    };
+                let changed =
+                    store.merge_local_group_inventory(meta.clone(), &payload, view.frontier)?;
+                (changed, meta)
             };
             drop(log);
-            match changed {
-                Ok(true) => self.documents_changed(),
-                Ok(false) => {}
-                Err(error) => return Err(error.into()),
+            if changed {
+                self.documents_changed();
             }
-            self.try_publish_group_activity_for(*id)?;
+            self.try_publish_group_activity_for(*id, Some(&published))?;
         }
         Ok(())
     }
@@ -1225,6 +1291,51 @@ mod metadata_digest_tests {
     use super::*;
     use crate::identity::account::Account;
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn account_maintenance_wakes_skip_storage_but_observe_live_changes() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let remote = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&remote, &account, "Peer", 47475);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            account,
+            &proof,
+        );
+        let fresh = || {
+            node.group_projection_work_revision(ProjectionScope::AccountChannelMaintenance)
+                .unwrap()
+        };
+        let wake = || {
+            node.group_projection_work_revision(ProjectionScope::AccountChannelWake)
+                .unwrap()
+        };
+        let initial = fresh();
+        let before = READ_GUARDS.get();
+        for _ in 0..64 {
+            assert_eq!(wake(), initial);
+        }
+        assert_eq!(
+            READ_GUARDS.get() - before,
+            0,
+            "unchanged early wakes touched storage"
+        );
+        node.privacy
+            .projection_revision
+            .fetch_add(1, Ordering::SeqCst);
+        let changed = wake();
+        assert_ne!(changed, initial);
+        assert_eq!(READ_GUARDS.get(), before);
+        assert_eq!(fresh(), changed);
+        assert_eq!(
+            READ_GUARDS.get() - before,
+            1,
+            "a due turn must still verify storage"
+        );
+    }
 
     #[test]
     fn metadata_digest_warm_projection_keeps_policy_privacy_and_document_inputs_live() {

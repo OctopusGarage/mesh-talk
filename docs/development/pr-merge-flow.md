@@ -1,7 +1,7 @@
 # Merging a pull request
 
 1. Branch from an up-to-date `origin/main`. Run the affected tests and open the PR with `./scripts/create-pr.sh -- <gh pr create options>`. Record what you tested and which checks still need CI.
-2. Wait for review and the protected checks on the current candidate. If the base advances, update the branch or let the configured merge queue test the new combination. A previous head's green checks do not authorize a merge.
+2. For a [draft against main](../ci-maintenance.md#pull-request-admission-and-capacity), mark it ready to start protected platform verification. Wait for review and the protected checks on the current candidate. If the base advances, update the branch or let the configured merge queue test the new combination. A previous head's green checks do not authorize a merge.
 3. Inspect the first failing job. Fix a source or fixture defect on the PR. For a confirmed infrastructure failure, rerun the affected jobs and inspect their new results. Squash merge after the current candidate satisfies protection.
 4. Follow the push workflows for the resulting main SHA. Inspect the job summaries to identify each accepted PR result and any lane that executed again. Coverage is published against the main commit. See the per-workflow rules below.
 5. For Stable, wait for all required main evidence on the intended commit and follow the [release procedure](../updates.md). The PR result alone cannot authorize publication.
@@ -22,7 +22,7 @@ fails the coverage check.
 to `off` forces fresh coverage. PRs, merge groups, scheduled runs, dev pushes
 and manual runs retain their existing suites.
 
-See [CI maintenance](../ci-maintenance.md) for scope and runner policy and [Git standards](../../specifications/git_standards.md#pull-request-merge-strategy) for merge strategy.
+See [CI maintenance](../ci-maintenance.md) for scope and runner policy and [Git standards](git-workflow.md#pull-request-merge-strategy) for merge strategy.
 
 ## Post-merge test results
 
@@ -79,8 +79,8 @@ and published to Codecov for the main commit. With verified Linux coverage, main
 Security analysis, deployment and release authorization retain their main workflows.
 
 Site deployment is path-triggered and publishes the main site. Dependency
-Review and AI Eval have their own PR or manual triggers; they add no ordinary
-main push repeat. The main failure responder only allocates diagnostic work
+Review runs on PRs and merge groups. AI Eval runs scheduled or manual
+product checks separately from its PR contracts. Neither repeats on a main push. The main failure responder only allocates diagnostic work
 for an unsuccessful upstream run.
 
 `MAIN_CI_REUSE` defaults to enabled for the new result paths. Set it to
@@ -93,8 +93,9 @@ release builds and tag authorization remain under their existing owners.
 
 With a main push trigger restored, the ASan verifier could accept first-pass results for frontend, site, desktop Host source and resources, prose and explicitly isolated workflow changes. The verifier checks every actual instrumentation control, partition and report plus the union. Scheduled and manual runs execute the complete cohort.
 
-The weekly sanitizer workflow samples the five most recent main push sanitizer
-runs; supply explicit merge SHAs to inspect other runs locally:
+Weekly runs exercise the real archive, all eight shards and the union.
+The local comparison reads historical push runs only. With no arguments it
+inspects the last five. To select an older merge, supply its full SHA.
 
 ```sh
 node scripts/ci/asan-reuse-audit.mjs MAIN_MERGE_SHA

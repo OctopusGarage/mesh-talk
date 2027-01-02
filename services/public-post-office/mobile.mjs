@@ -15,7 +15,8 @@ export function setup(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS passkey(device TEXT PRIMARY KEY,credential TEXT);
  CREATE TABLE IF NOT EXISTS ceremony(device TEXT PRIMARY KEY,mailbox TEXT,op TEXT,challenge TEXT,expires INTEGER);
  CREATE TABLE IF NOT EXISTS alerts(device TEXT, mailbox TEXT, subscription TEXT, token TEXT, due INTEGER, attempts INTEGER, revision TEXT, PRIMARY KEY(device,mailbox));
- CREATE INDEX IF NOT EXISTS alerts_due ON alerts(due);`);
+ CREATE INDEX IF NOT EXISTS alerts_due ON alerts(due);
+ CREATE INDEX IF NOT EXISTS alerts_mailbox ON alerts(mailbox);`);
 }
 export function clear(sql, device) {
   for (const table of ["alerts", "passkey", "ceremony"]) {
@@ -112,7 +113,37 @@ export async function subscriptionValid(s) {
   }
 }
 const random = () => crypto.randomUUID();
-export async function mobile(ctx, env, b, p, allowed, checks, requestOrigin) {
+const tokenId = (id) => typeof id === "string" && /^[a-f0-9]{32}$/.test(id);
+
+// One device revision plus an exact list of opted-in mailboxes. The control
+// row exists even when every chat is muted and only accepts explicit tests.
+function inboxTargets(p, box) {
+  if (!Array.isArray(p.targets) || p.targets.length > 96) return false;
+  const boxes = new Set([box, "4d544633" + "00".repeat(28)]);
+  const tokens = new Set([p.token]);
+  for (const target of p.targets) {
+    if (!Array.isArray(target) || target.length !== 2) return false;
+    const [id, token] = target;
+    if (typeof id !== "string" || !/^4d544633[a-f0-9]{56}$/.test(id) ||
+        !tokenId(token) || boxes.has(id) || tokens.has(token)) return false;
+    boxes.add(id);
+    tokens.add(token);
+  }
+  return true;
+}
+function deviceRows(sql, device) {
+  return sql.exec("SELECT mailbox,subscription,token FROM alerts WHERE device=?", device)
+    .toArray().map(row => ({...row, push: JSON.parse(row.subscription)}));
+}
+function inboxState(rows) {
+  return {
+    version: 1,
+    revision: rows.find(r => r.push.inbox === "control")?.token ?? null,
+    count: rows.filter(r => r.push.inbox === "chat").length,
+    legacy: rows.some(r => !r.push.inbox),
+  };
+}
+export async function mobile(ctx, env, b, p, allowed, checks, requestOrigin, accountPhone = () => false) {
   const origins = checks.pwaOrigins(env.PWA_ORIGIN);
   const origin = requestOrigin ?? (origins.length === 1 ? origins[0] : null);
   if (!origins.includes(origin)) return [403, {}];
@@ -134,9 +165,26 @@ export async function mobile(ctx, env, b, p, allowed, checks, requestOrigin) {
   if (!ownsAlert()) return [403, {}];
   if (existing !== undefined && JSON.parse(existing)?.origin !== origin)
     return [403, {}];
+  const inbox = Object.hasOwn(p, "inbox");
+  const rows = () => deviceRows(sql, device);
+  const authorizeGroup = (current) =>
+    allowed() && accountPhone() && current.every(r => r.push.origin === origin);
+  if (inbox) {
+    if (p.inbox !== 1 || !["status", "subscribe", "unsubscribe", "test"].includes(p.op))
+      return [400, {}];
+    if (!authorizeGroup(rows())) return [403, {}];
+    if (p.op !== "status" &&
+        (p.previous !== null && !tokenId(p.previous))) return [400, {}];
+    if (p.op === "subscribe" && (!inboxTargets(p, box) || p.previous === token))
+      return [400, {}];
+  }
+  const conflict = (current) => inbox
+    ? inboxState(current).revision !== p.previous
+    : current.some(r => r.push.inbox);
   const features = capabilities(env);
   const info = () => ({
     ...features,
+    ...(inbox ? {inbox: inboxState(rows())} : {}),
     id: existing ? JSON.parse(existing).id : null,
     enabled: !!features.pushKey && !!first(
       sql,
@@ -159,7 +207,9 @@ export async function mobile(ctx, env, b, p, allowed, checks, requestOrigin) {
     default: return [400, {}];
   }
   if (p.op === "unsubscribe") {
-    sql.exec("DELETE FROM alerts WHERE device=? AND mailbox=?", device, box);
+    if (conflict(rows())) return [409, {}];
+    if (inbox) sql.exec("DELETE FROM alerts WHERE device=?", device);
+    else sql.exec("DELETE FROM alerts WHERE device=? AND mailbox=?", device, box);
     return [200, { ok: true }];
   }
   if (p.op === "subscribe") {
@@ -167,13 +217,14 @@ export async function mobile(ctx, env, b, p, allowed, checks, requestOrigin) {
     const endpoint = p.subscription?.endpoint;
     const { auth, p256dh } = p.subscription?.keys ?? {};
     subscription = { endpoint, keys: { auth, p256dh } };
-    if (typeof token !== "string" || !/^[a-f0-9]{32}$/.test(token) ||
+    if (!tokenId(token) ||
         !(await subscriptionValid(subscription)))
       return [400, {}];
     purpose = JSON.stringify([p.op, token, endpoint, auth, p256dh]);
     if (!allowed() || !ownsAlert() || saved() !== existing || first(sql, "SELECT 1 FROM settings"))
       return [403, {}];
   }
+  if (inbox) purpose = JSON.stringify([purpose, 1, p.previous, p.targets]);
   purpose = JSON.stringify([origin, purpose]);
   let key;
   if (step !== "Apply") {
@@ -259,6 +310,40 @@ export async function mobile(ctx, env, b, p, allowed, checks, requestOrigin) {
       first(sql, "SELECT 1 FROM settings")
     )
       return [403, {}];
+    if (p.op === "subscribe" || (inbox && p.op === "test")) {
+      const current = rows();
+      if (inbox && !authorizeGroup(current)) return [403, {}];
+      if (conflict(current)) return [409, {}];
+      if (inbox && p.op === "test" && !current.some(r =>
+          r.mailbox === box && r.push.inbox === "control")) return [404, {}];
+      if (inbox && p.op === "subscribe") {
+        const count = first(sql, "SELECT COUNT(*) AS n FROM alerts").n;
+        if (count - current.length + 1 + p.targets.length > checks.mobileRecordLimit)
+          return [507, {}];
+        const bridges = new Set(sql.exec("SELECT mailbox FROM bridges WHERE device=?", device)
+          .toArray().map(r => r.mailbox));
+        if (p.targets.some(([id]) => bridges.has(id))) return [403, {}];
+        const wanted = new Map(p.targets);
+        wanted.set(box, token);
+        for (const row of current) {
+          // Keep pending work and its retry deadline for unchanged chats.
+          if (row.push.inbox === "chat" && row.mailbox !== box &&
+              row.token === wanted.get(row.mailbox) &&
+              row.push.endpoint === subscription.endpoint &&
+              row.push.keys.auth === subscription.keys.auth &&
+              row.push.keys.p256dh === subscription.keys.p256dh) {
+            wanted.delete(row.mailbox);
+          } else {
+            sql.exec("DELETE FROM alerts WHERE device=? AND mailbox=?", device, row.mailbox);
+          }
+        }
+        for (const [id, target] of wanted) {
+          sql.exec("INSERT INTO alerts VALUES(?,?,?,?,NULL,0,?)", device, id,
+            JSON.stringify({...subscription, origin, inbox: id === box ? "control" : "chat"}),
+            target, random());
+        }
+      }
+    }
     if (p.op === "remove")
       sql.exec("DELETE FROM passkey WHERE device=?", device);
     else if (key) {
@@ -266,7 +351,7 @@ export async function mobile(ctx, env, b, p, allowed, checks, requestOrigin) {
         return [507, {}];
       sql.exec("INSERT OR REPLACE INTO passkey VALUES(?,?)", device, key);
     }
-    if (p.op === "subscribe") {
+    if (p.op === "subscribe" && !inbox) {
       if (
         !info().enabled &&
         first(sql, "SELECT COUNT(*) AS n FROM alerts").n >= checks.mobileRecordLimit
@@ -309,11 +394,21 @@ export function enqueue(sql, b) {
   )
     return;
   sql.exec(
-    "UPDATE alerts SET due=COALESCE(due,?),revision=?,attempts=0 WHERE mailbox=? AND device<>?",
+    "UPDATE alerts SET due=COALESCE(due,?),revision=?,attempts=0 WHERE mailbox=? AND device<>? AND COALESCE(json_extract(subscription,'$.inbox'),'')<>'control'",
     Date.now() + 1500,
     random(),
     b.mailbox,
     b.device,
+  );
+}
+// Only newly committed, recipient-side custody qualifies. Legacy subscriptions
+// keep their scoped-bridge semantics. Never infer readership from a push.
+export function enqueueInbox(sql, b, recipient) {
+  sql.exec(
+    `UPDATE alerts SET due=COALESCE(due,?),revision=?,attempts=0
+     WHERE mailbox=? AND device<>? AND (? IS NULL OR device=?)
+     AND json_extract(subscription,'$.inbox')='chat'`,
+    Date.now() + 1500, random(), b.mailbox, b.device, recipient ?? null, recipient ?? null,
   );
 }
 export async function drain(ctx, env, checks) {
@@ -325,7 +420,8 @@ export async function drain(ctx, env, checks) {
     rows.map(async (r) => {
       let status = 0;
       try {
-        const { origin, ...s } = JSON.parse(r.subscription);
+        const { origin, endpoint, keys } = JSON.parse(r.subscription);
+        const s = {endpoint, keys};
         if (!checks.pwaOrigins(env.PWA_ORIGIN).includes(origin)) {
           sql.exec("DELETE FROM alerts WHERE device=? AND mailbox=? AND revision=?",
             r.device, r.mailbox, r.revision);
@@ -354,7 +450,9 @@ export async function drain(ctx, env, checks) {
           return;
         const res = await fetch(s.endpoint, {
           ...payload,
-          redirect: "error",
+          // The pinned Workers runtime rejects "error" before dispatch. A
+          // manual 3xx is a failed attempt and never forwards VAPID headers.
+          redirect: "manual",
           signal: AbortSignal.timeout(8000),
         });
         status = res.status;

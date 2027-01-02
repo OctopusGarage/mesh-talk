@@ -1,3 +1,4 @@
+import { observeParticipants, acceptAnnouncements, availabilityTurn, participantPage, legacyPresence, type Permission } from "./availability.js";
 import {
   loadDevice,
   borrowDatabase,
@@ -28,6 +29,8 @@ type PairedDevice = DeviceKeys & { certificate: Binding["certificate"] };
 type Box = Awaited<ReturnType<typeof federatedMailbox>>;
 type Guard = () => void;
 interface Snapshot {
+  noteLinks?: import("./contact-notes.js").NoteLink[];
+  denied?: boolean;
   revision: number;
   contacts: Contact[];
 }
@@ -91,6 +94,11 @@ async function officeName(binding: Binding, peer: Target, guard?: Guard) {
 
 // The active route and approved fallback offices share short-lived introductions.
 // Its HTTPS port describes the ingress. No LAN address is published for a phone.
+type DirectoryWatch = {
+  observation?: Awaited<ReturnType<typeof observeParticipants>>;
+  page: Map<string, Permission>;
+  receive: (account: string, until: number, routed?: boolean) => void;
+};
 const introductions = new Map<string, Introduction>();
 export function presenceFor(
   office: Office,
@@ -98,12 +106,14 @@ export function presenceFor(
   binding: Binding,
   peer: Target,
   box: Box,
+  subscriptions?: DirectoryWatch,
 ) {
   const key = JSON.stringify([
     office.url,
     office.key,
     hex(box.id),
     hex(binding.certificate.signature),
+    subscriptions?.observation?.packet.id ?? !!subscriptions,
   ]);
   const introduction = introductions.get(key);
   if (
@@ -113,7 +123,7 @@ export function presenceFor(
     performance.now() < introduction.until
   )
     return introduction.pending;
-  const pending = announceAtOffice(office, device, binding, peer, box).catch(
+  const pending = announceAtOffice(office, device, binding, peer, box, subscriptions).catch(
     () => undefined,
   );
   if (office.presence) {
@@ -131,6 +141,7 @@ export async function announceAtOffice(
   binding: Binding,
   peer: Target,
   box: Box,
+  subscriptions?: DirectoryWatch,
 ) {
   if (!office.presence) return;
   const account = hex(binding.certificate.account_ed25519_pub),
@@ -158,14 +169,28 @@ export async function announceAtOffice(
       ),
     ),
   );
+  // An additive outer field keeps the strict v1 lease readable by old
+  // bridges. No names, comments or stable account ids enter the watch.
+  const rows = [...(subscriptions?.page.values() ?? [])];
+  const watch = rows.length ? JSON.stringify([rows[0].through,rows.map(row=>row.tag)]) : undefined;
+  const watchSignature = watch ? hex(new Uint8Array(await crypto.subtle.sign(
+    "Ed25519",device.signing.privateKey,utf8("mesh-talk-office-watch-v2\n"+lease+"\n"+watch),
+  ))) : undefined;
   const result = await mailRequest(
     office,
     device,
     account,
     mailbox,
     "presence",
-    JSON.stringify({ lease, signature, targetAccount: peer.account }),
+    JSON.stringify({ lease, signature, targetAccount: peer.account, watch, watchSignature,
+      observe: subscriptions?.observation?.packet }),
   );
+  if (subscriptions?.observation && !await subscriptions.observation.accept(result.observation)) {
+    // A hibernated writer or a connection replaced mid-turn may need the
+    // full signed audience again. Restore reciprocal coverage immediately.
+    await availabilityTurn([office],binding,device,mailbox,subscriptions.page,
+      () => office.beforeRequest?.(),subscriptions.receive,true);
+  }
   const now = Date.now() / 1000;
   if (
     !Number.isSafeInteger(result.expires) ||
@@ -173,7 +198,10 @@ export async function announceAtOffice(
     result.expires > now + 16
   )
     return;
-  if (!result.peer) return false;
+  if (subscriptions)
+    await acceptAnnouncements(result.peers, subscriptions.page, result.expires,
+      () => office.beforeRequest?.(), subscriptions.receive);
+  if (!result.peer) return;
   const checked = await verifyRecipient(
     result.peer.announce,
     result.peer.announce.user_id,
@@ -341,6 +369,9 @@ export async function gatewayExchange(
   });
 }
 
+// Successful publications suppress identical event-driven work. Recovery
+// reads and explicit refreshes always consult the office.
+const published = new Map<string, number>();
 // Each office gets only the paired phone's authenticated ciphertext. The
 // local key stays inside the same privacy boundary as history and drafts.
 export async function directoryExchange(
@@ -348,8 +379,15 @@ export async function directoryExchange(
   peer: Target | undefined,
   local: Snapshot | undefined,
   guard: Guard,
+  publishing = false,
 ) {
-  if (!offices.length || !navigator.onLine) return;
+  if (local?.denied || !offices.length || !navigator.onLine) return;
+  // A route can go offline while waiting for the lock or signing a challenge.
+  // Check each send, including publication started by a previous route save.
+  const beforeRequest = () => {
+    guard?.();
+    if (!navigator.onLine) throw new DOMException("Offline", "AbortError");
+  };
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
   const device = { ...(await loadDevice()), certificate: binding.certificate };
@@ -385,7 +423,7 @@ export async function directoryExchange(
         mailRequest(
           {
             ...office,
-            beforeRequest: guard,
+            beforeRequest,
             signal: AbortSignal.timeout(4500),
           },
           device,
@@ -398,6 +436,9 @@ export async function directoryExchange(
         "directory/" + scope + "/" + office.key,
         async () => {
           guard?.();
+          const id = [scope,office.key,office.url,version].join("/");
+          if (publishing && stable && local && (published.get(id) ?? 0) > performance.now())
+            return;
           let reply = await send({ revision: version });
           if (
             stable &&
@@ -444,7 +485,7 @@ export async function directoryExchange(
               root = { pages };
             }
             guard?.();
-            await send({
+            reply = await send({
               revision: version,
               data: await seal(String(version), root),
             });
@@ -496,6 +537,12 @@ export async function directoryExchange(
             if (contacts.length <= 2048)
               return { revision: reply.revision, contacts };
           }
+          if (stable && local && reply.revision === version) {
+            guard?.();
+            published.delete(id);
+            if (published.size >= 16) published.delete(published.keys().next().value!);
+            published.set(id, performance.now() + 300000);
+          }
         },
       );
     }),
@@ -510,12 +557,42 @@ export async function renewPhone(
   peer: Target,
   guard: Guard,
   onPresence: (until: number) => void,
+  interests?: Map<string, Permission | undefined>,
+  receive?: (account: string, until: number, routed?: boolean) => void,
 ) {
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
   const device = { ...(await loadDevice()), certificate: binding.certificate };
   const box = await federatedMailbox(device, peer);
-  await observeOfficeLeases(
+  const participating = offices.filter(o => o.presence && o.participantOnly);
+  const page = interests?.size && receive && participating.length
+    ? await participantPage(binding, device, interests.keys(), guard) : undefined;
+  guard();
+  const observers = new Map<string,DirectoryWatch["observation"]>();
+  if (page && receive) {
+    await Promise.all(participating.map(async office => {
+      const observer = await observeParticipants(office,binding,device,hex(box.id),page,guard,receive);
+      if (observer) observers.set(office.key + "/" + office.url,observer);
+    }));
+  }
+  guard();
+  const availability = async () => {
+    if (!receive || !interests?.size) return;
+    if (page) {
+      const modern = participating.filter(o => !legacyPresence(o) && !observers.has(o.key + "/" + o.url));
+      await availabilityTurn(modern,binding,device,hex(box.id),page,guard,receive,true);
+    }
+    // A host that did not advertise participation can still accept the
+    // original scoped permit. Transport and authorization failures never
+    // imply missing protocol support.
+    guard();
+    const old = offices.filter(o => !o.participantOnly || legacyPresence(o));
+    if (!old.length) return;
+    const scoped = new Map<string, Permission>();
+    for (const [id,grant] of interests) if (grant) scoped.set(id,grant);
+    await availabilityTurn(old,binding,device,hex(box.id),scoped,guard,receive);
+  };
+  await Promise.all([availability().catch(() => {}), observeOfficeLeases(
     offices.map(async (office) =>
       navigator.locks.request(
         "phone-lease/" + office.key,
@@ -533,13 +610,14 @@ export async function renewPhone(
             binding,
             peer,
             box,
+            office.participantOnly && page && receive ? {page,receive,observation:observers.get(office.key + "/" + office.url)} : undefined,
           );
         },
       ),
     ),
     guard,
     onPresence,
-  );
+  )]);
 }
 
 // Resolve opaque account hints locally. No contact identifiers go to the relay.
@@ -567,7 +645,7 @@ export async function inboxIndex(
   const owner = hex(binding.certificate.signature);
   const directory = await localPreference<Snapshot>("directory/" + owner);
   const entries = new Map<string, Contact>();
-  if (!directory) return entries;
+  if (!directory || directory.denied) return entries;
   const device = { ...(await loadDevice()), certificate: binding.certificate };
   const known = new Map(
     Array.from(previous, ([id, peer]) => [address(peer), id]),

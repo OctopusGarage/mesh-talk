@@ -431,5 +431,11 @@
   "Disappearing messages": "既読後に消えるメッセージ",
   "Allow the AppImage to run as a program in file permissions, then open it.": "ファイルの権限で AppImage の実行を許可してから開きます。",
   "Open the package with your distribution’s package manager.": "ディストリビューションのパッケージマネージャーで開きます。",
-  "Quit Mesh-Talk, then run the downloaded EXE installer.": "Mesh-Talk を終了し、ダウンロードした EXE インストーラーを実行します。"
+  "Quit Mesh-Talk, then run the downloaded EXE installer.": "Mesh-Talk を終了し、ダウンロードした EXE インストーラーを実行します。",
+  "Connecting a phone?": "スマートフォンを接続しますか？",
+  "This release doesn’t support phone pairing. Wait for a compatible Stable release before installing.": "このバージョンはスマートフォンとのペアリングに対応していません。対応する安定版が公開されてからインストールしてください。",
+  "Install the desktop app, then open More → Link a device → Mobile & web. Keep your phone nearby.": "パソコン版をインストールし、「その他 → 端末をリンク → モバイルとウェブ」を開きます。スマートフォンを手元にご用意ください。",
+  "We couldn’t confirm phone pairing support. Try again before downloading.": "スマートフォンとのペアリングに対応しているか確認できませんでした。ダウンロード前に再試行してください。",
+  "Sign in or create an identity. Open More → Link a device → Mobile & web. If prompted, enable LAN phone access, restart and sign in again. Choose Show QR code and scan it in Mesh Talk on your phone.": "ログインするか、ID を作成し、「その他 → 端末をリンク → モバイルとウェブ」を開きます。必要に応じてスマートフォンの LAN アクセスを有効にし、アプリを再起動してログインします。「QR コードを表示」を選び、スマートフォンの Mesh Talk で読み取ります。",
+  "Stable {version}": "安定版 {version}"
 }

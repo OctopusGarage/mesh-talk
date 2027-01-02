@@ -2,7 +2,7 @@
 
 Start with the [user manual](help/README.md) for everyday tasks, the
 [installation guide](updates.md) for downloads and updates, or the
-[troubleshooting guide](../specifications/troubleshooting_guide.md) for a problem.
+[troubleshooting guide](operations/troubleshooting-guide.md) for a problem.
 
 For development, find the [component and source files](#technical-component-index),
 check the [decision log](decisions.md) for context and the [roadmap](roadmap.md)
@@ -16,7 +16,7 @@ architecture, network, performance, feature, and module guides listed below.
 - **Accounts and devices** — [Profiles and verification](features/peer-trust.md),
   [linking devices](help/topics/link-devices.md), [backup and recovery](features/backup-recovery.md).
 - **Preferences and privacy** — [Settings](features/settings.md),
-  [privacy controls](features/privacy-controls.md), [customization packs](features/CUSTOMIZATION_PACKS.md).
+  [privacy controls](features/privacy-controls.md), [customization packs](features/customization-packs.md).
 - **Conversations** — [Delivery status](help/topics/delivery.md),
   [group reception and history](features/group-conversation-reception.md),
   [forwarding](features/message-forwarding.md), [favorites](features/favorites.md).
@@ -30,16 +30,16 @@ architecture, network, performance, feature, and module guides listed below.
 - Choose a [network topology](network/network-topologies.md) and configure
   [routed discovery](network/routed-network-discovery.md). For experimental
   device links, see [native Bluetooth](network/native-bluetooth.md).
-- [Deploy a node](../specifications/deployment_guide.md), check
-  [platform permissions](../specifications/platform_permissions.md) and choose a
+- [Deploy a node](operations/deployment-guide.md), check
+  [platform permissions](operations/platform-permissions.md) and choose a
   [post-office release](post-office-release.md). Service instructions cover
-  [macOS](network/post-office-macos-service.md) and [Windows](network/post-office-windows-service.md).
+  [macOS](operations/post-office-macos-service.md) and [Windows](operations/post-office-windows-service.md).
 - Before connecting relays, review [federation](network/post-office-federation.md)
   and [mailbox metadata privacy](network/post-office-metadata-privacy.md).
 
 ## Architecture
 
-- **System model** — [Architecture](ARCHITECTURE.md), [domain glossary](../GLOSSARY.md),
+- **System model** — [Architecture](ARCHITECTURE.md), [domain glossary](glossary.md),
   [domain conventions](architecture/domain-design.md), [network contracts](network-design-reference.md).
 - **Long-term decisions** — [Architecture decision records](adr/README.md),
   with the [project decision log](decisions.md) for chronological provenance.
@@ -58,7 +58,7 @@ architecture, network, performance, feature, and module guides listed below.
 ## Requirements and readiness
 
 These guides describe goals, constraints and acceptance criteria. Check the
-[capability index](../specifications/TODO.md) for implementation and verification status.
+[capability index](implementation-status.md) for implementation and verification status.
 
 - [Mobile architecture decisions](requirements/mobile-architecture-decisions.md),
   [Android readiness](requirements/android-client-readiness.md),
@@ -73,19 +73,19 @@ These guides describe goals, constraints and acceptance criteria. Check the
 
 ## Contributor workflow and design
 
-- **Plan a change** — [Contributing](../CONTRIBUTING.md), [maintenance checklist](development/maintenance-checklist.md),
-  [reliability guide](ai-coding-reliability.md), [development conventions](../specifications/development_conventions.md),
+- **Plan a change** — [Contributing](../.github/CONTRIBUTING.md), [maintenance checklist](development/maintenance-checklist.md),
+  [reliability guide](ai-coding-reliability.md), [development conventions](development/conventions.md),
   [visual system](../frontend/DESIGN.md).
-- **Maintain documentation** — [Writing and ownership](DOCUMENTATION_GUIDELINES.md),
+- **Maintain documentation** — [Writing and ownership](development/documentation-guidelines.md),
   [help publication](development/help-system.md), [screenshots](screenshots/README.md).
-- **Review and merge** — [Git conventions](../specifications/git_standards.md),
-  [completion criteria](../specifications/task_completion_criteria.md), [PR merge flow](development/pr-merge-flow.md).
+- **Review and merge** — [Git conventions](development/git-workflow.md),
+  [completion criteria](development/completion-criteria.md), [PR merge flow](development/pr-merge-flow.md).
 
 ## Validation and evaluation
 
 - Select checks with the [testing workflow](testing-feedback-loop.md) and
   [platform validation guide](development/platform-validation.md). See the
-  [testing guidelines](../specifications/testing_guidelines.md) and [script catalog](../scripts/README.md).
+  [testing guidelines](development/testing-guidelines.md) and [script catalog](../scripts/README.md).
 - Find reusable suites and prompts in the [evaluation registry](evals/README.md).
   See also [fuzz targets](../fuzz/README.md) and [channel release rehearsal](development/channel-release-rehearsal.md).
 - Review [quality gates](quality-gates.md), [CI maintenance](ci-maintenance.md)
@@ -110,11 +110,13 @@ features. The [quality gates](quality-gates.md) and
 | History projection and search                              | [Transcript repository](../crates/mesh-talk-core/src/node/transcript_repository/mod.rs), [search core](../crates/mesh-talk-core/src/node/search.rs), [explicit remote history](../crates/mesh-talk-core/src/node/remote_history.rs) | [Local message search](ARCHITECTURE.md#local-message-search), [remote history](help/topics/history.md#load-older-group-messages)                                                                        |
 | Desktop session, owner-scoped IPC and settings             | [Desktop app](../src-tauri/src/lib.rs), [runtime admission](../src-tauri/src/runtime_admission.rs), [app lock](../src-tauri/src/app_lock.rs), [settings](../src-tauri/src/settings.rs)                                              | [Process and layers](ARCHITECTURE.md#1-process--layers), [settings](features/settings.md), [privacy](features/privacy-controls.md)                                                                      |
 | Renderer state, calling and screen sharing                 | [Chat store](../frontend/src/store/chat.ts), [call store](../frontend/src/store/calls.ts)                                                                                                                                           | [Frontend architecture](ARCHITECTURE.md#5-frontend-frontend), [call signaling and media](network-design-reference.md#f-calls-live-signaling-and-separate-media), [visual system](../frontend/DESIGN.md) |
+| Linked device preferences and receipts                     | [Linked device sync](../frontend/src/lib/linkedDevices/)                                                                                                                                                                            | [Multi-device sync](architecture/multi-device-sync-design.md)                                                                                                                                           |
+| Group voice                                                | [Voice store and media routes](../frontend/src/store/groupVoice/)                                                                                                                                                                   | [Module boundaries](architecture/module-boundaries.md#2-feature-owners-and-shared-decisions)                                                                                                            |
 | Event subscriptions, scheduled work and runtime retirement | [Runtime work](../crates/mesh-talk-core/src/node/runtime_work.rs), [desktop runtime bootstrap](../src-tauri/src/runtime_bootstrap.rs)                                                                                               | [Events](architecture/event-driven-design.md), [scheduled work](architecture/scheduled-work.md), [performance limits](performance-requirements.md)                                                      |
 | Operational logs and resource diagnostics                  | [Logger](../src-tauri/src/logger/mod.rs), [diagnostics](../src-tauri/src/diagnostics.rs), [headless CLI](../crates/mesh-talk-core/src/bin/mesh-talk-node.rs)                                                                        | [Logging and diagnostic exports](ARCHITECTURE.md#operational-logging-and-diagnostic-exports), [performance requirements](performance-requirements.md)                                                   |
 | Local agent access, bot hosts and MCP                      | [Desktop integration owner](../src-tauri/src/integrations.rs), [integration crate](../crates/mesh-talk-integrations/Cargo.toml), [MCP crate](../crates/mesh-talk-mcp/Cargo.toml)                                                    | [Bot integrations](features/bot-integrations.md)                                                                                                                                                        |
 | Temporary LAN review                                       | [Review host](../src-tauri/src/lan_review.rs)                                                                                                                                                                                       | [LAN review lifecycle and admission](features/lan-review.md)                                                                                                                                            |
-| Image QR, stickers and customization                       | [QR worker](../frontend/src/features/chat/imageQr.worker.ts), [sticker renderer](../frontend/src/features/chat/StickerThumb.tsx), [linked packs](../frontend/src/lib/linkedCustomizationPacks.ts)                                   | [Module ownership](architecture/module-boundaries.md), [pack format and distribution](features/CUSTOMIZATION_PACKS.md)                                                                                  |
+| Image QR, stickers and customization                       | [QR worker](../frontend/src/features/chat/imageQr.worker.ts), [sticker renderer](../frontend/src/features/chat/stickers/StickerThumb.tsx), [linked packs](../frontend/src/lib/linkedDevices/customizationPacks.ts)                                   | [Module ownership](architecture/module-boundaries.md), [pack format and distribution](features/customization-packs.md)                                                                                  |
 | Desktop shortcuts, tray and visibility                     | [Screenshot shortcuts](../src-tauri/src/screenshot_shortcuts.rs), [tray](../src-tauri/src/tray.rs), [native visibility](../src-tauri/src/window_visibility.rs)                                                                      | [Settings](features/settings.md), [platform validation](development/platform-validation.md)                                                                                                             |
 | Validation, build, installers and updates                  | [Workspace manifest](../Cargo.toml), [build entry points](../Makefile), [release version tooling](../scripts/release/version.mjs)                                                                                                   | [CI maintenance](ci-maintenance.md), [native platform validation](development/platform-validation.md), [updates and installer budgets](updates.md), [build retention](development/build-retention.md)   |
 

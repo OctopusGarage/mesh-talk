@@ -236,6 +236,7 @@ test("shared Cargo configuration selects every workspace crate via owning contra
     "existing_conversation_profile_callbacks_preserve_completed_negative_maintenance",
     "global_profile_recovery_retries_unknown_work_after_verified_proof_arrives",
     "known_profile_callback_progresses_behind_blocked_other_conversation",
+    "node::account_documents::public_profile::tests::",
     "node::account_profile::tests::",
     "node::account_profile_data::indexed::status::tests::",
     "node::account_profile_data::indexed::tests::",
@@ -268,6 +269,8 @@ test("shared Cargo configuration selects every workspace crate via owning contra
     "node::runtime_work::tests::",
     "node::trust_card::indexed::tests::",
     "node::trust_card::tests::",
+    "publication_revisions_seek_a_single_page_and_one_lookahead",
+    "quiet_profile_turn_checks_cleanup_and_empty_retry_cut_once",
     "shared_local_repair_actual_owners",
     "storage::profile::profile_receive::retry::tests::",
     "storage::profile::profile_receive::tests::",
@@ -299,7 +302,7 @@ test("business capability references accompany owners without changing mandatory
   const capability = {
     summary: "Keep local intents distinct from accepted events",
     guide: "docs/rules.md",
-    invariants: [{ name: "Exact accepted identity", reference: "GLOSSARY.md#acceptance-and-delivery" }],
+    invariants: [{ name: "Exact accepted identity", reference: "docs/glossary.md#acceptance-and-delivery" }],
   };
   const plan = buildAffectedPlan(["core/profile.rs"], {
     contracts: contracts.map(item => item.id === "profile" ? { ...item, capability } : item),
@@ -309,7 +312,7 @@ test("business capability references accompany owners without changing mandatory
 });
 
 test("capability contracts reject misspellings, missing obligations and nonlocal references", () => {
-  const valid = { summary: "Session authority", guide: "docs/rules.md", invariants: [{ name: "Session generation", reference: "GLOSSARY.md#identity-and-access" }] };
+  const valid = { summary: "Session authority", guide: "docs/rules.md", invariants: [{ name: "Session generation", reference: "docs/glossary.md#identity-and-access" }] };
   for (const capability of [
     { ...valid, typo: true }, { ...valid, summary: "" }, { ...valid, invariants: [] },
     { ...valid, guide: "https://example.com/rules.md" }, { ...valid, guide: "../rules.md" },

@@ -56,14 +56,41 @@ export function scheduleRefreshDeadline(delay: number, refresh: () => void) {
 }
 
 type ActivationSource = "window" | "native" | "connectivity";
+type ActivationListener = (source: ActivationSource) => void;
 const observers = new Map<
-  (source: ActivationSource) => void,
+  ActivationListener,
   { background: boolean; connectivity: boolean }
 >();
+
+function batchDeadlines(work: () => void) {
+  const outerBatch = batching;
+  batching = true;
+  try {
+    work();
+  } finally {
+    batching = outerBatch;
+    if (!batching && needsRearm) {
+      needsRearm = false;
+      armNearest();
+    }
+  }
+}
+
+function notifyActivation(
+  notify: ActivationListener,
+  source: ActivationSource,
+) {
+  try {
+    notify(source);
+  } catch {
+    console.error("Refresh activation listener failed", source);
+  }
+}
+
 let disconnect: (() => void) | undefined;
 
 export function subscribeRefreshActivation(
-  observer: (source: ActivationSource) => void,
+  observer: ActivationListener,
   {
     background,
     connectivity = false,
@@ -74,25 +101,13 @@ export function subscribeRefreshActivation(
     const host = typeof window === "undefined" ? undefined : window;
     const page = typeof document === "undefined" ? undefined : document;
     const dispatch = (source: ActivationSource) => {
-      const outerBatch = batching;
-      batching = true;
-      try {
+      batchDeadlines(() => {
         for (const [notify, options] of observers) {
           if (source === "native" && options.background) continue;
           if (source === "connectivity" && !options.connectivity) continue;
-          try {
-            notify(source);
-          } catch {
-            console.error("Refresh activation listener failed", source);
-          }
+          notifyActivation(notify, source);
         }
-      } finally {
-        batching = outerBatch;
-        if (!batching && needsRearm) {
-          needsRearm = false;
-          armNearest();
-        }
-      }
+      });
     };
     const activate = () => dispatch("window");
     const networkChanged = () => dispatch("connectivity");
@@ -126,6 +141,17 @@ export function isRefreshVisible(background = false) {
   );
 }
 
+// Focus and visibility can change in the same turn. Only a delivered refresh
+// can replace a durable deadline. Batch the resulting timer changes together.
+let pendingRecovery = new Map<ActivationListener, ActivationSource>();
+function flushRecovery() {
+  const pending = pendingRecovery;
+  pendingRecovery = new Map();
+  batchDeadlines(() => {
+    for (const [notify, source] of pending) notifyActivation(notify, source);
+  });
+}
+
 export function startRecoveryRefresh(
   refresh: () => void,
   {
@@ -137,7 +163,6 @@ export function startRecoveryRefresh(
   } = {},
 ): () => void {
   let active = true;
-  let queued = false;
   let cancel: (() => void) | undefined;
   const visible = () => isRefreshVisible(background);
   const arm = () => {
@@ -148,15 +173,19 @@ export function startRecoveryRefresh(
       if (background || visible()) refresh();
     });
   };
+  const activate = () => {
+    if (!active || !visible()) return;
+    arm();
+    refresh();
+  };
   const stop = subscribeRefreshActivation(
-    () => {
-      arm();
-      if (!visible() || queued) return;
-      queued = true;
-      queueMicrotask(() => {
-        queued = false;
-        if (active && visible()) refresh();
-      });
+    (source) => {
+      if (!visible()) {
+        if (!background) cancel?.();
+        return;
+      }
+      if (!pendingRecovery.size) queueMicrotask(flushRecovery);
+      pendingRecovery.set(activate, source);
     },
     { background },
   );

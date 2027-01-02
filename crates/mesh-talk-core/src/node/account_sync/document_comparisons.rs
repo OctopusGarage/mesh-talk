@@ -23,10 +23,19 @@ impl<'a> ControlInputs<'a> {
     }
 }
 
+// Only the first short admission retry may hold back the exact interrupted
+// peer. The replacement itself stays protected until an admitted attempt.
+struct ControlReplacement {
+    interrupted: wake::WakeIdentity,
+    resume_after: Option<std::time::Instant>,
+}
+
 #[derive(Default)]
 pub(super) struct DocumentComparisons {
     queued: HashMap<DocumentPeer, DocumentCheckpoint>,
     refreshes: HashSet<DocumentPeer>,
+    resumes: HashSet<DocumentPeer>,
+    replacements: HashMap<wake::WakeIdentity, ControlReplacement>,
     pairs: HashMap<DocumentPeer, ControlComparisonPair>,
 }
 
@@ -38,6 +47,42 @@ pub(super) struct PageOutcome {
 }
 
 impl DocumentComparisons {
+    pub(super) fn resume_pending(&self, key: &DocumentPeer) -> bool {
+        self.resumes.contains(key)
+    }
+
+    pub(super) fn replace_for_wake(
+        &mut self,
+        sender: wake::WakeIdentity,
+        interrupted: &DocumentPeer,
+    ) {
+        self.replacements
+            .entry(sender)
+            .or_insert(ControlReplacement {
+                interrupted: interrupted.identity(),
+                resume_after: None,
+            });
+    }
+
+    pub(super) fn replacement_pending(&self, key: &DocumentPeer) -> bool {
+        key.lane == DocumentLane::Control && self.replacements.contains_key(&key.identity())
+    }
+
+    pub(super) fn control_priority(
+        &self,
+        key: &DocumentPeer,
+        selected: bool,
+        hint: Option<usize>,
+    ) -> (u8, usize) {
+        let credit = self.credit(key);
+        control_queue_priority(
+            selected,
+            self.replacement_pending(key) || credit == Some(ControlPairCredit::Prefix),
+            self.resume_pending(key) || credit == Some(ControlPairCredit::Resume),
+            hint,
+        )
+    }
+
     pub(super) fn paired(&self, key: &DocumentPeer) -> bool {
         self.pairs.contains_key(key)
     }
@@ -64,7 +109,28 @@ impl DocumentComparisons {
         }
     }
 
-    pub(super) fn deadline(&self, key: &DocumentPeer) -> Option<std::time::Instant> {
+    pub(super) fn dispatch_deadline(
+        &self,
+        key: &DocumentPeer,
+        selected: &HashSet<wake::WakeIdentity>,
+    ) -> Option<std::time::Instant> {
+        let own = self.deadline(key);
+        if self.replacements.is_empty()
+            || !self.resume_pending(key)
+            || selected.contains(&key.identity())
+        {
+            return own;
+        }
+        let gate = self
+            .replacements
+            .values()
+            .filter(|turn| turn.interrupted == key.identity())
+            .filter_map(|turn| turn.resume_after)
+            .max();
+        own.max(gate)
+    }
+
+    fn deadline(&self, key: &DocumentPeer) -> Option<std::time::Instant> {
         let current = self.queued.get(key);
         self.pairs.get(key).map_or_else(
             || current.and_then(|s| s.retry_at),
@@ -76,13 +142,36 @@ impl DocumentComparisons {
         self.queued.get(key).and_then(|s| s.retry_at)
     }
 
-    pub(super) fn request_refresh(&mut self, key: &DocumentPeer, in_flight: bool) {
-        if in_flight
-            || (!self.paired(key)
-                && self
-                    .queued
-                    .get_mut(key)
-                    .is_some_and(|state| !state.begin_refresh()))
+    pub(super) fn enqueue_refresh(
+        &mut self,
+        key: DocumentPeer,
+        active: &HashSet<DocumentPeer>,
+        queue: &mut std::collections::VecDeque<(DocumentPeer, PeerRecord)>,
+        directed: bool,
+        route: impl FnOnce() -> Option<PeerRecord>,
+    ) {
+        if active.contains(&key) {
+            self.refreshes.insert(key);
+        } else if queue.iter().any(|(queued, _)| queued == &key) {
+            // A queued continuation can already have compared the published
+            // domain. Keep one follow-up without replacing its page or deadline.
+            if directed {
+                self.refresh_checkpoint(&key);
+            }
+        } else if let Some(peer) = route()
+            && peer.public == key.public()
+        {
+            self.refresh_checkpoint(&key);
+            queue.push_back((key, peer));
+        }
+    }
+
+    fn refresh_checkpoint(&mut self, key: &DocumentPeer) {
+        if !self.paired(key)
+            && self
+                .queued
+                .get_mut(key)
+                .is_some_and(|state| !state.begin_refresh())
         {
             self.refreshes.insert(key.clone());
         }
@@ -181,6 +270,7 @@ impl DocumentComparisons {
             let (requests, hint) = inputs.for_peer(key);
             self.park(key, &mut state, requests.cloned().unwrap_or_default(), hint);
         }
+        self.resumes.insert(key.clone());
         let projection = self
             .pairs
             .get(key)
@@ -195,6 +285,23 @@ impl DocumentComparisons {
         demand: Option<&ControlInputs<'_>>,
         policy: DeviceSyncPolicy,
     ) -> PageOutcome {
+        if key.lane == DocumentLane::Control {
+            if !state.admission_deferred() {
+                self.replacements.remove(&key.identity());
+            } else if let Some(turn) = self.replacements.get_mut(&key.identity())
+                && turn.resume_after.is_none()
+            {
+                // Share the cursor's deadline without delaying any other peer
+                // or extending the hold into sustained admission backoff.
+                turn.resume_after = state.first_control_admission_retry();
+            }
+        }
+        // A local slot rejection exchanged no bytes. Keep the interrupted
+        // turn protected at its existing retry deadline. Paired comparisons
+        // already own their own prefix and resume credits.
+        if !state.admission_deferred() || self.paired(key) || demand.is_some() {
+            self.resumes.remove(key);
+        }
         let retired_pair = if let Some(inputs) = demand {
             let (requests, hint) = inputs.for_peer(key);
             self.park(key, &mut state, requests.cloned().unwrap_or_default(), hint);
@@ -227,11 +334,22 @@ impl DocumentComparisons {
         }
     }
     pub(super) fn remove(&mut self, key: &DocumentPeer) {
+        if key.lane == DocumentLane::Control {
+            self.replacements.retain(|sender, turn| {
+                *sender != key.identity() && turn.interrupted != key.identity()
+            });
+        }
         self.pairs.remove(key);
         self.queued.remove(key);
+        self.resumes.remove(key);
         self.refreshes.remove(key);
     }
     pub(super) fn retain(&mut self, identities: &HashSet<wake::WakeIdentity>) {
+        self.replacements.retain(|sender, turn| {
+            identities.contains(sender) && identities.contains(&turn.interrupted)
+        });
+        self.resumes
+            .retain(|key| identities.contains(&key.identity()));
         self.refreshes
             .retain(|key| identities.contains(&key.identity()));
         self.queued

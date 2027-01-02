@@ -26,6 +26,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub mod diagnostics;
 mod indexed;
+pub mod live;
 pub(crate) mod mailbox_service;
 mod maintenance;
 pub use indexed::{
@@ -159,15 +160,17 @@ fn stored_bytes(event: &Event) -> usize {
 
 /// A post office: a durable store-and-forward relay. The production network
 /// path accepts only opaque outer events; local `accept` remains available for
-/// pre-migration callers. Storage is bounded by evicting least-recently-touched
-/// WHOLE mailboxes once it grows past the event or byte cap.
+/// pre-migration callers. Independent opaque mail uses local admission order.
+/// Historical logs with causal dependencies retain whole graphs.
 pub struct PostOffice {
     log: PersistentEventLog,
     arrivals: EncryptedRecordLog<MailboxArrival>,
     first_seen: HashMap<ConversationId, u64>,
     next_expiry_secs: Option<u64>,
     identity: DeviceIdentity,
-    /// Per-conversation last-touch tick, for least-recently-used eviction.
+    /// Physical order is only used for independent encrypted envelopes.
+    admission_order: Option<Vec<EventId>>,
+    /// Last-touch ticks protect whole legacy dependency graphs.
     touch: HashMap<ConversationId, u64>,
     tick: u64,
     /// Cached total event count (kept in step with the log).
@@ -236,7 +239,16 @@ impl PostOffice {
         identity: DeviceIdentity,
         now: SystemTime,
     ) -> Result<Self, LogError> {
-        let log = PersistentEventLog::open(path, password)?;
+        let mut admission_order = Some(Vec::new());
+        let log = PersistentEventLog::open_observing(path, password, |event| {
+            if opaque::envelope_shape(event) {
+                if let Some(order) = &mut admission_order {
+                    order.push(event.id);
+                }
+            } else {
+                admission_order = None;
+            }
+        })?;
         let (mut arrivals, stored_arrivals) = EncryptedRecordLog::<MailboxArrival>::open(
             &path.with_extension("retention"),
             password,
@@ -283,6 +295,7 @@ impl PostOffice {
             next_expiry_secs: next_expiry(&first_seen),
             first_seen,
             identity,
+            admission_order,
             touch,
             tick,
             total,
@@ -333,6 +346,8 @@ impl PostOffice {
         }
         let conv = event.conversation_id;
         let event_bytes = stored_bytes(&event);
+        let id = event.id;
+        let opaque = opaque::envelope_shape(&event);
         let new_mailbox = !self.first_seen.contains_key(&conv) && !self.log.has(&event.id);
         let first_seen_secs = origin
             .unwrap_or_else(|| unix_seconds(now))
@@ -340,6 +355,12 @@ impl PostOffice {
         // Keep arrival metadata durable before the event, but never write it for
         // rejected input. The log validates once while holding exclusive access.
         let outcome = self.log.append_with_precommit(event, || {
+            if opaque
+                && (event_bytes > self.max_bytes + self.byte_slack
+                    || self.max_events + self.slack == 0)
+            {
+                return Err(LogError::RelayEventTooLarge);
+            }
             if new_mailbox {
                 self.arrivals.append_durable(&MailboxArrival {
                     conversation: conv,
@@ -362,6 +383,13 @@ impl PostOffice {
             self.bytes = self.bytes.saturating_add(event_bytes);
             self.tick += 1;
             self.touch.insert(conv, self.tick);
+            if opaque {
+                if let Some(order) = &mut self.admission_order {
+                    order.push(id);
+                }
+            } else {
+                self.admission_order = None;
+            }
             self.enforce_retention()?;
         }
         Ok(outcome)
@@ -394,7 +422,19 @@ impl PostOffice {
         if keep.len() == self.first_seen.len() {
             return Ok(());
         }
-        self.log.retain_conversations(&keep)?;
+        if let Some(order) = &self.admission_order {
+            let mut retained = Vec::with_capacity(order.len());
+            for &id in order {
+                let event = self.log.get(&id)?.ok_or(LogError::StaleCursor)?;
+                if keep.contains(&event.conversation_id) {
+                    retained.push(id);
+                }
+            }
+            self.log.retain_relay_envelopes(&retained)?;
+            self.admission_order = Some(retained);
+        } else {
+            self.log.retain_conversations(&keep)?;
+        }
         self.mailbox_digests
             .get_mut()
             .retain(|id, _| keep.contains(id));
@@ -432,14 +472,39 @@ impl PostOffice {
         self.arrivals.rewrite(&records)
     }
 
-    /// Evict least-recently-touched WHOLE conversations until total ≤ `max_events`.
-    /// Whole-conversation eviction keeps the kept set causally closed (dropping part of
-    /// a conversation would orphan kept children → un-ingestable).
+    /// Independent mail needs only the oldest prefix. Keep causally linked
+    /// pre-migration records whole to avoid creating orphaned children.
     fn enforce_retention(&mut self) -> Result<(), LogError> {
         if self.total <= self.max_events + self.slack
             && self.bytes <= self.max_bytes + self.byte_slack
         {
             return Ok(());
+        }
+        if let Some(order) = &mut self.admission_order {
+            let mut count = 0;
+            let mut bytes = self.bytes;
+            while self.total - count > self.max_events + self.slack
+                || bytes > self.max_bytes + self.byte_slack
+            {
+                let id = order.get(count).ok_or(LogError::StaleCursor)?;
+                let old = self.log.get(id)?.ok_or(LogError::StaleCursor)?;
+                bytes = bytes
+                    .checked_sub(stored_bytes(&old))
+                    .ok_or(LogError::StaleCursor)?;
+                count += 1;
+            }
+            self.log.retain_relay_envelopes(&order[count..])?;
+            order.drain(..count);
+            self.total -= count;
+            self.bytes = bytes;
+            self.mailbox_digests.get_mut().clear();
+            self.first_seen
+                .retain(|conv, _| self.log.conversation_len(conv) != 0);
+            self.touch
+                .retain(|conv, _| self.first_seen.contains_key(conv));
+            self.next_expiry_secs = next_expiry(&self.first_seen);
+            self.publish_change();
+            return self.rewrite_arrivals();
         }
         let mut convs: Vec<(ConversationId, u64)> = self
             .log
@@ -1375,6 +1440,41 @@ mod tests {
         po.prune_expired_at(upgrade + std::time::Duration::from_secs(30 * 24 * 60 * 60))
             .unwrap();
         assert!(!po.has(&event.id));
+    }
+
+    #[test]
+    fn compatibility_office_keeps_independent_mail_in_admission_order_across_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("relay");
+        let sender = DeviceIdentity::generate();
+        let peer = DeviceIdentity::generate();
+        let identity = DeviceIdentity::generate();
+        let mailbox =
+            opaque::RelayMailbox::new(&sender, &peer.public(), &identity.public()).unwrap();
+        let mail = |seq| {
+            mailbox
+                .wrap(&message(&sender, seq, vec![], seq, b"message"))
+                .unwrap()
+        };
+        let [a, b, c, d] = [mail(1), mail(2), mail(3), mail(4)];
+        let (signing, agreement) = identity.secret_bytes();
+        let mut office = PostOffice::open(
+            &path,
+            "pw",
+            DeviceIdentity::from_secret_bytes(signing, agreement),
+        )
+        .unwrap();
+        office.set_retention_cap(2, 0);
+        for event in [&a, &b, &a, &c] {
+            office.accept(event.clone()).unwrap();
+        }
+        assert!(!office.has(&a.id) && office.has(&b.id) && office.has(&c.id));
+        drop(office);
+        let mut office = PostOffice::open(&path, "pw", identity).unwrap();
+        office.set_retention_cap(2, 0);
+        office.accept(d.clone()).unwrap();
+        assert!(!office.has(&b.id) && office.has(&c.id) && office.has(&d.id));
+        assert_eq!(office.bytes, stored_bytes(&c) + stored_bytes(&d));
     }
 
     #[test]

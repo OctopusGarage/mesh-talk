@@ -1,60 +1,58 @@
-// Run before the first paint, independently of device key loading.
+// Run before the first interactive view, independently of device key loading.
 (() => {
   const root = document.documentElement;
-  const viewport = document.querySelector<HTMLMetaElement>(
-    'meta[name="viewport"]',
-  )!;
-  const browserViewport = viewport.content;
   const mode = matchMedia("(display-mode: standalone)");
-  let guards: AbortController | undefined;
+  // WebKit can deliver a pinch as a gesture instead of pointer events.
+  // Leave single-finger scrolling, selection and keyboard shortcuts native.
+  function keepScale(event: Event) {
+    if (event.cancelable) event.preventDefault();
+  }
+  function maskSnapshot() {
+    root.toggleAttribute(
+      "data-suspended",
+      document.hidden && root.hasAttribute("data-standalone"),
+    );
+  }
   function updateMode() {
     const installed = !!navigator.standalone || mode.matches;
     if (root.hasAttribute("data-standalone") === installed) return;
-    root.toggleAttribute("data-standalone", installed);
-    viewport.content = installed
-      ? browserViewport + ",minimum-scale=1,maximum-scale=1,user-scalable=no"
-      : browserViewport;
-    guards?.abort();
-    if (!installed) return;
-    guards = new AbortController();
-    const opts = { capture: true, passive: false, signal: guards.signal };
-    const stop = (event: Event) => {
-      if (event.cancelable) event.preventDefault();
-    };
-    for (const type of ["gesturestart", "gesturechange", "gestureend"])
-      document.addEventListener(type, stop, opts);
-    document.addEventListener(
-      "touchmove",
-      (event) => {
-        if (event.touches.length > 1) stop(event);
-      },
-      opts,
-    );
-    document.addEventListener(
-      "wheel",
-      (event) => {
-        if (event.ctrlKey || event.metaKey) stop(event);
-      },
-      opts,
-    );
-    document.addEventListener(
-      "keydown",
-      (event) => {
-        if (
-          (event.ctrlKey || event.metaKey) &&
-          !event.isComposing &&
-          !event.altKey &&
-          (["+", "=", "-", "0"].includes(event.key) ||
-            ["NumpadAdd", "NumpadSubtract", "Numpad0"].includes(event.code))
-        )
-          stop(event);
-      },
-      opts,
-    );
+    if (installed) root.dataset.standalone = navigator.standalone ? "apple" : "";
+    else delete root.dataset.standalone;
+    for (const type of ["gesturestart", "gesturechange"]) {
+      if (installed)
+        document.addEventListener(type, keepScale, {
+          capture: true,
+          passive: false,
+        });
+      else document.removeEventListener(type, keepScale, true);
+    }
+    maskSnapshot();
   }
   updateMode();
   mode.addEventListener("change", updateMode);
-  window.addEventListener("pageshow", updateMode);
+  // A sheet can restore :focus-visible to a tapped trigger, especially
+  // after selecting text. Preserve focus itself and restore keyboard cues
+  // before the next key is handled. Never consume either event.
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.isPrimary && !root.hasAttribute("data-pointer"))
+        root.setAttribute("data-pointer", "");
+    },
+    { capture: true, passive: true },
+  );
+  document.addEventListener(
+    "keydown",
+    () => root.removeAttribute("data-pointer"),
+    true,
+  );
+  // This can mask a snapshot taken after visibilitychange. iOS owns the
+  // timing of earlier snapshots. A return must never replay the cover.
+  document.addEventListener("visibilitychange", maskSnapshot);
+  window.addEventListener("pageshow", () => {
+    updateMode();
+    maskSnapshot();
+  });
   // Resolve the launch screen before the application module can fail.
   let locale =
     navigator.languages?.find((code) => /^(zh|en)(-|$)/i.test(code)) ??

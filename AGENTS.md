@@ -62,9 +62,9 @@ future work.
   `mod tests` (e.g. `node/node_tests.rs`).
 - React client sits in `frontend/src`; Vite tooling in `frontend/package.json`.
 - Operational scripts in `scripts/` (`setup-hooks.sh`, `check-health.sh`); architecture in
-  `docs/ARCHITECTURE.md`; conventions in `specifications/`. The
+  `docs/ARCHITECTURE.md`; conventions in `docs/development/`. The
   [documentation map](docs/README.md) routes readers to maintained guides; the
-  [documentation guidelines](docs/DOCUMENTATION_GUIDELINES.md) define ownership
+  [documentation guidelines](docs/development/documentation-guidelines.md) define ownership
   across the README, guides, and project site.
 
 ## Build, Test, and Development Commands
@@ -105,7 +105,7 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
   **`make lint`** (`cargo clippy --workspace --all-targets -- -D warnings`).
 - From `frontend/`: `npm run format` (Prettier) + `npm run lint` (ESLint flat config).
 - Write documentation and reusable prompts in English unless a specific exception is needed.
-- Reference `specifications/development_conventions.md` for naming nuances.
+- Reference `docs/development/conventions.md` for naming nuances.
 - For desktop menus and popovers with radio or checkbox options, keep rows
   flat. Never put a focus ring around the whole label or its explanatory text.
   Show selection on the control and keep keyboard focus visible there. Verify
@@ -114,7 +114,7 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 
 ## Domain Language
 
-- `GLOSSARY.md` is the canonical domain glossary. `docs/architecture/domain-design.md` indexes
+- `docs/glossary.md` is the canonical domain glossary. `docs/architecture/domain-design.md` indexes
   the modeling references and defines DDD vocabulary and naming translations.
 - Distinguish local users, accounts and devices; desktop, transport and ratchet
   sessions; discovery, presence, custody, recipient delivery and read state.
@@ -157,9 +157,11 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
   evidence gap. Preserve native install, update and signature verification.
 
 - Before changing tests, fixtures, dependencies or workflows in ways that affect
-  CI cost or reliability, read [CI maintenance](docs/ci-maintenance.md). Reuse
-  existing owners, measure the affected cost, and preserve acceptance evidence;
-  keep required-check policy in its existing owner.
+  CI cost or reliability, follow the [CI runner selection rule](docs/ci-maintenance.md#choose-the-runner-for-each-check).
+  Run portable checks once on Ubuntu. Use Windows or macOS only for the
+  steps that require that OS, and explain why in the PR. Reuse existing jobs,
+  measure the cost and verify equivalent coverage before moving a check.
+  Keep required-check policy in its existing owner.
 - Before implementation, identify the existing decision owner, authoritative rule,
   observable acceptance criteria, affected consumers and required boundary evidence.
   Extend the owning implementation and `validation.json`; new business capabilities
@@ -204,6 +206,11 @@ requests a backup, follow [macOS rollback handling](docs/development/build-reten
 After a swap or rollback, verify that macOS resolves the bundle identifier to
 the installed app. Hidden directories can still expose old apps to Launch Services.
 
+For managed post-office updates, including direct executable swaps, follow
+the [indexed budget check](docs/network/post-office-federation.md#verify-the-indexed-office-budget).
+Preserve the running capacity unless intentionally changing it. Check the
+staged build before stopping the service and the fresh budget after restart.
+
 ## Commit & Pull Request Guidelines
 
 - Before changing product versions or release automation, read [the version lifecycle](docs/updates.md#version-ownership-and-lifecycle).
@@ -229,9 +236,9 @@ the installed app. Hidden directories can still expose old apps to Launch Servic
   migration floor is historical provenance; never advance it during ordinary version bumps.
 
 - Conventional commits (`feat:`, `fix:`, `refactor:`); scopes like `feat(node):` align with
-  `specifications/git_standards.md`. Squash WIP; link issues. When asked to merge,
+  `docs/development/git-workflow.md`. Squash WIP; link issues. When asked to merge,
   default to squash merge unless the user explicitly requests another strategy;
-  follow the [merge policy](specifications/git_standards.md#pull-request-merge-strategy)
+  follow the [merge policy](docs/development/git-workflow.md#pull-request-merge-strategy)
   and current-head required checks.
 - Create PRs through `./scripts/create-pr.sh -- <gh pr create options>`.
   The default checks the clean committed candidate, comparison base, argument safety,
@@ -313,4 +320,4 @@ the installed app. Hidden directories can still expose old apps to Launch Servic
   Generated evidence belongs in ignored output or PR/CI artifacts.
 - Run `node scripts/check-repository-hygiene.mjs` before committing. The shared
   index check also runs in pre-commit, CI and health, rejecting ignored files
-  even when force-added. See `docs/DOCUMENTATION_GUIDELINES.md` for ownership.
+  even when force-added. See `docs/development/documentation-guidelines.md` for ownership.

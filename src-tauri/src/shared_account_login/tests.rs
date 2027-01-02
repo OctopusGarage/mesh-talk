@@ -904,22 +904,26 @@ async fn collision_preflight_rejects_v4_before_account_keystore_adoption() {
     let old_account = runtime.account_id().to_owned();
     discover(source_runtime, runtime).await.unwrap();
     let code = source_runtime.start_linking();
-    assert!(
-        runtime
-            .link_device_with_account_access_checked_if(
-                source_runtime.user_id(),
-                &code,
-                |snapshot| preflight(
+    let result = runtime
+        .link_device_with_account_access_checked_if(
+            source_runtime.user_id(),
+            &code,
+            |snapshot| {
+                preflight(
                     target.root.path(),
                     &target.app,
                     &target.admission,
                     runtime,
-                    snapshot
-                ),
-                |commit| target.admission.authorize_accept(runtime, commit),
-            )
-            .await
-            .is_err()
+                    snapshot,
+                )
+            },
+            |commit| target.admission.authorize_accept(runtime, commit),
+        )
+        .await;
+    assert!(
+        matches!(result, Err(NodeError::InvalidInput(ref reason))
+            if reason.contains("already belongs to another local user")),
+        "the local login name collision must reject the authenticated snapshot"
     );
     let owner = target.admission.lease().owner();
     let account = mesh_talk_core::identity::account_keystore::load(

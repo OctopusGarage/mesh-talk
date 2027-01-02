@@ -5,19 +5,25 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SettingsController } from "./useSettingsController";
 
 const mocks = vi.hoisted(() => ({
+  listen: vi.fn(),
   peers: [] as object[],
   update: vi.fn(),
   status: vi.fn(),
   override: vi.fn(),
 }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 vi.mock("@/lib/api/chat", () => ({
   chat: {
     groupFileSharingStatus: mocks.status,
     setGroupFileSharingOverride: mocks.override,
   },
 }));
+vi.mock("@/lib/i18n", () => ({ default: {} }));
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, options?: { size?: string }) =>
+      options?.size ? key + " " + options.size : key,
+  }),
 }));
 vi.mock("@/store/chat", () => ({
   useChat: (select: (s: { peers: object[] }) => unknown) =>
@@ -50,6 +56,7 @@ let controller: SettingsController;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mocks.peers = [];
+  mocks.listen.mockReset().mockResolvedValue(() => {});
   mocks.update.mockReset();
   mocks.status.mockReset().mockResolvedValue({
     network_cost: "unrestricted",
@@ -740,5 +747,236 @@ it("rejects an unknown upload or call policy", async () => {
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
   }
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
+it("shows session totals while paused and refreshes without changing saved permissions", async () => {
+  mocks.status.mockResolvedValueOnce({
+    network_cost: "restricted",
+    paused: true,
+    activity: {
+      history: 17,
+      files: 2048,
+      calls: 30,
+      mailbox: 50,
+      pause_until: Date.now() / 1000 + 3600,
+    },
+  });
+  await act(async () =>
+    root.render(createElement(AssistanceSettings, { controller })),
+  );
+  expect(host.textContent).toContain("settings.assist.until");
+  expect(host.textContent).toContain("settings.assist.uploaded 3 KB");
+  expect(host.textContent).toContain("17 B");
+  expect(host.textContent).toContain("2 KB");
+  expect(host.textContent).not.toContain("members.fileSharingAllow");
+  await act(async () =>
+    Array.from(host.querySelectorAll("button"))
+      .find((b) => b.textContent === "settings.assist.refresh")!
+      .click(),
+  );
+  expect(mocks.status).toHaveBeenCalledTimes(2);
+  expect(host.textContent).not.toContain("settings.assist.until");
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
+it("distinguishes a verified outgoing grant from a missing custody confirmation", async () => {
+  controller.settings!.peer_mailbox = {
+    send: true,
+    host: false,
+    receive: false,
+    helper: "",
+    clients: [],
+    correspondents: [],
+  };
+  mocks.status.mockResolvedValueOnce({
+    activity: { grant: 1700000000, held: 0 },
+  });
+  await act(async () =>
+    root.render(createElement(DeliverySettings, { controller })),
+  );
+  expect(host.textContent).toContain(new Date(1700000000000).toLocaleString());
+  expect(host.textContent).toContain("settings.assist.none");
+  expect(host.textContent).toContain("settings.assist.deliveryHint");
+});
+
+it("refreshes on a tray change and releases the listener on leaving assistance", async () => {
+  const stop = vi.fn();
+  mocks.listen.mockResolvedValueOnce(stop);
+  await act(async () =>
+    root.render(createElement(AssistanceSettings, { controller })),
+  );
+  expect(mocks.listen).toHaveBeenCalledWith(
+    "assistance-pause-changed",
+    expect.any(Function),
+  );
+  const invalidate = mocks.listen.mock.calls[0][1];
+  await act(async () => invalidate());
+  expect(mocks.status).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    root.render(createElement(DeliverySettings, { controller })),
+  );
+  expect(stop).toHaveBeenCalledTimes(1);
+  await act(async () => invalidate());
+  expect(mocks.status).toHaveBeenCalledTimes(2);
+});
+
+const activity = {
+  history: 11,
+  files: 12,
+  calls: 13,
+  mailbox: 14,
+  pause_until: 0,
+  grant: 0,
+  held: 0,
+};
+
+it("includes all four uploads after automatic resume without enabling a metered override", async () => {
+  mocks.status.mockResolvedValueOnce({
+    network_cost: "restricted",
+    paused: true,
+    override_enabled: false,
+    activity: { ...activity, pause_until: 1 },
+  });
+  await act(async () =>
+    root.render(createElement(AssistanceSettings, { controller })),
+  );
+  expect(host.textContent).toContain("settings.assist.uploaded 50 B");
+  expect(
+    Array.from(host.querySelectorAll("dd"), (el) => el.textContent),
+  ).toEqual(["11 B", "12 B", "13 B", "14 B"]);
+  expect(host.textContent).not.toContain("settings.assist.until");
+  expect(host.textContent).toContain("members.fileSharingAllow");
+  expect(mocks.override).not.toHaveBeenCalled();
+});
+
+it("keeps a later tray observation when a manual refresh finishes out of order", async () => {
+  let finish!: (value: unknown) => void;
+  mocks.status
+    .mockResolvedValueOnce({ activity })
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce({
+      activity: {
+        ...activity,
+        history: 111,
+        pause_until: Date.now() / 1000 + 3600,
+      },
+    });
+  await act(async () =>
+    root.render(createElement(AssistanceSettings, { controller })),
+  );
+  const refresh = Array.from(host.querySelectorAll("button")).find(
+    (b) => b.textContent === "settings.assist.refresh",
+  )!;
+  await act(async () => refresh.click());
+  expect(refresh.disabled).toBe(true);
+  await act(async () => mocks.listen.mock.calls[0][1]());
+  await act(async () => finish({ activity }));
+  expect(host.textContent).toContain("settings.assist.uploaded 150 B");
+  expect(host.textContent).toContain("settings.assist.until");
+  expect(refresh.disabled).toBe(false);
+});
+
+it("removes outgoing confirmations on account change and ignores a late reply", async () => {
+  controller.settings!.peer_mailbox = {
+    send: true,
+    host: false,
+    receive: false,
+    helper: "",
+    clients: [],
+    correspondents: [],
+  };
+  let finish!: (value: unknown) => void;
+  const held = 1700000080;
+  const grant = 1700000090;
+  mocks.status
+    .mockResolvedValueOnce({ activity: { ...activity, grant, held } })
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce({ activity });
+  await act(async () =>
+    root.render(createElement(DeliverySettings, { controller })),
+  );
+  expect(
+    Array.from(host.querySelectorAll("dd"), (el) => el.textContent),
+  ).toEqual(
+    [grant, held].map((seconds) => new Date(seconds * 1000).toLocaleString()),
+  );
+  await act(async () =>
+    Array.from(host.querySelectorAll("button"))
+      .find((b) => b.textContent === "settings.assist.refresh")!
+      .click(),
+  );
+  await act(async () =>
+    root.render(
+      createElement(DeliverySettings, {
+        controller: { ...controller, owner: "bob" },
+      }),
+    ),
+  );
+  await act(async () => finish({ activity: { ...activity, grant, held } }));
+  expect(mocks.status).toHaveBeenLastCalledWith("bob");
+  expect(
+    Array.from(host.querySelectorAll("dd"), (el) => el.textContent),
+  ).toEqual(["settings.assist.none", "settings.assist.none"]);
+  expect(mocks.listen).not.toHaveBeenCalled();
+});
+
+it("allows manual refresh when tray listener registration fails", async () => {
+  mocks.listen.mockRejectedValueOnce(new Error("unavailable"));
+  mocks.status
+    .mockResolvedValueOnce({ activity })
+    .mockRejectedValueOnce(new Error("locked"))
+    .mockResolvedValueOnce({ activity: { ...activity, files: 22 } });
+  await act(async () =>
+    root.render(createElement(AssistanceSettings, { controller })),
+  );
+  const click = async (label: string) =>
+    act(async () =>
+      Array.from(host.querySelectorAll("button"))
+        .find((b) => b.textContent === label)!
+        .click(),
+    );
+  await click("settings.assist.refresh");
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(host.textContent).not.toContain("settings.assist.uploaded");
+  await click("common.retry");
+  expect(host.textContent).toContain("settings.assist.uploaded 60 B");
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
+it("keeps session uploads visible when restoring protection on an unknown network", async () => {
+  const snapshot = {
+    network_cost: "unknown",
+    paused: true,
+    override_enabled: false,
+    activity,
+  };
+  mocks.status
+    .mockResolvedValueOnce({
+      ...snapshot,
+      paused: false,
+      override_enabled: true,
+    })
+    .mockResolvedValueOnce(snapshot);
+  await act(async () =>
+    root.render(createElement(AssistanceSettings, { controller })),
+  );
+  expect(host.textContent).toContain("members.fileSharingAllowed");
+  await act(async () =>
+    Array.from(host.querySelectorAll("button"))
+      .find((b) => b.textContent === "members.fileSharingProtect")!
+      .click(),
+  );
+  expect(mocks.override).toHaveBeenCalledWith("alice", "unknown", false);
+  expect(host.textContent).toContain("members.fileSharingUnknown");
+  expect(host.textContent).toContain("settings.assist.uploaded 50 B");
   expect(mocks.update).not.toHaveBeenCalled();
 });

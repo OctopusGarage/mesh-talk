@@ -55,6 +55,11 @@ test("workflow and shell edits add their existing static checks but removed scri
   assert.deepEqual(checks[3].command, ["node", "--test", ciDocsPolicyTest]);
   assert.deepEqual(checks[4].command, ["shellcheck", "--severity=warning", "--", "scripts/changed.sh"]);
 });
+test("ShellCheck follows scripts across directories and includes extensionless hooks", () => {
+  const files = ["services/native-post-office/install-post-office-macos.sh", "scripts/e2e/channel-scale-rehearsal.sh", "hooks/pre-commit"];
+  const checks = buildStaticChecks(plan({ files: [...files, "removed.sh", "hooks/fixtures/example.txt"], deleted: ["removed.sh"] }));
+  assert.deepEqual(checks.find(check => check.name === "shell-lint")?.command, ["shellcheck", "--severity=warning", "--", ...files]);
+});
 test("cheap workflow policy failures reject publication without admitting application suites", async () => {
   const selected = plan({ files: [".github/workflows/ci.yml"], node: ["never-run.test.mjs"] });
   selected.checks = buildStaticChecks(selected);
@@ -160,4 +165,21 @@ test("retention guard edits run its real subprocess and filesystem regressions b
   const checks = buildStaticChecks(plan({ files: ["scripts/build-retention.py"] }));
   assert.deepEqual(checks.map(check => check.command), [["node", "scripts/validation/syntax.mjs", "--files", "scripts/build-retention.py"], ["typos", "--force-exclude", "--", "./scripts/build-retention.py"], ["python3", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_build_retention.py", "-v"]]);
   assert.deepEqual(phasePlan(plan({ checks }), "static").checks, checks);
+});
+
+test("metadata diagnostics precede the heavy lease exactly once without entering cheap PR preparation", async () => {
+  const file = "scripts/diagnostics/ci-timing-report.test.mjs";
+  const other = "scripts/ci/asan-cli.test.mjs";
+  const selected = plan({ files: ["frontend/src/a.ts"], node: [file, other] });
+  selected.checks = buildStaticChecks(selected);
+  assert.deepEqual(phasePlan(selected, "static").node, [file]);
+  assert.deepEqual(phasePlan(selected, "tests").node, [other]);
+  assert.deepEqual(phasePlan({ ...selected, checks: [] }, "tests").node, selected.node);
+  const calls = [];
+  await executeCheapChecks(selected, {
+    cwd: process.cwd(), log() {},
+    run: async (program, args) => { calls.push(args); return { code: 0, output: "" }; },
+  });
+  assert.ok(calls.length);
+  assert.ok(calls.every(args => !args.includes("--test") && !args.includes(file)));
 });

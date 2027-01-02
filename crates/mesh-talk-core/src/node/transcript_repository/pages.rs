@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::LazyLock;
 
 #[cfg(test)]
 thread_local! {
@@ -52,6 +53,33 @@ fn admit(
     }
     Ok((selected, false))
 }
+
+// Changing a bound key or limit can recompile a cached statement. Keep
+// the parameter types fixed and the validated seek index explicit. On
+// skewed histories STAT4 can otherwise walk ordinals to prove a miss.
+fn metadata_page_sql(index: &str, scope: &str) -> String {
+    format!(
+        "SELECT {HEADER_COLUMNS} FROM transcript_rows INDEXED BY {index}
+         WHERE kind=CAST(?1 AS INTEGER) AND {scope} AND ordinal>CAST(?3 AS INTEGER)
+         ORDER BY ordinal LIMIT CAST(?4 AS INTEGER)"
+    )
+}
+
+pub(super) static ALL_HEADERS_SQL: LazyLock<String> =
+    LazyLock::new(|| metadata_page_sql("transcript_scan", "?2 IS NULL"));
+pub(super) static CONVERSATION_HEADERS_SQL: LazyLock<String> = LazyLock::new(|| {
+    metadata_page_sql(
+        "transcript_conversation_scan",
+        "conversation=CAST(?2 AS BLOB)",
+    )
+});
+pub(super) static FILE_HEADERS_SQL: LazyLock<String> = LazyLock::new(|| {
+    metadata_page_sql(
+        "transcript_file_conversations",
+        "file_conversation=CAST(?2 AS BLOB)",
+    )
+});
+
 impl TranscriptRepository {
     #[cfg(test)]
     pub(in crate::node) fn page(
@@ -202,7 +230,12 @@ impl TranscriptRepository {
         after: Option<i64>,
         limit: TranscriptPageLimit,
     ) -> Result<TranscriptScanPage<TranscriptHeader>, LogError> {
-        self.select_metadata_page(conversation, None, after, limit)
+        let sql = if conversation.is_some() {
+            &CONVERSATION_HEADERS_SQL
+        } else {
+            &ALL_HEADERS_SQL
+        };
+        self.select_metadata_page(sql, conversation, after, limit)
     }
     pub(crate) fn file_headers(
         &self,
@@ -213,24 +246,31 @@ impl TranscriptRepository {
         if self.kind != FILES {
             return Err(invalid("file selector requires file transcript owner"));
         }
-        self.select_metadata_page(None, Some(file), after, limit)
+        self.select_metadata_page(&FILE_HEADERS_SQL, Some(file), after, limit)
     }
     fn select_metadata_page(
         &self,
-        conversation: Option<&ConversationId>,
-        file: Option<&ConversationId>,
+        sql: &str,
+        scope: Option<&ConversationId>,
         after: Option<i64>,
         limit: TranscriptPageLimit,
     ) -> Result<TranscriptScanPage<TranscriptHeader>, LogError> {
         let sql_limit = limit.sql_limit()?;
         self.profile.database().read(|c| {
-            let host=if conversation.is_some(){" AND conversation=?2"}else{" AND ?2 IS NULL"};
-            let file_filter=if file.is_some(){" AND file_conversation=?5"}else{" AND ?5 IS NULL"};
-            let mut statement=c.prepare_cached(&format!("SELECT {HEADER_COLUMNS} FROM transcript_rows WHERE kind=?1{host}{file_filter} AND ordinal>?3 ORDER BY ordinal LIMIT ?4"))?;
-            let mut rows=statement.query(params![self.kind,conversation.map(|id|id.as_bytes().as_slice()),after.unwrap_or(0),sql_limit,file.map(|id|id.as_bytes().as_slice())])?;
-            let (rows,more)=admit(&mut rows,limit,false)?;
-            let next=if more{rows.last().map(|h|h.ordinal)}else{None};
-            Ok(TranscriptScanPage{rows,next})
+            let mut statement = c.prepare_cached(sql)?;
+            let mut rows = statement.query(params![
+                self.kind,
+                scope.map(|id| id.as_bytes().as_slice()),
+                after.unwrap_or(0),
+                sql_limit,
+            ])?;
+            let (rows, more) = admit(&mut rows, limit, false)?;
+            let next = if more {
+                rows.last().map(|h| h.ordinal)
+            } else {
+                None
+            };
+            Ok(TranscriptScanPage { rows, next })
         })
     }
     /// Scan bounded metadata, including skipped ordinals in the continuation.

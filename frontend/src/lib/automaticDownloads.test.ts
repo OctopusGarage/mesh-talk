@@ -40,7 +40,7 @@ vi.mock("@/store/fileAvailability", async () => {
           },
         })),
     })),
-    watchFileAvailability: () => () => {},
+    watchDownloadAvailability: () => () => {},
     refreshFileAvailability: async () => {},
     markUnavailableFileError: (fileConv: string, error: unknown) => {
       if (!String(error).includes("unknown file")) return false;
@@ -96,7 +96,7 @@ it("saves verified accepted files without a mounted card and remembers the actua
   );
   stop();
 });
-it.each(["pending", "declined"])(
+it.each(["pending", "declined", null, undefined])(
   "does not export %s consent",
   async (consent) => {
     useFileAvailability.setState({
@@ -108,6 +108,20 @@ it.each(["pending", "declined"])(
     stop();
   },
 );
+it("rechecks approval after resolving the download folder", async () => {
+  mocks.dir.mockImplementationOnce(async () => {
+    useFileAvailability.setState({
+      statuses: { file: { ready: true, consent: null } },
+    } as never);
+    return "/Downloads";
+  });
+  const stop = startAutomaticDownloads();
+  await tick();
+  expect(mocks.dir).toHaveBeenCalledOnce();
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(mocks.remember).not.toHaveBeenCalled();
+  stop();
+});
 it.each(["image/png", "video/mp4"])(
   "excludes inline %s from automatic exports",
   async (mime) => {
@@ -189,7 +203,10 @@ it("does not export an already remembered destination", async () => {
 it("processes queued files serially", async () => {
   useChat.setState({ incomingFiles: [file, { ...file, fileConv: "second" }] });
   useFileAvailability.setState({
-    statuses: { file: { ready: true }, second: { ready: true } },
+    statuses: {
+      file: { ready: true, consent: "accepted" },
+      second: { ready: true, consent: "accepted" },
+    },
   } as never);
   let complete!: (path: string) => void;
   mocks.save.mockImplementationOnce(
@@ -285,7 +302,10 @@ it("retains pending transfers evicted from the tray and resumes them after resta
     useChat.getState().incomingFiles.map((entry) => entry.fileConv),
   ).toEqual(expect.arrayContaining(["file", "second"]));
   useFileAvailability.setState({
-    statuses: { file: { ready: true }, second: { ready: true } },
+    statuses: {
+      file: { ready: true, consent: "accepted" },
+      second: { ready: true, consent: "accepted" },
+    },
   } as never);
   await tick();
   expect(mocks.save).toHaveBeenCalledTimes(2);
@@ -313,7 +333,10 @@ it("wakes a replacement worker for the next export after the retired export comp
   stop();
   useChat.setState({ incomingFiles: [file, { ...file, fileConv: "second" }] });
   useFileAvailability.setState({
-    statuses: { file: { ready: true }, second: { ready: true } },
+    statuses: {
+      file: { ready: true, consent: "accepted" },
+      second: { ready: true, consent: "accepted" },
+    },
   } as never);
   stop = startAutomaticDownloads();
   await tick();
@@ -385,7 +408,10 @@ it("preserves tray-evicted work when restarting during a paused native export", 
   await tick();
   useChat.setState({ incomingFiles: [{ ...file, fileConv: "second" }] });
   useFileAvailability.setState({
-    statuses: { file: { ready: true }, second: { ready: true } },
+    statuses: {
+      file: { ready: true, consent: "accepted" },
+      second: { ready: true, consent: "accepted" },
+    },
   } as never);
   await tick();
   stop();
@@ -424,7 +450,7 @@ it("never automatically exports protected images even when mislabeled as generic
     ],
   });
   useFileAvailability.setState({
-    statuses: { file: { ready: true, total: 1, done: 1 } },
+    statuses: { file: { ready: true, total: 1, done: 1, consent: "accepted" } },
   } as never);
   const stop = startAutomaticDownloads();
   await Promise.resolve();

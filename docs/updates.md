@@ -103,6 +103,39 @@ an artificial biometric prompt. Restart resumes a session only according to the 
 signed in** and app-lock settings; updating never silently enables persistent login. Native
 replacement recovery does not imply rollback of an incompatible storage migration.
 
+### Local macOS signing
+
+The optional [permission setting](operations/platform-permissions.md#keep-permissions-after-updates)
+uses a free, per-installation RSA code signing identity. The running bundle's
+embedded certificate pins the identity across restarts. No signing secret is
+distributed with releases. The Mac generates the private key in a pipe and
+imports it as non-exportable into the login keychain with a signing ACL for
+the system codesign tool. Trust is limited to code signing in the user domain.
+The certificate lasts ten years. Changing or losing it can require a new grant.
+Local trust can allow other code signed with this key to be trusted by this
+user. Protect the login keychain and approve only expected prompts.
+
+An enabled installation rechecks the original archive and full logical version
+with the embedded updater key immediately before extraction. The host accepts
+only the product bundle root with ordinary files and directories, up to 512
+entries and 256 MiB expanded. It signs the dock tile first, then the main app.
+Require the expected identifiers and executables, unchanged entitlements,
+hardened runtime on the app, strict nested validation, the exact original
+certificate and mutual [designated requirement](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)
+acceptance across versions. Never silently downgrade or create a replacement
+identity on update. A rejected signature, missing key, read-only folder or
+unsupported atomic exchange leaves the current bundle in place.
+
+Only an explicit signing change or install acquires the existing updater
+lock for replacement. One private same-volume staging directory holds the
+candidate and is discarded after the exchange or failure. Signing runs off
+the main thread. The visible settings page admits one signature probe, with
+no startup scan or idle timer. A signing change rechecks session and lock
+authority at exchange. The UI checks calls, transfers and drafts again
+before restart. If interrupted, restart later from the same setting.
+Verify consent, cancellation, a locked or missing key, real grants across two
+updates, removal and restart in an isolated Mac user profile before release.
+
 ### Incremental download preparation
 
 On macOS and Windows, patch-capable clients first look for an optional signed delta catalog
@@ -120,7 +153,11 @@ Release tooling reads at most 100 releases in 16 MiB of metadata and examines at
 matching older candidates to find eligible authenticated bases. Prior payload downloads are bounded
 to 256 MiB and signatures to 16 KiB. Only a cryptographically valid legacy signature lacking
 a signed logical version is skipped as ineligible; other authentication failures stop the build.
-The host snapshots its own executable once; the renderer cannot select a base or a URL.
+The host snapshots its own executable once. For local macOS signing it instead
+streams the original executable from the existing disposable archive cache,
+with the same base size limit and authenticated tag, size and digest checks.
+No additional cache slot is created. A miss selects the signed full fallback.
+The renderer cannot select a base or a URL.
 A zstd prefix patch reconstructs exact published native installer bytes in private staging.
 The patch and reconstructed target must match their signed sizes and SHA-256 values, and the
 target must additionally pass the unchanged SDK signed-version check before installation.
@@ -243,10 +280,11 @@ installed in temporary staging only. Offline builds can supply those wheels
 with `PIP_NO_INDEX=1` and `PIP_FIND_LINKS`. The background and Finder metadata
 stay outside the signed application and updater.
 
-The macOS collector verifies and
-compresses it to ULFO (LZFSE) before checksumming and signing the ZIP. ULFO is
-supported on current macOS versions and avoids legacy ULMO/UDBZ compression
-paths that can fail with `hdiutil` temporary-volume errors. It verifies the
+The macOS collector converts the staged read-only image to ULMO (LZMA) on
+Apple Silicon and ULFO (LZFSE) on Intel before checksumming and signing the ZIP.
+Apple Silicon retains `opt-level = 3` for the application and its dependencies.
+A conversion failure, including a temporary-volume error, stops packaging before
+publication. The collector verifies the
 converted image and keeps it only when smaller. The Intel Mac desktop release uses
 Cargo's size optimization (`opt-level = "s"`) for the application and its dependencies
 to keep the compressed image within budget. Before signing, the Intel desktop linker
@@ -259,7 +297,7 @@ signed default-icon kit match the manual DMG. The standard Tauri pre-bundle hook
 includes the macOS kit before either role is created; native collection rejects
 missing images, declaration/version/architecture mismatches and invalid nested
 signatures. The kit adds no updater authority, runtime download or idle work. See
-[built-in defaults](features/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos).
+[built-in defaults](features/customization-packs.md#built-in-defaults-on-macos).
 
 Linux release links discard ordinary ELF symbols before building the native
 installers. The producer checks the executable inside the AppImage. Preserve
@@ -396,6 +434,14 @@ download path and filename. Relays,
 legacy Lite packages, signature bundles and prereleases are not desktop download
 choices. There is no separately maintained website version number or binary URL.
 
+The public phone setup link ends in `?phone=1#download`. Recommend a package
+only after the same Stable lookup confirms support for **Mobile & web**,
+introduced in the 0.4.10 release line. Maintenance releases of older lines
+remain ineligible. If metadata is unavailable, offer a retry. Keep ordinary
+downloads available independently. After a compatible download request,
+explain how to [connect a phone](help/topics/link-devices.md#connect-a-phone).
+Sharing the link carries no invitation and never confirms installation.
+
 The visitor's operating system selects the initial platform tab. Browser client
 hints can also identify a supported 64-bit CPU. When hints are unavailable,
 denied or ambiguous, the page offers explicit architecture choices; in
@@ -451,8 +497,8 @@ installers with a plugin call, compressed and raw payloads, and an uninstaller;
 it proves complete payload equivalence and rejects altered application/resources
 without executing any installer. Bootstrap regressions also cover checksum,
 version, platform and explicit-path failures. These checks catch decoder drift
-before publication builds. All three portable health platforms also execute the
-bootstrap before merge, while actual signed six-platform artifacts and
+before publication builds. Ubuntu Health exercises the portable bootstrap. The Windows producer checks
+its native tools. Actual signed six-platform artifacts and
 downloaded draft verification remain required release evidence.
 
 ## Publish Nightly builds
@@ -470,8 +516,12 @@ verifiers. Stable and Nightly reuse the same platform matrix and verification ow
 - Preflight requires the exact-source workspace CI, Gitleaks and CodeQL checks before expensive
   Nightly builds. Missing or pending required checks are polled once per minute for up to four
   hours on the selected source SHA, so CI finishing after the scheduled start can proceed
-  automatically. Completed unsuccessful checks, open scanning alerts and API errors fail
-  immediately; a timeout reports the checks still pending. Retry after resolving those failures.
+  automatically. A recent unsuccessful attempt can recover only through a
+  successful rerun. If the latest trusted push already ended unsuccessfully
+  at least four hours before preflight, stop immediately and report its run
+  and attempt. A newer active attempt or unknown completion time keeps the
+  bounded wait. Open scanning alerts and API errors fail immediately. Resolve
+  the cause and verify the same source before dispatching again.
   Source evidence must come from the latest same-repository `push` run on `main` for each
   owning workflow at that exact SHA. PR, merge-queue, tag, scheduled and manual runs cannot
   substitute, even when their check names and SHA match. Each accepted check must belong
@@ -592,7 +642,10 @@ product target. All workspace packages inherit it with `version.workspace = true
 omits its own version and resolves the inherited Cargo version. Root `package.json` is a
 private tooling package whose version is a generated projection for release automation.
 Its lockfile’s root records and the workspace package records in `Cargo.lock` must match
-the workspace version. The private `frontend/package.json` and its lockfile have no product version.
+the workspace version. This includes the local Core and Protocol entries in
+`fuzz/Cargo.lock`. Preserve the detached harness version, registry packages
+and checksums. [CI maintenance](ci-maintenance.md#reject-incomplete-discovery-and-generated-policy-drift)
+covers changes to the dependency graph. The private `frontend/package.json` and its lockfile have no product version.
 The frontend obtains the running app's logical version from the host.
 
 Use the version owner rather than editing those projections by hand:
@@ -708,8 +761,10 @@ Removing the commit-scanning proposal generator removes its config/manifest, not
 provenance check. Never advance the fixed historical boundary during version preparation.
 
 After successful Stable publication, the release workflow explicitly dispatches maintenance
-with `stable_tag=vX.Y.Z`; the published-release event is also supported. Maintenance verifies
-the published Stable release and its source's relationship to `main`, then opens an
+with `stable_tag=vX.Y.Z`. The published-release event is also supported. Maintenance resolves
+the latest published Stable through its exact tag on `origin`, peeling annotated tags without
+downloading commit patches. A missing or unreadable tag stops maintenance. It verifies
+the source's relationship to `main` or the reviewed hotfix approval, then opens an
 `automation/next-development` PR for at least the next patch target. The target never moves
 backwards if main has already advanced. This PR requires the normal checks and review; it
 does not push directly to `main` or merge itself. Merge the next-target PR before requesting

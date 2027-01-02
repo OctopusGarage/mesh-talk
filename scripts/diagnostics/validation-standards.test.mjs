@@ -329,3 +329,44 @@ test("unsupported HTML headings cannot lend their duplicate anchor to a plain he
   await f.put("docs/feature.md", "# Other\n# Feature\n");
   assert.deepEqual((await checkStandards(f.root)).issues, []);
 });
+
+test("duplicate typed IPC adapters include named aliases and namespace calls but exclude tests", async (t) => {
+  const f = await fixture(t);
+  const adapter = "frontend/src/lib/api/";
+  await f.put(adapter + "first.ts", 'import { invoke as call } from "@tauri-apps/api/core"; call<void>("sync"); call("sync");');
+  await f.put(adapter + "second.ts", 'import * as core from "@tauri-apps/api/core"; core.invoke("sync");');
+  await f.put(adapter + "mock.test.ts", 'import { invoke } from "@tauri-apps/api/core"; invoke("sync");');
+  const duplicates = async () => (await checkStandards(f.root)).issues.filter(i => i.code === "ipc-owner");
+  const issues = await duplicates();
+  assert.equal(issues.length, 1);
+  assert.match(issues[0].message, /sync.*first.ts.*second.ts/u);
+  assert.doesNotMatch(issues[0].message, /mock/u);
+  await f.put(adapter + "second.ts", 'import "./first";');
+  assert.deepEqual(await duplicates(), []);
+});
+
+test("Rust API review resolves aliases, parameter renames and inherent owners without merging distinct signatures", async () => {
+  const { rustApiReview } = await import("../validation/rust-api.mjs");
+  const item = (id, name, inner) => ({ id, name, inner, crate_id: 0, visibility: "public" });
+  const fn = (id, name, type = "u8") => item(id, name, {
+    function: { sig: { inputs: [["arg" + id, { primitive: type }]] } },
+  });
+  const implementation = (id, type, members) => item(id, null, {
+    impl: { for: { resolved_path: { path: type } }, items: members },
+  });
+  const index = [
+    item(0, "fixture", { module: { is_crate: true, items: [1, 2, 3, 4] } }),
+    fn(1, "send"), fn(2, "send_v2"), fn(3, "send_new", "u16"),
+    item(4, null, { use: { name: "dispatch", id: 1 } }),
+    implementation(5, "A", [6]), fn(6, "read"),
+    implementation(7, "B", [8]), fn(8, "read_new"),
+    implementation(9, "A", [10]), fn(10, "read_compat"),
+  ];
+  const doc = { root: 0, index, format_version: 61 };
+  assert.deepEqual(rustApiReview(doc).findings.map(row => row.names), [
+    ["send", "send_v2"], ["send", "dispatch"], ["read", "read_compat"],
+  ]);
+  index[2].visibility = "crate";
+  assert.equal(rustApiReview(doc).findings.length, 2);
+  assert.throws(() => rustApiReview({}), /rustdoc/);
+});

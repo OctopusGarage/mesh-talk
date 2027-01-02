@@ -25,15 +25,15 @@
     if (PHASE_LITERAL === "select") {
       check(previous.defaultPreset === "classic" && !previous.customized, "unexpected initial theme");
       const aurora = await select("aurora");
-      check(aurora.defaultPreset === "aurora" && aurora.desktop && !aurora.warning, "preset was not applied");
-      const custom = await theme({ desktop: aurora.desktop, brandText: "Native icon fixture" });
+      check(aurora.defaultPreset === "aurora" && aurora.desktop === null && aurora.brand === null && !aurora.warning, "preset was not applied");
+      const custom = await theme({ desktop: CUSTOM_PNG_LITERAL, brandText: "Native icon fixture" });
       check(custom.customized && custom.desktop && !custom.warning, "custom Dock artwork was not applied");
     } else {
       check(previous.customized && previous.defaultPreset === "aurora" && previous.brandText === "Native icon fixture", "saved theme missing after relaunch");
       const graphite = await select("graphite");
       check(graphite.defaultPreset === "graphite" && graphite.desktop === previous.desktop, "preset replaced custom artwork");
       const cleared = await theme({});
-      check(!cleared.customized && !cleared.warning && cleared.desktop && cleared.defaultPreset === "graphite", "reset failed to restore preset");
+      check(!cleared.customized && !cleared.warning && cleared.desktop === null && cleared.brand === null && cleared.defaultPreset === "graphite", "reset failed to restore preset");
     }
   } catch (error) {
     result = String(error);

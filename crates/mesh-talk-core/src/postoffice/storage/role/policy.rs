@@ -279,8 +279,18 @@ impl IndexedRelayState {
         conv: &ConversationId,
         cutoff: Option<u64>,
     ) -> Result<Option<MailboxMetadata>, LogError> {
+        Ok(self.eligible_observation_on(c, conv, cutoff)?.metadata)
+    }
+    pub(super) fn eligible_observation_on(
+        &self,
+        c: &Connection,
+        conv: &ConversationId,
+        cutoff: Option<u64>,
+    ) -> Result<MailboxObservation, LogError> {
         self.ensure_short_scope_available(c, conv)?;
-        Self::eligible_metadata(self.mailbox_on(c, conv)?, cutoff)
+        let mut observation = self.observe_mailbox_on(c, conv)?;
+        observation.metadata = Self::eligible_metadata(observation.metadata, cutoff)?;
+        Ok(observation)
     }
     pub(super) fn eligible_metadata(
         metadata: Option<MailboxMetadata>,

@@ -1,7 +1,7 @@
 //! Favorites / pinned contacts: per-contact UI preferences the user sets locally —
 //! whether a contact is pinned to the top of the sidebar, and an optional custom alias
-//! that overrides the announced name. This is purely local UI state (no crypto, no
-//! protocol), persisted as JSON in the signed-in host account's profile.
+//! that overrides the announced name. The signed-in account's profile owns the
+//! JSON projection. Authorized phones share private remarks, never public names.
 //!
 //! Keyed by the stable contact identity used elsewhere in the UI: the `account_id`
 //! (a multi-device contact is one entry; channels use their `channel_id`). The store
@@ -41,8 +41,103 @@ struct FavoritesFile {
 }
 
 /// Serializes read/modify/write operations within the process.
-#[derive(Clone, Default)]
-pub struct FavoritesState(Arc<Mutex<()>>);
+#[derive(Clone)]
+pub struct FavoritesState(Arc<Mutex<()>>, tokio::sync::watch::Sender<()>);
+
+impl Default for FavoritesState {
+    fn default() -> Self {
+        Self(Arc::default(), tokio::sync::watch::channel(()).0)
+    }
+}
+/// One adapter per installed gateway. Use the existing favorites lane, then
+/// recheck login generation, runtime ticket and lock revision at publication.
+pub(crate) struct PhoneRemarks {
+    pub state: FavoritesState,
+    pub authority: crate::chat_commands::RuntimeAuthority,
+    pub lock: crate::app_lock::AppLock,
+    pub changed: Box<dyn Fn() + Send + Sync>,
+}
+
+impl PhoneRemarks {
+    fn checked<T>(
+        &self,
+        revision: u64,
+        operation: impl FnOnce() -> Result<T, CommandError>,
+    ) -> Result<T, String> {
+        self.authority
+            .current(|_| self.lock.with_unchanged_revision(revision, operation))?
+            .map_err(|_| "Preferences unavailable".to_owned())
+    }
+
+    fn read(&self, revision: u64) -> Result<(std::path::PathBuf, FavoritesFile), String> {
+        self.checked(revision, || Ok(()))?;
+        let path = config_store::account_path(
+            &crate::data_dir(),
+            self.authority.lease.owner(),
+            FAVORITES_FILE,
+        )
+        .ok_or("Invalid account")?;
+        let file = config_store::read_account_bounded(&path, 8 * 1024 * 1024)
+            .map_err(|_| "Preferences unavailable")?;
+        Ok((path, file))
+    }
+}
+
+impl mesh_talk_core::browser_gateway::PhoneRemarks for PhoneRemarks {
+    fn subscribe(&self) -> tokio::sync::watch::Receiver<()> {
+        self.state.1.subscribe()
+    }
+
+    fn snapshot(&self) -> Result<HashMap<String, String>, String> {
+        let revision = self
+            .lock
+            .authorization_revision()
+            .map_err(|_| "Lock unavailable")?;
+        let _lane = self.state.0.lock().map_err(|_| "Preferences busy")?;
+        let (_, file) = self.read(revision)?;
+        let aliases = file
+            .contacts
+            .into_iter()
+            .filter_map(|(id, record)| record.custom_alias.map(|name| (id, name)))
+            .collect();
+        self.checked(revision, || Ok(aliases))
+    }
+
+    fn replace(&self, account: &str, previous: &str, value: &str) -> Result<bool, String> {
+        let revision = self
+            .lock
+            .authorization_revision()
+            .map_err(|_| "Lock unavailable")?;
+        let lane = self.state.0.lock().map_err(|_| "Preferences busy")?;
+        let (path, mut file) = self.read(revision)?;
+        let current = file
+            .contacts
+            .get(account)
+            .and_then(|r| r.custom_alias.as_deref())
+            .unwrap_or("");
+        if current == value {
+            return Ok(true);
+        }
+        if current != previous {
+            return Ok(false);
+        }
+        if file.contacts.len() >= 2048 && !file.contacts.contains_key(account) {
+            return Err("Contact limit".into());
+        }
+        let record = file.contacts.entry(account.into()).or_default();
+        record.custom_alias = (!value.is_empty()).then(|| value.to_owned());
+        if !record.pinned && !record.hidden && record.custom_alias.is_none() {
+            file.contacts.remove(account);
+        }
+        let prepared = config_store::prepare_account_write(&path, &file)
+            .map_err(|_| "Preferences unavailable")?;
+        self.checked(revision, || prepared.commit())?;
+        drop(lane);
+        self.state.1.send_replace(());
+        (self.changed)();
+        Ok(true)
+    }
+}
 
 /// One favorites entry returned to the UI.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -110,14 +205,21 @@ async fn update_favorite(
 ) -> Result<(), CommandError> {
     let (lease, revision, path) = capture_favorites(&app, &owner)?;
     tokio::task::spawn_blocking(move || {
+        let mut renamed = false;
         update_favorites_at(&app, &lease, revision, &state, &path, |file| {
             let record = file.contacts.entry(id.clone()).or_default();
+            let before = record.custom_alias.clone();
             edit(record);
+            renamed = id.len() == 32 && record.custom_alias != before;
             if !record.pinned && record.custom_alias.is_none() && !record.hidden {
                 file.contacts.remove(&id);
             }
             Ok(())
-        })
+        })?;
+        if renamed {
+            state.1.send_replace(());
+        }
+        Ok(())
     })
     .await
     .map_err(|_| CommandError::Internal("Favorites update terminated".into()))?
@@ -272,6 +374,14 @@ pub async fn set_favorite_records(
         admission.checked(runtime, || {
             app_lock.with_unchanged_revision(revision, || Ok(()))
         })?;
+        let renamed = records.iter().any(|r| {
+            r.id.len() == 32
+                && expected
+                    .get(&r.id)
+                    .and_then(|v| v.as_ref())
+                    .and_then(|v| v.custom_alias.as_ref())
+                    != r.custom_alias.as_ref()
+        });
         let prepared = prepare_linked_records(
             &path,
             runtime.account_id(),
@@ -281,7 +391,11 @@ pub async fn set_favorite_records(
         )?;
         admission.checked(runtime, || {
             app_lock.with_unchanged_revision(revision, || prepared.commit())
-        })
+        })?;
+        if renamed {
+            state.1.send_replace(());
+        }
+        Ok(())
     })
     .await
     .map_err(|_| CommandError::Internal("Favorites import terminated".into()))?
@@ -455,6 +569,64 @@ mod batch_tests {
             let _ = self.release.send(());
             self.holder.join().unwrap()
         }
+    }
+
+    #[tokio::test]
+    async fn phone_remark_uses_shared_store_preserves_pin_and_rejects_retired_runtime() {
+        use mesh_talk_core::browser_gateway::PhoneRemarks as _;
+        let fixture = command_fixture();
+        let app = fixture.host.state::<AppState>();
+        let state = fixture.host.state::<FavoritesState>();
+        let node = fixture.host.state::<crate::chat_commands::NodeState>();
+        let account = "ab".repeat(16);
+        let authority = crate::chat_commands::RuntimeAuthority::request(
+            app.session().clone(),
+            app.session().capture().unwrap(),
+            node.inner().clone(),
+        )
+        .unwrap();
+        let store = PhoneRemarks {
+            state: state.inner().clone(),
+            authority,
+            lock: app.app_lock().clone(),
+            changed: Box::new(|| {}),
+        };
+        let mut events = store.subscribe();
+        set_favorite(
+            app.clone(),
+            state.clone(),
+            fixture.owner.clone(),
+            account.clone(),
+            true,
+        )
+        .await
+        .unwrap();
+        set_alias(
+            app.clone(),
+            state.clone(),
+            fixture.owner.clone(),
+            account.clone(),
+            Some("Desktop".into()),
+        )
+        .await
+        .unwrap();
+        assert!(events.has_changed().unwrap());
+        events.borrow_and_update();
+        assert_eq!(store.snapshot().unwrap()[&account], "Desktop");
+        assert!(store.replace(&account, "Desktop", "Phone").unwrap());
+        assert!(events.has_changed().unwrap());
+        assert!(!store.replace(&account, "Desktop", "Stale").unwrap());
+        let rows = get_favorites(app.clone(), state.clone(), fixture.owner.clone())
+            .await
+            .unwrap();
+        assert!(rows[0].pinned);
+        assert_eq!(rows[0].custom_alias.as_deref(), Some("Phone"));
+        assert!(store.replace(&account, "Phone", "").unwrap());
+        assert!(store.snapshot().unwrap().is_empty());
+        assert!(get_favorites(app, state, fixture.owner).await.unwrap()[0].pinned);
+        node.next_lifecycle_ticket();
+        assert!(store.replace(&account, "", "Wrong session").is_err());
+        assert!(store.snapshot().is_err());
     }
 
     #[tokio::test]

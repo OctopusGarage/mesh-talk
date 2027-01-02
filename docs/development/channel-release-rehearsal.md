@@ -7,7 +7,7 @@ channel messages missing from its backup. See [backup and recovery](../features/
 
 ## Repeatable local gates
 
-From the checkout root, run `./scripts/channel-scale-rehearsal.sh`. It exercises
+From the checkout root, run `./scripts/e2e/channel-scale-rehearsal.sh`. It exercises
 complete Nodes over real loopback TCP and Noise at 5, 20, and 50 members. The
 sender exits after initial fanout; some members miss the send and later recover
 from peers. It reports initial TCP contacts, encrypted application-frame bytes
@@ -29,7 +29,7 @@ per-conversation `mesh_talk::sync` and `mesh_talk::channel` debug metrics. The
 five-member case deliberately takes one member offline before sending. The
 larger cases take unseeded members offline immediately after sending.
 
-Run `./scripts/channel-compat-rehearsal.sh` to build commit `b1e6486`, the
+Run `./scripts/e2e/channel-compat-rehearsal.sh` to build commit `b1e6486`, the
 last pre-replica CLI, in an isolated temporary worktree and test it against the
 current CLI. The rehearsal waits for each initial message fanout to return
 with an authenticated legacy negotiation reply from its sole recipient. The

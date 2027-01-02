@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import "@/lib/i18n";
 
@@ -56,16 +55,36 @@ vi.mock("@/store/contactPolicy", () => ({
 vi.mock("@/components/ui/dialog", () => {
   const Wrapper = ({ children }: { children: ReactNode }) =>
     createElement("div", null, children);
-  return Object.fromEntries(
-    [
-      "Dialog",
-      "DialogContent",
-      "DialogHeader",
-      "DialogTitle",
-      "DialogDescription",
-      "DialogTrigger",
-    ].map((key) => [key, Wrapper]),
-  );
+  return {
+    Dialog: ({
+      children,
+      open,
+      onOpenChange,
+    }: {
+      children: ReactNode;
+      open: boolean;
+      onOpenChange: (open: boolean) => void;
+    }) =>
+      createElement(
+        "div",
+        null,
+        !open &&
+          createElement("button", {
+            "data-open-form": true,
+            onClick: () => onOpenChange(true),
+          }),
+        children,
+      ),
+    ...Object.fromEntries(
+      [
+        "DialogContent",
+        "DialogHeader",
+        "DialogTitle",
+        "DialogDescription",
+        "DialogTrigger",
+      ].map((key) => [key, Wrapper]),
+    ),
+  };
 });
 vi.mock("@/components/identity", () => ({
   IdentityCrest: ({ id, name }: { id: string; name: string }) =>
@@ -74,8 +93,30 @@ vi.mock("@/components/identity", () => ({
 
 import { CreateChannelDialog } from "./CreateChannelDialog";
 
-it("invites an account once, uses its nickname, and excludes our own linked devices", () => {
-  const html = renderToStaticMarkup(createElement(CreateChannelDialog));
+async function openForm(
+  root: ReturnType<typeof createRoot>,
+  host: HTMLElement,
+) {
+  await act(async () => root.render(createElement(CreateChannelDialog)));
+  expect(host.querySelector("[data-identity]")).toBeNull();
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("[data-open-form]")!.click(),
+  );
+}
+
+async function openedMarkup() {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await openForm(root, host);
+    return host.innerHTML;
+  } finally {
+    await act(async () => root.unmount());
+  }
+}
+
+it("invites an account once, uses its nickname, and excludes our own linked devices", async () => {
+  const html = await openedMarkup();
   expect(html.match(/data-identity=/g)).toHaveLength(1);
   expect(html).toContain('data-identity="einstein"');
   expect(html).toContain("爱咪斯坦");
@@ -92,7 +133,7 @@ it.each([false, true])(
     const peers = state.peers;
     try {
       state.createChannel.mockResolvedValue(true);
-      await act(async () => root.render(createElement(CreateChannelDialog)));
+      await openForm(root, host);
       await act(async () => {
         host
           .querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!
@@ -156,7 +197,7 @@ it.each([false, true])(
           message: "account invitation compatibility: verification unavailable",
         })
         .mockResolvedValueOnce(true);
-      await act(async () => root.render(createElement(CreateChannelDialog)));
+      await openForm(root, host);
       await act(async () => {
         host
           .querySelectorAll<HTMLButtonElement>('button[aria-pressed="false"]')
@@ -217,7 +258,7 @@ it.each([false, true])(
   },
 );
 
-it("does not merge different accounts just because their nicknames match", () => {
+it("does not merge different accounts just because their nicknames match", async () => {
   const peers = state.peers;
   try {
     state.peers = [
@@ -229,7 +270,7 @@ it("does not merge different accounts just because their nicknames match", () =>
         post_office: false,
       },
     ];
-    const html = renderToStaticMarkup(createElement(CreateChannelDialog));
+    const html = await openedMarkup();
     expect(html.match(/data-identity=/g)).toHaveLength(2);
     expect(html).toContain('data-identity="other-account"');
   } finally {
@@ -241,7 +282,7 @@ it("keeps early closure visible and validates the inactivity cap before creating
   const host = document.createElement("div");
   const root = createRoot(host);
   try {
-    await act(async () => root.render(createElement(CreateChannelDialog)));
+    await openForm(root, host);
     await act(async () =>
       host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
     );
@@ -291,7 +332,7 @@ it("submits custom hours as a fixed duration and prevents zero-length chats", as
   };
   try {
     state.createChannel.mockResolvedValue(true);
-    await act(async () => root.render(createElement(CreateChannelDialog)));
+    await openForm(root, host);
     await act(async () =>
       host
         .querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!
@@ -342,7 +383,7 @@ it("filters large invite lists without clearing selected accounts", async () => 
       name: "Person " + i,
       post_office: false,
     }));
-    await act(async () => root.render(createElement(CreateChannelDialog)));
+    await openForm(root, rootHost);
     const filter = rootHost.querySelector<HTMLInputElement>(
       'input[type="search"]',
     )!;
@@ -423,7 +464,7 @@ it("preserves edits on cancel and clears them together on confirmed discard", as
   const host = document.createElement("div");
   const root = createRoot(host);
   try {
-    await act(async () => root.render(createElement(CreateChannelDialog)));
+    await openForm(root, host);
     await act(async () => {
       host
         .querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!
@@ -569,7 +610,7 @@ it("rechecks the deadline on submit and never falls back to a permanent group", 
     .mockReturnValue(new Date(2030, 0, 1, 11, 59).getTime());
   state.createChannel.mockClear();
   try {
-    await act(async () => root.render(createElement(CreateChannelDialog)));
+    await openForm(root, host);
     const temporary = host.querySelector<HTMLInputElement>(
       'input[type="checkbox"]',
     )!;

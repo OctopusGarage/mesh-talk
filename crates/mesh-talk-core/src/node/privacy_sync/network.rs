@@ -10,14 +10,17 @@ use crate::eventlog::{
         AuthorityRead, ExportCursor, HaveCursor, HistorySyncBinding, NetworkView,
     },
     repository::order::OrderGeneration,
+    repository::selection::UploadRankSource,
     sync::{
         FileConsentStatus,
         network::{
-            ExportPage, ExportPageBudget, IdPageBudget, NetworkSyncStore, PreparationBudget,
-            PreparationStep, SyncMetadata, SyncPage,
+            ExportPage, ExportPageBudget, FileAvailability, IdPageBudget, NetworkSyncStore,
+            PreparationBudget, PreparationStep, SyncMetadata, SyncPage,
         },
     },
 };
+use crate::node::channel_projection_cache::{PagedProjectionScope, PullComparisonScope};
+use crate::node::filebook::scopes::OfferProbe;
 use crate::node::work_observation::reason as query_reason;
 use crate::storage::work_summary::{Activity, activity};
 use std::sync::{Mutex, atomic::Ordering};
@@ -36,6 +39,11 @@ enum CustodyCheckout {
     RequireReady,
 }
 
+enum PreparedReturn {
+    Qualified(Purpose),
+    FileCandidate,
+}
+
 /// Only the synchronous checkout may use this observation. Never park it
 /// with the selection or carry it through preparation or a network wait.
 struct CheckedOutSelection {
@@ -49,11 +57,80 @@ pub(in crate::node) struct HistorySyncStamp {
     pub(super) fingerprint: [u8; 32],
 }
 
+/// A process-local selection and the directory revision used to build
+/// its exact stamp. Nothing here is serialized as completion evidence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::node) struct SelectionStamp {
+    pub(in crate::node) exact: HistorySyncStamp,
+    directory: Option<u64>,
+}
+
+impl From<HistorySyncStamp> for SelectionStamp {
+    fn from(exact: HistorySyncStamp) -> Self {
+        // A resumed history cut has no paired directory observation.
+        Self {
+            exact,
+            directory: None,
+        }
+    }
+}
+
+impl From<HistoryObservation> for SelectionStamp {
+    fn from(current: HistoryObservation) -> Self {
+        Self {
+            exact: current.stamp,
+            directory: current.directory_revision,
+        }
+    }
+}
+
+impl SelectionStamp {
+    fn baseline(&self) -> Option<HistoryBaseline<'_>> {
+        Some(HistoryBaseline {
+            stamp: &self.exact,
+            directory: HistoryDirectory::new(self.directory?),
+            relay: None,
+        })
+    }
+}
+
+struct HistoryBaseline<'a> {
+    stamp: &'a HistorySyncStamp,
+    directory: HistoryDirectory,
+    // A publication depends on a third principal in addition to both peers.
+    relay: Option<&'a PublicIdentity>,
+}
+
+/// Only a warm, settled replay can advance the journal cursor. The original
+/// directory revision stays bound to the unmodified completion stamp.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::node) struct HistoryDirectory {
+    issued: u64,
+    checked: u64,
+}
+
+impl HistoryDirectory {
+    pub(in crate::node) fn new(issued: u64) -> Self {
+        Self {
+            issued,
+            checked: issued,
+        }
+    }
+}
+
+/// A fresh V3 observation. A proven unrelated refresh can preserve local
+/// preparation or a replay deadline. It cannot certify a send or a grant.
+pub(in crate::node) struct HistoryObservation {
+    binding: HistorySyncBinding,
+    pub(in crate::node) stamp: HistorySyncStamp,
+    pub(in crate::node) directory_revision: Option<u64>,
+    pub(in crate::node) unrelated_refresh: Option<HistoryDirectory>,
+}
+
 /// One bounded runtime cache entry. Its existing SQL selection and profile
 /// lease stay owned until this entry is evicted; no guard crosses an await.
 pub(in crate::node) struct HistoryUpload {
     view: ParticipantView,
-    binding: crate::eventlog::repository::network::HistorySyncBinding,
     peer: PublicIdentity,
     denied: bool,
     cache_eligible: bool,
@@ -64,6 +141,31 @@ pub(in crate::node) struct HistoryUpload {
 }
 
 impl HistoryUpload {
+    // Exclusive resume validates the live participant and order before and
+    // after extending the cut. Only pair that extension with the exact source
+    // observed before resume. A racing append or an unchanged finite cutoff
+    // leaves the old stamp alone. Reuse still requires a finished export.
+    pub(in crate::node) fn bind_extended_publication(&mut self, before: HistoryObservation) {
+        if !*self.export_ready.get_mut().expect("upload export lock")
+            && self.view.repository.history_binding == before.binding
+        {
+            self.view.replace_stamp(before.into());
+        }
+    }
+
+    pub(in crate::node) fn reusable_history_selection(
+        &self,
+        stamp: &HistorySyncStamp,
+    ) -> Option<[u8; 16]> {
+        if !self.cache_eligible
+            || self.view.exact_stamp() != Some(stamp)
+            || !*self.export_ready.try_lock().ok()?
+        {
+            return None;
+        }
+        self.ready_selection_id()
+    }
+
     /// Only the same live SQL selection can reuse a retired rank cursor.
     pub(in crate::node) fn ready_selection_id(&self) -> Option<[u8; 16]> {
         let preparation = self.view.preparation.try_lock().ok()?;
@@ -86,6 +188,20 @@ impl HistoryUpload {
             .lock()
             .expect("view preparation lock")
             .history_generation()
+    }
+
+    /// Only for declining a page before doing work. Every admitted attempt
+    /// still reads the live selection, cursor, policy and exact ordered IDs.
+    pub(in crate::node) fn dense_history_count(&self, job: [u8; 16]) -> Option<u64> {
+        if !*self.export_ready.try_lock().ok()? {
+            return None;
+        }
+        let preparation = self.view.preparation.try_lock().ok()?;
+        let order = preparation.history_generation()?;
+        (order.job == job
+            && preparation.ready()
+            && preparation.selection().ok()?.outgoing_prefix() == order.count)
+            .then_some(order.count)
     }
 
     pub(in crate::node) fn recipient(&self) -> &PublicIdentity {
@@ -176,12 +292,26 @@ pub(in crate::node) struct ParticipantView {
     range_receiver: Mutex<crate::eventlog::sync::range::RangeBuild<ParticipantHaveCursor>>,
     range: Mutex<crate::eventlog::sync::range::RangeBuild<i64>>,
     sibling_closure: bool,
-    metadata_stamp: Option<HistorySyncStamp>,
+    // Finite views travel through nested futures. Keep the paired stamp
+    // off their stacks and reuse the allocation on a warm checkout.
+    metadata_stamp: Option<Box<SelectionStamp>>,
     // Keep only active finite cuts stable against physical Profile reclamation.
     // Parked derived indexes must release this count-only maintenance lease.
     compaction_lease: Option<super::super::node::ProfileCompactionLease>,
 }
 impl ParticipantView {
+    fn replace_stamp(&mut self, stamp: SelectionStamp) {
+        if let Some(previous) = self.metadata_stamp.as_deref_mut() {
+            *previous = stamp;
+        } else {
+            self.metadata_stamp = Some(Box::new(stamp));
+        }
+    }
+
+    fn exact_stamp(&self) -> Option<&HistorySyncStamp> {
+        self.metadata_stamp.as_ref().map(|s| &s.exact)
+    }
+
     /// An owned continuation resumes its captured prefix. A completed
     /// independent answer instead needs an exact current history stamp.
     fn continues_range(&mut self) -> bool {
@@ -261,10 +391,19 @@ impl GuardedSyncStore<'_> {
     }
     fn park_sync_preparation(
         &mut self,
-        mut view: ParticipantView,
+        view: ParticipantView,
         purpose: Purpose,
     ) -> Result<Option<ParticipantView>, LogError> {
         self.validate_view(&view)?;
+        self.park_validated_sync_preparation(view, purpose)
+    }
+    // Only for an owned view checked in this synchronous call. Checkout
+    // revalidates both the parked selection and its current authority.
+    fn park_validated_sync_preparation(
+        &mut self,
+        mut view: ParticipantView,
+        purpose: Purpose,
+    ) -> Result<Option<ParticipantView>, LogError> {
         if !self.use_node_preparation
             || !view.pending.is_empty()
             || !self.pending_channels.is_empty()
@@ -318,7 +457,7 @@ impl GuardedSyncStore<'_> {
             let Some(stamp) = self.history_sync_stamp(&view.conversation)? else {
                 return Ok(Some(view));
             };
-            if Some(&stamp) != view.metadata_stamp.as_ref() {
+            if Some(&stamp) != view.metadata_stamp.as_ref().map(|s| &s.exact) {
                 return Ok(Some(view));
             }
             Some(stamp)
@@ -330,27 +469,29 @@ impl GuardedSyncStore<'_> {
             .ok_or(LogError::StaleCursor)?
             .park();
         let scope = self.prepared_scope(view.conversation, purpose);
-        // A concurrent recent-only request may finish after a complete
-        // source index was returned. Never displace that exact cut with an
-        // untouched builder. Checkouts still requalify the parked selection.
-        let recent_only = purpose == Purpose::Ordinary
-            && view.recent_ready.load(Ordering::Acquire)
+        // A concurrent recent page or unfinished range can return after a
+        // ready source for this cut. Never transfer a checkpoint or issued
+        // token between selections. Checkout still requalifies the winner.
+        let receiver = view.range_receiver.get_mut().expect("owned receiver");
+        let unissued = purpose == Purpose::Ordinary
             && view.metadata_stamp.is_some()
             && view
                 .range_checkpoint
                 .get_mut()
                 .expect("owned checkpoint")
                 .is_none()
-            && view.range.get_mut().expect("owned range").is_pristine()
             && view
-                .range_receiver
+                .range
                 .get_mut()
-                .expect("owned receiver")
-                .is_pristine();
+                .expect("owned range")
+                .snapshot()
+                .is_none()
+            && receiver.snapshot().is_none();
         let mut cache = self.node.prepared_sync_views.lock().expect("cache");
-        if recent_only
+        if unissued
             && let Some(parked) = cache.parked_mut(&scope)
             && parked.view.metadata_stamp == view.metadata_stamp
+            && parked.view.repository.history_binding == view.repository.history_binding
             && parked
                 .view
                 .range
@@ -358,8 +499,18 @@ impl GuardedSyncStore<'_> {
                 .expect("parked range")
                 .snapshot()
                 .is_some()
+            // A source alone need not cover the receiver's entire Have set.
+            && (receiver.is_pristine()
+                || parked
+                    .view
+                    .range_receiver
+                    .get_mut()
+                    .expect("parked receiver")
+                    .snapshot()
+                    .is_some())
         {
             drop(cache);
+            activity(Activity::ViewSourceKept);
             return Ok(None);
         }
         let retired = cache.insert_range(
@@ -467,7 +618,7 @@ impl GuardedSyncStore<'_> {
                 preparation.selection()?,
                 &view.repository,
                 after.unwrap_or(-1),
-                i64::MAX as u64,
+                UploadRankSource::Inventory,
                 budget,
                 |_| {},
             )?;
@@ -586,6 +737,24 @@ impl GuardedSyncStore<'_> {
             denied: self.denied,
         }
     }
+    /// The caller owns the prepared view and has just matched the exact
+    /// history stamp. Recheck live authority before consulting its export.
+    fn bind_ready_export(
+        &self,
+        view: &ParticipantView,
+        have: &HashSet<EventId>,
+    ) -> Result<bool, LogError> {
+        let needs_have = self.export_preparation_needs_have(view)?;
+        let fingerprint = crate::eventlog::sync::fingerprint(have.iter().copied().collect());
+        let mut prepared = view.export_have.lock().expect("view export lock");
+        let reusable = prepared.is_some() && (!needs_have || *prepared == Some(fingerprint));
+        if reusable {
+            // The plan is unchanged, but subsequent pages still bind the fresh
+            // query and reject a cursor from any other Have set.
+            *prepared = Some(fingerprint);
+        }
+        Ok(reusable)
+    }
     fn checkout_custody_view(
         &mut self,
         conversation: &ConversationId,
@@ -645,7 +814,7 @@ impl GuardedSyncStore<'_> {
                 Some(stamp) => Some(stamp),
                 None => self.history_sync_stamp(conversation)?,
             };
-            if current.is_none() || current.as_ref() != view.metadata_stamp.as_ref() {
+            if current.is_none() || current.as_ref() != view.exact_stamp() {
                 self.node
                     .observe_mailbox_work(query_reason::QUERY_STAMP_MISS, None);
                 return Ok(None);
@@ -657,8 +826,7 @@ impl GuardedSyncStore<'_> {
                 // selection. Observe again after live validation to reject
                 // an append during that check, even for a valid finite cut.
                 if independent
-                    && self.history_sync_stamp(conversation)?.as_ref()
-                        != view.metadata_stamp.as_ref()
+                    && self.history_sync_stamp(conversation)?.as_ref() != view.exact_stamp()
                 {
                     self.node
                         .observe_mailbox_work(query_reason::QUERY_STAMP_MISS, None);
@@ -720,12 +888,13 @@ impl GuardedSyncStore<'_> {
             return Ok(None);
         }
         // Reacquire before observing the current cut or checking out an idle plan.
-        let compaction_lease = (purpose != Purpose::History)
+        let compaction_lease = (!purpose.is_history())
             .then(|| self.node.acquire_profile_compaction_lease())
             .transpose()?;
-        // Ordinary checkout selects by scope. Only an exact-key lookup
-        // needs to observe the current binding before taking the candidate.
-        let stamp = if purpose == Purpose::Ordinary {
+        // A completed history plan owns its paired observation. Take it
+        // exclusively before checking the first stamp, outside the cache
+        // lock. A displaced cursor still names its exact SQL selection.
+        let stamp = if matches!(purpose, Purpose::Ordinary | Purpose::History) {
             None
         } else {
             let Some(stamp) = self.history_sync_stamp(conversation)? else {
@@ -742,7 +911,9 @@ impl GuardedSyncStore<'_> {
             if self.node.runtime_work.is_closed() {
                 return Ok(None);
             }
-            if let Some(stamp) = &stamp {
+            if let Some(stamp) = &stamp
+                && !matches!(purpose, Purpose::HistoryResume(_))
+            {
                 cache.take(&scope, stamp)
             } else {
                 (cache.take_candidate(&scope), Vec::new())
@@ -751,6 +922,14 @@ impl GuardedSyncStore<'_> {
         drop(retired);
         if let Some(mut value) = value {
             value.view.compaction_lease = compaction_lease;
+            let stamp = if purpose == Purpose::History {
+                let Some(current) = self.ready_history_source(&value.view)? else {
+                    return Ok(None);
+                };
+                Some(current.stamp)
+            } else {
+                stamp
+            };
             if self.node.runtime_work.is_closed() {
                 return Ok(None);
             }
@@ -777,22 +956,58 @@ impl GuardedSyncStore<'_> {
                 exact: None,
             };
             let stamp = match stamp {
+                Some(stamp) if purpose.is_history() => {
+                    // HistoryResume may have a newer directory revision. Leave
+                    // its original stamp untouched until the owner checks the
+                    // exact binding, live participant and published order.
+                    return Ok(Some(CheckedOutSelection {
+                        retained: value,
+                        exact: Some(stamp),
+                    }));
+                }
                 Some(stamp) => stamp,
                 None if value.view.continues_range() => return Ok(Some(unchecked(value))),
-                None => match self.history_sync_stamp(conversation)? {
-                    Some(stamp) if value.view.metadata_stamp.as_ref() == Some(&stamp) => {
-                        // Ordinary checkout observed this exact cut after activation.
-                        // Fallback stamps and resumed cuts still need a fresh check.
-                        return Ok(Some(CheckedOutSelection {
-                            retained: value,
-                            exact: Some(stamp),
-                        }));
+                None => {
+                    // Only a ready ordinary selection can carry work across a
+                    // proven third-party refresh. Never advance a partial cut.
+                    let baseline = if value
+                        .view
+                        .preparation
+                        .get_mut()
+                        .expect("owned preparation")
+                        .ready()
+                    {
+                        value
+                            .view
+                            .metadata_stamp
+                            .as_deref()
+                            .and_then(SelectionStamp::baseline)
+                    } else {
+                        None
+                    };
+                    match self.observe_history_at(conversation, None, baseline)? {
+                        Some(current)
+                            if current.unrelated_refresh.is_some()
+                                || value.view.exact_stamp() == Some(&current.stamp) =>
+                        {
+                            let exact = current.stamp.clone();
+                            if current.unrelated_refresh.is_some() {
+                                // The caller still checks the live participant and
+                                // independent requests take another exact stamp.
+                                value.view.replace_stamp(current.into());
+                                activity(Activity::ViewDirectoryRefresh);
+                            }
+                            return Ok(Some(CheckedOutSelection {
+                                retained: value,
+                                exact: Some(exact),
+                            }));
+                        }
+                        Some(current) => current.stamp,
+                        None => self.range_live_stamp(conversation)?,
                     }
-                    Some(stamp) => stamp,
-                    None => self.range_live_stamp(conversation)?,
-                },
+                }
             };
-            if value.view.metadata_stamp.as_ref() != Some(&stamp) {
+            if value.view.exact_stamp() != Some(&stamp) {
                 activity(Activity::ViewChanged);
                 let old_count = value
                     .view
@@ -845,7 +1060,6 @@ impl GuardedSyncStore<'_> {
                 }
                 let old_have_end = value.view.repository.have_end_cursor();
                 let mut upload = HistoryUpload {
-                    binding: value.view.repository.history_binding.clone(),
                     view: value.view,
                     peer: self.peer.clone(),
                     denied: self.denied,
@@ -894,7 +1108,7 @@ impl GuardedSyncStore<'_> {
                 }
                 *upload.view.range_checkpoint.get_mut().expect("checkpoint") = None;
                 upload.view.recent_ready.store(false, Ordering::Release);
-                upload.view.metadata_stamp = Some(stamp);
+                upload.view.replace_stamp(stamp.into());
                 value.view = upload.view;
             }
             Ok(Some(unchecked(value)))
@@ -905,10 +1119,14 @@ impl GuardedSyncStore<'_> {
     fn cache_prepared_view(
         &self,
         mut view: ParticipantView,
-        purpose: Purpose,
+        admission: PreparedReturn,
     ) -> Result<Option<ParticipantView>, LogError> {
+        let purpose = match admission {
+            PreparedReturn::Qualified(purpose) => purpose,
+            PreparedReturn::FileCandidate => Purpose::Ordinary,
+        };
         // Pending uninvited ancestry remains operation-owned, never node-wide.
-        let history = purpose == Purpose::History
+        let history = purpose.is_history()
             || view
                 .preparation
                 .get_mut()
@@ -955,7 +1173,7 @@ impl GuardedSyncStore<'_> {
             return Ok(Some(view));
         }
         let scope = self.prepared_scope(view.conversation, purpose);
-        let stamp = view.metadata_stamp.clone().ok_or(LogError::StaleCursor)?;
+        let stamp = view.exact_stamp().cloned().ok_or(LogError::StaleCursor)?;
         let (retired, compaction_lease) = {
             let mut cache = self
                 .node
@@ -963,7 +1181,12 @@ impl GuardedSyncStore<'_> {
                 .lock()
                 .expect("prepared sync cache lock");
             // Retirement closes commit authority before draining the cache.
-            if self.node.runtime_work.is_closed() {
+            // A request can finish after a sibling has returned a newer plan.
+            // Never displace it with an unchecked candidate from before the send.
+            if self.node.runtime_work.is_closed()
+                || (matches!(admission, PreparedReturn::FileCandidate)
+                    && cache.contains_scope(&scope))
+            {
                 return Ok(Some(view));
             }
             // Owned mutable access takes no preparation mutex or DB lock here.
@@ -992,6 +1215,10 @@ impl GuardedSyncStore<'_> {
         };
         drop(retired);
         drop(compaction_lease);
+        if purpose == Purpose::Ordinary {
+            self.node
+                .observe_mailbox_work(query_reason::QUERY_VIEW_RETAINED, None);
+        }
         Ok(None)
     }
     pub(in crate::node) fn history_upload_id_page(
@@ -1024,9 +1251,11 @@ impl GuardedSyncStore<'_> {
                     preparation.selection()?,
                     &upload.view.repository,
                     after_rank,
-                    preparation
-                        .history_generation()
-                        .map_or(0, |generation| generation.count),
+                    UploadRankSource::History {
+                        upper: preparation
+                            .history_generation()
+                            .map_or(0, |generation| generation.count),
+                    },
                     budget,
                     |rank| ranks.push(rank),
                 )?
@@ -1046,6 +1275,18 @@ impl GuardedSyncStore<'_> {
         id: EventId,
         max_bytes: usize,
     ) -> Result<Option<Event>, LogError> {
+        self.prepare_history_upload_event(upload, id, max_bytes, std::convert::identity)
+    }
+
+    /// Prepare local data only. The callback runs without selection or log
+    /// locks. No result may escape until the same view has been checked again.
+    pub(in crate::node) fn prepare_history_upload_event<T>(
+        &self,
+        upload: &HistoryUpload,
+        id: EventId,
+        max_bytes: usize,
+        prepare: impl FnOnce(Event) -> T,
+    ) -> Result<Option<T>, LogError> {
         self.validate_history_upload(upload)?;
         if !*upload.export_ready.lock().expect("upload export lock") {
             return Err(LogError::StaleCursor);
@@ -1074,8 +1315,9 @@ impl GuardedSyncStore<'_> {
                     max_bytes,
                 )?
         };
+        let prepared = event.map(prepare);
         self.validate_history_upload(upload)?;
-        Ok(event)
+        Ok(prepared)
     }
 
     pub(in crate::node) fn history_upload_contains(
@@ -1118,10 +1360,41 @@ impl GuardedSyncStore<'_> {
         &self,
         conversation: &ConversationId,
     ) -> Result<HistoryUpload, LogError> {
-        if !self.denied
+        self.open_history_upload_for(conversation, None)
+    }
+
+    pub(in crate::node) fn needs_history_selection(&self, conversation: ConversationId) -> bool {
+        !self.denied
             && self.pending_channels.is_empty()
-            && let Some(CheckedOutSelection { retained, .. }) =
-                self.take_node_prepared_selection(conversation, Purpose::History)?
+            && !self.node.runtime_work.is_closed()
+            && !self
+                .node
+                .prepared_sync_views
+                .lock()
+                .expect("prepared sync cache lock")
+                .contains_scope(&self.prepared_scope(conversation, Purpose::History))
+    }
+
+    pub(in crate::node) fn open_history_upload_for(
+        &self,
+        conversation: &ConversationId,
+        resume: Option<[u8; 16]>,
+    ) -> Result<HistoryUpload, LogError> {
+        let mut requested = resume.map_or(Purpose::History, Purpose::HistoryResume);
+        let mut cached = None;
+        if !self.denied && self.pending_channels.is_empty() {
+            cached = self.take_node_prepared_selection(conversation, requested)?;
+            if cached.is_none() && resume.is_some() {
+                // A missing prefix owner can still reuse an ordinary history
+                // plan. The caller checks the selection ID before using ranks.
+                requested = Purpose::History;
+                cached = self.take_node_prepared_selection(conversation, requested)?;
+            }
+        }
+        if let Some(CheckedOutSelection {
+            retained,
+            exact: Some(before),
+        }) = cached
         {
             let RetainedSelection {
                 purpose,
@@ -1130,15 +1403,19 @@ impl GuardedSyncStore<'_> {
                 pull_only,
                 view,
             } = retained;
-            if purpose == Purpose::History
+            if purpose == requested
                 && denied == self.denied
                 && inbound == self.inbound
                 && pull_only == self.pull_only
-                && self.history_sync_stamp(conversation)?.as_ref() == view.metadata_stamp.as_ref()
+                && view.metadata_stamp.is_some()
+                && let Some(after) = self.observe_history_at(
+                    conversation,
+                    Some(&view.repository.history_binding),
+                    None,
+                )?
+                && after.stamp == before
             {
-                self.validate_view(&view)?;
-                let upload = HistoryUpload {
-                    binding: view.repository.history_binding.clone(),
+                let mut upload = HistoryUpload {
                     view,
                     peer: self.peer.clone(),
                     denied: self.denied,
@@ -1148,10 +1425,22 @@ impl GuardedSyncStore<'_> {
                     export_initialized: Mutex::new(true),
                     export_ready: Mutex::new(true),
                 };
-                self.validate_history_upload(&upload)?;
-                self.node
-                    .observe_mailbox_work(query_reason::QUERY_VIEW_REUSED, None);
-                return Ok(upload);
+                match self.validate_history_upload(&upload) {
+                    Ok(()) => {
+                        // Only a live view of this exact cut may use the new
+                        // full stamp. A completion still needs a fresh check.
+                        if purpose == Purpose::History && upload.view.exact_stamp() != Some(&before)
+                        {
+                            activity(Activity::HistoryDirectoryRefresh);
+                        }
+                        upload.view.replace_stamp(after.into());
+                        self.node
+                            .observe_mailbox_work(query_reason::QUERY_VIEW_REUSED, None);
+                        return Ok(upload);
+                    }
+                    Err(LogError::StaleCursor) if matches!(purpose, Purpose::HistoryResume(_)) => {}
+                    Err(error) => return Err(error),
+                }
             }
         }
         let mut view = NetworkSyncStore::open_view(self, conversation)?;
@@ -1164,14 +1453,12 @@ impl GuardedSyncStore<'_> {
         if !view.pending.is_empty() {
             return Err(LogError::StaleCursor);
         }
-        let binding = view.repository.history_binding.clone();
         view.preparation
             .lock()
             .expect("view preparation lock")
             .enable_history_upload();
         let upload = HistoryUpload {
             view,
-            binding,
             peer: self.peer.clone(),
             denied: self.denied,
             cache_eligible: !self.denied && self.pending_channels.is_empty(),
@@ -1184,17 +1471,41 @@ impl GuardedSyncStore<'_> {
         Ok(upload)
     }
 
+    #[cfg(test)]
+    fn retain_history_upload(&self, upload: HistoryUpload) -> Result<(), LogError> {
+        self.retain_history_upload_for(upload, None)
+    }
+
+    // Only a complete local projection can use this check, before activation
+    // or after live validation on return. It carries no relay or receipt state.
+    fn ready_history_source(
+        &self,
+        view: &ParticipantView,
+    ) -> Result<Option<HistoryObservation>, LogError> {
+        let Some(captured) = view.metadata_stamp.as_deref() else {
+            return Ok(None);
+        };
+        let current = self.observe_history_at(
+            &view.conversation,
+            Some(&view.repository.history_binding),
+            captured.baseline(),
+        )?;
+        Ok(current
+            .filter(|source| source.stamp == captured.exact || source.unrelated_refresh.is_some()))
+    }
+
     /// Return only an exact, ready local plan. Remote upload progress and proof
     /// remain in their mailbox owner; this cache never certifies delivery/custody.
-    pub(in crate::node) fn retain_history_upload(
+    pub(in crate::node) fn retain_history_upload_for(
         &self,
         upload: HistoryUpload,
+        resume: Option<[u8; 16]>,
     ) -> Result<(), LogError> {
         let Some(_work) = self.node.runtime_work.admit() else {
             return Ok(());
         };
         // Keep destruction of an unretained SQL owner inside this work permit.
-        let upload = upload;
+        let mut upload = upload;
         if !upload.cache_eligible
             || self.denied
             || !self.pending_channels.is_empty()
@@ -1213,11 +1524,27 @@ impl GuardedSyncStore<'_> {
             return Ok(());
         }
         self.validate_history_upload(&upload)?;
-        let current = self.history_sync_stamp(&upload.view.conversation)?;
-        if current.is_none() || current.as_ref() != upload.view.metadata_stamp.as_ref() {
+        if resume.is_none() {
+            let Some(current) = self.ready_history_source(&upload.view)? else {
+                return Ok(());
+            };
+            if current.unrelated_refresh.is_some() {
+                upload.view.replace_stamp(current.into());
+                activity(Activity::HistoryDirectoryRefresh);
+            }
+        } else if upload.view.metadata_stamp.is_none()
+            || self
+                .history_stamp_at(
+                    &upload.view.conversation,
+                    Some(&upload.view.repository.history_binding),
+                )?
+                .is_none()
+        {
+            // An interrupted selection keeps its original stamp and cursor.
             return Ok(());
         }
-        drop(self.cache_prepared_view(upload.view, Purpose::History)?);
+        let purpose = resume.map_or(Purpose::History, Purpose::HistoryResume);
+        drop(self.cache_prepared_view(upload.view, PreparedReturn::Qualified(purpose))?);
         Ok(())
     }
 
@@ -1234,13 +1561,33 @@ impl GuardedSyncStore<'_> {
             return Err(LogError::StaleCursor);
         }
         let generation = upload.history_generation();
-        self.validate_participant_view(&upload.view, generation)?;
+        self.validate_participant_view(&upload.view, generation, None)?;
         // Never hold preparation across log or database acquisition. A concurrent
         // replacement cannot inherit a check against the old order.
         if upload.history_generation() != generation {
             return Err(LogError::StaleCursor);
         }
         Ok(())
+    }
+
+    // Call only between the entry and exit checks for the same synchronous turn.
+    fn advance_preparation(
+        &self,
+        view: &ParticipantView,
+        budget: PreparationBudget,
+    ) -> Result<PreparationStep, LogError> {
+        let (step, _phase) = {
+            let mut preparation = view.preparation.lock().expect("view preparation lock");
+            let step = preparation.step(self, view, budget);
+            (step, preparation.progress_phase())
+        };
+        #[cfg(test)]
+        if let Err(error) = &step {
+            self.node.trace_account_client(&self.peer, || {
+                format!("history_preparation_failed phase={_phase} error={error}")
+            });
+        }
+        step
     }
 
     // Every caller validates this view in the same synchronous turn.
@@ -1253,18 +1600,7 @@ impl GuardedSyncStore<'_> {
         // Keep the observation that was actually validated. Recapturing here
         // could absorb an authority change between validation and preparation.
         let before = view.observed.lock().expect("view observation lock").clone();
-        let (step, _phase) = {
-            let mut preparation = view.preparation.lock().expect("view preparation lock");
-            let step = preparation.step(self, view, budget);
-            (step, preparation.progress_phase())
-        };
-        #[cfg(test)]
-        if let Err(error) = &step {
-            self.node.trace_account_client(&self.peer, || {
-                format!("history_preparation_failed phase={_phase} error={error}")
-            });
-        }
-        let step = step?;
+        let step = self.advance_preparation(view, budget)?;
         let after = self.network_observation(&view.conversation)?;
         if !before.permits_preparation_progress(&after)
             || !self.policy_unchanged(&view.conversation, &view.policy)
@@ -1293,9 +1629,21 @@ impl GuardedSyncStore<'_> {
             .lock()
             .expect("upload export lock");
         let mut step = if !ready {
-            // validate_history_upload already checked the participant view
-            // and the captured logical order for this turn.
-            let mut step = self.prepare_validated_view_step(view, budget)?;
+            // With a known control revision the final view check below already
+            // compares the same live authority and verifies the logical order.
+            // Cold preparation can establish the first revision. Check that
+            // transition against the original source before accepting readiness.
+            let warm = view
+                .observed
+                .lock()
+                .expect("view observation lock")
+                .controls
+                .is_some();
+            let mut step = if warm {
+                self.advance_preparation(view, budget)?
+            } else {
+                self.prepare_validated_view_step(view, budget)?
+            };
             // The outgoing parent closure is a separate bounded phase. Never
             // hand off partially computed sibling/share-off flags.
             step.ready = false;
@@ -1358,22 +1706,14 @@ impl GuardedSyncStore<'_> {
             Err(LogError::StaleCursor | LogError::ConversationRetiring) => return Ok(false),
             Err(error) => return Err(error),
         }
-        let conversation = upload.view.conversation;
-        let (repository, binding, generation) = {
+        let changed = {
             let log = self.node.log.lock().expect("log lock");
-            let source = log.repository()?;
-            (
-                NetworkSyncStore::open_view(source, &conversation)?,
-                source.history_sync_binding(&conversation)?,
-                source.order_generation(
-                    &conversation,
-                    crate::eventlog::repository::order::CausalOrder::Logical,
-                )?,
-            )
+            log.repository()?
+                .changed_history_view(&upload.view.repository)?
         };
-        if binding == upload.binding {
+        let Some((repository, generation)) = changed else {
             return Ok(true);
-        }
+        };
         {
             let mut preparation = upload
                 .view
@@ -1392,7 +1732,6 @@ impl GuardedSyncStore<'_> {
             }
         }
         upload.view.repository = repository;
-        upload.binding = binding;
         *upload.export_ready.lock().expect("upload export lock") = false;
         self.validate_history_upload(upload)?;
         upload
@@ -1454,12 +1793,50 @@ impl GuardedSyncStore<'_> {
         &self,
         conversation: &ConversationId,
     ) -> Result<Option<HistorySyncStamp>, LogError> {
+        self.history_stamp_at(conversation, None)
+    }
+
+    #[track_caller]
+    fn history_stamp_at(
+        &self,
+        conversation: &ConversationId,
+        expected: Option<&HistorySyncBinding>,
+    ) -> Result<Option<HistorySyncStamp>, LogError> {
+        Ok(self
+            .observe_history_at(conversation, expected, None)?
+            .map(|o| o.stamp))
+    }
+
+    #[track_caller]
+    pub(in crate::node) fn publication_observation(
+        &self,
+        conversation: &ConversationId,
+        previous: Option<(&HistorySyncStamp, HistoryDirectory, &PublicIdentity)>,
+    ) -> Result<Option<HistoryObservation>, LogError> {
+        self.observe_history_at(
+            conversation,
+            None,
+            previous.map(|(stamp, directory, relay)| HistoryBaseline {
+                stamp,
+                directory,
+                relay: Some(relay),
+            }),
+        )
+    }
+
+    #[track_caller]
+    fn observe_history_at(
+        &self,
+        conversation: &ConversationId,
+        expected: Option<&HistorySyncBinding>,
+        previous: Option<HistoryBaseline<'_>>,
+    ) -> Result<Option<HistoryObservation>, LogError> {
         use sha2::{Digest, Sha256};
         #[cfg(test)]
         HISTORY_STAMPS.set(HISTORY_STAMPS.get() + 1);
         let policy = self.network_policy(conversation)?;
         let (mut observation, Some(binding)) =
-            self.observe_network_state(conversation, AuthorityRead::History(conversation))?
+            self.observe_network_state(conversation, AuthorityRead::History(conversation), None)?
         else {
             // A cold control index cannot certify unchanged history.
             return Ok(None);
@@ -1471,37 +1848,89 @@ impl GuardedSyncStore<'_> {
         // Reacquire all owners independently. Only facts from the same
         // observation share a connection guard, never the two observations.
         let (mut after, Some(current_binding)) =
-            self.observe_network_state(conversation, AuthorityRead::History(conversation))?
+            self.observe_network_state(conversation, AuthorityRead::History(conversation), None)?
         else {
             return Ok(None);
         };
         after.source = 0;
         if observation != after
             || binding != current_binding
+            || expected.is_some_and(|old| old != &binding)
             || !self.policy_unchanged(conversation, &policy)
         {
             return Ok(None);
         }
-        let bytes = bincode::serialize(&(
+        let own = self.node.identity.public();
+        let account = self.node.account_id();
+        let fingerprint = |observation: &Observation| -> Result<HistorySyncStamp, LogError> {
+            let bytes = bincode::serialize(&(
+                &binding,
+                &self.peer,
+                &own,
+                &account,
+                &policy,
+                observation,
+                self.pull_only,
+                self.inbound,
+            ))
+            .map_err(|error| LogError::Serialization(error.to_string()))?;
+            // Counter meaning is part of a persisted completion certificate. An
+            // unversioned old full-counter hash must never alias a later value of
+            // the classified authority counter after a real destructive change.
+            let mut hash = Sha256::new();
+            // Older publication certificates could skip records above a single envelope.
+            hash.update(b"MeshTalkHistorySyncAuthorityV3\0");
+            hash.update(bytes);
+            Ok(HistorySyncStamp {
+                fingerprint: hash.finalize().into(),
+            })
+        };
+
+        let stamp = fingerprint(&observation)?;
+        let directory_revision = observation.proofs;
+        let unrelated_refresh = if let Some(HistoryBaseline {
+            stamp: old,
+            directory,
+            relay,
+        }) = previous
+            && old != &stamp
+            && let Some(now) = directory_revision
+            && directory.issued < now
+            && directory.issued <= directory.checked
+            && self
+                .node
+                .privacy
+                .state
+                .read()
+                .expect("privacy lock")
+                .as_ref()
+                .is_some_and(|state| {
+                    // The owner records at most 32 devices. A gap, a role change
+                    // (even if reversed) or a refresh of either endpoint fails closed.
+                    state.proofs.revision() == now
+                        && state.proofs.selection_revision() <= directory.issued
+                        && state.proofs.changes().since(directory.checked).is_some_and(
+                            |mut changes| {
+                                changes
+                                    .all(|id| id != &self.peer && id != &own && Some(id) != relay)
+                            },
+                        )
+                }) {
+            // Prove equality of every other input using the original V3
+            // encoding. Only the true current stamp can leave this method.
+            observation.proofs = Some(directory.issued);
+            (fingerprint(&observation)? == *old).then_some(HistoryDirectory {
+                checked: now,
+                ..directory
+            })
+        } else {
+            None
+        };
+        Ok(Some(HistoryObservation {
             binding,
-            &self.peer,
-            self.node.identity.public(),
-            self.node.account_id(),
-            policy,
-            observation,
-            self.pull_only,
-            self.inbound,
-        ))
-        .map_err(|error| LogError::Serialization(error.to_string()))?;
-        // Counter meaning is part of a persisted completion certificate. An
-        // unversioned old full-counter hash must never alias a later value of
-        // the classified authority counter after a real destructive change.
-        let mut hash = Sha256::new();
-        // Older publication certificates could skip records above a single envelope.
-        hash.update(b"MeshTalkHistorySyncAuthorityV3\0");
-        hash.update(bytes);
-        Ok(Some(HistorySyncStamp {
-            fingerprint: hash.finalize().into(),
+            stamp,
+            directory_revision,
+            unrelated_refresh,
         }))
     }
 
@@ -1555,11 +1984,107 @@ impl GuardedSyncStore<'_> {
             && self.node.network_assistance().sharers_only == policy.audience_scopes.is_some()
             && self.replica_paused(policy.audience_scopes.as_deref()) == policy.network_paused
     }
+    fn capture_view(
+        &self,
+        conversation: &ConversationId,
+        compaction_lease: super::super::node::ProfileCompactionLease,
+        metadata_stamp: Option<Box<SelectionStamp>>,
+        empty_cut: Option<(NetworkView, &mut OfferProbe)>,
+    ) -> Result<ParticipantView, LogError> {
+        let policy = self.network_policy(conversation)?;
+        let (repository, observed) = if let Some((cut, offer)) = empty_cut {
+            // The empty range already has a finite cut. Capture authority,
+            // validate that cut and read the live offer under one guard.
+            let (observed, _) = self.observe_network_state(
+                conversation,
+                AuthorityRead::View(&cut, None),
+                Some(offer),
+            )?;
+            self.require_current_policy(conversation, &policy)?;
+            (cut, observed)
+        } else {
+            let observed = self.network_observation(conversation)?;
+            let view = NetworkSyncStore::open_view(
+                self.node.log.lock().expect("log lock").repository()?,
+                conversation,
+            )?;
+            (view, observed)
+        };
+        let pending = self.pending_ids(conversation);
+        let sibling_closure = policy.sibling
+            && *conversation
+                == super::super::conversation::dm_conversation_id(
+                    &self.node.identity.public(),
+                    &self.peer,
+                );
+        let view = ParticipantView {
+            conversation: *conversation,
+            repository,
+            preparation: Box::new(Mutex::new(super::principal::Preparation::default())),
+            policy,
+            observed: Mutex::new(observed),
+            pending,
+            export_have: Mutex::new(None),
+            range_export_phase: Mutex::new(0),
+            recent_ready: std::sync::atomic::AtomicBool::new(false),
+            range_checkpoint: Mutex::new(None),
+            range_receiver: Mutex::new(Default::default()),
+            range: Mutex::new(Default::default()),
+            sibling_closure,
+            metadata_stamp,
+            compaction_lease: Some(compaction_lease),
+        };
+        #[cfg(test)]
+        self.node
+            .trace_account_client(&self.peer, || "network_view_captured".into());
+        Ok(view)
+    }
+
+    fn validate_file_view(&self, view: &ParticipantView) -> Result<bool, LogError> {
+        let mut offer = OfferProbe {
+            file: view.conversation,
+            present: false,
+        };
+        self.validate_participant_view(view, None, Some(&mut offer))?;
+        Ok(self.offer_present(offer))
+    }
+
+    fn offer_present(&self, offer: OfferProbe) -> bool {
+        #[cfg(test)]
+        if self
+            .node
+            .withheld_file_scopes
+            .lock()
+            .unwrap()
+            .contains(&offer.file)
+        {
+            return false;
+        }
+        offer.present
+    }
+
+    fn require_current_policy(
+        &self,
+        conversation: &ConversationId,
+        policy: &Policy,
+    ) -> Result<(), LogError> {
+        if !self.policy_unchanged(conversation, policy) {
+            self.node
+                .observe_mailbox_work(query_reason::VIEW_REJECT_POLICY, None);
+            #[cfg(test)]
+            self.node
+                .trace_account_client(&self.peer, || "history_view_failed stage=policy".into());
+            return Err(LogError::StaleCursor);
+        }
+        Ok(())
+    }
+
     #[track_caller]
     fn validate_participant_view(
         &self,
         view: &ParticipantView,
         generation: Option<OrderGeneration>,
+        offer: Option<&mut OfferProbe>,
     ) -> Result<(), LogError> {
         #[cfg(test)]
         VIEW_CHECKS.set(VIEW_CHECKS.get() + 1);
@@ -1567,6 +2092,7 @@ impl GuardedSyncStore<'_> {
             .observe_network_state(
                 &view.conversation,
                 AuthorityRead::View(&view.repository, generation),
+                offer,
             )
             .inspect_err(|_error| {
                 self.node
@@ -1578,14 +2104,7 @@ impl GuardedSyncStore<'_> {
             })?;
         // Recheck the live device and sharing policy after any wait for storage.
         // No connection or log guard is held while consulting runtime owners.
-        if !self.policy_unchanged(&view.conversation, &view.policy) {
-            self.node
-                .observe_mailbox_work(query_reason::VIEW_REJECT_POLICY, None);
-            #[cfg(test)]
-            self.node
-                .trace_account_client(&self.peer, || "history_view_failed stage=policy".into());
-            return Err(LogError::StaleCursor);
-        }
+        self.require_current_policy(&view.conversation, &view.policy)?;
         let ready = view
             .preparation
             .lock()
@@ -1637,7 +2156,7 @@ impl GuardedSyncStore<'_> {
     }
 
     fn network_observation(&self, conversation: &ConversationId) -> Result<Observation, LogError> {
-        self.observe_network_state(conversation, AuthorityRead::Current)
+        self.observe_network_state(conversation, AuthorityRead::Current, None)
             .map(|(observation, _)| observation)
     }
 
@@ -1646,30 +2165,24 @@ impl GuardedSyncStore<'_> {
         &self,
         conversation: &ConversationId,
         read: AuthorityRead<'_>,
+        offer: Option<&mut OfferProbe>,
     ) -> Result<(Observation, Option<HistorySyncBinding>), LogError> {
+        #[cfg(test)]
+        AUTHORITY_OBSERVATIONS.set(AUTHORITY_OBSERVATIONS.get() + 1);
         let established = self
             .node
             .channels
             .lock()
             .expect("channels lock")
             .state(conversation)
-            .map(|state| {
-                use sha2::{Digest, Sha256};
-                let mut hash = Sha256::new();
-                hash.update(state.genesis_owner().len().to_le_bytes());
-                hash.update(state.genesis_owner().as_bytes());
-                let mut members = state.members().to_vec();
-                members.sort_unstable_by_key(|m| (m.ed25519_pub, m.x25519_pub));
-                for member in members {
-                    hash.update(member.ed25519_pub);
-                    hash.update(member.x25519_pub);
-                }
-                hash.finalize().into()
-            });
+            .map(|state| state.established_membership_digest());
         // Capture the published handle and release files before log -> database.
         // No file lock is acquired inside the shared revision read.
         let book = self.node.files.lock().expect("files lock").clone();
         let projection = self.node.privacy.projection_revision.load(Ordering::SeqCst);
+        // Keep the full directory revision in the persisted V3 stamp. Only
+        // in-process views can reuse work across unrelated route refreshes.
+        let history_stamp = matches!(read, AuthorityRead::History(_));
         let ((source, destructive_policy, controls), scopes, binding) = self
             .node
             .log
@@ -1679,23 +2192,14 @@ impl GuardedSyncStore<'_> {
             .network_authority_revisions_with(read, |database, c, committed| {
                 self.node
                     .manifest_scopes
-                    .revisions_with_offers_on(&book, database, c, committed)
+                    .revisions_with_offers_on(&book, database, c, committed, offer)
             })?;
         let roster = self
             .node
             .roster
             .lock()
             .expect("roster lock")
-            .historical_announcement(&self.peer)
-            .map(|proof| {
-                use sha2::{Digest, Sha256};
-                // Route/last-seen heartbeats are not authorization changes. Capture
-                // the exact bounded authenticated proof used by this principal.
-                bincode::serialize(proof)
-                    .map(|bytes| Sha256::digest(bytes).into())
-                    .map_err(|error| LogError::Serialization(error.to_string()))
-            })
-            .transpose()?;
+            .historical_announcement_digest(&self.peer)?;
         let proofs = self
             .node
             .privacy
@@ -1703,13 +2207,26 @@ impl GuardedSyncStore<'_> {
             .read()
             .expect("privacy lock")
             .as_ref()
-            .map(|s| s.proofs.revision());
-        let delivery_controls = self
-            .node
-            .delivery_control_ids
-            .lock()
-            .expect("control ids lock")
-            .revision();
+            .map(|s| {
+                if history_stamp {
+                    s.proofs.revision()
+                } else {
+                    s.proofs.selection_revision()
+                }
+            });
+        let delivery_controls = {
+            let controls = self
+                .node
+                .delivery_control_ids
+                .lock()
+                .expect("control ids lock");
+            if history_stamp {
+                // The full revision is part of the persistent V3 certificate.
+                controls.revision()
+            } else {
+                controls.view_revision(conversation)
+            }
+        };
         let file_scopes = (projection, scopes);
         let controls = controls.map(|mut revisions| {
             for kind in [
@@ -1740,16 +2257,27 @@ impl GuardedSyncStore<'_> {
         ))
     }
 
+    fn projection_principal(&self, conversation: ConversationId) -> PullComparisonScope {
+        PullComparisonScope {
+            peer: self.peer.clone(),
+            own: self.node.identity.public(),
+            own_account: self.node.account_id(),
+            conversation,
+        }
+    }
+
+    fn paged_projection_scope(&self, conversation: ConversationId) -> PagedProjectionScope {
+        PagedProjectionScope {
+            principal: self.projection_principal(conversation),
+            inbound: self.inbound,
+            pull_only: self.pull_only,
+        }
+    }
+
     fn pull_comparison_scope(
         &self,
         conversation: &ConversationId,
-    ) -> Result<
-        Option<(
-            super::super::channel_projection_cache::PullComparisonScope,
-            HistorySyncStamp,
-        )>,
-        LogError,
-    > {
+    ) -> Result<Option<(PullComparisonScope, HistorySyncStamp)>, LogError> {
         // Gate before any expensive observation or remote inventory hashing.
         if !self.pull_only
             || self.inbound
@@ -1766,15 +2294,7 @@ impl GuardedSyncStore<'_> {
         let Some(stamp) = self.history_sync_stamp(conversation)? else {
             return Ok(None);
         };
-        Ok(Some((
-            super::super::channel_projection_cache::PullComparisonScope {
-                peer: self.peer.clone(),
-                own: self.node.identity.public(),
-                own_account: self.node.account_id(),
-                conversation: *conversation,
-            },
-            stamp,
-        )))
+        Ok(Some((self.projection_principal(*conversation), stamp)))
     }
 
     fn pending_ids(&self, conversation: &ConversationId) -> Vec<EventId> {
@@ -1792,6 +2312,7 @@ impl GuardedSyncStore<'_> {
 #[cfg(test)]
 thread_local! {
     static HISTORY_STAMPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static AUTHORITY_OBSERVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static VIEW_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -1803,6 +2324,55 @@ impl GuardedSyncStore<'_> {
 }
 
 impl NetworkSyncStore for GuardedSyncStore<'_> {
+    fn export_meter(
+        &self,
+        view: &Self::View,
+        events: &[Event],
+    ) -> mesh_talk_protocol::legacy_round::ExportMeter {
+        if view.policy.sibling || events.is_empty() {
+            return Default::default();
+        }
+        let own = self.node.identity.public().ed25519_pub;
+        let bytes = events
+            .iter()
+            .filter(|e| {
+                e.author.ed25519_pub() != &own && e.author.ed25519_pub() != &self.peer.ed25519_pub
+            })
+            .map(|e| e.ciphertext.len() as u64)
+            .sum();
+        if bytes == 0 {
+            return Default::default();
+        }
+        let activity = &self.node.assistance_activity;
+        let counter = if self
+            .node
+            .channels
+            .lock()
+            .expect("channels lock")
+            .state(&view.conversation)
+            .is_some()
+        {
+            &activity.history
+        } else if self
+            .node
+            .manifest_scopes(view.conversation)
+            .take(64)
+            .flatten()
+            .any(|scope| {
+                self.node
+                    .channels
+                    .lock()
+                    .expect("channels lock")
+                    .state(&scope.parent)
+                    .is_some()
+            })
+        {
+            &activity.files
+        } else {
+            return Default::default();
+        };
+        mesh_talk_protocol::legacy_round::ExportMeter::new(counter.clone(), bytes)
+    }
     fn bind_session_peer(&mut self, peer: &PublicIdentity) {
         self.use_node_preparation = peer == &self.peer && !self.node.runtime_work.is_closed();
         if self.use_node_preparation {
@@ -1852,7 +2422,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         let Some((_, stamp)) = self.pull_comparison_scope(&view.conversation)? else {
             return Ok(None);
         };
-        if view.metadata_stamp.as_ref() != Some(&stamp) {
+        if view.exact_stamp() != Some(&stamp) {
             return Ok(None);
         }
         self.validate_view(view)?;
@@ -1886,17 +2456,36 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         &self,
         conversation: &ConversationId,
     ) -> Result<Option<SyncMetadata>, LogError> {
-        let Some(stamp) = self.history_sync_stamp(conversation)? else {
-            self.node
-                .observe_mailbox_work(query_reason::QUERY_STAMP_UNKNOWN, None);
-            return Ok(None);
-        };
-        let metadata = self
+        // Copy only an immutable candidate. No cache wait separates the
+        // two independent source observations from the returned answer.
+        let scope = self.paged_projection_scope(*conversation);
+        let candidate = self
             .node
             .channel_projection_cache
             .lock()
             .expect("projection cache lock not poisoned")
-            .get_paged(&stamp);
+            .paged_candidate(&scope);
+        // A miss cannot answer the probe. The prepared-view fallback owns
+        // its own admission, including repository errors and retirement.
+        let Some((stored, value)) = candidate else {
+            self.node
+                .observe_mailbox_work(query_reason::QUERY_META_MISS, None);
+            return Ok(None);
+        };
+        let Some(current) = self.observe_history_at(conversation, None, stored.baseline())? else {
+            self.node
+                .observe_mailbox_work(query_reason::QUERY_STAMP_UNKNOWN, None);
+            return Ok(None);
+        };
+        let refreshed = current.unrelated_refresh.is_some();
+        let metadata = (stored.exact == current.stamp || refreshed).then_some(value);
+        if refreshed {
+            activity(Activity::MetaDirectoryRefresh);
+            // Preserve FIFO order. Losing a race here costs a future miss only.
+            if let Ok(mut cache) = self.node.channel_projection_cache.try_lock() {
+                cache.refresh_paged(&scope, &stored, current.into());
+            }
+        }
         self.node.observe_mailbox_work(
             if metadata.is_some() {
                 query_reason::QUERY_META_HIT
@@ -1905,9 +2494,6 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             },
             None,
         );
-        if metadata.is_some() && self.history_sync_stamp(conversation)?.as_ref() != Some(&stamp) {
-            return Ok(None);
-        }
         Ok(metadata)
     }
     fn open_view(&self, conversation: &ConversationId) -> Result<Self::View, LogError> {
@@ -1918,41 +2504,10 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         let compaction_lease = self.node.acquire_profile_compaction_lease()?;
         // Capture BEFORE the finite repository cutoff. A later append must
         // never label this older view with its newer exact history stamp.
-        let metadata_stamp = self.history_sync_stamp(conversation)?;
-        let policy = self.network_policy(conversation)?;
-        let observed = self.network_observation(conversation)?;
-        let repository = NetworkSyncStore::open_view(
-            self.node.log.lock().expect("log lock").repository()?,
-            conversation,
-        )?;
-        let pending = self.pending_ids(conversation);
-        let sibling_closure = policy.sibling
-            && *conversation
-                == super::super::conversation::dm_conversation_id(
-                    &self.node.identity.public(),
-                    &self.peer,
-                );
-        let view = ParticipantView {
-            conversation: *conversation,
-            repository,
-            preparation: Box::new(Mutex::new(super::principal::Preparation::default())),
-            policy,
-            observed: Mutex::new(observed),
-            pending,
-            export_have: Mutex::new(None),
-            range_export_phase: Mutex::new(0),
-            recent_ready: std::sync::atomic::AtomicBool::new(false),
-            range_checkpoint: Mutex::new(None),
-            range_receiver: Mutex::new(Default::default()),
-            range: Mutex::new(Default::default()),
-            sibling_closure,
-            metadata_stamp,
-            compaction_lease: Some(compaction_lease),
-        };
-        #[cfg(test)]
-        self.node
-            .trace_account_client(&self.peer, || "network_view_captured".into());
-        Ok(view)
+        let metadata_stamp = self
+            .observe_history_at(conversation, None, None)?
+            .map(|observed| Box::new(SelectionStamp::from(observed)));
+        self.capture_view(conversation, compaction_lease, metadata_stamp, None)
     }
     fn reusable_view(&self, view: &Self::View) -> Result<bool, LogError> {
         if !view
@@ -1963,7 +2518,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         {
             return Ok(false);
         }
-        let Some(stamp) = &view.metadata_stamp else {
+        let Some(stamp) = view.exact_stamp() else {
             return Ok(false);
         };
         if self.history_sync_stamp(&view.conversation)?.as_ref() != Some(stamp) {
@@ -1990,6 +2545,34 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
     ) -> Result<Option<Self::View>, LogError> {
         self.checkout_custody_view(conversation, CustodyCheckout::RequireReady)
     }
+    fn take_ready_file_export(
+        &mut self,
+        conversation: &ConversationId,
+    ) -> Result<Option<(Self::View, bool)>, LogError> {
+        // RequireReady ends with an exact stamp after live validation.
+        // Only this synchronous checkout can use it for export qualification.
+        let Some(view) = self.take_ready_custody_view(conversation)? else {
+            return Ok(None);
+        };
+        let ready = self.bind_ready_export(&view, &HashSet::new())?;
+        Ok(Some((view, ready)))
+    }
+    fn retain_file_export(&mut self, mut view: Self::View) -> Result<Option<Self::View>, LogError> {
+        if !self.use_node_preparation || view.continues_range() {
+            return self.retain_custody_view(view);
+        }
+        if self.node.runtime_work.is_closed() {
+            return Ok(Some(view));
+        }
+        // Validate after the send, but keep only the original selection and
+        // its original cutoff. Independent checkout re-reads the exact stamp
+        // after activation and again after checking live authority.
+        self.validate_view(&view)?;
+        if view.metadata_stamp.is_none() {
+            return Ok(Some(view));
+        }
+        self.cache_prepared_view(view, PreparedReturn::FileCandidate)
+    }
     fn range_reverse_required(&self) -> bool {
         !self.pull_only
     }
@@ -2003,7 +2586,8 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
                     match self.validate_view(&retained.view) {
                         Ok(()) => {
                             let current = self.history_sync_stamp(conversation)?;
-                            if current.is_some() && current == retained.view.metadata_stamp {
+                            if current.is_some() && current.as_ref() == retained.view.exact_stamp()
+                            {
                                 return Ok(Some(retained.view));
                             }
                         }
@@ -2035,6 +2619,17 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
     fn retain_range_view(&mut self, view: Self::View) -> Result<Option<Self::View>, LogError> {
         self.park_sync_preparation(view, Purpose::Ordinary)
     }
+    fn finish_forward_range(&mut self, mut view: Self::View) -> Result<bool, LogError> {
+        self.validate_view(&view)?;
+        let ordered = view
+            .range_checkpoint
+            .get_mut()
+            .expect("owned checkpoint")
+            .as_ref()
+            .is_some_and(|checkpoint| checkpoint.ordered_cursor().is_some());
+        drop(self.park_validated_sync_preparation(view, Purpose::Ordinary));
+        Ok(ordered)
+    }
     fn retain_custody_view(
         &mut self,
         mut view: Self::View,
@@ -2055,16 +2650,12 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
                 return Ok(Some(view));
             }
             self.validate_view(&view)?;
-            if let Some(stamp) = &view.metadata_stamp
+            if let Some(stamp) = view.exact_stamp()
                 && self.history_sync_stamp(&view.conversation)?.as_ref() == Some(stamp)
             {
                 if self.use_node_preparation {
-                    let result = self.cache_prepared_view(view, Purpose::Ordinary)?;
-                    if result.is_none() {
-                        self.node
-                            .observe_mailbox_work(query_reason::QUERY_VIEW_RETAINED, None);
-                    }
-                    return Ok(result);
+                    return self
+                        .cache_prepared_view(view, PreparedReturn::Qualified(Purpose::Ordinary));
                 }
                 let compaction_lease = view.compaction_lease.take();
                 self.custody_view = Some(RetainedSelection {
@@ -2099,10 +2690,64 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         self.prepare_validated_view_step(view, budget)
     }
     fn validate_view(&self, view: &Self::View) -> Result<(), LogError> {
-        self.validate_participant_view(view, None)
+        self.validate_participant_view(view, None, None)
     }
     fn supports_file_chunk_scope(&self, file: &ConversationId) -> Result<bool, LogError> {
-        self.node.has_file_scope(*file)
+        self.node
+            .file_scope_book(*file)
+            .map_or(Ok(false), |book| book.has_chunk_offer(*file))
+    }
+
+    fn file_availability(
+        &self,
+        file: &ConversationId,
+        author: crate::eventlog::Author,
+        start: u32,
+        count: u32,
+    ) -> Result<FileAvailability<Self::View>, LogError> {
+        let Some(book) = self.node.file_scope_book(*file) else {
+            return Ok(FileAvailability::Unsupported);
+        };
+        // An active transfer should pay no extra query between windows.
+        // Consume once, before storage. A stalled source then gets the
+        // empty-window probe again, even on this connection.
+        let transferring = self
+            .recent_chunk_file
+            .try_lock()
+            .is_ok_and(|mut last| last.take() == Some(*file));
+        if transferring || !self.use_node_preparation || self.denied {
+            return Ok(if book.has_chunk_offer(*file)? {
+                FileAvailability::Select
+            } else {
+                FileAvailability::Unsupported
+            });
+        }
+        let lease = self.node.acquire_profile_compaction_lease()?;
+        let window = self
+            .node
+            .log
+            .lock()
+            .expect("log lock")
+            .repository()?
+            .file_availability(file, author, start, count, |database, c, source| {
+                book.has_chunk_offer_on(database, c, source, *file)
+            })?;
+        let cut = match window {
+            FileAvailability::Unsupported => return Ok(FileAvailability::Unsupported),
+            FileAvailability::Select => return Ok(FileAvailability::Select),
+            FileAvailability::Empty(cut) => cut,
+        };
+        // A fresh negative result has no parked selection or reuse stamp.
+        // Capture live policy after storage and check the actual offer again.
+        let mut offer = OfferProbe {
+            file: *file,
+            present: false,
+        };
+        let view = self.capture_view(file, lease, None, Some((cut, &mut offer)))?;
+        if !self.offer_present(offer) {
+            return Ok(FileAvailability::Unsupported);
+        }
+        Ok(FileAvailability::Empty(view))
     }
 
     fn available_file_chunks(
@@ -2112,8 +2757,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         start: u32,
         count: u32,
     ) -> Result<Option<Vec<bool>>, LogError> {
-        self.validate_view(view)?;
-        if !self.node.has_file_scope(view.conversation)? {
+        if !self.validate_file_view(view)? {
             return Ok(None);
         }
         if !(1..=32).contains(&count) || start.checked_add(count).is_none() {
@@ -2139,7 +2783,8 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
                 .map(|header| header.is_some())
                 .collect()
         };
-        self.validate_view(view)?;
+        // This bitmap is provisional. The serving session validates the view
+        // after releasing the store mutex, immediately before encoding it.
         Ok(Some(available))
     }
 
@@ -2150,8 +2795,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         index: u32,
         encoded_limit: usize,
     ) -> Result<Option<Event>, LogError> {
-        self.validate_view(view)?;
-        if !self.node.has_file_scope(view.conversation)? {
+        if !self.validate_file_view(view)? {
             return Ok(None);
         }
         let event = {
@@ -2177,6 +2821,12 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             repository.get_bounded(&header.id, 4 * 1024 * 1024)?
         };
         self.validate_view(view)?;
+        if event.is_some()
+            && self.use_node_preparation
+            && let Ok(mut last) = self.recent_chunk_file.try_lock()
+        {
+            *last = Some(view.conversation);
+        }
         Ok(event)
     }
 
@@ -2197,8 +2847,8 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         drop(preparation);
         #[cfg(test)]
         {
-            let stamp_matches = self.history_sync_stamp(&view.conversation)?.as_ref()
-                == view.metadata_stamp.as_ref();
+            let stamp_matches =
+                self.history_sync_stamp(&view.conversation)?.as_ref() == view.exact_stamp();
             let live_count = self
                 .node
                 .log
@@ -2215,31 +2865,30 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         });
         }
         if metadata.fingerprint.is_some()
-            && let Some(stamp) = &view.metadata_stamp
-            && self.history_sync_stamp(&view.conversation)?.as_ref() == Some(stamp)
+            && let Some(stamp) = view.metadata_stamp.as_deref()
         {
+            // Only skip a redundant insertion. Return the validated finite
+            // view's own metadata, never the cache's answer. An eviction
+            // after this check merely loses a chance to warm the cache.
+            let already_cached = self
+                .node
+                .channel_projection_cache
+                .lock()
+                .expect("projection cache lock not poisoned")
+                .get_paged(&stamp.exact)
+                .is_some();
+            if already_cached
+                || self.history_sync_stamp(&view.conversation)?.as_ref() != Some(&stamp.exact)
+            {
+                return Ok(metadata);
+            }
+            let scope = self.paged_projection_scope(view.conversation);
             let evicted = self
                 .node
                 .channel_projection_cache
                 .lock()
                 .expect("projection cache lock not poisoned")
-                .insert_paged(
-                    Some(
-                        super::super::channel_projection_cache::PagedProjectionScope {
-                            principal:
-                                super::super::channel_projection_cache::PullComparisonScope {
-                                    peer: self.peer.clone(),
-                                    own: self.node.identity.public(),
-                                    own_account: self.node.account_id(),
-                                    conversation: view.conversation,
-                                },
-                            inbound: self.inbound,
-                            pull_only: self.pull_only,
-                        },
-                    ),
-                    stamp.clone(),
-                    metadata,
-                );
+                .insert_paged(Some(scope), stamp.clone(), metadata);
             if evicted {
                 self.node
                     .observe_mailbox_work(query_reason::QUERY_META_EVICTED, None);
@@ -2264,29 +2913,22 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         view: &Self::View,
         have: &HashSet<EventId>,
     ) -> Result<bool, LogError> {
-        self.validate_view(view)?;
-        // Ordinary appends preserve a finite view's validity, but must prevent
-        // reuse of its completed answer on the next independent request.
-        if view.metadata_stamp.is_none()
-            || self.history_sync_stamp(&view.conversation)?.as_ref() != view.metadata_stamp.as_ref()
+        // A missing plan needs no history reads. Release the export lock
+        // before observing the source or consulting the preparation.
+        let has_plan = view.export_have.lock().expect("view export lock").is_some();
+        if !has_plan
+            || view.metadata_stamp.is_none()
+            || self.history_sync_stamp(&view.conversation)?.as_ref() != view.exact_stamp()
             || !view
                 .preparation
                 .lock()
                 .expect("view preparation lock")
                 .ready()
         {
+            self.validate_view(view)?;
             return Ok(false);
         }
-        let needs_have = self.export_preparation_needs_have(view)?;
-        let fingerprint = crate::eventlog::sync::fingerprint(have.iter().copied().collect());
-        let mut prepared = view.export_have.lock().expect("view export lock");
-        let reusable = prepared.is_some() && (!needs_have || *prepared == Some(fingerprint));
-        if reusable {
-            // The plan is unchanged, but subsequent pages still bind the fresh
-            // query and reject a cursor from any other Have set.
-            *prepared = Some(fingerprint);
-        }
-        Ok(reusable)
+        self.bind_ready_export(view, have)
     }
     fn export_preparation_needs_have(&self, view: &Self::View) -> Result<bool, LogError> {
         self.validate_view(view)?;
@@ -2958,6 +3600,76 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn participant_export_reuse_checks_only_completed_plans_and_revalidates_authority() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let directory = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+        let (node, _, _) = super::super::super::test_support::node_with_files(
+            directory.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        node.cached_peer_snapshot_async().await.unwrap();
+        let conversation = super::super::super::conversation::dm_conversation_id(
+            &node.identity.public(),
+            &peer.public(),
+        );
+        let owner = node.serve_sync_store(&peer.public());
+        let store = owner.lock().unwrap();
+        node.append_event(conversation, EventKind::Message, vec![1])
+            .unwrap();
+        // Warm the raw-kind index before capturing an exact finite cut.
+        drop(open_prepared(&store, &conversation));
+        let view = open_prepared(&store, &conversation);
+        assert!(view.metadata_stamp.is_some());
+        let have = HashSet::new();
+        let check = |reusable, expected| {
+            let guards = READ_GUARDS.get();
+            let (stamps, checks) = store.qualification_counts();
+            assert_eq!(store.reusable_export(&view, &have).unwrap(), reusable);
+            let (now, validated) = store.qualification_counts();
+            assert_eq!(
+                (now - stamps, validated - checks, READ_GUARDS.get() - guards),
+                expected
+            );
+        };
+        check(false, (0, 1, 1));
+        prepare_export(&store, &view, &have);
+        check(true, (1, 1, 3));
+        node.append_event(conversation, EventKind::Message, vec![2])
+            .unwrap();
+        check(false, (1, 1, 3));
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        assert!(matches!(
+            store.reusable_export(&view, &have),
+            Err(LogError::StaleCursor)
+        ));
+    }
+
+    fn open_partial_range(
+        store: &GuardedSyncStore<'_>,
+        channel: &ConversationId,
+    ) -> ParticipantView {
+        use crate::eventlog::sync::range::RangeProgress;
+        let view = NetworkSyncStore::open_view(store, channel).unwrap();
+        // Retiring a previous selection may consume the first turn. Wait for
+        // admission, then stop before preparing the whole 128-row fixture.
+        for _ in 0..1000 {
+            assert!(matches!(
+                store.range_prepare(&view).unwrap(),
+                RangeProgress::More
+            ));
+            if view.preparation.lock().unwrap().selection().is_ok() {
+                return view;
+            }
+        }
+        panic!("no selection admitted");
+    }
+
+    #[tokio::test]
     async fn range_source_reuses_qualified_index_after_ordinary_append() {
         use crate::eventlog::sync::range::RangeProgress;
         let directory = tempfile::tempdir().unwrap();
@@ -3032,11 +3744,22 @@ mod tests {
         };
         let before = assert_borrowed(&store, &view);
         assert!(count >= 128);
+        // Two exchanges own separate selections for the same cut. Return the
+        // ready one before the other exchange returns its partial selection.
+        let source_token = view.range.lock().unwrap().snapshot().unwrap().token();
+        let partial = open_partial_range(&store, &channel);
+        assert!(partial.metadata_stamp.is_some());
+        assert_eq!(partial.metadata_stamp, view.metadata_stamp);
         assert!(store.retain_custody_view(view).unwrap().is_none());
+        assert!(store.retain_range_view(partial).unwrap().is_none());
         let (stamps, checks) = store.qualification_counts();
         let view = store.take_custody_view(&channel).unwrap().unwrap();
         let (now, validated) = store.qualification_counts();
         assert_eq!((now - stamps, validated - checks), (1, 1));
+        assert_eq!(
+            view.range.lock().unwrap().snapshot().unwrap().token(),
+            source_token
+        );
         assert_eq!(assert_borrowed(&store, &view), before);
         assert!(store.retain_custody_view(view).unwrap().is_none());
         // Independent requests can reuse a completed node-owned cut, but
@@ -3219,7 +3942,9 @@ mod tests {
             };
             let result = store.range_prepare(&view).unwrap();
             HISTORY_STAMPS.set(0);
-            store.retain_range_view(view).unwrap();
+            let checks = VIEW_CHECKS.get();
+            assert!(!store.finish_forward_range(view).unwrap());
+            assert_eq!(VIEW_CHECKS.get() - checks, 1);
             assert_eq!(
                 HISTORY_STAMPS.get(),
                 0,
@@ -3234,6 +3959,35 @@ mod tests {
             ready && resumed,
             "cold finite preparation must progress across reconnects"
         );
+
+        // A remote repair checkpoint belongs to the returning selection.
+        // Even the ready source parked above cannot replace that work.
+        use crate::eventlog::sync::range::index::{Checkpoint, RangeIndex};
+        let owner = node.sync_store(&peer.public());
+        let mut store = owner.lock().unwrap();
+        store.bind_session_peer(&peer.public());
+        let partial = open_partial_range(&store, &channel);
+        let mut checkpoint = Checkpoint::for_remote([1; 32], [2; 32], &RangeIndex::default(), 0);
+        checkpoint.begin_ordered_repair();
+        store.retain_range_checkpoint(&partial, checkpoint).unwrap();
+        let checks = VIEW_CHECKS.get();
+        assert!(store.finish_forward_range(partial).unwrap());
+        assert_eq!(VIEW_CHECKS.get() - checks, 1);
+        let resumed = store.take_custody_view(&channel).unwrap().unwrap();
+        assert_eq!(
+            store
+                .range_checkpoint(&resumed)
+                .unwrap()
+                .unwrap()
+                .ordered_cursor(),
+            Some(-1)
+        );
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        assert!(matches!(
+            store.finish_forward_range(resumed),
+            Err(LogError::StaleCursor)
+        ));
+        assert!(store.take_custody_view(&channel).unwrap().is_none());
     }
 
     #[tokio::test]
@@ -4502,6 +5256,536 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn signed_availability_loopback_reuses_the_export_on_fresh_stores() {
+        use crate::node::filebook::indexed::OFFER_PAGE_QUERIES;
+        use crate::{
+            node::session::{Served, request_signed_chunk_availability, serve_one_paged},
+            storage::database::observations::READ_GUARDS,
+            transport::SecureChannel,
+        };
+        let (_directory, node, peer, _, _, file) = dependent_file_authorization_fixture().await;
+        let author = crate::eventlog::Author::from_ed25519(node.identity.public().ed25519_pub);
+        let remote = peer.public();
+        let local = node.identity.public();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let other = DeviceIdentity::generate();
+        let other_account = Account::generate();
+        let announce = |name: &str, port| {
+            let proof = Announce::new_with_account(&other, &other_account, name, port);
+            node.remember_peer(&proof.public(), Some(&proof), "127.0.0.2".parse().unwrap())
+                .unwrap();
+        };
+        announce("before", 7);
+        let starts = [0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0];
+        let server = async {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut channel = SecureChannel::accept(socket, &node.identity).await.unwrap();
+            let mut costs = Vec::new();
+            for (turn, &start) in starts.iter().enumerate() {
+                if turn >= 4 {
+                    // A known third device changes its name or port between
+                    // requests. No frame or prepared bitmap may be replayed.
+                    announce(&format!("device {}", turn / 2), 7 + (turn % 2) as u16);
+                }
+                let owner = node.serve_sync_store(&remote);
+                let before = READ_GUARDS.get();
+                let observations = AUTHORITY_OBSERVATIONS.get();
+                let queries = OFFER_PAGE_QUERIES.get();
+                let commits = node.storage.database().successful_write_commits();
+                let (stamps, checks) = owner.lock().unwrap().qualification_counts();
+                assert!(matches!(
+                    serve_one_paged(&mut channel, &owner).await.unwrap(),
+                    Served::Handled(id) if id == file
+                ));
+                // The first two warmed turns have no intervening directory
+                // write. Probe the offer exactly once, during live admission.
+                if matches!(turn, 2 | 3) {
+                    assert_eq!(OFFER_PAGE_QUERIES.get() - queries, 1);
+                }
+                if turn >= 2 && start == 1 {
+                    assert_eq!(
+                        AUTHORITY_OBSERVATIONS.get() - observations,
+                        3,
+                        "capture with the offer and check authority on both sides of the send"
+                    );
+                }
+                if turn >= 2 {
+                    let (after, validated) = owner.lock().unwrap().qualification_counts();
+                    costs.push((
+                        after - stamps,
+                        validated - checks,
+                        READ_GUARDS.get() - before,
+                        node.storage.database().successful_write_commits() - commits,
+                    ));
+                }
+            }
+            assert_eq!(
+                costs,
+                starts[2..]
+                    .iter()
+                    .map(|start| if *start == 0 {
+                        (2, 5, 12, 0)
+                    } else {
+                        // One probe, capture with live offer admission, then
+                        // independent view checks before and after the send.
+                        (0, 2, 4, 0)
+                    })
+                    .collect::<Vec<_>>(),
+                "only possible hits need a reusable export, every response needs live checks"
+            );
+        };
+        let client = async {
+            let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+            let mut channel = SecureChannel::connect(socket, &peer, Some(&local))
+                .await
+                .unwrap();
+            for start in starts {
+                assert_eq!(
+                    request_signed_chunk_availability(&mut channel, file, author, start, 2)
+                        .await
+                        .unwrap(),
+                    Some(vec![start == 0, false])
+                );
+            }
+        };
+        tokio::join!(client, server);
+    }
+
+    #[tokio::test]
+    async fn participant_probe_metadata_rechecks_only_proven_unrelated_refreshes() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let (_directory, node, peer, peer_account, _, _) =
+            dependent_file_authorization_fixture().await;
+        let conversation = super::super::super::conversation::dm_conversation_id(
+            &node.identity.public(),
+            &peer.public(),
+        );
+        let other = DeviceIdentity::generate();
+        let account = Account::generate();
+        let record = |proof: Announce| {
+            node.remember_peer(&proof.public(), Some(&proof), "127.0.0.2".parse().unwrap())
+                .unwrap();
+        };
+        let refresh = |i| {
+            record(Announce::new_with_account(
+                &other,
+                &account,
+                format!("device {i}"),
+                7,
+            ));
+        };
+        refresh(0);
+        let append = |seq| {
+            let event = Event::new(
+                &node.identity,
+                conversation,
+                seq,
+                vec![],
+                seq,
+                0,
+                EventKind::Message,
+                vec![7; 128],
+            );
+            node.log.lock().unwrap().append_durable(event).unwrap();
+        };
+        for seq in 1..=64 {
+            append(seq);
+        }
+        let owner = node.serve_sync_store(&peer.public());
+        let mut store = owner.lock().unwrap();
+        NetworkSyncStore::bind_session_peer(&mut *store, &peer.public());
+        let warm = || {
+            drop(open_prepared(&store, &conversation));
+            let view = open_prepared(&store, &conversation);
+            let value = NetworkSyncStore::metadata(&*store, &view).unwrap();
+            assert!(value.fingerprint.is_some());
+            assert!(
+                NetworkSyncStore::probe_metadata(&*store, &conversation)
+                    .unwrap()
+                    .is_some()
+            );
+            value.fingerprint
+        };
+        let probe = || NetworkSyncStore::probe_metadata(&*store, &conversation).unwrap();
+        let expected = warm();
+        // Observe more changes than fit in the journal. Each successful hit
+        // must stand on a fresh pair of observations without touching SQL state.
+        let mut previous = store.history_sync_stamp(&conversation).unwrap().unwrap();
+        for i in 1..=35 {
+            refresh(i);
+            let stamp = store.history_sync_stamp(&conversation).unwrap().unwrap();
+            assert_ne!(previous, stamp);
+            previous = stamp;
+            let reads = READ_GUARDS.get();
+            let commits = node.storage.database().successful_write_commits();
+            assert_eq!(probe().and_then(|value| value.fingerprint), expected);
+            assert_eq!(READ_GUARDS.get() - reads, 2);
+            assert_eq!(node.storage.database().successful_write_commits(), commits);
+        }
+        for i in 36..=68 {
+            refresh(i);
+        }
+        assert!(probe().is_none(), "an unobserved journal gap must miss");
+        warm();
+        record(Announce::new_with_account(
+            &peer,
+            &peer_account,
+            "renamed",
+            9,
+        ));
+        assert!(probe().is_none(), "the requesting device is not unrelated");
+        warm();
+        record(Announce::new_post_office_with_account(
+            &other, &account, "office", 8,
+        ));
+        refresh(69);
+        assert!(probe().is_none(), "a reverted role change must miss");
+        warm();
+        refresh(70);
+        append(65);
+        assert!(probe().is_none(), "a rename cannot hide a new event");
+        assert_ne!(warm(), expected);
+        refresh(71);
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        assert!(probe().is_none(), "a rename cannot hide a policy change");
+    }
+
+    #[tokio::test]
+    async fn signed_availability_empty_cut_rechecks_policy_storage_and_new_chunks() {
+        let (_directory, node, peer, _, parent, file) =
+            dependent_file_authorization_fixture().await;
+        let author = crate::eventlog::Author::from_ed25519(node.identity.public().ed25519_pub);
+        let owner = node.serve_sync_store(&peer.public());
+        let mut store = owner.lock().unwrap();
+        NetworkSyncStore::bind_session_peer(&mut *store, &peer.public());
+        assert!(matches!(
+            store.file_availability(&parent, author, 1, 1).unwrap(),
+            FileAvailability::Unsupported
+        ));
+        let empty = |store: &GuardedSyncStore<'_>| {
+            let FileAvailability::Empty(view) =
+                store.file_availability(&file, author, 1, 1).unwrap()
+            else {
+                panic!("a window beyond the last local event must not need an outgoing plan");
+            };
+            assert!(view.exact_stamp().is_none());
+            assert!(view.preparation.lock().unwrap().selection.is_none());
+            view
+        };
+        let before = node.storage.database().successful_write_commits();
+        let first = empty(&store);
+        NetworkSyncStore::validate_view(&*store, &first).unwrap();
+        assert!(store.retain_file_export(first).unwrap().is_some());
+        assert!(store.take_ready_file_export(&file).unwrap().is_none());
+        assert_eq!(node.storage.database().successful_write_commits(), before);
+
+        let in_flight = empty(&store);
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        assert!(matches!(
+            NetworkSyncStore::validate_view(&*store, &in_flight),
+            Err(LogError::StaleCursor)
+        ));
+        assert!(matches!(
+            store.retain_file_export(in_flight),
+            Err(LogError::StaleCursor)
+        ));
+        let database = node.storage.database();
+        database
+            .transaction(|c| {
+                c.execute_batch("ALTER TABLE file_book_offers RENAME TO offline_offers")?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(store.file_availability(&file, author, 1, 1).is_err());
+        database
+            .transaction(|c| {
+                c.execute_batch("ALTER TABLE offline_offers RENAME TO file_book_offers")?;
+                Ok(())
+            })
+            .unwrap();
+
+        let previous = empty(&store);
+        node.log
+            .lock()
+            .unwrap()
+            .append_durable(Event::new(
+                &node.identity,
+                file,
+                2,
+                vec![],
+                2,
+                0,
+                EventKind::Message,
+                vec![7; 32],
+            ))
+            .unwrap();
+        // An old in-flight result cannot hide a new body on the next request.
+        drop(previous);
+        assert!(matches!(
+            store.file_availability(&file, author, 1, 1).unwrap(),
+            FileAvailability::Select
+        ));
+        let view = open_prepared(&store, &file);
+        prepare_export(&store, &view, &HashSet::new());
+        assert_eq!(
+            store.available_file_chunks(&view, author, 1, 1).unwrap(),
+            Some(vec![true])
+        );
+        // Serving a body opts the next window into the normal exporter.
+        // Even if that window is empty, only one probe can be bypassed.
+        assert!(
+            store
+                .export_file_chunk(&view, author, 1, usize::MAX)
+                .unwrap()
+                .is_some()
+        );
+        assert!(matches!(
+            store.file_availability(&file, author, 2, 1).unwrap(),
+            FileAvailability::Select
+        ));
+        let FileAvailability::Empty(old) = store.file_availability(&file, author, 2, 1).unwrap()
+        else {
+            panic!("the next slot has no local row");
+        };
+        node.log.lock().unwrap().drop_conversation(&file).unwrap();
+        assert!(matches!(
+            NetworkSyncStore::validate_view(&*store, &old),
+            Err(LogError::StaleCursor)
+        ));
+    }
+
+    #[tokio::test]
+    async fn returned_file_export_rechecks_appends_and_preserves_a_newer_checkout() {
+        let (_directory, node, peer, _, _, file) = dependent_file_authorization_fixture().await;
+        let owner = node.serve_sync_store(&peer.public());
+        let mut store = owner.lock().unwrap();
+        NetworkSyncStore::bind_session_peer(&mut *store, &peer.public());
+        let author = crate::eventlog::Author::from_ed25519(node.identity.public().ed25519_pub);
+        let prepare = |store: &GuardedSyncStore<'_>| {
+            let view = open_prepared(store, &file);
+            prepare_export(store, &view, &HashSet::new());
+            view
+        };
+        drop(prepare(&store)); // Complete any first-use metadata preparation.
+        let other = DeviceIdentity::generate();
+        let account = Account::generate();
+        let announce = |name: &str| {
+            let proof = Announce::new_with_account(&other, &account, name, 7);
+            node.remember_peer(&proof.public(), Some(&proof), "127.0.0.2".parse().unwrap())
+                .unwrap();
+        };
+        announce("before");
+        let old = prepare(&store);
+        let late = prepare(&store);
+        assert_eq!(
+            store.available_file_chunks(&old, author, 1, 1).unwrap(),
+            Some(vec![false])
+        );
+        // A new signed row arrives while two independent replies are in flight.
+        // A simultaneous unrelated refresh must not requalify that older cut.
+        announce("after");
+        node.log
+            .lock()
+            .unwrap()
+            .append_durable(Event::new(
+                &node.identity,
+                file,
+                2,
+                vec![],
+                2,
+                0,
+                EventKind::Message,
+                vec![7; 32],
+            ))
+            .unwrap();
+        assert!(store.retain_file_export(old).unwrap().is_none());
+        assert!(store.take_ready_file_export(&file).unwrap().is_none());
+
+        let fresh = prepare(&store);
+        assert_eq!(
+            store.available_file_chunks(&fresh, author, 1, 1).unwrap(),
+            Some(vec![true])
+        );
+        assert!(store.retain_file_export(fresh).unwrap().is_none());
+        assert!(store.retain_file_export(late).unwrap().is_some());
+        let (current, ready) = store.take_ready_file_export(&file).unwrap().unwrap();
+        assert!(ready);
+        assert_eq!(
+            store.available_file_chunks(&current, author, 1, 1).unwrap(),
+            Some(vec![true])
+        );
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        assert!(matches!(
+            store.retain_file_export(current),
+            Err(LogError::StaleCursor)
+        ));
+        assert!(store.take_ready_file_export(&file).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn ready_file_export_shares_only_the_final_checkout_stamp() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let (_directory, node, peer, _, _, file) = dependent_file_authorization_fixture().await;
+        let owner = node.serve_sync_store(&peer.public());
+        let mut store = owner.lock().unwrap();
+        NetworkSyncStore::bind_session_peer(&mut *store, &peer.public());
+        assert!(store.take_ready_file_export(&file).unwrap().is_none());
+        // The first preparation may advance the raw control index.
+        drop(open_prepared(&store, &file));
+        let view = open_prepared(&store, &file);
+        assert!(store.retain_custody_view(view).unwrap().is_none());
+        let (view, ready) = store.take_ready_file_export(&file).unwrap().unwrap();
+        assert!(!ready, "checkout alone does not prepare an export");
+        prepare_export(&store, &view, &HashSet::new());
+        assert!(store.retain_custody_view(view).unwrap().is_none());
+
+        let (stamps, checks) = store.qualification_counts();
+        let before = READ_GUARDS.get();
+        let (view, ready) = store.take_ready_file_export(&file).unwrap().unwrap();
+        assert!(ready);
+        let (after, validated) = store.qualification_counts();
+        assert_eq!(
+            (
+                after - stamps,
+                validated - checks,
+                READ_GUARDS.get() - before
+            ),
+            (2, 2, 7),
+            "activation, two independent observation pairs and both live checks"
+        );
+        let author = crate::eventlog::Author::from_ed25519(node.identity.public().ed25519_pub);
+        assert_eq!(
+            store.available_file_chunks(&view, author, 0, 2).unwrap(),
+            Some(vec![true, false])
+        );
+        assert!(store.retain_custody_view(view).unwrap().is_none());
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        assert!(store.take_ready_file_export(&file).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn participant_network_chunk_bitmap_requires_one_admission_and_a_final_live_check() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let (_directory, node, peer, _, _, file) = dependent_file_authorization_fixture().await;
+        let owner = node.sync_store(&peer.public());
+        let store = owner.lock().unwrap();
+        let upload = store.open_history_upload(&file).unwrap();
+        prepare_upload(&store, &upload);
+        let view = &upload.view;
+        prepare_export(&store, view, &HashSet::new());
+        let author = crate::eventlog::Author::from_ed25519(node.identity.public().ed25519_pub);
+        let (_, before) = store.qualification_counts();
+        let guards = READ_GUARDS.get();
+        let answer = store.available_file_chunks(view, author, 0, 2).unwrap();
+        assert_eq!(answer, Some(vec![true, false]));
+        assert_eq!(store.qualification_counts().1, before + 1);
+        assert_eq!(
+            READ_GUARDS.get() - guards,
+            2,
+            "admission plus selected headers"
+        );
+        drop(store);
+
+        // As in the serving session, reacquire the store after selection.
+        // The selected bits must never survive a policy change as authority.
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        let store = owner.lock().unwrap();
+        assert!(matches!(
+            NetworkSyncStore::validate_view(&*store, view),
+            Err(LogError::StaleCursor)
+        ));
+        assert_eq!(store.qualification_counts().1, before + 2);
+        assert!(matches!(
+            store.available_file_chunks(view, author, 0, 2),
+            Err(LogError::StaleCursor)
+        ));
+    }
+
+    #[tokio::test]
+    async fn participant_network_chunk_export_checks_live_offers_and_fails_closed() {
+        use crate::node::filebook::indexed::OFFER_PAGE_QUERIES;
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let (_directory, node, peer, _, parent, file) =
+            dependent_file_authorization_fixture().await;
+        let owner = node.sync_store(&peer.public());
+        let store = owner.lock().unwrap();
+        let view = open_prepared(&store, &file);
+        prepare_export(&store, &view, &HashSet::new());
+        let author = crate::eventlog::Author::from_ed25519(node.identity.public().ed25519_pub);
+        let export = || store.export_file_chunk(&view, author, 0, usize::MAX);
+        assert!(!node.has_file_scope(parent).unwrap());
+        assert!(node.has_file_scope(file).unwrap());
+        let guards = READ_GUARDS.get();
+        let before = store.qualification_counts().1;
+        assert!(export().unwrap().is_some());
+        assert_eq!(
+            READ_GUARDS.get() - guards,
+            4,
+            "admission, header, body and final check"
+        );
+        assert_eq!(store.qualification_counts().1 - before, 2);
+
+        let supports = |id| NetworkSyncStore::supports_file_chunk_scope(&*store, &id);
+        let queries = OFFER_PAGE_QUERIES.get();
+        assert!(supports(file).unwrap());
+        assert_eq!(OFFER_PAGE_QUERIES.get(), queries, "warm request preflight");
+        assert!(!supports(parent).unwrap(), "a different file must miss");
+        assert_eq!(OFFER_PAGE_QUERIES.get() - queries, 1);
+        assert!(node.has_file_scope(file).unwrap());
+        assert_eq!(OFFER_PAGE_QUERIES.get() - queries, 2, "ordinary scope read");
+        assert!(
+            store
+                .available_file_chunks(&view, author, 0, 1)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(OFFER_PAGE_QUERIES.get() - queries, 3, "live admission");
+
+        // Even a warm, prepared view has to read the requested file again.
+        let database = node.storage.database();
+        database
+            .transaction(|c| {
+                c.execute_batch("ALTER TABLE file_book_offers RENAME TO offline_offers")?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(supports(file).is_err());
+        assert!(export().is_err());
+        assert!(store.available_file_chunks(&view, author, 0, 1).is_err());
+        assert!(node.has_file_scope(file).is_err());
+        database
+            .transaction(|c| {
+                c.execute_batch("ALTER TABLE offline_offers RENAME TO file_book_offers")?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(export().unwrap().is_some());
+        database
+            .transaction(|c| {
+                assert!(
+                    c.execute(
+                        "DELETE FROM file_book_offers WHERE file=?1",
+                        [file.as_bytes().as_slice()]
+                    )? > 0
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert!(!supports(file).unwrap());
+        assert!(!node.has_file_scope(file).unwrap());
+        assert!(matches!(export(), Err(LogError::StaleCursor)));
+        assert!(matches!(
+            store.available_file_chunks(&view, author, 0, 1),
+            Err(LogError::StaleCursor)
+        ));
+    }
+
+    #[tokio::test]
     async fn participant_network_unrelated_profile_compaction_preserves_prepared_file_authorization()
      {
         let (_directory, node, peer, peer_account, parent, file) =
@@ -4945,7 +6229,8 @@ mod tests {
 
     #[tokio::test]
     async fn participant_network_file_scope_revisions_follow_each_owner_and_reject_stale_account() {
-        let (_directory, node, peer, _, parent, _) = dependent_file_authorization_fixture().await;
+        let (_directory, node, peer, _, parent, file) =
+            dependent_file_authorization_fixture().await;
         let database = node.storage.database();
         database
             .transaction(|c| {
@@ -5047,6 +6332,11 @@ mod tests {
             Ok(())
         }).unwrap();
         assert!(matches!(observe(), Err(LogError::StaleCursor)));
+        let store = owner.lock().unwrap();
+        assert!(matches!(
+            NetworkSyncStore::supports_file_chunk_scope(&*store, &file),
+            Err(LogError::StaleCursor)
+        ));
         assert!(matches!(
             node.file_scope_revision(),
             Err(LogError::StaleCursor)
@@ -5548,6 +6838,67 @@ mod tests {
             .source_revision()
             .unwrap();
         let generation = node.privacy.generation.load(Ordering::SeqCst);
+        let other = DeviceIdentity::generate();
+        let other_account = Account::generate();
+        let record = |announcement: &Announce| {
+            node.privacy
+                .state
+                .write()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .proofs
+                .record(announcement)
+                .unwrap();
+        };
+        record(&Announce::new_with_account(
+            &other,
+            &other_account,
+            "Other",
+            7,
+        ));
+        assert!(matches!(
+            NetworkSyncStore::validate_view(&*store, &view),
+            Err(LogError::StaleCursor)
+        ));
+        let view = open_prepared(&store, &conversation);
+        let preparing = NetworkSyncStore::open_view(&*store, &conversation).unwrap();
+        for (name, port) in [("Renamed", 7), ("Renamed", 8), ("Other", 7)] {
+            let before = store.history_sync_stamp(&conversation).unwrap().unwrap();
+            record(&Announce::new_with_account(
+                &other,
+                &other_account,
+                name,
+                port,
+            ));
+            assert!(
+                NetworkSyncStore::validate_view(&*store, &view).is_ok(),
+                "an unrelated route refresh must preserve the prepared selection"
+            );
+            NetworkSyncStore::validate_view(&*store, &preparing).unwrap();
+            assert!(store.history_sync_stamp(&conversation).unwrap().unwrap() != before);
+        }
+        NetworkSyncStore::prepare_view_step(&*store, &preparing, PreparationBudget::default())
+            .unwrap();
+        assert_eq!(collect(&store, &view, &HashSet::new()), vec![event.id]);
+        record(&Announce::new_post_office_with_account(
+            &other,
+            &other_account,
+            "Office",
+            8,
+        ));
+        // A role change must remain visible even if the next record reverts it.
+        record(&Announce::new_with_account(
+            &other,
+            &other_account,
+            "Other",
+            7,
+        ));
+        assert!(matches!(
+            NetworkSyncStore::validate_view(&*store, &view),
+            Err(LogError::StaleCursor)
+        ));
+        let view = open_prepared(&store, &conversation);
         let rehomed = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
         node.privacy
             .state
@@ -5723,10 +7074,11 @@ mod control_publication_tests {
             device: peer.public(),
             account: Some(peer_account.account_id()),
         };
-        node.delivery_control_ids
-            .lock()
-            .unwrap()
-            .insert(receipt.id, binding.clone());
+        node.delivery_control_ids.lock().unwrap().insert(
+            &node.identity.public(),
+            receipt.id,
+            binding.clone(),
+        );
         // Pause cancellation at its real publication window: the generation is
         // already new, while the previously authorized control map is visible.
         node.privacy.generation.fetch_add(1, Ordering::SeqCst);
@@ -5814,13 +7166,39 @@ mod control_publication_tests {
             NetworkSyncStore::metadata(&*store, &empty).unwrap().count,
             0
         );
+        // A different conversation has no use for this control binding.
+        let unrelated = open_prepared(&store, &original_conversation);
+        let preparing = NetworkSyncStore::open_view(&*store, &original_conversation).unwrap();
+        let before = store
+            .history_sync_stamp(&original_conversation)
+            .unwrap()
+            .unwrap();
         // Recovery publishes an individual binding without rewriting event source.
+        node.delivery_control_ids.lock().unwrap().insert(
+            &node.identity.public(),
+            receipt.id,
+            binding,
+        );
+        assert!(matches!(
+            NetworkSyncStore::validate_view(&*store, &empty),
+            Err(LogError::StaleCursor)
+        ));
+        NetworkSyncStore::validate_view(&*store, &unrelated).unwrap();
+        NetworkSyncStore::validate_view(&*store, &preparing).unwrap();
+        assert_ne!(
+            store
+                .history_sync_stamp(&original_conversation)
+                .unwrap()
+                .unwrap(),
+            before,
+            "persistent history certificates keep the full control revision"
+        );
         node.delivery_control_ids
             .lock()
             .unwrap()
-            .insert(receipt.id, binding);
+            .replace(Default::default());
         assert!(matches!(
-            NetworkSyncStore::validate_view(&*store, &empty),
+            NetworkSyncStore::validate_view(&*store, &unrelated),
             Err(LogError::StaleCursor)
         ));
     }
@@ -5868,6 +7246,17 @@ mod control_publication_tests {
             .unwrap();
         let owner = node.sync_store(&peer.public());
         let store = owner.lock().unwrap();
+        let before = READ_GUARDS.get();
+        let stamps = HISTORY_STAMPS.get();
+        for _ in 0..8 {
+            assert!(
+                NetworkSyncStore::probe_metadata(&*store, &conversation)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert_eq!(READ_GUARDS.get(), before);
+        assert_eq!(HISTORY_STAMPS.get(), stamps);
         let cold = open_prepared(&store, &conversation);
         assert!(
             cold.metadata_stamp.is_none(),
@@ -5906,12 +7295,40 @@ mod control_publication_tests {
             NetworkSyncStore::metadata(&*store, &current).unwrap().count,
             2
         );
+        // Each return validates the view. Only the test diagnostic takes
+        // a stamp, with no second stamp to insert an already cached entry.
+        let (stamps, checks) = store.qualification_counts();
+        for _ in 0..8 {
+            assert_eq!(
+                NetworkSyncStore::metadata(&*store, &current).unwrap().count,
+                2
+            );
+        }
+        assert_eq!(store.qualification_counts(), (stamps + 8, checks + 8));
+        use crate::storage::database::observations::READ_GUARDS;
+        let before = READ_GUARDS.get();
+        let stamps = HISTORY_STAMPS.get();
+        for _ in 0..8 {
+            assert_eq!(
+                NetworkSyncStore::probe_metadata(&*store, &conversation)
+                    .unwrap()
+                    .unwrap()
+                    .count,
+                2
+            );
+        }
+        assert_eq!(READ_GUARDS.get() - before, 16);
+        assert_eq!(HISTORY_STAMPS.get() - stamps, 8);
+        append(3);
         assert_eq!(
+            NetworkSyncStore::metadata(&*store, &current).unwrap().count,
+            2,
+            "the cached entry cannot upgrade an older finite view"
+        );
+        assert!(
             NetworkSyncStore::probe_metadata(&*store, &conversation)
                 .unwrap()
-                .unwrap()
-                .count,
-            2
+                .is_none()
         );
     }
 
@@ -5957,6 +7374,7 @@ mod control_publication_tests {
         );
         let mut other_transport = peer.public();
         other_transport.x25519_pub = DeviceIdentity::generate().public().x25519_pub;
+        let prior = HISTORY_STAMPS.get();
         for other in [other_transport, DeviceIdentity::generate().public()] {
             assert!(
                 NetworkSyncStore::probe_metadata(
@@ -5979,6 +7397,7 @@ mod control_publication_tests {
                 "inbound and pull-only stores have separate authority"
             );
         }
+        assert_eq!(HISTORY_STAMPS.get(), prior, "no candidate in those scopes");
         let control = Event::new(
             &node.identity,
             ConversationId::new([217; 32]),
@@ -6163,6 +7582,14 @@ mod control_publication_tests {
         assert!(cache.get_paged(&stamp(0)).is_some());
         assert!(cache.get_paged(&stamp(1)).is_none());
         assert!(cache.get_paged(&stamp(200)).is_some());
+        // A probe can wait for live authority while a concurrent publisher
+        // replaces the same scope. Refresh may not roll that publisher back.
+        let (previous, _) = cache.paged_candidate(&scope(false)).unwrap();
+        cache.insert_paged(Some(scope(false)), stamp(201), metadata);
+        cache.refresh_paged(&scope(false), &previous, stamp(202).into());
+        assert!(cache.get_paged(&stamp(201)).is_some());
+        assert!(cache.get_paged(&stamp(202)).is_none());
+        assert_eq!(cache.len(), 2);
     }
 
     /// Exercise fresh store wrappers on both sides of an authenticated equal-FP
@@ -6519,7 +7946,9 @@ mod control_publication_tests {
                 seq,
                 0,
                 EventKind::Message,
-                vec![7; 2048],
+                // Exercise both short prefix checks and header-only rows
+                // on the private serving path, including requalification.
+                vec![7; if seq % 16 < 10 { 128 } else { 2048 }],
             );
             let id = event.id;
             node.log.lock().unwrap().append_durable(event).unwrap();

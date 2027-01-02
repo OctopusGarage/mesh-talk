@@ -97,8 +97,8 @@ certify that machine's network capability. Windows gates explicitly use Bash;
 opening a script through a file association does not establish execution.
 
 Mutation testing uses pinned cargo-mutants 27.1.0 and examines all Rust workspace
-members on daily and manual runs. PR, push and merge-queue runs validate the pinned
-runner with real fixture crates; they do not sample product mutations. See the
+members on daily and manual runs. PRs and merge groups validate the pinned
+runner with real fixture crates. Ordinary main pushes have no mutation trigger. See the
 [mutation execution policy](testing-feedback-loop.md) for ownership and budgets.
 Each broad run rotates through one of 256 round-robin samples. The existing
 [mutation evidence owner](../scripts/release/mutation-evidence.mjs) partitions

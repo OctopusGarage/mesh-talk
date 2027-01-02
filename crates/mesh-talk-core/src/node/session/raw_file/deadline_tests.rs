@@ -2,6 +2,10 @@ use super::*;
 use crate::file::{FileKind, FileManifestV2, FileManifestV3, FileManifestV4, FileManifestV6};
 use crate::identity::device::DeviceIdentity;
 use crate::transport::plain_file::ReceiveFile;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -11,6 +15,7 @@ const LARGE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const SMALL_BYTES: u64 = 4 * RANGE_BYTES as u64;
 
 struct Exchange {
+    sent_bytes: Arc<AtomicU64>,
     channel: SecureChannel<TcpStream>,
     manifest: AnyManifest,
     confirmed: mpsc::UnboundedReceiver<u32>,
@@ -66,7 +71,9 @@ impl Exchange {
             .unwrap();
         let expected = author.public();
         let (progress, confirmed) = mpsc::unbounded_channel();
+        let sent_bytes = Arc::new(AtomicU64::new(0));
         let sender = tokio::spawn({
+            let meter = sent_bytes.clone();
             let manifest = manifest.clone();
             async move {
                 let (stream, _) = listener.accept().await.unwrap();
@@ -79,6 +86,7 @@ impl Exchange {
                     &mut channel,
                     &manifest,
                     TransferFiles {
+                        meter: Some(&meter),
                         body: &body,
                         index: &index,
                         index_offset: 0,
@@ -101,6 +109,7 @@ impl Exchange {
             .await
             .unwrap();
         Self {
+            sent_bytes,
             channel,
             manifest,
             confirmed,
@@ -189,6 +198,19 @@ async fn advance(duration: Duration) {
     tokio::time::pause();
     tokio::time::advance(duration).await;
     tokio::time::resume();
+}
+
+#[tokio::test]
+async fn replica_meter_counts_repeated_payloads_but_not_control_frames() {
+    for feedback in [false, true] {
+        let mut exchange = Exchange::start(SMALL_BYTES, feedback).await;
+        let bytes = exchange.sent_bytes.clone();
+        assert_eq!(bytes.load(Ordering::Relaxed), 0);
+        exchange.ranges(vec![0]).await;
+        exchange.ranges(vec![0, 1]).await;
+        exchange.finish().await;
+        assert_eq!(bytes.load(Ordering::Relaxed), 3 * u64::from(RANGE_BYTES));
+    }
 }
 
 #[tokio::test]

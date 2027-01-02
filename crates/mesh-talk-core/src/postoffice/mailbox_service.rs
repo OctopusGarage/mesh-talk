@@ -70,12 +70,13 @@ pub(crate) async fn serve<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         return Ok(Served::Handled(reply.scope));
     }
     if let Some(scope) = probe_scope(bytes) {
-        // Validate current role availability even for capability probes. This
-        // reads only fixed metadata and does not trigger a fingerprint build.
+        // Advertise the extension against one current role observation.
+        // Creating the first event during negotiation cannot stale a view
+        // that will never be used for the subsequent delta request.
         let office = store.lock().expect("relay store lock not poisoned").clone();
-        use crate::eventlog::sync::network::NetworkSyncStore;
-        let view = office.open_view(&scope)?;
-        office.validate_view(&view)?;
+        office
+            .state
+            .check_mailbox_probe_at(&scope, super::network::unix_now())?;
         let response = if super::opaque::RelayMailbox::short_expiry(&scope).is_some() {
             Frame::ShortRetentionSupported {
                 conversation: scope,

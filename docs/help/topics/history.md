@@ -30,6 +30,39 @@ If the peer is offline or the request is still preparing, choose **Retry history
 Closing the dialog or switching conversations discards pending results from the
 old view. In an account conversation this dialog reads the history already on this device. Linked-device sync can add eligible messages to that local history.
 
+## Copy messages
+
+Right-click a text message and choose **Copy** to copy the whole message.
+To copy just a passage, highlight it first and right-click inside the selection.
+You can also focus the message and press Shift+F10.
+
+To copy several messages, choose **Select messages**, check the messages,
+then choose **Copy** in the selection toolbar. Text and code are separated
+by line breaks in conversation order, regardless of the order you checked them.
+Copy is available only when every checked message is still loaded and has
+visible, eligible text. Uncheck attachments or unavailable messages to continue.
+
+## Flag a message for follow-up
+
+On desktop, hover over a message and select the flag, or choose **Flag for
+follow-up** from its menu. The flag fills in when the marker is saved.
+You can flag messages in direct and group conversations. Temporary chats,
+hidden or protected content and messages still being sent are excluded.
+
+Select the flag beside search to open **Follow-ups**. Choose an entry to
+see the original in context. Use **Jump to latest messages** to resume the
+live conversation.
+Opening a message or replying keeps the flag. Select its filled flag or the
+circle in the list to mark it done. **Undo** is available briefly while
+the original is accessible. Choose **Back** to return to your conversation list.
+When you finish the last item, the conversation list returns automatically
+and the flag beside search disappears.
+
+Only you can see the list on this device. It holds up to 1,024 markers,
+newest first. A flag saves the location alone. If you cannot access the
+original, you can still remove the marker. For content you want to keep
+independently of ordinary history, see [Favorites](favorites.md).
+
 ## Follow a reply
 
 Replies show their quoted context beneath the main bubble, with the original

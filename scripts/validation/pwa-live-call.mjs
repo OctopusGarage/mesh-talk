@@ -15,15 +15,17 @@ import { join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { createSocket } from "node:dgram";
 import { setTimeout as delay } from "node:timers/promises";
-import { createRequire } from "node:module";
 import {
   chromium,
   devices,
 } from "../../frontend/node_modules/playwright/index.mjs";
-import { prepareOffice, officeModules, nativeOfficeAdapter } from "./pwa-office-fixture.mjs";
-const { Miniflare } = createRequire(
-  new URL("../../services/public-post-office/package.json", import.meta.url),
-)("miniflare");
+import {
+  nativeOfficeAdapter,
+  officeModules,
+  prepareOffice,
+  startOfficeRuntime,
+} from "./pwa-office-fixture.mjs";
+
 const site = resolve(process.argv[2] ?? "tmp/site", "pwa");
 const root = await mkdtemp(resolve("tmp/live-call-"));
 let server, worker, native, exited, relay, stopped;
@@ -193,10 +195,8 @@ try {
     await writeFile(issuerFile, JSON.stringify(issuer), { mode: 0o600 });
   }
   if (!nativePublic) {
-    worker = endpoint.worker = new Miniflare({
-      ...(await officeModules()),
-      compatibilityDate: "2026-07-01",
-      durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
+    worker = endpoint.worker = startOfficeRuntime({
+      source: await officeModules(),
       bindings: {
         ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
         ACCOUNT_KEYS: account,
@@ -647,13 +647,35 @@ try {
     });
   }
   if (relayTest) {
-    for (const page of pages) {
-      assert.deepEqual(await page.evaluate(async () => {
+    // A peer-reflexive candidate describes how ICE learned the address.
+    // Verify both ends of the selected transport, including the actual TURN
+    // allocation, before accepting that label. Never print endpoint values.
+    const pairs = await Promise.all(pages.map(page =>
+      page.evaluate(async () => {
         const stats = await window.connection.getStats();
         const transport = [...stats.values()].find((row) => row.selectedCandidatePairId);
         const pair = stats.get(transport.selectedCandidatePairId);
-        return [stats.get(pair.localCandidateId).candidateType, stats.get(pair.remoteCandidateId).candidateType];
-      }), ["relay", "relay"]);
+        const endpoint = id => {
+          const { candidateType, address, port, protocol } = stats.get(id);
+          return { type: candidateType, address, port, protocol };
+        };
+        return {
+          policy: window.connection.getConfiguration().iceTransportPolicy,
+          local: endpoint(pair.localCandidateId),
+          remote: endpoint(pair.remoteCandidateId),
+        };
+      })
+    ));
+    assert.equal(pairs.length, 2);
+    for (const [i, { policy, local, remote }] of pairs.entries()) {
+      assert.equal(policy, "relay");
+      assert.equal(local.type, "relay");
+      assert.ok(remote.type === "relay" || remote.type === "prflx");
+      const other = pairs[1 - i].local;
+      assert.ok(remote.address && remote.address === other.address &&
+        remote.port > 0 && remote.port === other.port &&
+        remote.protocol && remote.protocol === other.protocol,
+        "Remote ICE endpoint did not match the peer's selected relay");
     }
     nat?.check(true);
     console.log("Verified relay-only selected ICE pairs and advancing audio on both phones.");

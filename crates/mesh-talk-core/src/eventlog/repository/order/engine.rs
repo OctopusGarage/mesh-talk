@@ -19,6 +19,15 @@ pub(super) const TAIL_SQL: &str =
        AND commit_ordinal>CAST(?3 AS INTEGER)
      ORDER BY commit_ordinal LIMIT 1";
 
+impl OrderWorkBudget {
+    pub(crate) fn validate(self) -> Result<(), LogError> {
+        if self.vertices == 0 || self.edges == 0 || self.bytes < VERTEX_BYTES {
+            return Err(LogError::InvalidPageBudget);
+        }
+        Ok(())
+    }
+}
+
 impl EventRepository {
     pub(crate) fn order_step(
         &self,
@@ -26,9 +35,7 @@ impl EventRepository {
         kind: CausalOrder,
         budget: OrderWorkBudget,
     ) -> Result<OrderStep, LogError> {
-        if budget.vertices == 0 || budget.edges == 0 || budget.bytes < VERTEX_BYTES {
-            return Err(LogError::InvalidPageBudget);
-        }
+        budget.validate()?;
         self.database.transaction(|c| {
             let started = std::time::Instant::now();
             self.order_step_on(c, conv, kind, budget, || {

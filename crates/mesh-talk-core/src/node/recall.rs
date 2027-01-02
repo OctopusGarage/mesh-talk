@@ -453,13 +453,12 @@ impl Node {
         use futures_util::stream::{self, StreamExt};
         use mesh_talk_protocol::plain_custody::{Frame, Withdrawal};
         let now = now_millis();
-        if self
+        let demand = self
             .recalls
             .lock()
             .expect("recall lock")
-            .expire_withdrawals(now)
-            .is_err()
-        {
+            .prepare_withdrawals(now);
+        if !matches!(demand, Ok(true)) {
             return;
         }
         let mut relays = {

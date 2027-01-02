@@ -27,6 +27,7 @@ fn main() {
         println!("cargo:rerun-if-changed=macos/LinkedDesktop.m");
         println!("cargo:rerun-if-changed=macos/SelectionOverlay.m");
         println!("cargo:rerun-if-changed=macos/PermissionGuide.m");
+        println!("cargo:rerun-if-changed=macos/PermissionSigning.m");
         println!("cargo:rustc-link-arg=-Wl,-weak_framework,ScreenCaptureKit");
         let mut picker = cc::Build::new();
         picker
@@ -35,6 +36,7 @@ fn main() {
             .file("macos/LinkedDesktop.m")
             .file("macos/SelectionOverlay.m")
             .file("macos/PermissionGuide.m")
+            .file("macos/PermissionSigning.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("mesh_media_picker");
@@ -57,6 +59,7 @@ fn main() {
         );
         println!("cargo:rustc-link-arg={path}");
         for framework in [
+            "Security",
             "Photos",
             "ImageIO",
             "AVFoundation",

@@ -1942,6 +1942,7 @@ pub(in crate::node) mod tests {
     async fn reference_self_control_over_noise(input: AccountSelfControlInput, hold_request: bool) {
         let pending = input != AccountSelfControlInput::Leave;
         let accepted_after = input == AccountSelfControlInput::Accept;
+        use crate::node::account_group::{ColdReferencePair, advertise_configured_peer};
         use crate::node::{
             AccountDevice, AccountDocumentDomain, AccountGroupOperationPhase, SyncCategory,
         };
@@ -2413,11 +2414,7 @@ pub(in crate::node) mod tests {
                     && left.user_id() != reference.user_id()
                     && right.user_id() != reference.user_id()
                 {
-                    left.roster.lock().unwrap().update(
-                        &right.signed_announce("Self control peer", address.port()),
-                        address.ip(),
-                        &left.user_id(),
-                    );
+                    advertise_configured_peer(left, right, *address);
                 }
             }
         }
@@ -2448,6 +2445,26 @@ pub(in crate::node) mod tests {
         } else {
             source.publish_account_group_access_for(group);
         }
+        let (online, offline_index) = match &extra {
+            Some(extra) if extra.user_id() < source.user_id() => (extra.clone(), Some(0)),
+            Some(_) => (source.clone(), Some(3)),
+            None => (source.clone(), None),
+        };
+        *selected_trace_peer.lock().unwrap() = Some(online.identity.public());
+        // A failed startup Wake can cool the result route for longer than the
+        // entire public convergence budget. Keep both listeners and all pulls
+        // live, but release the two publishers only on the final topology.
+        let wake_pair = ColdReferencePair::install(&reference, &online);
+        let mut wake_starts = Vec::new();
+        let mut launch = |node: &std::sync::Arc<Node>, listener| {
+            if std::sync::Arc::ptr_eq(node, &online) || std::sync::Arc::ptr_eq(node, &reference) {
+                let (start, gate) = tokio::sync::oneshot::channel();
+                wake_starts.push(start);
+                tokio::spawn(node.clone().run_accept_loop_with_wake_gate(listener, gate))
+            } else {
+                tokio::spawn(node.clone().run_accept_loop(listener))
+            }
+        };
         let mut handles = Vec::new();
         let mut reference_listener = None;
         for (index, ((_, node), listener)) in nodes.iter().zip(listeners).enumerate() {
@@ -2455,15 +2472,9 @@ pub(in crate::node) mod tests {
                 reference_listener = Some(listener);
                 handles.push(None);
             } else {
-                handles.push(Some(tokio::spawn(node.clone().run_accept_loop(listener))));
+                handles.push(Some(launch(node, listener)));
             }
         }
-        let (online, offline_index) = match &extra {
-            Some(extra) if extra.user_id() < source.user_id() => (extra.clone(), Some(0)),
-            Some(_) => (source.clone(), Some(3)),
-            None => (source.clone(), None),
-        };
-        *selected_trace_peer.lock().unwrap() = Some(online.identity.public());
         let offline = offline_index.map(|index| nodes[index].1.clone());
         let offline_public = offline.as_ref().map(|node| node.identity.public());
         let archive_source = if pending { &owner } else { &source };
@@ -2569,19 +2580,11 @@ pub(in crate::node) mod tests {
                         left.identity.public() != *public && right.identity.public() != *public
                     })
                 {
-                    left.roster.lock().unwrap().update(
-                        &right.signed_announce("Self control peer", address.port()),
-                        address.ip(),
-                        &left.user_id(),
-                    );
+                    advertise_configured_peer(left, right, *address);
                 }
             }
         }
-        handles[1] = Some(tokio::spawn(
-            reference
-                .clone()
-                .run_accept_loop(reference_listener.take().unwrap()),
-        ));
+        handles[1] = Some(launch(&reference, reference_listener.take().unwrap()));
         let kind = input.operation().kind();
         // The requester must consume the executor's signed Control input.
         // The executor already owns canonical membership; before admission the
@@ -2691,6 +2694,18 @@ pub(in crate::node) mod tests {
                 trace.lock().unwrap().iter().cloned().collect::<Vec<_>>(),
                 *readiness_prefix.lock().unwrap())
         }).await;
+        for start in wake_starts {
+            start
+                .send(())
+                .expect("self-control host retired before Wake startup");
+        }
+        wait_self_control_noise_diagnosed(
+            readiness_deadline,
+            || wake_pair.ready() && readiness().into_iter().all(|ready| ready),
+            || "both self-control publishers must receive a WakeAck from the exact sibling while the final topology is ready".into(),
+        )
+        .await;
+        drop(wake_pair);
         eprintln!(
             "self control readiness completed chosen_online={online_label} readiness_elapsed_ms={} ready_role_caps_forward_reverse_old_requester_control_executor_protocol_route={:?} trace_omitted={} bounded_trace={:?}",
             readiness_started.elapsed().as_millis(),

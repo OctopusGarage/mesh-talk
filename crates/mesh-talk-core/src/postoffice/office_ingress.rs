@@ -67,6 +67,16 @@ impl OfficeIngress {
     /// The pinned account inventory owns membership. An absent route keeps
     /// its boundary for one retention window so reconnection can resume it.
     pub fn reconcile_inventory(&self, mailboxes: &[[u8; 32]]) -> Result<(), LogError> {
+        self.reconcile_inventory_exports(mailboxes).map(drop)
+    }
+
+    /// Return the already activated, ungated scopes of this exact inventory.
+    /// A hint for live routing only. Export still checks the current grant,
+    /// exclusions and cursor before each submission.
+    pub fn reconcile_inventory_exports(
+        &self,
+        mailboxes: &[[u8; 32]],
+    ) -> Result<HashSet<[u8; 32]>, LogError> {
         if mailboxes.len() > MAX_ACCOUNT_ROUTES {
             return Err(LogError::InvalidPageBudget);
         }
@@ -115,7 +125,17 @@ impl OfficeIngress {
                     return Err(LogError::RelayCapacityUnavailable);
                 }
             }
-            Ok(())
+            // Local work is bounded by MAX_SCOPES. Restore in this
+            // transaction so a slow first remote page cannot hide every
+            // previously authorized mailbox after a process restart.
+            let mut ready = db.prepare_cached(
+                "SELECT substr(i.scope,65,32) FROM office_account_inventory i
+                 JOIN office_export_checkpoint e ON e.scope=i.scope
+                 LEFT JOIN office_export_activation a ON a.scope=i.scope
+                 WHERE substr(i.scope,1,64)=?1 AND i.absent_since IS NULL AND a.scope IS NULL",
+            )?;
+            let scopes = ready.query_map([owner], |row| row.get::<_, [u8; 32]>(0))?;
+            Ok(scopes.collect::<Result<HashSet<_>, _>>()?)
         })
     }
 
@@ -257,6 +277,28 @@ impl OfficeIngress {
                 .query_row(params![self.scope.as_slice(), id.as_slice()], |row| {
                     row.get(0)
                 })?)
+        })
+    }
+
+    /// A verified deposit ahead of the cursor belongs only to this exact upstream.
+    /// The regular scan consumes the marker, or retention removes it with the row.
+    pub fn exported_ahead(&self, id: &[u8; 32], cursor: i64) -> Result<(), LogError> {
+        self.profile.database().transaction(|db| {
+            if self.export_cursor_on(db)? < cursor {
+                db.prepare_cached(
+                    "INSERT OR IGNORE INTO office_export_echo(scope,domain,id)
+                     SELECT ?1,domain,id FROM retained_events
+                     WHERE domain=?2 AND id=?3 AND conversation=?4 AND commit_ordinal=?5",
+                )?
+                .execute(params![
+                    self.scope.as_slice(),
+                    RELAY_EVENTS.0.as_slice(),
+                    id.as_slice(),
+                    &self.scope[64..],
+                    cursor.checked_sub(1).ok_or(LogError::StaleCursor)?
+                ])?;
+            }
+            Ok(())
         })
     }
 

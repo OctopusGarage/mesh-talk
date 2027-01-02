@@ -31,6 +31,84 @@ fn event(identity: &DeviceIdentity, conversation: ConversationId, seq: u64) -> E
 }
 
 #[test]
+fn mailbox_probe_qualifies_once_and_first_delivery_needs_no_stable_view() {
+    use rusqlite::StatementStatus;
+    let (_root, state, identity) = fixture();
+    let conv = ConversationId::new([1; 32]);
+    let db = state.profile.database();
+    let measure = || {
+        db.read(|c| {
+            let runs = |sql| -> rusqlite::Result<_> {
+                Ok(c.prepare_cached(sql)?.reset_status(StatementStatus::Run))
+            };
+            let arrivals = runs(
+                "SELECT first_seen,touched,pending FROM relay_mailboxes WHERE domain=?1 AND conversation=?2",
+            )?;
+            let views = runs("SELECT next_commit FROM event_domains WHERE domain=?1")?;
+            let cutoffs = runs("SELECT expired_cutoff FROM relay_runtime WHERE singleton=1")?;
+            Ok((arrivals, views, cutoffs, c.total_changes()))
+        })
+        .unwrap()
+    };
+    let first = event(&identity, conv, 1);
+    for populated in [false, true] {
+        let bodies = state.body_read_counts();
+        let (_, _, _, before) = measure();
+        state.check_mailbox_probe_at(&conv, 10).unwrap();
+        assert_eq!(measure(), (1, 0, 1, before));
+        assert_eq!(state.body_read_counts(), bodies);
+
+        // Contrast with a finite history view, which really does need a
+        // stable arrival binding and must reject a first delivery in between.
+        let view = state.network_view_at(&conv, 10).unwrap();
+        state.network_validate_at(&view, 10).unwrap();
+        assert_eq!(measure(), (2, 1, 2, before));
+        if !populated {
+            state.record(&first, 10, None).unwrap();
+            assert!(matches!(
+                state.network_validate_at(&view, 10),
+                Err(LogError::StaleCursor)
+            ));
+            let page = state.mailbox_delta_page_at(&conv, None, 2, 10).unwrap();
+            assert_eq!(page.ids, [first.id]);
+        }
+    }
+    let expires = 10 + crate::postoffice::MAX_RELAY_AGE.as_secs();
+    state.check_mailbox_probe_at(&conv, expires - 1).unwrap();
+    assert!(matches!(
+        state.mailbox_delta_page_at(&conv, None, 2, expires),
+        Err(LogError::RelayMailboxUnavailable)
+    ));
+    assert!(matches!(
+        state.check_mailbox_probe_at(&conv, 10),
+        Err(LogError::RelayMailboxUnavailable)
+    ));
+}
+
+#[test]
+fn mailbox_probe_rechecks_storage_and_retirement_even_after_success() {
+    for damage in [
+        "UPDATE relay_mailboxes SET pending=1",
+        "DELETE FROM relay_mailboxes",
+        "ALTER TABLE relay_mailboxes RENAME TO unavailable_relay_mailboxes",
+    ] {
+        let (_root, state, identity) = fixture();
+        let conv = ConversationId::new([1; 32]);
+        state.record(&event(&identity, conv, 1), 10, None).unwrap();
+        state.check_mailbox_probe_at(&conv, 10).unwrap();
+        state
+            .profile
+            .database()
+            .transaction(|c| {
+                c.execute_batch(damage)?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(state.check_mailbox_probe_at(&conv, 10).is_err(), "{damage}");
+    }
+}
+
+#[test]
 fn mailbox_delta_idle_ignores_other_mailboxes_and_reads_no_bodies() {
     let (_root, state, identity) = fixture();
     let conv = ConversationId::new([1; 32]);
@@ -360,13 +438,25 @@ fn watch_token_expiry_is_read_only_and_destructive_recreation_changes_identity()
             .maintenance_step_at(now, RelayMaintenanceBudget::default())
             .unwrap();
     }
+    let empty = state.mailbox_watch_snapshot_at(&[conv], now).unwrap();
+    let cursor = state
+        .mailbox_delta_page_at(&conv, None, 1, now)
+        .unwrap()
+        .cursor;
+    assert_eq!(empty[0].first_seen, None);
+    assert!(empty[0].epoch > before[0].epoch);
+    assert!(empty[0].revision > before[0].revision);
+    assert_eq!(
+        (cursor.epoch, cursor.revision),
+        (empty[0].epoch, empty[0].revision)
+    );
     state
         .record(&event(&identity, conv, 2), now + 1, None)
         .unwrap();
-    assert_ne!(
-        before,
-        state.mailbox_watch_snapshot_at(&[conv], now + 1).unwrap()
-    );
+    let recreated = state.mailbox_watch_snapshot_at(&[conv], now + 1).unwrap();
+    assert_ne!(before, recreated);
+    assert_eq!(recreated[0].first_seen, Some(now + 1));
+    assert!(recreated[0].revision > empty[0].revision);
 }
 
 #[test]

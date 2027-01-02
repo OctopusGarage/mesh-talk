@@ -46,7 +46,12 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: 0,
   workers:
-    browser === "firefox" && process.env.EVAL_FIREFOX_PARALLEL === "1" ? 2 : 1,
+    (browser === "firefox" && process.env.EVAL_FIREFOX_PARALLEL === "1") ||
+    (browser === "chromium" &&
+      tier === "extended" &&
+      process.env.EVAL_CHROMIUM_PARALLEL === "1")
+      ? 2
+      : 1,
   reporter: [
     ["list"],
     ["json", { outputFile: `${evidenceRoot}/results.json` }],

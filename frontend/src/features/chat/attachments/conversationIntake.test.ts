@@ -97,6 +97,7 @@ vi.mock("../ConversationHistoryDialog", () => ({
 vi.mock("../AttachmentReceiveSettings", () => ({
   AttachmentReceiveSettings: () => null,
 }));
+vi.mock("../LinkDeviceDialog", () => ({ LinkDeviceDialog: () => null }));
 vi.mock("../CallDialog", () => ({ CallButtons: () => null }));
 vi.mock("../VerifyContactDialog", () => ({ VerifyContactDialog: () => null }));
 vi.mock("../MemberProfileDialog", () => ({ MemberProfileDialog: () => null }));

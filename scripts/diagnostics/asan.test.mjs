@@ -107,11 +107,16 @@ test("ASan union rejects failed, retried, skipped, truncated and altered executi
   assert.throws(() => verifyAsanUnion(altered, identity), /digest/u);
 });
 
-test("ASan workflow retains required name as strict full-union check with one archive and eight independently instrumented runners", () => {
+const mainDraft = "github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft";
+
+test("ASan reserves the required name for admitted candidates and verifies a full union of eight shards", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/sanitizers.yml", import.meta.url), "utf8");
   assert.match(workflow, /shard: \[1, 2, 3, 4, 5, 6, 7, 8\]/u);
   assert.match(workflow, /fail-fast: false/u);
-  assert.equal(workflow.match(/name: ASan \+ LeakSanitizer \(core\)$/gmu)?.length, 1);
+  const name = "ASan + LeakSanitizer (core)";
+  const collector = name + "${{ " + mainDraft + " && ' (draft)' || '' }}";
+  assert.deepEqual(workflow.match(/^    name: ASan \+ LeakSanitizer \(core\).*$/gmu), ["    name: " + collector]);
+  assert.ok(workflow.includes("  asan:\n    name: " + collector + "\n"));
   assert.match(workflow, /needs: \[cohort, shards, scope\]/u);
   assert.match(workflow, /if: always\(\)/u);
   assert.match(workflow, /node scripts\/ci\/asan.mjs verify /u);
@@ -137,7 +142,19 @@ test("ASan workflow retains required name as strict full-union check with one ar
 });
 
 
-test("only a verified main push skips ASan producers while the named main collector still executes", () => {
+test("weekly ASan executes the instrumented suite without scheduling a historical push comparison", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/sanitizers.yml", import.meta.url), "utf8");
+  assert.match(workflow, /^  schedule:\n    - cron: /mu);
+  assert.match(workflow, /^  workflow_dispatch:/mu);
+  assert.doesNotMatch(workflow, /asan-reuse-audit\.mjs/u);
+  for (const job of ["scope", "cohort", "shards", "asan"]) {
+    const body = workflow.split("  " + job + ":\n")[1]?.split(/^  [\w-]+:\n/mu)[0];
+    assert.ok(body, "missing " + job);
+    assert.doesNotMatch(body.match(/^    if: .*$/mu)?.[0] ?? "", /schedule|workflow_dispatch/u);
+  }
+});
+
+test("the ASan collector defers main drafts and accepts reused evidence only on a verified main push", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/sanitizers.yml", import.meta.url), "utf8");
   const selector = workflow.slice(workflow.indexOf("  scope:\n"), workflow.indexOf("  cohort:\n"));
   for (const condition of ["github.event_name == 'push'", "github.ref == 'refs/heads/main'",
@@ -145,9 +162,10 @@ test("only a verified main push skips ASan producers while the named main collec
     "vars.MAIN_CI_REUSE != 'off'"]) assert.ok(selector.includes(condition));
   assert.ok(selector.includes("steps.evidence.outcome == 'success' && steps.evidence.outputs.source || ''"));
   assert.equal(workflow.match(/if: needs.scope.outputs.full == 'true' && needs.scope.outputs.source == ''/gu)?.length, 2);
-  const gate = workflow.slice(workflow.indexOf("  asan:\n"), workflow.indexOf("  reuse-audit:\n"));
-  assert.ok(gate.includes("if: ${{ !cancelled() }}"));
-  assert.ok(gate.indexOf("asan.mjs verify") < gate.indexOf("Verified asan for PR"));
+  const gate = workflow.split(/^  asan:\n/mu)[1].split(/^  [\w-]+:\n/mu)[0];
+  assert.equal(gate.match(/^    if: (.*)$/mu)?.[1], "${{ !cancelled() && !(" + mainDraft + ") }}");
+  const verify = gate.indexOf("asan.mjs verify");
+  assert.ok(verify >= 0 && verify < gate.indexOf("Verified asan for PR"));
   assert.ok(gate.includes("github.event_name == 'pull_request' && env.VERIFIED_SOURCE == ''"));
   assert.ok(gate.includes('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"'));
   for (const variable of ["MESH_ASAN_BUILD_RESULT", "MESH_ASAN_SHARDS_RESULT"]) {

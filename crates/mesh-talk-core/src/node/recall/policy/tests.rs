@@ -335,6 +335,7 @@ async fn private_agreement_needs_peer_and_does_not_retroactively_change_messages
     tasks.spawn(b.clone().run_accept_loop(lb));
     let peer = b.account_id();
     let before = a.enqueue_to_account(&peer, b"before", None).await.unwrap();
+    assert!(before.as_bytes().starts_with(b"MTQuiet1"));
     a.flush_delivery(before).await;
     a.set_dm_recall_policy_if(&peer, RecallDecision::Request, None, |commit| commit())
         .await
@@ -366,6 +367,7 @@ async fn private_agreement_needs_peer_and_does_not_retroactively_change_messages
     pull_document_cycle(&a, &sibling, &linked).await;
     assert_eq!(sibling.dm_recall_policy(&peer).unwrap(), active);
     let id = EventId::new(sibling.dm_message_id(&peer).unwrap());
+    assert_eq!(&id.as_bytes()[16..20], b"MTG1");
     assert!(
         sibling
             .unlimited_recall(
@@ -378,6 +380,8 @@ async fn private_agreement_needs_peer_and_does_not_retroactively_change_messages
             .unwrap()
     );
     let during = a.enqueue_to_account(&peer, b"during", None).await.unwrap();
+    assert_eq!(&during.as_bytes()[..20], &id.as_bytes()[..20]);
+    assert_ne!(during, id);
     a.flush_delivery(during).await;
     a.set_dm_recall_policy_if(
         &peer,
@@ -393,6 +397,7 @@ async fn private_agreement_needs_peer_and_does_not_retroactively_change_messages
         a.dm_recall_policy(&peer).unwrap()
     );
     let after = a.enqueue_to_account(&peer, b"after", None).await.unwrap();
+    assert!(after.as_bytes().starts_with(b"MTQuiet1"));
     a.flush_delivery(after).await;
     for (node, other) in [(&a, &b), (&b, &a)] {
         let policy = node.dm_recall_policy(&other.account_id()).unwrap();

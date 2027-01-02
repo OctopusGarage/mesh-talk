@@ -12,7 +12,7 @@ use crate::{
         },
     },
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub(in crate::node) fn operation_input(input: &OwnerControlInput) -> AccountGroupOperation {
     match input {
@@ -209,22 +209,8 @@ fn validate_parent_common(
 ) -> Result<(), LogError> {
     validate_common(operation, input, witness, event)?;
     let group = event.conversation_id;
-    let mut ancestors = HashMap::new();
-    let mut pending = witness.parents.clone();
-    while let Some(id) = pending.pop() {
-        if ancestors.contains_key(&id) {
-            continue;
-        }
-        let parent = log
-            .get(&id)?
-            .ok_or_else(|| invalid("owner control causal parent missing"))?;
-        if parent.conversation_id != group || parent.id == event.id {
-            return Err(invalid("invalid owner control causal parent"));
-        }
-        pending.extend(parent.parents.iter().copied());
-        ancestors.insert(id, parent);
-    }
-    let events: Vec<_> = ancestors.values().collect();
+    let cut = log.collect_causal_parents(group, &witness.parents, std::slice::from_ref(event))?;
+    let events: Vec<_> = cut.events.values().collect();
     let projection = ChannelBook::project_membership(group, &events);
     let mut source =
         Node::public_account_group_source(group, &projection, &witness.own.public(), &witness.own)
@@ -248,14 +234,7 @@ fn validate_parent_common(
         .map(|parent| parent.seq)
         .max()
         .unwrap_or(0);
-    let mut heads: Vec<_> = ancestors.keys().copied().collect();
-    let parents: HashSet<_> = events
-        .iter()
-        .flat_map(|parent| parent.parents.iter().copied())
-        .collect();
-    heads.retain(|id| !parents.contains(id));
-    heads.sort();
-    if heads != witness.parents
+    if cut.heads != witness.parents
         || max_clock.checked_add(1) != Some(event.lamport)
         || max_seq.checked_add(1) != Some(event.seq)
     {

@@ -52,6 +52,79 @@ fn original_file_head_survives_reopen_and_retires_with_exact_event() {
 }
 
 #[test]
+fn kind_probe_reuses_only_committed_scope_and_kind() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let domain = EventDomainId([1; 16]);
+    let repo = EventRepository::new(db.clone(), domain).unwrap();
+    let writer = EventRepository::new(db.clone(), domain).unwrap();
+    let identity = DeviceIdentity::generate();
+    let root = event(&identity, 1, vec![], 1, EventKind::Message);
+    let scope = root.conversation_id;
+    let kind = EventKind::MembershipChange;
+    let change = event(&identity, 2, vec![root.id], 2, kind);
+    repo.append(&root).unwrap();
+    let steps = || {
+        db.read(|c| {
+            Ok(c.prepare_cached(metadata::HAS_KIND_SQL)?
+                .get_status(rusqlite::StatementStatus::VmStep))
+        })
+        .unwrap()
+    };
+    assert!(!repo.has_kind(&scope, kind).unwrap());
+    let cold = steps();
+    assert!(cold > 0);
+    let checks = repo.scope_queries.load(Ordering::Relaxed);
+    for _ in 0..32 {
+        assert!(!repo.has_kind(&scope, kind).unwrap());
+    }
+    assert_eq!(repo.scope_queries.load(Ordering::Relaxed), checks);
+    assert_eq!(steps(), cold);
+
+    let busy = repo.last_kind_probe.lock().unwrap();
+    assert!(!repo.has_kind(&scope, kind).unwrap());
+    drop(busy);
+    assert!(steps() > cold);
+    assert!(repo.has_kind(&scope, EventKind::Message).unwrap());
+    assert!(
+        !repo
+            .has_kind(&ConversationId::new([2; 32]), EventKind::Message)
+            .unwrap()
+    );
+    assert!(!repo.has_kind(&scope, kind).unwrap());
+
+    // The writer's uncommitted insert must be visible only inside its own
+    // transaction. It must not replace the last committed negative result.
+    let result = db.transaction(|c| {
+        writer.append_on(c, &change)?;
+        assert!(repo.has_kind_on(c, &scope, kind)?);
+        assert!(
+            !repo
+                .last_kind_probe
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .present
+        );
+        Err::<(), _>(LogError::StaleCursor)
+    });
+    assert!(matches!(result, Err(LogError::StaleCursor)));
+    assert!(!repo.has_kind(&scope, kind).unwrap());
+    writer.append(&change).unwrap();
+    assert!(repo.has_kind(&scope, kind).unwrap());
+    let warm = steps();
+    assert!(repo.has_kind(&scope, kind).unwrap());
+    assert_eq!(steps(), warm);
+    writer.begin_retirement(&scope).unwrap();
+    assert!(matches!(
+        repo.has_kind(&scope, kind),
+        Err(LogError::ConversationRetiring)
+    ));
+}
+
+#[test]
 fn count_and_last_id_matches_clock_order_without_body_reads() {
     let dir = tempfile::tempdir().unwrap();
     let repository = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
@@ -72,6 +145,13 @@ fn count_and_last_id_matches_clock_order_without_body_reads() {
         );
     }
     assert_eq!(repository.body_read_counts(), before);
+}
+
+pub(super) fn body_header_runs(repo: &EventRepository) -> i32 {
+    repo.database.read(|c| {
+        Ok(c.prepare_cached(&format!("SELECT {HEADER_COLUMNS},length(body) FROM retained_events WHERE domain=?1 AND id=?2"))?
+            .get_status(rusqlite::StatementStatus::Run))
+    }).unwrap()
 }
 
 #[test]
@@ -143,6 +223,128 @@ fn repeated_event_point_reads_reuse_statements_and_keep_current_source_checks() 
     assert_eq!(repository.get(&first.id).unwrap(), Some(first));
 }
 
+fn take_event_conversation_queries(repository: &EventRepository) -> i32 {
+    repository
+        .database
+        .read(|c| {
+            Ok(c.prepare_cached(
+                "SELECT conversation FROM retained_events WHERE domain=?1 AND id=?2",
+            )?
+            .reset_status(rusqlite::StatementStatus::Run))
+        })
+        .unwrap()
+}
+
+#[test]
+fn event_conversation_reuses_only_a_committed_active_event() {
+    use crate::storage::database::observations::READ_GUARDS;
+    use std::sync::atomic::Ordering;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let domain = EventDomainId([1; 16]);
+    let repo = EventRepository::new(db.clone(), domain).unwrap();
+    let writer = EventRepository::new(db.clone(), domain).unwrap();
+    let identity = DeviceIdentity::generate();
+    let offer = event(&identity, 1, vec![], 1, EventKind::FileManifest);
+    let scope = offer.conversation_id;
+    writer.append(&offer).unwrap();
+    let lookup = || repo.event_conversation(&offer.id);
+    let checks = || repo.scope_queries.load(Ordering::Relaxed);
+    let queries = || take_event_conversation_queries(&repo);
+    let _ = queries();
+
+    // Group consent resolves the parent, authenticates the retained event,
+    // then rechecks its scope after the completion owner releases its guard.
+    assert_eq!(lookup().unwrap(), Some(scope));
+    assert_eq!(queries(), 1);
+    let before = checks();
+    assert_eq!(repo.get(&offer.id).unwrap().as_ref(), Some(&offer));
+    assert_eq!(checks() - before, 1, "body reads still validate retirement");
+    let before = checks();
+    let guards = READ_GUARDS.get();
+    assert_eq!(lookup().unwrap(), Some(scope));
+    assert_eq!(READ_GUARDS.get() - guards, 1);
+    assert_eq!(checks(), before);
+    assert_eq!(queries(), 0);
+
+    let missing = EventId::new([9; 32]);
+    for _ in 0..2 {
+        assert_eq!(repo.event_conversation(&missing).unwrap(), None);
+    }
+    assert_eq!(queries(), 2, "absence is never cached");
+    let busy = repo.last_active_event.lock().unwrap();
+    assert_eq!(lookup().unwrap(), Some(scope));
+    drop(busy);
+    assert_eq!(queries(), 1, "busy hints fall back to SQL");
+
+    let result = db.transaction(|c| {
+        writer.drop_conversation_on(c, &scope)?;
+        assert_eq!(repo.event_conversation_on(c, &offer.id)?, None);
+        Err::<(), _>(LogError::StaleCursor)
+    });
+    assert!(matches!(result, Err(LogError::StaleCursor)));
+    assert_eq!(lookup().unwrap(), Some(scope));
+    writer.drop_conversation(&scope).unwrap();
+    assert_eq!(lookup().unwrap(), None);
+    writer.append(&offer).unwrap();
+    assert_eq!(lookup().unwrap(), Some(scope));
+    writer.begin_retirement(&scope).unwrap();
+    assert!(matches!(lookup(), Err(LogError::ConversationRetiring)));
+}
+
+#[test]
+fn participant_ciphertext_prefix_resolves_the_live_scope_and_rowid_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let repository = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    let message = event(
+        &DeviceIdentity::generate(),
+        1,
+        vec![],
+        1,
+        EventKind::Message,
+    );
+    repository.append(&message).unwrap();
+    let mut header = repository.header(&message.id).unwrap().unwrap();
+    let lookups = || {
+        repository
+            .database
+            .read(|c| {
+                Ok(c.prepare_cached(
+                    "SELECT conversation,rowid FROM retained_events WHERE domain=?1 AND id=?2",
+                )?
+                .reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let _ = take_event_conversation_queries(&repository);
+    let _ = lookups();
+    let bodies = repository.body_read_counts();
+    for _ in 0..8 {
+        assert_eq!(
+            repository.ciphertext_prefix(&header, 40).unwrap(),
+            message.ciphertext[..40]
+        );
+    }
+    assert_eq!(lookups(), 8);
+    assert_eq!(take_event_conversation_queries(&repository), 0);
+    assert_eq!(repository.body_read_counts(), bodies);
+
+    repository
+        .begin_retirement(&message.conversation_id)
+        .unwrap();
+    header.conversation = ConversationId::new([2; 32]);
+    assert!(matches!(
+        repository.ciphertext_prefix(&header, 40),
+        Err(LogError::ConversationRetiring)
+    ));
+    header.id = EventId::new([9; 32]);
+    assert!(matches!(
+        repository.ciphertext_prefix(&header, 40),
+        Err(LogError::StaleCursor)
+    ));
+}
+
 #[test]
 fn retained_prefix_reuses_active_scope_only_within_one_read() {
     use std::sync::atomic::Ordering;
@@ -167,17 +369,7 @@ fn retained_prefix_reuses_active_scope_only_within_one_read() {
     repository.append(&third).unwrap();
     let missing = EventId::new([9; 32]);
     let mut hint = None;
-    let scope_lookups = || {
-        repository
-            .database
-            .read(|c| {
-                Ok(c.prepare_cached(
-                    "SELECT conversation FROM retained_events WHERE domain=?1 AND id=?2",
-                )?
-                .reset_status(rusqlite::StatementStatus::Run))
-            })
-            .unwrap()
-    };
+    let scope_lookups = || take_event_conversation_queries(&repository);
     let _ = scope_lookups();
     assert_eq!(
         repository
@@ -193,6 +385,42 @@ fn retained_prefix_reuses_active_scope_only_within_one_read() {
         1
     );
     assert_eq!(scope_lookups(), 0, "warm page must use the covering index");
+    // Same connection, keys and index. Compare only the two membership
+    // statements, excluding the independent retirement check.
+    let batch = [second.id; 16];
+    let previous_steps = repository
+        .database
+        .read(|c| {
+            let mut prior = c.prepare(&format!("SELECT EXISTS({SELECT_SCOPED_RETAINED_ID})"))?;
+            for id in batch {
+                let found: bool = prior.query_row(
+                    params![
+                        repository.domain.0.as_slice(),
+                        first.conversation_id.as_bytes().as_slice(),
+                        id.as_bytes().as_slice()
+                    ],
+                    |row| row.get(0),
+                )?;
+                assert!(found);
+            }
+            c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?
+                .reset_status(rusqlite::StatementStatus::VmStep);
+            Ok(prior.get_status(rusqlite::StatementStatus::VmStep))
+        })
+        .unwrap();
+    assert_eq!(
+        repository.retained_prefix_len(&batch, &mut hint).unwrap(),
+        batch.len()
+    );
+    let steps = repository
+        .database
+        .read(|c| {
+            Ok(c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?
+                .get_status(rusqlite::StatementStatus::VmStep))
+        })
+        .unwrap();
+    println!("16 retained ID probes: {previous_steps} previous VM steps, {steps} current");
+    assert!(steps > 0 && steps < previous_steps);
     repository.scope_queries.store(0, Ordering::Relaxed);
     assert_eq!(
         repository
@@ -346,15 +574,38 @@ fn bounded_selected_body_and_kind_count_admit_before_blob_fetch() {
     );
     let header = repository.header(&message.id).unwrap().unwrap();
     let required = header.stored_bytes * 3 + std::mem::size_of::<Event>();
+    let scopes = repository.scope_query_count();
     assert!(
         matches!(repository.get_bounded(&message.id,required-1),Err(LogError::PageBudgetTooSmall{required:bytes}) if bytes==required)
     );
+    assert_eq!(repository.scope_query_count() - scopes, 1);
     assert_eq!(repository.body_read_counts(), before);
+    let scopes = repository.scope_query_count();
     assert_eq!(
         repository.get_bounded(&message.id, required).unwrap(),
-        Some(message)
+        Some(message.clone())
+    );
+    assert_eq!(
+        repository.scope_query_count() - scopes,
+        1,
+        "one live scope check per bounded body"
     );
     assert_eq!(repository.body_read_counts().1, before.1 + 1);
+    let admitted = repository.body_read_counts();
+    assert_eq!(
+        repository
+            .get_bounded(&EventId::new([0; 32]), required)
+            .unwrap(),
+        None
+    );
+    repository
+        .begin_retirement(&message.conversation_id)
+        .unwrap();
+    assert!(matches!(
+        repository.get_bounded(&message.id, required),
+        Err(LogError::ConversationRetiring)
+    ));
+    assert_eq!(repository.body_read_counts(), admitted);
 }
 #[test]
 fn retains_exact_event_across_reopen_without_cross_domain_leak() {
@@ -1178,6 +1429,30 @@ fn byte_limited_body_prefix_and_zero_budgets_never_fetch_the_tail() {
         .ids_page(&conv, None, PageBudget { rows: 3, bytes: 96 })
         .unwrap();
     assert_eq!(id_page.items.capacity() * 32, id_page.charged_bytes);
+
+    let before = body_header_runs(&repository);
+    let scopes = repository.scope_query_count();
+    let full = repository
+        .events_page(&conv, None, PageBudget::default())
+        .unwrap();
+    assert_eq!(full.items, events);
+    assert_eq!(
+        body_header_runs(&repository) - before,
+        0,
+        "the open page already selected each header"
+    );
+    assert_eq!(
+        repository.scope_query_count() - scopes,
+        2,
+        "page binding and first live row"
+    );
+    let reads = repository.body_read_counts();
+    repository.begin_retirement(&conv).unwrap();
+    assert!(matches!(
+        repository.events_page(&conv, None, PageBudget::default()),
+        Err(LogError::ConversationRetiring)
+    ));
+    assert_eq!(repository.body_read_counts(), reads);
 }
 
 #[test]
@@ -1477,6 +1752,12 @@ fn false_small_body_metadata_is_rejected_before_blob_fetch() {
         Ok(())
     })
     .unwrap();
+    let before = repository.body_read_counts();
+    assert!(matches!(
+        repository.get_bounded(&root.id, usize::MAX),
+        Err(LogError::CorruptFile(_))
+    ));
+    assert_eq!(repository.body_read_counts(), before);
     assert!(
         repository
             .events_page(
@@ -2108,6 +2389,93 @@ fn runtime_metadata_quiet_receive_skips_queue_selection_and_observes_new_commits
 }
 
 #[test]
+fn receive_retry_overflow_preserves_eight_unchanged_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let (profile, repo, local, account) = receive_profile(&dir);
+    let peer = DeviceIdentity::generate();
+    let mut pages = Vec::new();
+    for n in 1..=9 {
+        let conv = ConversationId::new([n; 32]);
+        let item = Event::new(
+            &peer,
+            conv,
+            1,
+            vec![],
+            1,
+            1,
+            EventKind::Message,
+            vec![n; 64],
+        );
+        repo.append(&item).unwrap();
+        pages.push((conv, item.id));
+    }
+    repo.initialize_receiving(
+        Author::from_ed25519(local.public().ed25519_pub),
+        &account.public(),
+    )
+    .unwrap();
+    let commits = profile.database().successful_write_commits();
+    let reads = repo.body_read_counts();
+    super::receiving::take_receive_selection_work();
+    for expected in [9, 1, 1] {
+        let mut selections = 0;
+        for &(conv, id) in &pages {
+            assert_eq!(repo.pending_receive_ids(conv, 128, 8192).unwrap(), [id]);
+            selections += usize::from(super::receiving::take_receive_selection_work().0 > 0);
+        }
+        assert_eq!(
+            selections, expected,
+            "only overflow should rejoin event metadata"
+        );
+    }
+    assert_eq!(profile.database().successful_write_commits(), commits);
+    assert_eq!(repo.body_read_counts(), reads);
+}
+
+#[test]
+fn receive_retry_rotates_when_the_remaining_bytes_cannot_fit_the_next_event() {
+    for controls in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (_profile, repo, local, account) = receive_profile(&dir);
+        let peer = DeviceIdentity::generate();
+        let conv = ConversationId::new([1; 32]);
+        let kind = if controls {
+            EventKind::React
+        } else {
+            EventKind::Message
+        };
+        let mut ids = Vec::new();
+        for n in 1..=3 {
+            let item = Event::new(&peer, conv, n, vec![], n, 1, kind, vec![1; 1024]);
+            repo.append(&item).unwrap();
+            ids.push(item.id);
+        }
+        repo.initialize_receiving(
+            Author::from_ed25519(local.public().ed25519_pub),
+            &account.public(),
+        )
+        .unwrap();
+        let select = |bytes| {
+            if controls {
+                repo.pending_control_ids(conv, 128, bytes)
+            } else {
+                repo.pending_receive_ids(conv, 128, bytes)
+            }
+        };
+        // Ask the selector for the exact single-event cost, including overhead.
+        let reads = repo.body_read_counts();
+        let Err(LogError::PageBudgetTooSmall { required }) = select(1) else {
+            panic!("expected a one-event lower bound");
+        };
+        for &id in ids.iter().cycle().take(6) {
+            assert_eq!(select(required).unwrap(), [id]);
+        }
+        assert_eq!(select(required * 3).unwrap(), ids);
+        assert_eq!(repo.body_read_counts(), reads);
+    }
+}
+
+#[test]
 fn receive_retry_reuses_complete_ids_until_queue_evidence_changes() {
     let directory = tempfile::tempdir().unwrap();
     let (_profile, repo, local, account) = receive_profile(&directory);
@@ -2165,9 +2533,15 @@ fn receive_retry_reuses_complete_ids_until_queue_evidence_changes() {
     }
     super::receiving::take_receive_selection_work();
     assert_eq!(repo.pending_receive_ids(conv, 1, 8192).unwrap(), [next.id]);
+    assert_eq!(
+        super::receiving::take_receive_selection_work(),
+        (0, 0),
+        "other page limits must not evict this unchanged request"
+    );
+    assert_eq!(repo.pending_receive_ids(conv, 9, 8192).unwrap(), [next.id]);
     assert!(
         super::receiving::take_receive_selection_work().0 > 0,
-        "eviction must cost one fresh indexed selection"
+        "an uncached limit must still run an indexed selection"
     );
 }
 
@@ -2855,6 +3229,83 @@ fn profile_publication_lookup_distinguishes_absent_and_incompatible_schema() {
         Ok(())
     }).unwrap();
     assert!(repo.profile_publication_id(&[7; 32]).is_err());
+}
+
+#[test]
+fn profile_publication_preserves_only_settled_offers_under_exact_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+    let identity = DeviceIdentity::generate();
+    let stamp = || db.work_hint_stamp().unwrap().unwrap();
+    let publish = |seq: u64| {
+        let next = event(&identity, seq, vec![], seq, EventKind::Profile);
+        repo.append_profile_publication(&next, &[1; 32]).unwrap();
+        assert_eq!(
+            repo.profile_publication_id(&[1; 32]).unwrap(),
+            Some(next.id)
+        );
+    };
+    let cold = stamp();
+    publish(1);
+    let initial = stamp();
+    assert!(
+        !cold.settled_offers_unchanged_since(&initial),
+        "schema creation"
+    );
+    let changes = db.subscribe_source_changes();
+    publish(2);
+    publish(3);
+    let warm = stamp();
+    assert!(changes.has_changed().unwrap());
+    assert!(!initial.unchanged_since(&warm));
+    assert!(initial.settled_offers_unchanged_since(&warm));
+
+    // No observation separates this ordinary source append and the publication.
+    let ordinary = event(&identity, 4, vec![], 4, EventKind::Message);
+    assert!(
+        repo.append_profile_publication(&ordinary, &[1; 32])
+            .is_err()
+    );
+    repo.append(&ordinary).unwrap();
+    publish(5);
+    assert!(!warm.settled_offers_unchanged_since(&stamp()));
+
+    db.transaction(|c| {
+        c.execute_batch(
+            "CREATE TABLE side_effect(value INTEGER);
+            CREATE TEMP TRIGGER profile_side_effect AFTER INSERT ON retained_events
+            BEGIN INSERT INTO side_effect VALUES (1); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let before = stamp();
+    publish(6);
+    assert_eq!(
+        db.read(|c| Ok(
+            c.query_row("SELECT count(*) FROM side_effect", [], |row| row
+                .get::<_, i64>(0))?
+        ))
+        .unwrap(),
+        1
+    );
+    assert!(
+        !before.settled_offers_unchanged_since(&stamp()),
+        "trigger effect"
+    );
+    db.transaction(|c| {
+        c.execute_batch("DROP TRIGGER profile_side_effect")?;
+        Ok(())
+    })
+    .unwrap();
+    let recovered = stamp();
+    publish(7);
+    assert!(recovered.settled_offers_unchanged_since(&stamp()));
+    drop(repo);
+    drop(db);
+    let reopened = database(&dir).work_hint_stamp().unwrap().unwrap();
+    assert!(!recovered.settled_offers_unchanged_since(&reopened));
 }
 
 #[test]

@@ -82,6 +82,42 @@ it("retains durable reconciliation recovery while hidden", async () => {
   expect(run).toHaveBeenCalledOnce();
 });
 
+it.each([false, true])(
+  "keeps the original durable deadline when hidden (pending focus %s)",
+  async (focus) => {
+    const run = vi.fn();
+    const intervalMs = vi.fn(() => 1000);
+    stop = startRecoveryRefresh(run, { intervalMs });
+    await vi.advanceTimersByTimeAsync(900);
+    if (focus) events.dispatchEvent(new Event("focus"));
+    page.visibilityState = "hidden";
+    page.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(90);
+    events.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(9);
+    expect(run).not.toHaveBeenCalled();
+    expect(intervalMs).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(run).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("moves the recovery deadline once per delivered activation", async () => {
+  const run = vi.fn();
+  const intervalMs = vi.fn(() => 1000);
+  stop = startRecoveryRefresh(run, { intervalMs });
+  await vi.advanceTimersByTimeAsync(900);
+  events.dispatchEvent(new Event("focus"));
+  page.dispatchEvent(new Event("visibilitychange"));
+  await vi.advanceTimersByTimeAsync(999);
+  expect(run).toHaveBeenCalledOnce();
+  expect(intervalMs).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(run).toHaveBeenCalledTimes(2);
+});
+
 it("supports foreground-only recovery with no periodic timer", async () => {
   const run = vi.fn();
   stop = startRecoveryRefresh(run, { intervalMs: null });
@@ -151,6 +187,7 @@ it.each([10, 100, 500])(
       let scanCount, armCount;
       try {
         events.dispatchEvent(new Event("focus"));
+        await Promise.resolve();
         scanCount = scans.mock.calls.length;
         armCount = arms.mock.calls.length;
       } finally {
@@ -166,6 +203,35 @@ it.each([10, 100, 500])(
     expect(vi.getTimerCount()).toBe(0);
   },
 );
+
+it("isolates a failed recovery and honors retirement within the same activation batch", async () => {
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const retired = vi.fn();
+  const live = vi.fn();
+  const first = startRecoveryRefresh(
+    () => {
+      cancel();
+      throw Error("recovery failure");
+    },
+    { intervalMs: null },
+  );
+  const cancel = startRecoveryRefresh(retired);
+  stop = startRecoveryRefresh(live);
+  try {
+    events.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(diagnostic).toHaveBeenCalledOnce();
+    expect(retired).not.toHaveBeenCalled();
+    expect(live).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS);
+    expect(retired).not.toHaveBeenCalled();
+    expect(live).toHaveBeenCalledTimes(2);
+  } finally {
+    first();
+    cancel();
+    diagnostic.mockRestore();
+  }
+});
 
 it("keeps activation and deadline delivery live after a synchronous observer failure", async () => {
   const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});

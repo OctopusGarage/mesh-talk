@@ -122,19 +122,25 @@ impl EventRepository {
     }
 
     // The caller supplies the committed source from this same read guard.
+    fn committed_history_binding(
+        &self,
+        conversation: &ConversationId,
+        source: Option<CommittedSource>,
+    ) -> Option<HistorySyncBinding> {
+        let source = source?;
+        let last = self.history_binding.try_lock().ok()?;
+        let (recorded, binding) = last.as_ref()?;
+        (*recorded == source && binding.conversation == *conversation).then(|| binding.clone())
+    }
+
     pub(super) fn cached_history_binding_on(
         &self,
         c: &Connection,
         conversation: &ConversationId,
         source: Option<CommittedSource>,
     ) -> Result<HistorySyncBinding, LogError> {
-        if let Some(source) = source
-            && let Ok(last) = self.history_binding.try_lock()
-            && let Some((recorded, binding)) = last.as_ref()
-            && *recorded == source
-            && binding.conversation == *conversation
-        {
-            return Ok(binding.clone());
+        if let Some(binding) = self.committed_history_binding(conversation, source) {
+            return Ok(binding);
         }
         let binding = self.history_sync_binding_on(c, conversation)?;
         if let Some(source) = source
@@ -186,12 +192,14 @@ impl EventRepository {
             .map(|_| ())
     }
 
+    // Only a cold validation reads the current metadata. Its caller can use
+    // that row under this same connection guard, never the view's old cutoff.
     pub(super) fn validated_view_source_on(
         &self,
         c: &Connection,
         view: &NetworkView,
         logical_job: Option<[u8; 16]>,
-    ) -> Result<Option<CommittedSource>, LogError> {
+    ) -> Result<(Option<CommittedSource>, Option<ConversationMetadata>), LogError> {
         let source = if std::ptr::eq(&*self.database, &*view.lease)
             && self.domain == view.binding.domain
             && self.store_uuid == view.binding.store_uuid
@@ -206,9 +214,9 @@ impl EventRepository {
             && last.source == source
             && (logical_job.is_none() || last.logical_job == logical_job)
         {
-            return Ok(Some(source));
+            return Ok((Some(source), None));
         }
-        self.validate_network_on(c, view)?;
+        let current = self.validate_network_with_source_on(c, view, source)?;
         if let Some(job) = logical_job {
             self.require_selection_order_on(c, view, job)?;
         }
@@ -220,7 +228,7 @@ impl EventRepository {
                 logical_job,
             });
         }
-        Ok(source)
+        Ok((source, current.filter(|_| source.is_some())))
     }
 
     pub(crate) fn validate_network_on(
@@ -228,20 +236,39 @@ impl EventRepository {
         c: &Connection,
         view: &NetworkView,
     ) -> Result<(), LogError> {
+        self.validate_network_with_source_on(c, view, None)
+            .map(|_| ())
+    }
+
+    fn validate_network_with_source_on(
+        &self,
+        c: &Connection,
+        view: &NetworkView,
+        source: Option<CommittedSource>,
+    ) -> Result<Option<ConversationMetadata>, LogError> {
         if view.binding.store_uuid != self.store_uuid || view.binding.domain != self.domain {
             return Err(LogError::StaleCursor);
         }
-        if self
-            .scope_with_expected_epoch_on(c, &view.binding.conversation, Some(view.binding.epoch))?
-            .is_some_and(|s| s.lifecycle == 1)
-        {
+        // A current history stamp already checked the scope and retirement job.
+        // A finite view tolerates appends but never retirement or a new epoch.
+        let conversation = &view.binding.conversation;
+        let active = match self.committed_history_binding(conversation, source) {
+            Some(binding) => match binding.scope {
+                Some((_, epoch, lifecycle)) => epoch == view.binding.epoch && lifecycle == 0,
+                None => view.binding.epoch == 0,
+            },
+            None => self
+                .scope_with_expected_epoch_on(c, conversation, Some(view.binding.epoch))?
+                .is_none_or(|s| s.lifecycle == 0),
+        };
+        if !active {
             return Err(LogError::StaleCursor);
         }
         // A source cutoff freezes membership, not the minimum supported wire
         // protocol. A newly required control invalidates an older capability
         // binding before even its cached fingerprint or Have can be handed off.
         // Read fixed metadata only; ordinary appends retain this finite view.
-        // Scope/retirement authority was checked above under this same guard.
+        // Scope/retirement authority was checked above for this same source.
         // Read metadata and the covering kind-index probe together without
         // re-entering helpers that each repeat the two scope queries. This
         // observation is local to this validation, never retained in the view.
@@ -259,8 +286,9 @@ impl EventRepository {
             {
                 return Err(LogError::StaleCursor);
             }
+            return Ok(Some(current));
         }
-        Ok(())
+        Ok(None)
     }
     // Called under the same connection guard as the validated scope.
     fn network_capabilities_on(
@@ -280,26 +308,64 @@ impl EventRepository {
             .map(|row| Ok((read_metadata(row)?, row.get(9)?)))
             .transpose()
     }
-    pub(super) fn network_header_on(
+    pub(super) fn empty_export_page<C>() -> ExportPage<C> {
+        ExportPage {
+            events: Vec::new(),
+            next: None,
+            examined: 0,
+            encoded_bytes: 0,
+            allocated_bytes: 0,
+        }
+    }
+
+    /// Charge the row that will supply the body. The caller owns selection
+    /// and advances its cursor only if the event fits. A failed read aborts
+    /// the whole page. A full nonempty page keeps the next event pending.
+    pub(super) fn push_export_event_on<C>(
         &self,
         c: &Connection,
-        id: &EventId,
-    ) -> Result<EventHeader, LogError> {
+        view: &NetworkView,
+        id: EventId,
+        budget: ExportPageBudget,
+        page: &mut ExportPage<C>,
+    ) -> Result<bool, LogError> {
         #[cfg(test)]
         self.network_header_fetches
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut stmt = c.prepare_cached(&format!(
-            "SELECT {HEADER_COLUMNS},length(body) FROM retained_events WHERE domain=?1 AND id=?2"
-        ))?;
-        let mut rows = stmt.query(params![self.domain.0.as_slice(), id.as_bytes().as_slice()])?;
-        let row = rows
-            .next()?
-            .ok_or_else(|| corrupt("network selected header disappeared"))?;
-        let header = read_header(row)?;
-        if size(row, 12)? != size(row, 11)? {
-            return Err(corrupt("stored event length disagrees with body"));
-        }
-        Ok(header)
+        let read = self.get_checked_on(c, &id, Some(view), |header| {
+            let allocation = header.body_allocation()?;
+            let encoded = page
+                .encoded_bytes
+                .checked_add(header.encoded_bytes)
+                .ok_or(LogError::RepositoryCounterExhausted)?;
+            let allocated = page
+                .allocated_bytes
+                .checked_add(allocation)
+                .ok_or(LogError::RepositoryCounterExhausted)?;
+            if encoded > budget.encoded_bytes || allocated > budget.allocated_bytes {
+                return Err(LogError::PageBudgetTooSmall {
+                    required: if encoded > budget.encoded_bytes {
+                        header.encoded_bytes
+                    } else {
+                        allocation
+                    },
+                });
+            }
+            page.encoded_bytes = encoded;
+            page.allocated_bytes = allocated;
+            Ok(())
+        });
+        let event = match read {
+            Ok(Some(event)) => event,
+            Ok(None) => return Err(corrupt("selected export body disappeared")),
+            Err(LogError::PageBudgetTooSmall { .. }) if !page.events.is_empty() => {
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        };
+        page.events.reserve_exact(1);
+        page.events.push(event);
+        Ok(true)
     }
     /// Current cache only, never a synchronous O(N) fingerprint computation.
     fn cached_fingerprint_on(
@@ -331,25 +397,66 @@ impl EventRepository {
         c: &Connection,
         conv: &ConversationId,
     ) -> Result<NetworkView, LogError> {
+        self.open_bound_view_on(c, self.history_sync_binding_on(c, conv)?)
+    }
+
+    /// The caller probed this range under the same connection guard. Only
+    /// the scope is reusable. Capture the cutoff and capabilities afresh,
+    /// then discard the cut if an external commit raced the range probe.
+    pub(super) fn open_view_at_source_on(
+        &self,
+        c: &Connection,
+        conv: &ConversationId,
+        source: CommittedSource,
+    ) -> Result<Option<NetworkView>, LogError> {
+        let binding = self.cached_history_binding_on(c, conv, Some(source))?;
+        let view = self.open_bound_view_on(c, binding)?;
+        Ok((self.committed_source_on(c)? == Some(source)).then_some(view))
+    }
+
+    /// After live participant validation, compare the retained source before
+    /// rebuilding its view. One connection guard covers any replacement and
+    /// the corresponding published logical order.
+    pub(crate) fn changed_history_view(
+        &self,
+        previous: &NetworkView,
+    ) -> Result<Option<(NetworkView, Option<order::OrderGeneration>)>, LogError> {
+        let conv = &previous.binding.conversation;
+        self.database.read(|c| {
+            let binding = self.cached_history_binding_on(c, conv, self.committed_source_on(c)?)?;
+            if binding == previous.history_binding {
+                return Ok(None);
+            }
+            let view = self.open_bound_view_on(c, binding)?;
+            let generation = self.current_order_on(c, conv, order::CausalOrder::Logical)?;
+            Ok(Some((view, generation)))
+        })
+    }
+
+    fn open_bound_view_on(
+        &self,
+        c: &Connection,
+        history_binding: HistorySyncBinding,
+    ) -> Result<NetworkView, LogError> {
+        let conv = history_binding.conversation;
         let cutoff = nonnegative(
             c.prepare_cached("SELECT next_commit FROM event_domains WHERE domain=?1")?
                 .query_row([self.domain.0.as_slice()], |r| r.get(0))?,
         )?;
-        let history_binding = self.history_sync_binding_on(c, conv)?;
         let epoch = match history_binding.scope {
             Some((_, _, 1)) => return Err(LogError::ConversationRetiring),
             Some((_, epoch, _)) => epoch,
             None => 0,
         };
         let mut captured = SyncMetadata::default();
-        if let Some((m, channel_v5)) = self.network_capabilities_on(c, conv)? {
+        if let Some((m, channel_v5)) = self.network_capabilities_on(c, &conv)? {
             captured = SyncMetadata {
                 count: m.count,
                 channel_v2: m.channel_v2,
                 channel_v3: m.channel_v3,
                 channel_v4: m.channel_v4,
                 channel_v5,
-                fingerprint: self.cached_fingerprint_on(c, conv, m.revision)?,
+                fingerprint: self.cached_fingerprint_on(c, &conv, m.revision)?,
             };
         }
         Ok(NetworkView {
@@ -357,7 +464,7 @@ impl EventRepository {
             binding: Binding {
                 store_uuid: self.store_uuid,
                 domain: self.domain,
-                conversation: *conv,
+                conversation: conv,
                 cutoff,
                 epoch,
             },
@@ -448,13 +555,7 @@ impl EventRepository {
             after: last,
             id,
         };
-        let mut page = ExportPage {
-            events: Vec::new(),
-            next: None,
-            examined: 0,
-            encoded_bytes: 0,
-            allocated_bytes: 0,
-        };
+        let mut page = Self::empty_export_page();
         let mut stmt = c.prepare_cached(SELECT_COMMIT_IDS)?;
         let mut rows = stmt.query(params![
             self.domain.0.as_slice(),
@@ -478,44 +579,9 @@ impl EventRepository {
                 Some(selection) => c.prepare_cached("SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_rows WHERE view=?1 AND id=?2 AND outgoing=1)")?.query_row(params![selection.as_slice(), id.as_bytes().as_slice()], |r| r.get::<_, bool>(0))?,
                 None => true,
             };
-            if allowed {
-                let header = self.network_header_on(c, &id)?;
-                if header.conversation != view.binding.conversation {
-                    return Err(corrupt("network header conversation differs"));
-                }
-                let allocation = header
-                    .stored_bytes
-                    .checked_mul(3)
-                    .and_then(|n| n.checked_add(std::mem::size_of::<Event>()))
-                    .ok_or(LogError::RepositoryCounterExhausted)?;
-                let encoded = page
-                    .encoded_bytes
-                    .checked_add(header.encoded_bytes)
-                    .ok_or(LogError::RepositoryCounterExhausted)?;
-                let allocated = page
-                    .allocated_bytes
-                    .checked_add(allocation)
-                    .ok_or(LogError::RepositoryCounterExhausted)?;
-                if encoded > budget.encoded_bytes || allocated > budget.allocated_bytes {
-                    if page.events.is_empty() {
-                        return Err(LogError::PageBudgetTooSmall {
-                            required: if encoded > budget.encoded_bytes {
-                                header.encoded_bytes
-                            } else {
-                                allocation
-                            },
-                        });
-                    }
-                    page.next = Some(cursor);
-                    return Ok(page);
-                }
-                let event = self
-                    .get_on(c, &id)?
-                    .ok_or_else(|| corrupt("network selected body disappeared"))?;
-                page.events.reserve_exact(1);
-                page.events.push(event);
-                page.encoded_bytes = encoded;
-                page.allocated_bytes = allocated;
+            if allowed && !self.push_export_event_on(c, view, id, budget, &mut page)? {
+                page.next = Some(cursor);
+                return Ok(page);
             }
             page.examined += 1;
             cursor.after = ordinal;

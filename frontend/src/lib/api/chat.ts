@@ -60,6 +60,48 @@ export interface AccountLoginSyncStatus {
   }>;
 }
 
+export interface DeviceInfo {
+  client: "desktop" | "pwa";
+  platform:
+    | "macos"
+    | "windows"
+    | "linux"
+    | "debian"
+    | "ubuntu"
+    | "fedora"
+    | "iphone"
+    | "ipad"
+    | "android"
+    | "unknown";
+  systemVersion: string | null;
+  version: string | null;
+  channel: "stable" | "dev" | "nightly" | "unknown";
+}
+export interface DeviceDirectory {
+  names: Record<string, string>;
+  info: Record<string, DeviceInfo>;
+  phones: string[];
+  revoked: string[];
+}
+
+async function getDeviceDirectory(
+  owner: string,
+  expectedAccount: string,
+): Promise<DeviceDirectory> {
+  const result = await invoke<DeviceDirectory | Record<string, string>>(
+    "get_device_hostnames",
+    { owner, expectedAccount },
+  );
+  // A legacy host can supply names alone.
+  if (typeof result.names === "object") return result as DeviceDirectory;
+  return {
+    names: result as Record<string, string>,
+    info: {},
+    phones: [],
+    revoked: [],
+  };
+}
+
 export interface DeviceSyncStatus {
   device_id: string;
   phase:
@@ -222,11 +264,7 @@ export const chat = {
     invoke<AccountLoginSyncStatus>("get_account_login_sync_status", { owner }),
   getDeviceSyncPolicy: (owner: string) =>
     invoke<DeviceSyncPolicy>("get_device_sync_policy", { owner }),
-  getDeviceHostnames: (owner: string, expectedAccount: string) =>
-    invoke<Record<string, string>>("get_device_hostnames", {
-      owner,
-      expectedAccount,
-    }),
+  getDeviceDirectory,
   getDeviceSyncStatus: (owner: string) =>
     invoke<DeviceSyncStatus[]>("get_device_sync_status", { owner }),
   setDeviceSyncCategory: (
@@ -689,10 +727,19 @@ export const chat = {
   setChannelReplicaEnabled: (channelId: string, enabled: boolean) =>
     invoke<void>("set_channel_replica_enabled", { channelId, enabled }),
   groupFileSharingStatus: (owner: string) =>
-    invoke<NonNullable<import("../types").ChannelMemberInfo["file_sharing"]>>(
-      "group_file_sharing_status",
-      { owner },
-    ),
+    invoke<
+      NonNullable<import("../types").ChannelMemberInfo["file_sharing"]> & {
+        activity: {
+          history: number;
+          files: number;
+          calls: number;
+          mailbox: number;
+          grant: number;
+          held: number;
+          pause_until: number;
+        };
+      }
+    >("group_file_sharing_status", { owner }),
   setGroupFileSharingOverride: (
     owner: string,
     networkCost: "unknown" | "unrestricted" | "restricted",
@@ -808,10 +855,10 @@ export const chat = {
       },
     ),
   mediaMigrationWarning: () => invoke<boolean>("media_migration_warning"),
-  attachmentReceivePolicy: (account?: string) =>
+  attachmentReceivePolicy: (account?: string, group?: string) =>
     invoke<import("../types").AttachmentReceivePolicy>(
       "attachment_receive_policy",
-      { account: account ?? null },
+      { account: account ?? null, group: group ?? null },
     ),
   setAttachmentGlobalAuto: (auto: boolean) =>
     invoke<void>("set_attachment_global_auto", { auto }),
@@ -819,6 +866,10 @@ export const chat = {
     invoke<void>("set_attachment_global_auto", { auto, video: true }),
   setAttachmentContactAuto: (account: string, auto: boolean | null) =>
     invoke<void>("set_attachment_contact_auto", { account, auto }),
+  setAttachmentGroupAuto: (group: string, auto: boolean | null) =>
+    invoke<void>("set_attachment_group_auto", { group, auto }),
+  setAttachmentAutoLimit: (mib: number | null) =>
+    invoke<void>("set_attachment_auto_limit", { mib }),
   decideAttachment: (fileConv: string, accept: boolean) =>
     invoke<void>("decide_attachment", { fileConv, accept }),
   saveFileToDir: (
@@ -930,10 +981,15 @@ export const chat = {
       host: string;
       origin: string;
       running: boolean;
+      restartRequired?: boolean;
     }>("phone_gateway_settings", { owner, change }),
   revokePhoneAccess: (owner: string, device: string) =>
     invokeSensitive<boolean>("revoke_phone_access", { owner, device }),
-  startPhoneLinking: () => invokeSensitive<string>("start_phone_linking", {}),
+  startPhoneLinking: () =>
+    invokeSensitive<string | { url: string; origins: string[] }>(
+      "start_phone_linking",
+      { includeOrigins: true },
+    ),
   startLinking: (syncAll = false) =>
     invokeSensitive<string>("start_linking", { syncAll }),
   stopLinking: () => invoke<void>("stop_linking"),

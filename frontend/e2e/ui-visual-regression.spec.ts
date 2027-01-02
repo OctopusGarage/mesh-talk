@@ -78,12 +78,24 @@ test("no peers offers a direct connection path", async ({ page }) => {
   await page.getByTestId("login-password").fill("password123");
   await page.getByTestId("login-submit").click();
   await waitForChatShell(page);
-  await expect(page.getByText("Connection help")).toBeVisible();
+  const shell = page.getByTestId("chat-shell");
+  const help = shell.getByRole("button", {
+    name: "Connection help",
+    exact: true,
+  });
   await prepareForScreenshot(page);
-  await expect(page.getByTestId("chat-shell")).toHaveScreenshot(
+  for (const action of [
+    shell.getByRole("button", { name: "Connect to someone", exact: true }),
+    help,
+    shell.getByRole("button", { name: "Connect a phone", exact: true }),
+  ]) {
+    await expect(action).toBeVisible();
+    await expect(action).toBeInViewport({ ratio: 1 });
+  }
+  await expect(shell).toHaveScreenshot(
     snapshotName("no-peers", "dark", 1280, 800),
   );
-  await page.getByText("Connection help").click();
+  await help.click();
   await expect(page.getByTestId("diagnostics-dialog")).toBeVisible();
   await expect(page.getByTestId("diagnostics-tab-help")).toHaveAttribute(
     "data-state",

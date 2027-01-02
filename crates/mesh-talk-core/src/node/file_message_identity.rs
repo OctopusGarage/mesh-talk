@@ -405,6 +405,21 @@ impl Node {
             .expect("file identity lock")
             .logical(host, event)
     }
+    pub(in crate::node) fn file_message_logical_ids(
+        &self,
+        host: ConversationId,
+        events: &[EventId],
+    ) -> Result<Vec<EventId>, LogError> {
+        let mut resolved = events.to_vec();
+        // Selected history can exceed one page. Release both locks between pages.
+        for page in resolved.chunks_mut(IndexedFileMessageIdentities::LOOKUP_PAGE) {
+            self.file_message_identities
+                .lock()
+                .expect("file identity lock")
+                .resolve_page(host, page)?;
+        }
+        Ok(resolved)
+    }
     pub(in crate::node) fn file_message_row_logical_id(
         &self,
         row: &ReceivedEntry,
@@ -1279,6 +1294,49 @@ mod tests {
                 .unwrap(),
             Some(bundle)
         );
+    }
+
+    #[tokio::test]
+    async fn selected_logical_ids_batch_each_page_and_see_late_alias_imports() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let f = Fixture::new();
+        let (first, _, _) = f.send().await;
+        let bundle = f
+            .sender
+            .file_message_identity_bundle(first)
+            .unwrap()
+            .unwrap();
+        let identity = decode(&bundle).unwrap();
+        let host = identity.host();
+        let sibling = identity
+            .aliases
+            .iter()
+            .copied()
+            .find(|id| *id != identity.logical)
+            .unwrap();
+        let mut targets: Vec<_> = (0..129).map(|i| EventId::new([i; 32])).collect();
+        for i in [0, 2, 63, 64, 128] {
+            targets[i] = sibling;
+        }
+        targets[66] = identity.logical;
+        let lookup = |host, targets: &[EventId], expected_reads| {
+            let before = READ_GUARDS.get();
+            let result = f.receiver.file_message_logical_ids(host, targets).unwrap();
+            assert_eq!(READ_GUARDS.get() - before, expected_reads);
+            result
+        };
+        assert!(lookup(host, &[], 0).is_empty());
+        assert_eq!(lookup(host, &targets[..64], 1), targets[..64]);
+        f.receiver.import_file_message_identity(bundle).unwrap();
+        let before = verification_count();
+        let expected = targets
+            .iter()
+            .map(|&id| f.receiver.file_message_logical_id(host, id).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(expected[0], identity.logical);
+        assert_eq!(lookup(host, &targets, 3), expected);
+        assert_eq!(lookup(ConversationId::new([99; 32]), &targets, 3), targets);
+        assert_eq!(verification_count(), before);
     }
 
     #[tokio::test]

@@ -13,7 +13,7 @@ introduce another workflow, command catalog or acceptance policy.
 | Which tests, commands and CI jobs apply?            | [Testing feedback loop](testing-feedback-loop.md), owning `validation.json` contracts and [workflow definitions](../.github/workflows/) |
 | What evidence permits acceptance or release?        | [Quality gates](quality-gates.md) and [version and release lifecycle](updates.md#version-ownership-and-lifecycle)                       |
 | Where does an implementation or shared rule belong? | [Module ownership](architecture/module-boundaries.md) and [script entry points](../scripts/README.md)                                                |
-| Which consumers and documentation need updating?    | [Change alignment checklist](development/maintenance-checklist.md) and [documentation guidelines](DOCUMENTATION_GUIDELINES.md)                      |
+| Which consumers and documentation need updating?    | [Change alignment checklist](development/maintenance-checklist.md) and [documentation guidelines](development/documentation-guidelines.md)                      |
 
 Keep tool versions, matrix sizes, deadlines, cache keys and required-check names
 in their existing executable owners. Keep run histories and investigation output
@@ -36,10 +36,31 @@ with a different cached stable release. Keep the manifest compiler comparison
 and the [consumer regression](../scripts/diagnostics/ci-latency.test.mjs).
 
 The PR first-failure workflow inspects completed first attempts of CI and
-Sanitizers from this repository. Runner allocation failures remain eligible under
-the existing platform rules. For an unallocated macOS native Host require
-successful scope, archive and all four shards, with only the macOS collector
-failing at its upstream guard. A capacity notice alone is insufficient.
+Sanitizers, including forks with a branch named main. The source event must
+be a pull request. Forks receive job links and manual guidance in the read-only
+summary. They can never emit a recovery output or start the write job.
+Same-repository runner allocation failures remain eligible under
+the existing platform rules. The step links carry the same advisory operation
+labels as [PR feedback](testing-feedback-loop.md#continue-independent-work-during-pr-checks).
+For failed Linux default tests and ASan shards, the inspector can also read
+up to eight original job logs, each capped at 8 MiB and 15 seconds. It accepts
+only failed Nextest records up to 256 KiB strictly inside the execution step.
+The summary distinguishes transport assertions, panics, sanitizer findings
+and the intentional smoke control. It emits fixed labels only. A missing or
+ambiguous record leaves the cause unknown. Alongside an independent failure,
+up to four provider annotation lookups can confirm an unassigned runner.
+Neither source grants a retry on a mixed failure.
+
+For an unallocated macOS native Host require
+successful scope and only the macOS collector failing at the applicable guard.
+Require either successful archive and all four shards, or a successful frontend
+and Linux producer with both archive jobs skipped and no runner or steps. For an unallocated macOS archive require
+successful scope and native Host, one skipped unexpanded matrix with no runner
+or steps, and only the macOS collector failing at that guard. The failed first
+attempt must include GitHub's exact allocation error on `.github`. A capacity
+notice alone is insufficient. Retry the archive and its dependents together.
+The diagnostic archive collector still requires all four executed partitions.
+
 Windows workspace shards, the Linux native archive
 producer and the ASan archive producer also qualify for one targeted retry
 after a hosted runner disconnect.
@@ -56,9 +77,17 @@ sanitizer finding, completed test failure or UI timeout through this path.
 The read-only inspector uses trusted default-branch code. The write job only
 receives a numeric job ID and never executes candidate code or artifacts.
 
+For an otherwise eligible interruption, fetch all check runs on that head.
+Verify the failed job IDs and conclusions. An incomplete inventory, independent
+failure or pending check stops recovery. A test reporting socket capacity or
+an unexpected EOF remains an executed failure, even alongside an unallocated
+host. No log substring can grant a retry.
+
 Before automatic PR recovery requests a retry, the write job must recheck
 the completed first attempt and its unique PR association. Read the open PR
-again and match its current head to the failed source. A delayed recovery must
+again and match its current head and repository to the failed source. Recheck
+the PR workflow inventory on the same SHA. A truncated page, retry, unfinished
+workflow or unsuccessful peer stops the request. A delayed recovery must
 never restart work for a superseded commit.
 For Linux workspace consumers and macOS remaining-test shards, rerun failed jobs
 on the same source. Consumers download the successful producer's binary archive
@@ -66,8 +95,10 @@ and metadata by immutable artifact ID. The collector checks each receipt against
 the latest execution of its default shard or Linux ignored cohort and requires
 that execution to have succeeded. GitHub copies unchanged jobs into a partial
 rerun with new job IDs. Match their runner ID and execution interval to the
-original attempt that uploaded the receipt. The collector retrieves up to 100
-jobs per page. It retries the paginated lookup and resolution up to three times,
+original attempt that uploaded the receipt. The Linux and macOS collectors
+fetch all attempts in pages of 50 jobs. Larger pages can time out on runs with
+many attempts. Reject incomplete responses even when every shard appears in
+the pages received. Each collector tries the full lookup up to three times,
 waiting 5 and 10 seconds between tries, and exports execution attempts only after
 validating the complete response. If the one-day binary artifact has expired,
 rerun the corresponding archive producer and its dependents.
@@ -86,13 +117,21 @@ workflow with the failed CI run ID. Read the downloaded run JSON through
 `MESH_FAILED_RUN` and match its ID to the dispatch input. GitHub owns the
 dispatch payload at `GITHUB_EVENT_PATH`. The recovery summary links the original completed
 workflow and failed jobs and steps. For supported Rust steps it extracts failing
-Nextest case names from a bounded log scan. Test assertions need investigation
+Nextest case names from a bounded log scan. The scan includes both the Host
+coverage step and the remaining cases on that same Mac. Attribute a failed
+native-only collector guard to the failed Host only when it is the collector's
+sole error in that attempt. Keep collector runtime in the cost report and
+investigate other collector failures independently. Test assertions need investigation
 on their original attempt. The response may request a single targeted retry only
 for a supported, isolated hosted-runner allocation failure confirmed by GitHub
 before any step executed. For Linux and macOS workspace consumers, the
 corresponding collector may also have failed solely at its upstream-result guard
-when all other prerequisite lanes passed. Concurrent reruns, ambiguous metadata
-and mixed failures leave the original run for operator review.
+when all other prerequisite lanes passed. A manual dispatch can also recover a
+macOS archive that never acquired a runner. The PR and main inspectors share the
+[archive checks](../scripts/ci/runner-recovery.mjs) above. The retry regenerates
+the archive and runs all four partitions and their collector. A push alone
+cannot initiate recovery. Concurrent reruns, ambiguous metadata and mixed
+failures leave the original run for operator review.
 
 UI E2E publishes both frontend reports on main pushes. Check the unit and
 browser uploads independently of the Rust jobs. Linux crash diagnostics
@@ -118,16 +157,6 @@ watchdogs independent; successful assertions can still leave an unsuccessful job
 when post-actions exceed its envelope. Inspect the timed-out phase and its
 measurements before changing a deadline.
 
-For portable macOS Health checks, keep the required check name on
-`macos-26-intel` and run that cohort on the matching Intel label. Recent ARM
-Health pins (`macos-26`, then `macos-latest`) queued with no runner for ~30
-minutes, abandoned, and cascaded into required UI aggregators even while Intel
-WebKit shards were available. Prefer Intel for this portable Health job; keep
-ARM capacity for native Host/archive work. If Homebrew on Intel starts building
-`librsvg` from source and exhausts the Health budget, record that evidence and
-switch only when an ARM runner is actually obtainable. Do not widen the timeout
-or omit the packaging regression to hide toolchain compilation.
-
 Answer four questions in the change when they are material:
 
 - What requirement needs new evidence, and why is existing evidence insufficient?
@@ -146,6 +175,36 @@ Do not make a full local suite the default for every edit. Use affected feedback
 while developing, then complete the applicable boundary and candidate gates.
 New tests still need independent assertions; matching the implementation or
 increasing a test count does not establish useful coverage.
+
+### Choose the runner for each check
+
+**Use Ubuntu by default.** Run each portable check once for a given source,
+configuration and set of assertions. Extend an existing job or reuse its
+verified output before adding a new job or matrix entry. This applies to
+Health checks, test fixtures, build steps and report validation as well as
+product tests. Keep the packaging regression and its timeout.
+
+Use Windows or macOS only when the check needs behavior or a toolchain that
+Ubuntu cannot verify. In the PR, name the failure the target OS can reveal
+and explain why existing coverage misses it. Limit the job to the affected
+platforms and the smallest set of steps that proves that behavior.
+
+- Build portable frontend assets once on Ubuntu. Verify their source and
+  digest before using them to build and test each native executable.
+- Test parsing and policy on Ubuntu. Keep Windows named pipes and ACLs,
+  macOS notifications and routing sockets, and platform-specific signing,
+  installation and update checks on the corresponding OS.
+- Keep separate runs when the platform, architecture or instrumentation
+  changes what the test can detect. A matching test name, a mocked API or
+  a runner label alone cannot establish equivalent coverage.
+
+Before moving an existing check, compare the actual code paths, inputs,
+assertions and execution records on the same revision. Confirm the receiving
+job catches the relevant failures. Preserve security, coverage, release and
+required-check obligations. If equivalence is unclear, keep native execution
+until verified. Follow [native workspace selection](#native-workspace-selection)
+for Rust and [the review checklist](#review-the-change-and-prevent-renewed-drift)
+to record evidence and cost.
 
 ## Keep workflow policy thin and reject cheap failures locally
 
@@ -211,7 +270,7 @@ existing validation plan before publication. A syntax pass or a hand-picked
 filename sample cannot detect stale semantic routing expectations; cheap PR
 checks do not certify those tests passed.
 
-The frontend precheck reads the target from `codecov.yml`, includes partially
+The frontend precheck reads the target from `.github/codecov.yml`, includes partially
 covered branches in the uncovered denominator and rejects omitted changed files.
 Exercise report readers against actual producer output as well as small fixtures;
 negative V8 branch counts remain uncovered rather than invalidating the report.
@@ -257,10 +316,14 @@ before native compilation. Do not copy node_modules or Rust outputs. Keep the
 independent macOS remaining archive free of this dependency. Match each
 coverage proof to the step in the job actually performing the check.
 
-The two Ubuntu native sessions share a release build within one workflow run.
-Each checks the producer artifact ID, manifest digest, clean source, platform,
-paths and bytes before running its own multicast and desktop checks. Windows
-builds independently. Never reuse a Linux session as macOS evidence.
+In Backend E2E, one Ubuntu job installs the frontend dependencies, runs the
+evidence validator tests and builds the native UI distribution. Both native
+builds require the same run's artifact ID and verify its tree digest before
+and after Cargo compilation against clean source at the requested SHA. Only
+frontend assets cross platforms. The two Ubuntu sessions share a Linux release
+build, checking its manifest, paths and bytes before their own multicast and
+desktop tests. Windows builds its production binaries and driver on Windows.
+The historical `native-c` lane runs on Ubuntu and cannot prove macOS behavior.
 
 Windows CI allows three Cargo jobs in the native build step only. The cold
 production build reached the 30-minute command limit with both two and three
@@ -274,6 +337,14 @@ which Cargo recompiles with dev features. Keep Thin LTO and the release
 settings for third-party dependencies. Combining the commands would enable test-only KDF features on
 production targets. Compare both compile intervals and all native scenarios
 on equivalent cold runners before attributing a change in total duration.
+On Windows the example alone splits core code generation into four units.
+The helper checks the core feature list in Cargo's production and driver
+records before sealing the binaries. Compare the two command durations
+and fresh versus rebuilt artifact counts in the native build log. Fresh
+artifacts can come from the previous command on the same runner. Inspect
+the restore step separately for a remote cache hit. Keep cache writes on
+trusted main only. Remove the example's core codegen override if cold build
+times, memory use or scenario durations regress.
 
 Historical renderer, tray, window and network incident comparisons are manual
 workflows. Their former development-branch bootstrap triggers do not provide
@@ -293,6 +364,12 @@ artifact/reporting overhead in the accounting rather than silently dropping it.
 Where a step mixes compilation and tests, use its logs or Cargo timings and mark
 any unresolved split as unknown. API dispatch timestamps can include `needs`
 waits; they do not by themselves measure runner queue time.
+
+For partial reruns, keep the latest job verdicts for diagnosis and count
+runner time across all attempts. Use the shared
+[attempt accounting](testing-feedback-loop.md#measure-feedback-before-tuning-capacity)
+to exclude copied jobs, report uncertain origins and separate time spent
+waiting for a runner that was never assigned.
 
 For unexplained native-runner variation, retain comparable complete observations
 and collect resource evidence before changing concurrency or compile profiles.
@@ -351,7 +428,11 @@ same run, source, tools, configuration, complete inventory and trusted producer
 attempt through the existing evidence owner. Preserve raw tool reports: an
 external baseline is separate verified evidence, never an invented tool outcome.
 Failed-only reruns may reuse the attested successful producer attempt from the
-same run; missing or mismatched evidence must fail before mutant execution.
+same run. Missing or mismatched evidence must fail before mutant execution.
+Install and select the planner's exact Rust release in the baseline and each
+worker with `RUSTUP_TOOLCHAIN`. The workspace's `stable` pin can override the
+runner default. Retain the complete compiler and Cargo identity comparison
+even when installation succeeds.
 Keep compilation, individual-test, complete-suite and job limits distinct and
 reserve time for process retirement and evidence publication. Invoked tools may
 create independent process groups; retain the real tool's cancellation and build
@@ -362,9 +443,9 @@ cannot replace the actual work owner's acknowledgment. See
 Stop an already failed candidate before starting another expensive compilation
 partition. Linux and standalone macOS coverage commands finish all selected Host
 cases, then admit the remaining complete workspace only if Host passed. Both
-partitions still have to pass before their combined report. Hosted macOS uses
-independent Host-only and archived remaining-workspace lanes instead; its required
-collector accepts only when every lane succeeds. Per-partition terminal result
+partitions still have to pass before their combined report. The hosted macOS
+collector requires every selected lane, including the [native execution](#native-workspace-selection)
+when it runs on the Host runner. Per-partition terminal result
 collection, independent matrix jobs, default targets and zero retries remain
 unchanged. The existing actual-tool coverage regression checks Host rejection,
 remaining-partition rejection, successful coverage accumulation, timing pipelines
@@ -380,16 +461,16 @@ subset together with its final superset. Standalone and macOS reporting remain
 immediate; actual-tool controls verify accumulation and both failure paths.
 
 Keep complete tests distinct from duplicate instrumentation. macOS instruments
-Host for its native desktop/updater branches and runs every remaining default
-workspace target with pinned Nextest without coverage instrumentation. Hosted
-lanes run independently; the standalone command retains Host-first sequencing. Linux and
-Windows retain full instrumented workspace coverage. This removes the separate
+Host for its native desktop/updater branches and runs remaining targets with
+pinned Nextest without coverage instrumentation. Linux and Windows retain
+instrumentation for each selected case. Only complete runs can supply full
+workspace coverage on main. This removes the separate
 instrumented Core test build on Apple Silicon; it does not claim full macOS Core
 line coverage. The actual-tool regressions execute both coverage modes and real archive consumers, require
 all default targets and the Core execution marker, proves a clean macOS report
 retains Host hits without a Core test cohort, and keeps both partition failures,
-report failures, timing pipelines and process termination controls. All platform
-assertions, doctests, zero retries and direct required checks remain unchanged.
+report failures, timing pipelines and process termination controls. Keep
+doctests, zero retries and the direct required checks.
 
 A progressing serial test partition can exhaust its job watchdog without a hung
 case. Windows reuses one sealed instrumented workspace archive across eight
@@ -479,7 +560,7 @@ When no supported installer exists, keep download logic in its owning script.
 Use the provider's supported asset API, bound transport attempts, verify the
 reviewed digest before extraction and preserve the scanner's exit status.
 Integrity failures must not trigger another source or unverified execution; see
-the [Gitleaks owner](../scripts/ci-gitleaks.sh) and its behavioral controls.
+the [Gitleaks owner](../scripts/ci/gitleaks.sh) and its behavioral controls.
 Classify generic-key matches against their actual source expression before
 adding an exception. The [scanner configuration](../.gitleaks.toml) combines an
 exact fixture path and exact public-field expression with `AND`; the same value
@@ -531,6 +612,22 @@ artifacts. GitHub's download action reports a digest mismatch as a warning;
 the evidence consumer must explicitly reject it. See [artifact validation](https://docs.github.com/en/actions/tutorials/store-and-share-data#validating-artifacts)
 for the platform behavior.
 
+## Linux D-Bus dependency review
+
+Review both Linux dependency paths when updating D-Bus crates. The
+[Tauri plugins](https://github.com/tauri-apps/plugins-workspace/issues/3716)
+use the blocking zbus 5.x API. Native network cost and portal clients use 6.x.
+Keep zbus at 5.19.3 or later in 5.x and 6.12.0 or later in 6.x. These
+versions fix the [D-Bus service deadlock](https://rustsec.org/advisories/RUSTSEC-2026-0752.html)
+and retain the [earlier fix](https://rustsec.org/advisories/RUSTSEC-2026-0740.html).
+The plugin path also needs [zvariant 5.15.2 or later](https://rustsec.org/advisories/RUSTSEC-2026-0741.html).
+
+Inspect `cargo tree --locked --target x86_64-unknown-linux-gnu -i zbus@5`
+and repeat for `zbus@6` and `zvariant`. Run `cargo deny check` with current
+RustSec data to verify the locked versions. When changing the plugin API,
+verify notifications, file reveal, single-instance activation, screenshots
+and network cost observation on Linux.
+
 ## Frontend dependency audit exceptions
 
 The existing `frontend/audit-ci.json` owner blocks high and critical advisories,
@@ -538,22 +635,13 @@ including development dependencies. An unfixable advisory may have an exact-ID,
 expiring exception only after checking the available upstream release and the
 affected consumer boundary. Record the exposure, mitigation and removal condition;
 do not allowlist a package name, skip development dependencies or lower severity.
-The frontend maintainer must recheck upstream and remove the exception when a
-fixed compatible release is available, or reassess the risk before expiry.
+The frontend maintainer must recheck upstream before expiry and remove the
+exception when a compatible fix ships or the advisory is withdrawn.
 
-[GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
-affects repeated extglob matching in picomatch through 4.0.7, with no patched
-release currently published. This project uses it only through Vite/Vitest and
-their development tooling; it is absent from the production dependency graph.
-Matcher patterns come from reviewed repository/tool configuration, not received
-messages, user search or file-transfer content. Builds and tests must continue
-using trusted repository configuration; this exception does not authorize passing
-untrusted patterns into these tools. The exact advisory exception expires on
-2026-12-18 UTC. It accepts the remaining build/test denial-of-service risk; it does
-not fix the upstream parser. Requalify with `npm ls picomatch --all`,
-`npm ls picomatch --omit=dev --all`, `npm audit --omit=dev`, and the complete
-`npm run audit:ci` from `frontend/`; the first command identifies all consumers,
-while the production-only audit cannot replace the full gate.
+The allowlist is empty. When reviewing a finding, run `npm ls <package> --all`
+and `npm ls <package> --omit=dev --all` from `frontend/` to identify the affected
+consumers. Check `npm audit` and `npm audit --omit=dev` separately and always run
+the complete `npm run audit:ci` gate.
 
 ## Refactor coverage without losing its meaning
 
@@ -612,23 +700,63 @@ Inspect actual returned names and app IDs before narrowing protected work.
 Preserve complete main-commit verification required by release consumers even
 when a PR has a separately validated docs-only path.
 
-The UI HTML collector follows the mandatory full-shard producers, independently
-of the optional extended-browser jobs. Each OS uses its own producer conclusion:
-skipped producers omit only their own reports; missing or unknown conclusions
-fail. Failed or cancelled admitted producers still render available diagnostics
-before incomplete evidence fails. The collector checks all platform-specific
-current-attempt shards (eight macOS, five Linux, four Windows); fixing the upstream
-failure and rerunning the selected producers supplies that evidence, rather than
-omitting those OSes.
+The UI HTML collector follows the mandatory five Linux Chromium shards and
+runs independently of the extended browser jobs. Render available diagnostics
+on failure and reject incomplete current-attempt evidence.
+
+## Native workspace selection
+
+Ubuntu owns the complete default and ignored Rust suites. For PRs, merge
+groups, pushes, scheduled runs and ordinary dispatches, the
+[native selector](../scripts/ci/native-workspace.mjs) delegates only reviewed
+families whose binary IDs, test names and event names all match runnable
+entries in that Linux inventory. A mismatch keeps the entire family native.
+Unknown binaries and owners stay native. Keep the platform exceptions current
+when a test acquires OS-specific behavior, even if its name stays the same.
+
+The Linux producer binds its inventory to the source SHA, run, producer
+attempt and manifest digest. On a verified main push the existing coverage
+importer may instead recover the inventory from the first default shard's
+sealed artifact for the same tree. Without a verified import, run Linux afresh.
+Missing or altered inputs at execution fail the job. Linux acceptance remains
+independently required. Both native platforms compare actual Nextest starts
+and passes with the selected IDs, reject empty selections and disable retries.
+
+- When required, one Apple Silicon runner checks compilation, executes the
+  instrumented native Host subset and runs any remaining selected targets
+  without additional Core instrumentation. Preserve the real notification,
+  icon, routing socket and updater controls. The Ubuntu collector requires the
+  Host result, any required inline step and skipped archive jobs. This saves
+  five Mac allocations for workspace changes. Losing the runner can repeat
+  Host compilation. The explicit `diagnostic_timing` dispatch still measures
+  the complete workspace on each OS with an independent Mac archive and four
+  consumers. Standalone full-workspace commands stay available.
+- Windows keeps an instrumented producer and eight required serial hash
+  partitions. Each partition validates the complete archive before selecting
+  native cases. Publish only the coverage actually measured. Never substitute
+  a scoped report for complete Windows evidence on main.
+- For a ready same-repository PR into main limited to regular TypeScript or
+  CSS additions and edits under `frontend/src`, each Windows workspace check
+  can independently validate the merge on Ubuntu. Exclude default icons,
+  mode changes, renames, deletions and mixed inputs. Native UI and backend
+  workflows retain independent selection.
+
+Measure Linux producer time, native setup, compilation and queue delay as
+well as case execution. Matching names alone cannot prove OS equivalence.
+An unrecognized platform dependency in a delegated family may escape routine
+CI. Keep known storage, IPC, native API and scheduling controls on the target
+OS and review the selector when these boundaries change. Security checks,
+release acceptance and independent review remain required.
 
 ## Development patch PR scope
 
 The [scope selector](../scripts/ci/docs-scope.mjs) admits `version-only` on
-same-repository PRs to `main` only when the tested merge modifies exactly four
+same-repository PRs to `main` only when the tested merge modifies exactly five
 regular files. The [version owner](../scripts/release/version.mjs) regenerates
-`Cargo.toml`, `Cargo.lock`, `package.json` and `package-lock.json` from the
+`Cargo.toml`, `Cargo.lock`, `fuzz/Cargo.lock`, `package.json` and `package-lock.json` from the
 base for the next numeric patch. Both the base and proposed files must match
-their generated bytes. Mixed edits, mode changes, larger bumps and projection
+their generated bytes. The detached lock admits only the projected versions
+of its local Core and Protocol records. Mixed edits, mode changes, larger bumps and projection
 errors keep full verification. Bot identity and branch names confer no trust.
 
 Required jobs independently verify the merge. Ubuntu checks version projections,
@@ -710,7 +838,7 @@ path-wide exclusions. The pinned scanner checks the same synthetic credential se
 in production, test, documentation, specification and Cargo lockfile paths.
 Since the default scanner excludes npm lockfile paths, the same job also scans
 Cargo and npm lockfile patches through stdin, including deleted files.
-Use `bash scripts/ci-gitleaks.sh --local` with the installed scanner to run both
+Use `bash scripts/ci/gitleaks.sh --local` with the installed scanner to run both
 history checks. Revoke confirmed credentials before coordinating any history
 cleanup. Keep raw credentials and unredacted reports out of logs and commits.
 The scoped candidate retains source ownership, hygiene, CodeQL and real scan
@@ -724,6 +852,109 @@ evidence, even at the same source SHA. Add this provenance requirement without
 removing the existing veto from newer failed or pending required checks.
 [Quality gates](quality-gates.md) owns
 acceptance and [updates](updates.md) owns publication requirements.
+
+## Pull request admission and capacity
+
+Use a draft against `main` while iterating. Each push checks the exact PR merge,
+including whitespace, ownership and the existing source, dependency, secret,
+CodeQL and mutation runner checks. Health runs its portable and source checks
+for the selected scope. Full-scope drafts run frontend unit coverage locally on
+the runner without publishing it to Codecov. An external draft with only proven
+unowned prose can omit this unit job. Mixed changes, unusual file modes and
+validation owners still need it. Keep the existing
+[scoped acceptance rules](#documentation-only-pr-scope) for merge candidates.
+
+Opening a ready PR or marking a draft ready starts the platform, backend, UI
+and sanitizer workflows on the current merge. Each subsequent update replaces
+older runs for that PR. Browser workers wait for successful scope, Health and
+unit results on full PRs. Returning to draft cancels superseded product work.
+A skipped job can count as a passing required check. Give deferred collectors
+distinct draft names and skip reusable calls before their protected children
+exist. Require fresh protected execution on promotion even without a new commit.
+Keep `dev`, merge groups, protected pushes and publication outside draft rules.
+
+Require repository-level approval for all external contributors. Review the
+incoming diff, especially workflow and dependency changes, before allowing
+execution. Run fork code only on isolated GitHub-hosted runners with read-only
+repository access. Never execute that code through `pull_request_target` or
+give it publication credentials. Forks retain full provider verification on
+promotion, including documentation edits. A draft summary, label, contributor
+run or cache hit cannot authorize a merge.
+
+### Handling incoming contributions
+
+Use labels to communicate the next action. None grant permissions or start a workflow.
+Aim to triage an external update within one working day. If execution must wait,
+record the reason and the next review time. Measure approval delay separately
+from runner dispatch. Apply the same criteria to each new revision.
+
+1. Start with `needs-triage`. Check the target, source SHA, diff and local test
+   evidence. Inspect workflow, dependency and build script changes before
+   running any contributor code. Use `needs-changes` for issues the author must fix.
+2. Use `ready-for-ci` when the revision is safe to run. Confirm the head again
+   before approving the fork workflow in GitHub. When capacity is scarce, admit
+   one expensive external candidate at a time, leaving room for main and releases.
+   Reserve `priority:critical` for security fixes, release blockers and severe
+   regressions. All checks still apply.
+3. Inspect the original failing step. Use `ci-failed` for a failing check and
+   `ci-infrastructure` only for a confirmed service or runner failure. Retain
+   failure evidence and retry just the affected work on the current revision.
+4. Use `ready-to-merge` after review and all checks pass. Remove stale labels
+   when the revision changes and review the new diff. Check live protection,
+   approvals and results before merging or queueing.
+
+Use GitHub repository permissions to determine whose approval counts. Any
+reviewer with write access or higher except the author can satisfy the
+one-review requirement on `main`. Keep mandatory code owner review off and
+manage reviewer eligibility through repository access. Dismiss stale approvals
+when the diff changes. After changing protection, verify the live review
+settings, admin enforcement and every strict app binding.
+
+### Scheduling full verification
+
+The [capacity selector](../scripts/ci/pr-capacity.mjs) limits simultaneous
+workers in each full PR matrix. All original partitions, evidence validators,
+timeouts, fail-fast policy and coverage thresholds remain in force.
+
+| Observed repository work | Windows | ASan | macOS archive consumers | Linux Chromium |
+| --- | ---: | ---: | ---: | ---: |
+| Only this PR head | 5 | 5 | 3 | 4 |
+| Other work or one other PR head | 3 | 3 | 2 | 2 |
+| Main or maintenance push, release, merge group, multiple other PR heads or unknown capacity | 2 | 2 | 1 | 2 |
+
+Ordinary macOS workspace verification uses a single Host when needed.
+The macOS column applies only to a separately admitted archive matrix.
+[Native verification](#choose-the-runner-for-each-check) records the boundary.
+
+Each matrix-owning scope reads queued and in-progress runs once in parallel,
+with a shared five-second deadline and at most 100 results per state. Public
+fork PRs read the base repository's public inventory without credentials.
+Private forks, missing access, rate limits and partial results select the
+smallest limits. The selector distinguishes an HTTP rejection, deadline,
+request failure, invalid response, page overflow, count mismatch and missing
+identity. Only fixed categories and numeric HTTP status codes reach the log.
+Keep response bodies, branch names, credentials and raw error messages out.
+A queued feature-branch CI push can outlive the
+[GitHub Actions execution limit](https://docs.github.com/en/actions/reference/limits).
+Ignore it only for this scheduling estimate after 35 days on the first attempt
+with identical creation, start and update timestamps. Main, maintenance,
+release and merge-group work keep priority. A retry, a changed timestamp or
+a run in the in-progress inventory still consumes capacity.
+
+Monday starts in UTC are CI at 06:00, Sanitizers at
+07:17, Health at 08:43 and Scorecard at 09:37. The daily UI run starts at
+00:43, 160 minutes before Nightly. Delayed runs can still overlap. The
+repository's `UI_LINUX_MAX_PARALLEL` can reduce the Chromium limit further.
+These snapshots cannot reserve organization slots or preempt running work.
+Keep main, Nightly and Stable independent of PR concurrency groups. Compare
+runner minutes, queue time, time to first failure and completion by platform
+before changing widths. Count reruns and cancelled work separately.
+
+Use the same verified NUL-delimited Git inventory for macOS admission. Core
+crate changes require both the Host and the remaining workspace. A failed Git
+read blocks admission. Unknown filenames, empty deltas and forks retain both
+lanes. Verify changes with the [queue checks](testing-feedback-loop.md#merge-queues-and-required-merge-checks)
+and the scope, capacity and workflow regressions.
 
 ## Bound parallelism and preserve isolation
 
@@ -741,35 +972,40 @@ owner's explicit placement. Record old and selected paths; a different machine's
 faster result does not prove that disk placement caused a prior failure. Preserve
 durability, ordering and deadlines while qualifying the new hosted environment.
 
-Full Chromium uses five Linux partitions, eight macOS and four Windows.
-Linux admits five concurrent single-worker jobs. The additional runner repeats
-installation and report upload. Measure those costs against the slowest shard.
-The Linux Firefox job opts into two workers sharing one Vite server. Keep every
-isolated browser context, per-test trace and the complete core or extended
-inventory. Other portable invocations default to one worker.
+Full Chromium uses five Linux partitions.
+Each job uses one worker. [PR admission](#scheduling-full-verification)
+limits concurrent jobs. Other events default to five. Include repeated setup
+and report upload when measuring the slowest shard.
+The Ubuntu Firefox job and the scheduled or manually extended Chromium
+job each opt into two workers sharing one Vite server per job. Only extended
+Chromium accepts its parallel flag. Other portable invocations default to
+one worker. Preserve isolated contexts, zero retries, per-test traces,
+screenshots and the exact inventory. Compare the same extended inventory
+with and without the flag, including validation and upload time. To roll
+back, remove the Chromium opt-in and update its scheduling assertion.
 With both Firefox workers fetching lazy Vite modules, allow 30 seconds for
 post-login chat-shell visibility on Linux. Keep the 90-second journey limit,
 zero retries and the original unread badge assertions. For a focused check,
 hold the ChatApp module request for 16 seconds during the foreground delivery
 scenario and verify both workers complete the real badge transitions.
+For portable Firefox, supply the empty marketplace catalog inside the
+isolated page. A global Playwright route disables the HTTP cache even for
+unrelated modules across a restart. Keep the fetch origin and cancellation
+checks, the real Vite imports and explicit module failure routes. Other
+suites retain the default catalog route and marketplace overrides. Compare
+transferred bytes in traces separately from journey time.
+
 Before Firefox screenshot cases, prepare the Vite encoder transform with an
 isolated API request. The browser still requests and executes the real worker.
 Keep the five-second staging assertion and clipboard checks intact.
 Linux coverage producers record the same shard total passed to the runner.
 Execute the workflow writer through collection and LCOV merge when changing
 the matrix. Synthetic manifests alone cannot detect a stale producer total.
-Desktop browsers inherit the reusable workflow's four-slot per-OS limit; preserve
-Health and both WebKit execution partitions before the macOS burst. The Ubuntu
-WebKit evidence collector runs alongside Chromium and remains a final acceptance
-prerequisite. Keep the existing job watchdog.
-Windows has an independent caller gated by Health and scope, without waiting for
-unrelated macOS WebKit work. Portable and final acceptance still require explicit
-success from Linux, macOS and Windows; HTML presentation remains independent.
-Scope limits to the actual resource pool rather than applying a macOS restriction
-to Windows. Inspect late queued work after other native jobs finish; an overly
-small limit can leave capacity unused. Four macOS browser jobs leave nominal room
-under the five-job account limit, but do not reserve global capacity or bypass
-other workflows' queues. Qualify changes on hosted runners.
+Chromium, both WebKit partitions and Firefox run on Ubuntu. Full PR browser
+workers wait for scope, Health and unit acceptance. The Linux coverage merge,
+portable evidence collectors and final UI check require their actual producers.
+HTML rendering is independent of acceptance. Keep Windows and macOS work
+for the [native failures](#choose-the-runner-for-each-check) they can detect.
 Strict collectors require the platform-specific complete layout, including the
 last partition, and reject layout discovery failures.
 
@@ -792,7 +1028,7 @@ counts: tracing modes can produce distinct worker groups and uneven tails.
 Shuffle may reorder work only after shard allocation; verify its actual effect
 before treating it as rebalancing. Preserve required trace evidence and evaluate
 the complete DAG under the global runner quota.
-Linux and macOS Chromium allocate the complete public CLI inventory by sorted project/file/full-title round robin
+Linux Chromium shards allocate the complete public CLI inventory by sorted project/file/full-title round robin
 before Playwright groups worker-scoped trace options. Equal contiguous case counts
 can concentrate expensive trace-enabled journeys in one partition while
 others finish much earlier. The existing UI runner discovers the full listing,
@@ -815,14 +1051,12 @@ more of it. Leave queueing margin in the execution budget and report full-suite
 and documentation-only observations separately. A shorter watchdog is not a
 performance improvement.
 
-macOS browser coverage uses `macos-26-intel` for WebKit and Chromium, including
-extended scenarios. Its contract is the macOS/browser behavior; the ARM workspace
-and real native app/CLI checks retain `macos-latest`. Keep artifact labels and
-per-OS collectors aligned with the actual selected image. Avoid coupling browser
-admission to scarce ARM capacity needed by native builds. A job that never obtains
-a runner has no test result; preserve its infrastructure failure separately.
-UI coverage and reports require one complete attempt, so recover that workflow
-as a whole when an unallocated producer prevents its current-attempt evidence.
+Hosted portable WebKit, Chromium and Firefox checks run on Ubuntu. Do not
+interpret a legacy artifact name as native Mac browser evidence. Keep real
+macOS Host validation on Apple Silicon. Record runner allocation failures
+separately from test results. UI coverage and reports require one complete
+attempt, so recover the UI workflow together when a missing producer prevents
+current-attempt evidence.
 
 ASan owns one reviewed dated nightly in the sanitizer workflow environment.
 The producer installs that exact toolchain with `rust-src` once, verifies its
@@ -962,6 +1196,10 @@ archiving pass the same manifest-bound Cargo override for unoptimized
 `mesh-talk-core` tests. Preserve optimized crypto dependencies, debug assertions,
 line tables, Linux and Windows LLVM coverage, and runtime deadlines. Compare
 producer plus slowest shard and verify actual LCOV reports and complete inventories.
+The regular macOS Host also uses the Core-only test override. Keep Host
+discovery, execution and the signed notification control on the same
+instrumented library. Explicit diagnostic timing retains the standalone
+workspace coverage profile, including notification rediscovery.
 Standalone Backend E2E uses the same core test override through
 `backend-runner.mjs --ci-profile` and the separate large-folder command. Keep
 the four real CLI suites and exact large-folder test serial on each platform.
@@ -969,7 +1207,7 @@ Compare compilation and scenario times separately on cold and warm runs.
 Resource measurement and release builds keep their own profiles. The ASan
 producer independently seals its instrumented build arguments.
 
-The hosted `macos-remaining` profile in `scripts/ci/windows-coverage.mjs`
+The manual timing run’s `macos-remaining` profile in `scripts/ci/windows-coverage.mjs`
 requires identical absolute checkout and target paths for embedded CLI lookups.
 It selects every enabled default workspace target except exactly `mesh-talk`,
 with four hash partitions, four test workers, two compiler jobs, default ignored
@@ -986,7 +1224,7 @@ the original manifest order. The producer records CPU, wall time and maximum
 child RSS alongside the dSYM generation and hashing interval. Main also
 retains Cargo’s HTML timings. Compare with Nextest archive/extraction timings
 and the runner start timestamp when investigating the critical path.
-When fresh tests are selected, hosted CI admits the remaining-workspace producer immediately after full scope,
+When the full archive is required, CI admits its producer immediately after scope,
 in parallel with the native Host lane. Four archive consumers depend only on scope
 and that producer. They can start before Host, Health or WebKit finish.
 The native lane restores the shared frontend, runs the native tool fixtures,
@@ -995,8 +1233,8 @@ own all-target Clippy and workspace doctests.
 The standalone `workspace-coverage.sh macos` command still runs Host first and
 admits the remaining partition only after Host succeeds; hosted parallelism does
 not weaken either partition's failure semantics. The existing required
-`checks (macos-latest)` identity collects on Ubuntu only after actual native,
-producer and aggregate consumer success. Documentation scope independently
+`checks (macos-latest)` identity collects full archive results on Ubuntu only
+after native, producer and aggregate consumer success. Documentation scope independently
 revalidates its cheap required check without manufacturing execution receipts.
 The Linux ignored-test consumer also runs the browser enrollment and two-way
 post-office scenario against the archived, instrumented CLI. That consumer
@@ -1007,8 +1245,10 @@ exit before the consumer exports its LCOV report.
 Linux retains complete instrumented default and ignored coverage through the
 shared archive flow below.
 
-Keep `workspace-checks-checks` for Ubuntu and native macOS. The native Host
-checks and instrumented tests cannot supply all uninstrumented test dependencies.
+Keep `workspace-checks-checks` for Ubuntu and native macOS. On macOS only
+a successful main push running both Host and inline remaining cases may
+publish dependencies. An immutable entry from a Host-only run would leave
+the uninstrumented tests cold. Keep PRs and diagnostic runs read-only.
 Use `macos-remaining-deps` for the archive producer. Only a successful main
 push may populate it. Exclude workspace crates and installed tools through
 the cache action. Consumers restore no Cargo cache. Restore before applying
@@ -1043,11 +1283,18 @@ consumer. Linux uses Nextest `count` to alternate runnable cases within each
 binary. Seal the partition method with the schedule and use the same selector
 for both inventories and execution. Windows and macOS retain `hash`.
 
-Windows runs eight parallel shards with serial tests. Order the matrix by
+Keep the required Windows build check active when the upstream scope job
+fails or its runner is cancelled. Reject that result on Ubuntu before
+allocating any Windows runner. Report the upstream outcome even when the
+selection output is empty. Start the eight Windows checks only after the
+build check succeeds, including when it validates a reduced scope or a
+verified main receipt. A failed build still blocks the merge.
+
+Windows runs eight shards with serial tests. Order the matrix by
 descending mean case time summed per shard across comparable full runs.
 This is a scheduling hint. Runner start order is not guaranteed. Keep all
-eight eligible immediately and use the Node installation from scope validation.
-Only verified main receipts use four concurrent slots and rely on the
+eight eligible after the build and use the Node installation from scope validation.
+Verified main receipts use four concurrent slots and rely on the
 producer's explicit scope approval instead of repeating checkout eight times.
 Keep all eight check names. macOS retains two
 uninstrumented remaining-workspace consumers plus native Host coverage.
@@ -1103,7 +1350,7 @@ three through the required Linux Codecov owner. This trades the former serial
 report for parallel execution with three report/setup costs; a single raw-profile
 collector would need the compiler, executable archive and profiles again. Measure
 producer compilation, all report costs, transfer, queue delay and runner minutes
-in the complete same-source hosted DAG, including the five-Mac admission limit.
+in the complete same-source hosted DAG, recording actual native runner waits.
 Local archive mechanics and isolated durations do not establish full native Host
 linkage, Linux ELF diagnostics or a thirty-minute complete CI result.
 
@@ -1159,16 +1406,26 @@ Concurrency groups do not supply merge-candidate validation. Follow GitHub's
 and the project's [merge-check rules](testing-feedback-loop.md#merge-queues-and-required-merge-checks).
 
 On Linux the held sibling receipt, cold reference member send, interrupted
-same-source preparation, hidden-contact delivery, retired file copy, concurrent public
-chunk, reference invitation decline, legacy owner policy and held inventory
-wake fixtures each start at high priority and reserve all
-four default Nextest slots during their Noise exchanges. The held inventory
-wake fixture also reserves all four slots on macOS, where it can otherwise
-overlap the positive wake fixture and a large inventory test. Keep operation,
-checkpoint recovery and Inventory recovery deadlines intact. Verify each
-exact case in its Linux default shard and check
-the complete union. Isolation limits contention without establishing the cause
-of an individual recovery timeout.
+same-source preparation, lower-key partial Control receipt, hidden-contact
+delivery, retired file copy, concurrent public
+chunk, reference invitation decline, reference-only legacy leave, legacy and
+modern reference owner controls, inventory publication during a held peer sync,
+and held inventory wake fixtures each start at high priority and reserve all
+four default Nextest slots during their Noise exchanges. The lower-key receipt
+keeps the live read, both partial comparisons, public status polling and
+the eight-second operation budget. Keep the legacy leave's
+15-second commit window and signed departure proof with history off.
+On macOS reserve all four slots for the held inventory wake, legacy reference
+owner control, cold reference member send, failed private send copy and
+custody during held History. Keep the three live hosts in the cold send
+and require readiness and bilateral capabilities within 30 seconds before
+role-page bootstrap. The private copy must still
+retry the same signed frame within the original completion budget. Custody
+must still reach the sibling during the live History hold and survive release.
+Keep operation, checkpoint recovery and Inventory recovery deadlines intact.
+Verify each case in its applicable default shard and check the complete union.
+Isolation limits contention without establishing the cause of an individual
+recovery timeout.
 
 ## Fix instability at the owning boundary
 
@@ -1460,9 +1717,20 @@ manifest-owned target inventory before running anything. Failed enumeration, an
 empty list, duplicates, omissions or unknown targets fail the job, as do individual
 target failures. Keep this assertion at the execution owner; shell loop command
 substitution alone does not propagate discovery failure under `set -e`.
-The same runner resolves the detached fuzz manifest with `--locked` before
-starting any target. When a Core dependency changes, review the detached lock
-alongside the workspace lock. Declare minimum versions for APIs used by Core
+Ubuntu source policy checks the detached dependency graph once for full
+and development patch candidates. Full local Health uses the same command,
+`python3 -B scripts/ci/fuzz-targets.py --check-lock`. This resolves locked
+Linux metadata without compiling or running a target. The scheduled runner
+repeats the lock check with its own nightly compiler before execution.
+Budget the single Ubuntu job for every serial target at the default 120 seconds
+each, plus 25 minutes for a cold build and five for setup, linking and cleanup.
+The [inventory regression](../scripts/diagnostics/ci-inventory.test.mjs)
+checks the 60-minute limit against the actual manifest. Recheck a cold run
+when the inventory or toolchain changes. A partial sweep cannot qualify.
+[Version preparation](updates.md#version-ownership-and-lifecycle) owns local
+package versions. For actual dependency changes, run
+`cargo metadata --manifest-path fuzz/Cargo.toml --format-version 1 --filter-platform x86_64-unknown-linux-gnu > /dev/null`
+and review Cargo's detached lock delta alongside the workspace lock. Declare minimum versions for APIs used by Core
 so standalone consumers cannot resolve a version that omits those APIs.
 
 `scripts/ci/glib-migration.py` evaluates every resolved glib branch, rather than

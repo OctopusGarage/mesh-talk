@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" aria-hidden="true">
+  <defs>
+    <linearGradient id="dawn" x2="0" y2="1">
+      <stop stop-color="var(--sky)"/>
+      <stop offset=".52" stop-color="var(--air)"/>
+      <stop offset="1" stop-color="var(--sea)"/>
+    </linearGradient>
+    <radialGradient id="tide">
+      <stop stop-color="var(--cyan)"/>
+      <stop offset="1" stop-color="var(--cyan)" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow">
+      <stop stop-color="var(--iris)"/>
+      <stop offset="1" stop-color="var(--iris)" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="strand" x2="1" y2="0">
+      <stop stop-color="var(--left)"/>
+      <stop offset=".48" stop-color="var(--middle)"/>
+      <stop offset="1" stop-color="var(--right)"/>
+    </linearGradient>
+    <linearGradient id="veil" x2=".1" y2="1">
+      <stop stop-color="var(--middle)" stop-opacity=".4"/>
+      <stop offset="1" stop-color="var(--middle)" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <svg viewBox="0 0 400 860" preserveAspectRatio="none" width="100%" height="100%">
+    <rect width="400" height="860" fill="url(#dawn)"/>
+    <ellipse cx="20" cy="776" rx="370" ry="310" fill="url(#tide)"/>
+    <ellipse cx="420" cy="800" rx="328" ry="340" fill="url(#glow)"/>
+    <ellipse cx="100" cy="0" rx="380" ry="300" fill="url(#tide)" opacity=".23"/>
+    <path d="M-5 646C120 620 194 829 405 689V880H-5Z" fill="url(#veil)"/>
+    <path d="M-5 794C140 817 277 606 405 645V880H-5Z" fill="url(#veil)"/>
+    <g fill="none" stroke="url(#strand)" stroke-width=".8">
+      <!-- strands -->
+    </g>
+    <g class="signals" fill="none" stroke="var(--middle)" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="1 500">
+      <path d="M-5 646C120 620 194 829 405 689"/>
+      <path d="M405 645C277 606 140 817 -5 794"/>
+    </g>
+    <g fill="var(--middle)">
+      <circle cx="54" cy="653" r="2"/><circle cx="318" cy="651" r="2.3"/>
+      <circle cx="292" cy="757" r="1.7"/><circle cx="105" cy="761" r="2.4"/>
+    </g>
+  </svg>
+  <svg class="launch-brand" x="50%" y="44%" overflow="visible">
+    <g class="circuit" transform="scale(.184) translate(-1020 -537)">
+      <!-- classic -->
+    </g>
+    <!-- Inter variable (680) outlines, optically spaced for the launch wordmark. -->
+    <path class="wordmark" transform="translate(-73 54) scale(.061)" fill="var(--ink)" d="M34 0V-372H148L211 -197Q214 -186 219 -167Q224 -148 229 -127Q234 -105 238 -85Q243 -65 246 -50H231Q234 -64 238 -85Q243 -105 248 -126Q253 -148 257 -167Q262 -185 266 -197L328 -372H442V0H367V-178Q367 -190 367 -208Q368 -226 368 -247Q369 -268 369 -289Q370 -310 370 -329H375Q370 -308 364 -286Q358 -265 353 -244Q347 -224 342 -206Q336 -189 333 -178L270 0H207L143 -178Q139 -189 134 -206Q128 -223 123 -243Q117 -264 111 -286Q105 -308 99 -329H105Q105 -311 106 -290Q106 -269 107 -248Q107 -227 108 -209Q108 -191 108 -178V0ZM616 5Q574 5 543 -12Q512 -30 495 -62Q479 -94 479 -138Q479 -181 495 -214Q512 -247 542 -265Q572 -283 612 -283Q639 -283 663 -274Q687 -266 705 -248Q723 -231 733 -204Q743 -177 743 -141V-120H509V-167H707L673 -154Q673 -177 666 -193Q659 -209 646 -219Q633 -228 613 -228Q593 -228 579 -218Q565 -209 558 -193Q551 -178 551 -158V-125Q551 -101 559 -84Q568 -67 583 -58Q598 -50 617 -50Q631 -50 642 -54Q653 -57 660 -65Q668 -72 672 -83L739 -71Q732 -48 715 -31Q699 -14 674 -4Q649 5 616 5ZM887 5Q854 5 828 -4Q802 -14 786 -32Q769 -50 764 -76L833 -88Q838 -68 852 -58Q866 -48 889 -48Q911 -48 924 -57Q936 -65 936 -78Q936 -89 928 -97Q919 -104 900 -108L852 -118Q812 -126 792 -146Q772 -165 772 -197Q772 -223 787 -243Q801 -262 827 -272Q853 -283 888 -283Q921 -283 945 -274Q969 -265 984 -248Q999 -232 1004 -209L939 -197Q935 -212 922 -221Q910 -230 889 -230Q870 -230 858 -222Q845 -214 845 -201Q845 -190 853 -183Q861 -175 882 -171L931 -161Q972 -153 991 -134Q1011 -116 1011 -86Q1011 -58 995 -38Q979 -17 951 -6Q923 5 887 5ZM1118 -162V0H1045V-372H1116V-210H1110Q1121 -245 1144 -264Q1166 -283 1201 -283Q1230 -283 1252 -270Q1274 -258 1286 -234Q1298 -211 1298 -178V0H1224V-165Q1224 -192 1211 -207Q1197 -222 1173 -222Q1157 -222 1144 -215Q1132 -208 1125 -194Q1118 -181 1118 -162ZM1440 -311V-372H1743V-311H1629V0H1554V-311ZM1825 5Q1799 5 1778 -4Q1756 -13 1744 -32Q1732 -51 1732 -78Q1732 -102 1741 -117Q1749 -133 1764 -143Q1779 -152 1798 -157Q1817 -162 1838 -164Q1862 -166 1877 -169Q1892 -171 1899 -175Q1906 -180 1906 -189V-190Q1906 -202 1901 -211Q1896 -220 1886 -224Q1876 -229 1861 -229Q1846 -229 1835 -224Q1824 -220 1817 -212Q1810 -205 1807 -196L1740 -207Q1748 -232 1764 -249Q1781 -265 1806 -274Q1831 -283 1861 -283Q1883 -283 1904 -278Q1925 -273 1942 -261Q1959 -250 1969 -232Q1979 -214 1979 -188V0H1910V-39H1907Q1900 -26 1889 -16Q1878 -6 1862 0Q1846 5 1825 5ZM1846 -46Q1864 -46 1877 -53Q1891 -61 1899 -73Q1906 -85 1906 -100V-131Q1903 -128 1896 -126Q1889 -124 1881 -123Q1872 -121 1864 -120Q1856 -119 1850 -118Q1836 -116 1825 -111Q1814 -107 1808 -99Q1802 -92 1802 -80Q1802 -69 1808 -62Q1814 -54 1823 -50Q1833 -46 1846 -46ZM2099 -372V0H2026V-372ZM2212 -83V-171H2223L2316 -280H2401L2279 -140H2263ZM2145 0V-372H2218V0ZM2320 0 2235 -124 2284 -175 2406 0Z"/>
+  </svg>
+</svg>

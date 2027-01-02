@@ -3,6 +3,81 @@ use crate::{discovery::Announce, identity::account::Account};
 use tokio::net::TcpListener;
 
 #[test]
+fn phone_page_matches_federated_accounts_without_extending_an_origin_or_listing_strangers() {
+    use mesh_talk_protocol::mailbox::browser::availability::availability_reference;
+    let directory = FederationDirectory::new();
+    let now = unix_now();
+    let viewer = Account::generate();
+    let first = Account::generate();
+    let second = Account::generate();
+    let pending = Account::generate();
+    let announce = |account: &Account| {
+        Announce::new_with_account(&DeviceIdentity::generate(), account, "directory", 47474)
+    };
+    let proof = |account, until| FederatedPresence {
+        announce: announce(account),
+        expires_at_secs: until,
+    };
+    directory.shared().lock().unwrap().import_federated(
+        &[
+            proof(&first, now + 6),
+            proof(&first, now + 12),
+            proof(&second, now + 10),
+            proof(&Account::generate(), now + 14),
+            proof(&pending, now - 1),
+        ],
+        now,
+    );
+    let owner = hex::encode(viewer.public().ed25519_pub);
+    let tags = [&first, &second, &pending]
+        .into_iter()
+        .map(|a| availability_reference(&owner, &a.account_id(), now + 600))
+        .collect();
+    let lookup = directory.participant_page(&owner, now + 600, &tags);
+    assert_eq!(lookup.len(), 2);
+    let self_only = HashSet::from([availability_reference(
+        &owner,
+        &viewer.account_id(),
+        now + 600,
+    )]);
+    assert!(
+        directory
+            .participant_page(&owner, now + 600, &self_only)
+            .is_empty()
+    );
+    let (_, page) = directory.register_phone_page(
+        announce(&viewer),
+        now + 13,
+        "",
+        None,
+        Some((now + 600, &tags)),
+    );
+    let by_account: HashMap<_, _> = page
+        .into_iter()
+        .map(|p| (p.announce.account_id().unwrap(), p.expires_at_secs))
+        .collect();
+    assert_eq!(
+        by_account,
+        HashMap::from([
+            (first.account_id(), now + 12),
+            (second.account_id(), now + 10)
+        ])
+    );
+    for (account, end) in [
+        (&viewer, now - 1),
+        (&viewer, now + 610),
+        (&pending, now + 600),
+    ] {
+        assert!(
+            directory
+                .register_phone_page(announce(account), now + 13, "", None, Some((end, &tags)))
+                .1
+                .is_empty()
+        );
+    }
+}
+
+#[test]
 fn bounded_federation_exports_reuse_the_mailbox_page() {
     use crate::eventlog::EventKind;
     let dir = tempfile::tempdir().unwrap();
@@ -701,4 +776,41 @@ async fn modern_federation_carries_presence_beyond_legacy_128() {
             .len(),
         130
     );
+}
+
+#[test]
+fn public_announcement_exchange_preserves_expiry_and_rejects_unverified_pages() {
+    let source = FederationDirectory::new();
+    let destination = FederationDirectory::new();
+    let now = unix_now();
+    let proof = FederatedPresence {
+        announce: Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "test",
+            443,
+        ),
+        expires_at_secs: now + 12,
+    };
+    assert!(source.merge_public_announcements(std::slice::from_ref(&proof)));
+    assert!(destination.merge_public_announcements(&source.public_announcements()));
+    assert!(source.merge_public_announcements(&destination.public_announcements()));
+    let mut older = proof.clone();
+    older.expires_at_secs -= 4;
+    assert!(source.merge_public_announcements(&[older]));
+    let live = source.public_announcements();
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].expires_at_secs, proof.expires_at_secs);
+    let empty = FederationDirectory::new();
+    let mut tampered = proof.clone();
+    tampered.announce.name.push('!');
+    assert!(!empty.merge_public_announcements(&[proof.clone(), tampered]));
+    assert!(!empty.merge_public_announcements(&vec![proof.clone(); 33]));
+    let mut long = proof.clone();
+    long.expires_at_secs += 80;
+    assert!(!empty.merge_public_announcements(&[long]));
+    let mut expired = proof;
+    expired.expires_at_secs = now - 1;
+    assert!(empty.merge_public_announcements(&[expired]));
+    assert!(empty.public_announcements().is_empty());
 }

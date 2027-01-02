@@ -115,6 +115,11 @@ Whole-exchange deadlines reuse the existing history/file budgets; per-chunk
 timeouts do not replace them. Unchanged journals use a digest response, and file
 transfers run separately through the existing bounded fair attachment workers.
 
+Exclude a known protected source on both send and receive. If the protection
+check fails, abort the page without accepting its digest or importing a
+partial page. The next eligible history comparison can retry the same
+unchanged journal. The failed check schedules no extra poll.
+
 A sender can announce a locally authenticated checksum immediately. Files
 without that binding require a complete authenticated read before the first
 frame. Only the first frame gets an additional startup allowance of one second

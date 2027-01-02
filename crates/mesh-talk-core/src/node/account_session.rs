@@ -3,7 +3,7 @@
 use super::Node;
 use super::account_sync_wire::{AccountHistoryFrame, AccountSessionRequest, AccountSyncVersion};
 use super::node::NodeError;
-use super::session_pool::{InboundReuse, SessionProtocol, retryable_transport_error};
+use super::session_pool::{DialFailure, InboundReuse, SessionProtocol, retryable_transport_error};
 use crate::discovery::PeerRecord;
 use crate::transport::{SecureChannel, TransportError};
 use rand_core::RngCore;
@@ -230,6 +230,66 @@ impl Node {
         }
         result
     }
+
+    async fn checkout_account_transport(
+        &self,
+        peer: &PeerRecord,
+        authentication_priority: super::session_pool::AuthenticationPriority,
+        fresh: bool,
+        phase: &mut &'static str,
+        capacity_wait: &mut Option<&'static str>,
+    ) -> Result<(SecureChannel<TcpStream>, bool), NodeError> {
+        loop {
+            *phase = "checkout";
+            #[cfg(test)]
+            self.trace_account_client(&peer.public, || {
+                format!("session_checkout_begin fresh={fresh}")
+            });
+            let pooled = if fresh {
+                None
+            } else {
+                self.checkout_reusable_channel(SessionProtocol::Account, peer.addr, &peer.public)
+                    .await
+                    .map_err(transport)?
+            };
+            #[cfg(test)]
+            self.trace_account_client(&peer.public, || {
+                format!("session_checkout_end reused={}", pooled.is_some())
+            });
+            if let Some(channel) = pooled {
+                return Ok((channel, true));
+            }
+            *phase = "authenticated_dial";
+            let error = match self
+                .privacy_dial_priority(peer.addr, &peer.public, authentication_priority)
+                .await
+            {
+                Ok(channel) => return Ok((channel, false)),
+                Err(error) => error,
+            };
+            // Only local denial before this dial wrote a request can wait.
+            // The failed dial released its permits. A returned socket may
+            // satisfy normal checkout, but a fresh dial must remain fresh.
+            if !DialFailure::peer_busy(&error) {
+                return Err(transport(error));
+            }
+            let Some(wait_phase) = capacity_wait.take() else {
+                return Err(transport(error));
+            };
+            *phase = wait_phase;
+            #[cfg(test)]
+            self.trace_account_client(&peer.public, || wait_phase.into());
+            if !self.sessions.wait_for_peer_socket(&peer.public).await {
+                return Err(transport(error));
+            }
+            if !self.certified_sibling(&peer.public) {
+                return Err(NodeError::Authorization(
+                    "account session requires a certified sibling".into(),
+                ));
+            }
+        }
+    }
+
     async fn begin_account_exchange_inner(
         &self,
         peer: &PeerRecord,
@@ -288,33 +348,33 @@ impl Node {
         } else {
             super::session_pool::AuthenticationPriority::Ordinary
         };
+        let mut capacity_wait = match &body {
+            AccountSessionRequest::Wake { .. } => Some("wake_peer_capacity"),
+            AccountSessionRequest::History { wanted, .. }
+                if wanted.appearance
+                    && !wanted.history
+                    && !wanted.attachments
+                    && !wanted.contacts =>
+            {
+                Some("preference_peer_capacity")
+            }
+            _ => None,
+        };
         for fresh in [false, true] {
-            *phase = "checkout";
-            #[cfg(test)]
-            self.trace_account_client(&peer.public, || {
-                format!("session_checkout_begin fresh={fresh}")
-            });
-            let pooled = if fresh {
-                None
-            } else {
-                self.checkout_reusable_channel(SessionProtocol::Account, peer.addr, &peer.public)
-                    .await
-                    .map_err(transport)?
-            };
-            let reused = pooled.is_some();
-            #[cfg(test)]
-            self.trace_account_client(&peer.public, || {
-                format!("session_checkout_end reused={reused}")
-            });
-            let mut channel = match pooled {
-                Some(channel) => channel,
-                None => {
-                    *phase = "authenticated_dial";
-                    self.privacy_dial_priority(peer.addr, &peer.public, authentication_priority)
-                        .await
-                        .map_err(transport)?
-                }
-            };
+            if fresh {
+                // Replacing a stale pooled stream or a document probe cannot
+                // grant another capacity wait after the session write.
+                capacity_wait = None;
+            }
+            let (mut channel, reused) = self
+                .checkout_account_transport(
+                    peer,
+                    authentication_priority,
+                    fresh,
+                    phase,
+                    &mut capacity_wait,
+                )
+                .await?;
             #[cfg(test)]
             self.trace_account_client(&peer.public, || "session_channel_ready".into());
             let key = self.peer_endpoint_key(
@@ -395,11 +455,20 @@ impl Node {
                     // authenticated pre-ack close permits legacy fallback.
                     drop(channel);
                     self.sessions.note_account_unsupported(key);
-                    *phase = "authenticated_dial";
-                    let mut channel = self
-                        .privacy_dial_priority(peer.addr, &peer.public, authentication_priority)
-                        .await
-                        .map_err(transport)?;
+                    // The one-shot Wake still needs its first socket. It may
+                    // spend only the unspent wait from the original negotiation.
+                    if !matches!(&body, AccountSessionRequest::Wake { .. }) {
+                        capacity_wait = None;
+                    }
+                    let (mut channel, _) = self
+                        .checkout_account_transport(
+                            peer,
+                            authentication_priority,
+                            true,
+                            phase,
+                            &mut capacity_wait,
+                        )
+                        .await?;
                     *phase = "request_write";
                     send(&mut channel, version, &request)
                         .await
@@ -485,10 +554,10 @@ impl Node {
                     channel.tcp_peer_addr().ok().map(|addr| addr.port())
                 )
             });
-            // Observe only acknowledged, authenticated exchanges. The hook is
-            // instance-scoped and never holds a store mutex or disclosure guard.
+            // Wake has a shared pre-commit hook in serve_account_wake so that
+            // a one-shot V2 request and a session request each enter it once.
             #[cfg(test)]
-            {
+            if !matches!(&frame, AccountHistoryFrame::Wake { .. }) {
                 let hook = self.account_session_test_hook.lock().unwrap().clone();
                 if let Some(hook) = hook {
                     hook(channel.peer_identity().clone(), frame.clone()).await;
