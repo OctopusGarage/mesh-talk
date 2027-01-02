@@ -132,6 +132,9 @@ the receiving device's durable consent policy. Send the existing pending
 response and retain verified ranges. Recheck capacity on resume.
 [Photo QR recognition](architecture/android-client-design.md#read-a-qr-code-in-a-photo)
 uses an on-demand, local decoder. Treat decoded instructions as untrusted text.
+[Favorite attachments](architecture/android-client-design.md#open-a-saved-attachment)
+use the existing account snapshot and verified retained media. Selection
+and export recheck the saved version independently of chat retention.
 [Photo edits](architecture/android-client-design.md#edit-an-outgoing-photo)
 produce a new in-memory still image. The phone submits only the reviewed
 bytes after a separate send action and keeps any selected protection.

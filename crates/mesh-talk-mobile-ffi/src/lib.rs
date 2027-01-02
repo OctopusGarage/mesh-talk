@@ -42,8 +42,8 @@ pub use chat::{
 };
 use chat::{Draft, Message};
 pub use chat::{
-    FavoriteCard, FavoriteLine, FavoritePage, FavoriteVersion, MessageMatches, MessageWindow,
-    PendingSend, ReactionCount, ReactionCounts,
+    FavoriteAttachmentRef, FavoriteCard, FavoriteLine, FavoritePage, FavoriteVersion,
+    MessageMatches, MessageWindow, PendingSend, ReactionCount, ReactionCounts,
 };
 pub use devices::{AccessProblem, DeviceOverview, DeviceProgress, SyncOption, SyncProgress};
 pub use edit_profile::MyProfile;

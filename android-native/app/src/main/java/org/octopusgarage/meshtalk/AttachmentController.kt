@@ -32,6 +32,7 @@ internal data class AttachmentTarget(
     val account: String, val device: String, val conversation: String, val label: String,
     val message: String? = null, val card: FileCard? = null,
     val imageProtection: Protection? = null,
+    val favorite: FavoriteAttachmentRef? = null,
 ) {
     fun matches(identity: PhoneIdentity) = identity.accountId == account && identity.deviceId == device
 }
@@ -56,6 +57,7 @@ internal data class AttachmentView(
     val qrText: String? = null,
     val photoText: String? = null,
     val voiceText: String? = null,
+    val savedFavorite: Boolean = false,
     val sharingAs: String? = null,
     val protection: Protection? = target.imageProtection,
     val sticker: StickerDraft? = null,
@@ -122,10 +124,10 @@ internal class AttachmentController(
         scope.launch {
             for (owner in updates) {
                 val page = view ?: continue
-                val id = page.target.message ?: continue
+                if (!page.receiving) continue
                 if (owner !== session() || page.busy && video == null || page.result != null || page.selected) continue
                 val status = try {
-                    withContext(io) { owner.attachmentStatus(page.target.conversation, id) }
+                    withContext(io) { page.target.status(owner) }
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
                     null
@@ -147,7 +149,36 @@ internal class AttachmentController(
     }
 
     // Native callbacks only wake a selected card. Never refresh the full inbox for a chunk.
-    fun filesChanged(owner: MobileSession) { updates.trySend(owner) }
+    fun filesChanged(owner: MobileSession) {
+        if (view?.target?.favorite == null) updates.trySend(owner)
+    }
+
+    fun favoritesChanged(owner: MobileSession) {
+        if (view?.target?.favorite != null) updates.trySend(owner)
+    }
+
+    fun openFavorite(selection: FavoriteAttachmentRef, card: FileCard, label: String) {
+        val me = identity() ?: return
+        val owner = session() ?: return
+        if (!availableForShare) return
+        show(AttachmentTarget(me.accountId, me.deviceId, selection.version.id, label,
+            selection.messageId, card, favorite = selection), owner)
+    }
+
+    fun saveFavorite() = perform { owner, page ->
+        check(page.receiving && !page.selected && page.target.favorite == null && page.status?.ready == true)
+        withContext(io) { owner.favoriteAttachment(page.target.conversation, checkNotNull(page.target.message)) }
+        if (session() === owner) changed(owner)
+        page.copy(savedFavorite = true)
+    }
+
+    fun retainFavorite() = perform { owner, page ->
+        val item = checkNotNull(page.target.favorite)
+        withContext(io) {
+            owner.retainFavoriteAttachment(item)
+            page.copy(status = page.target.status(owner))
+        }
+    }
 
     fun open(conversation: String, label: String, row: Message? = null, imageProtection: Protection? = null) {
         if (row != null && imageProtection != null) return
@@ -168,7 +199,7 @@ internal class AttachmentController(
 
     private fun show(target: AttachmentTarget, owner: MobileSession) {
         view = AttachmentView(target)
-        if (target.message != null) filesChanged(owner)
+        if (target.message != null) updates.trySend(owner)
     }
 
     fun startEdit() = perform { _, page ->
@@ -370,7 +401,7 @@ internal class AttachmentController(
             try {
                 val page = if (waiting.receiving) {
                     val status = withContext(io) {
-                        owner.attachmentStatus(request.target.conversation, checkNotNull(request.target.message))
+                        request.target.status(owner)
                     }
                     check(status.ready)
                     waiting.copy(status = status)
@@ -423,7 +454,7 @@ internal class AttachmentController(
 
     fun receiveAction(action: ReceiveAction) = perform { owner, page ->
         val status = page.status ?: return@perform page
-        if (action !in status.receiveActions(page.oversized)) return@perform page
+        if (page.target.favorite != null || action !in status.receiveActions(page.oversized)) return@perform page
         val source = page.target.conversation
         val id = checkNotNull(page.target.message)
         withContext(io) {
@@ -437,9 +468,9 @@ internal class AttachmentController(
     }
 
     fun preview() = perform { owner, page ->
-        val bytes = withContext(io) { owner.attachmentPreview(page.target.conversation,
-            checkNotNull(page.target.message)) }
+        val bytes = withContext(io) { page.target.preview(owner) }
         val image = withContext(Dispatchers.Default) { AvatarImage.preview(bytes) }
+        if (page.target.favorite != null) check(withContext(io) { page.target.status(owner).ready })
         page.copy(preview = image)
     }
 
@@ -466,7 +497,7 @@ internal class AttachmentController(
         }
     }
 
-    fun refresh() { session()?.let(::filesChanged) }
+    fun refresh() { session()?.let { updates.trySend(it) } }
 
     fun microphone(target: AttachmentTarget, granted: Boolean) {
         val page = view ?: return
@@ -479,7 +510,7 @@ internal class AttachmentController(
         val card = checkNotNull(page.target.card)
         check(page.status?.ready == true && card.previewableVideo() && !page.selected)
         useTransfer({
-            owner.exportFile(page.target.conversation, checkNotNull(page.target.message))
+            page.target.export(owner)
         }) { handle ->
             val valid = withContext(Dispatchers.IO) { card.matchesVideo(handle.readRange(0uL, 12u)) }
             if (!valid) return@useTransfer page.copy(error = R.string.video_error)
@@ -500,7 +531,7 @@ internal class AttachmentController(
         val card = checkNotNull(page.target.card)
         check(page.status?.ready == true && card.voiceSeconds() != null && !page.selected)
         val (clip, caption) = useTransfer({
-            owner.exportFile(page.target.conversation, checkNotNull(page.target.message))
+            page.target.export(owner)
         }) { handle ->
             withContext(Dispatchers.IO) {
                 val data = ByteArray(card.size.toInt())
@@ -584,7 +615,7 @@ internal class AttachmentController(
         val payload = edited?.bytes ?: sticker?.second ?: audio
         return useTransfer({
             if (page.receiving) {
-                owner.exportFile(page.target.conversation, checkNotNull(page.target.message))
+                page.target.export(owner)
             } else if (page.folder != null) {
                 check(!page.media && page.protection == null && take == null)
                 owner.beginFolder(page.target.conversation, page.folder.root.name, page.folder.entries.size.toUInt())
@@ -664,7 +695,7 @@ internal class AttachmentController(
                 if (view === waiting && session() === owner) {
                     view = result.copy(busy = false)
                     // A final chunk may arrive during a consent change.
-                    if (result.receiving && !result.selected && result.error == null) filesChanged(owner)
+                    if (result.receiving && !result.selected && result.error == null) updates.trySend(owner)
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error

@@ -427,4 +427,6 @@
     <string name="photo_apply">Apply edits</string>
     <string name="photo_review">Review the edited JPEG before sending. The original stays unchanged.</string>
     <string name="photo_failed">Could not edit this photo. Try another image.</string>
+    <string name="favorite_missing">This copy is missing on this phone. Receive the original attachment first, then try again.</string>
+    <string name="favorite_retain">Keep a local copy</string>
 </resources>

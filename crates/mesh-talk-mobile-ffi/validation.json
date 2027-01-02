@@ -109,6 +109,10 @@
             "reference": "docs/architecture/android-client-design.md#browse-file-transfers"
           },
           {
+            "name": "Check the exact saved attachment, revision and writer before exporting a retained copy independently of chat history.",
+            "reference": "docs/architecture/android-client-design.md#open-a-saved-attachment"
+          },
+          {
             "name": "Apply bounded photo edits off the main thread and send only the reviewed JPEG to the selected target with its original protection.",
             "reference": "docs/architecture/android-client-design.md#edit-an-outgoing-photo"
           },

@@ -50,7 +50,8 @@ internal fun AttachmentScreen(
             IdentityText(stringResource(R.string.share_from, it), page.target.account)
             Text(stringResource(R.string.share_file_only))
         }
-        IdentityText(page.target.label, page.target.conversation)
+        if (page.target.favorite != null) Text(stringResource(R.string.favorites) + " · " + page.target.label)
+        else IdentityText(page.target.label, page.target.conversation)
         page.name?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
         page.bytes?.takeIf { it >= 0 }?.let { Text(stringResource(R.string.file_bytes, it)) }
         if (page.target.card?.encrypted == false) {
@@ -180,6 +181,12 @@ private fun ReceiveFile(
                 Button(onClick = { files.pick(false) { save(page.name) } }, enabled = files.voice.stage == VoiceStage.Idle) {
                     Text(stringResource(R.string.file_save_as))
                 }
+                if (page.target.favorite == null && card?.favoritable == true) {
+                    if (page.savedFavorite) Text(stringResource(R.string.favorite_saved))
+                    else OutlinedButton(onClick = files::saveFavorite, enabled = files.voice.stage == VoiceStage.Idle) {
+                        Text(stringResource(R.string.favorite_add))
+                    }
+                }
                 if (page.target.card?.forwardable == true) {
                     var choosing by remember(page.target) { mutableStateOf(false) }
                     OutlinedButton(onClick = { choosing = true }) {
@@ -188,6 +195,10 @@ private fun ReceiveFile(
                     if (choosing) ForwardFilePicker(page.target, forwarding) { choosing = false }
                 }
             }
+        }
+        page.target.favorite != null -> {
+            Text(stringResource(R.string.favorite_missing))
+            OutlinedButton(onClick = files::retainFavorite) { Text(stringResource(R.string.favorite_retain)) }
         }
         else -> {
             if (status.consent == FileConsent.DECLINED) {

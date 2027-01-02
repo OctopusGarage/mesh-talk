@@ -1,7 +1,8 @@
 //! Thin access to Core's saved snapshots. Saving never accepts a caller-supplied body.
+use super::attachments::{self, FileCard};
 use super::*;
 use crate::MobileSession;
-use mesh_talk_core::node::FavoriteMetadata;
+use mesh_talk_core::node::{FavoriteFile, FavoriteMetadata};
 use std::collections::HashMap;
 
 #[derive(Clone, uniffi::Record)]
@@ -17,6 +18,41 @@ pub struct FavoriteLine {
     pub sender: String,
     pub text: String,
     pub unavailable: bool,
+    pub attachment: Option<FileCard>,
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct FavoriteAttachmentRef {
+    pub query: String,
+    pub offset: u32,
+    pub version: FavoriteVersion,
+    pub message_id: String,
+}
+
+impl State {
+    // Resolve the selected snapshot, never the original chat or a file id
+    // supplied by the phone. A changed or displaced page must be reopened.
+    pub(super) fn saved_file(&self, selected: &FavoriteAttachmentRef) -> Result<FavoriteFile> {
+        let version = &selected.version;
+        self.node
+            .list_message_favorites(&selected.query, selected.offset as usize, 16)
+            .map_err(unavailable)?
+            .items
+            .into_iter()
+            .find(|item| {
+                item.id == version.id
+                    && item.revision == version.revision
+                    && item.device_id == version.device_id
+            })
+            .and_then(|item| {
+                item.messages
+                    .into_iter()
+                    .find(|row| row.id == selected.message_id && row.expires_at_ms.is_none())
+            })
+            .and_then(|row| row.file)
+            .filter(|file| file.size <= attachments::MAX_BYTES)
+            .ok_or(MobileError::Unavailable)
+    }
 }
 
 #[derive(uniffi::Record)]
@@ -80,7 +116,8 @@ impl MobileSession {
                             if let Some(deadline) = message.expires_at_ms.filter(|end| *end > now) {
                                 next = Some(deadline.min(next.unwrap_or(deadline)));
                             }
-                            let unavailable = message.file.is_some()
+                            let unavailable = (message.file.is_some()
+                                && message.expires_at_ms.is_some())
                                 || message.text.len() > MAX_TEXT
                                 || message
                                     .expires_at_ms
@@ -88,7 +125,12 @@ impl MobileSession {
                             FavoriteLine {
                                 message_id: message.id,
                                 sender: message.sender_name,
-                                text: if unavailable {
+                                attachment: message
+                                    .file
+                                    .as_ref()
+                                    .filter(|_| !unavailable)
+                                    .map(attachments::saved_card),
+                                text: if unavailable || message.file.is_some() {
                                     String::new()
                                 } else {
                                     message.text

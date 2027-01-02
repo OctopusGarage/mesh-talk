@@ -365,6 +365,11 @@ fn file_offer_can_be_declined_then_accepted_over_a_live_private_route() {
     assert!(reader.export_file(first.clone(), card.id.clone()).is_err());
     assert!(
         reader
+            .favorite_attachment(first.clone(), card.id.clone())
+            .is_err()
+    );
+    assert!(
+        reader
             .forward_attachment(ForwardSelection {
                 operation_id: reader.forward_operation_id("7d".repeat(32)).unwrap(),
                 source: first.clone(),
@@ -387,6 +392,25 @@ fn file_offer_can_be_declined_then_accepted_over_a_live_private_route() {
             .name,
         "report.bin"
     );
+    reader
+        .favorite_attachment(first.clone(), card.id.clone())
+        .unwrap();
+    let saved = reader
+        .favorites("report.bin".into(), 0)
+        .unwrap()
+        .items
+        .pop()
+        .unwrap();
+    let selection = crate::FavoriteAttachmentRef {
+        query: "report.bin".into(),
+        offset: 0,
+        version: saved.version,
+        message_id: card.id.clone(),
+    };
+    let copy = reader.export_favorite_file(selection).unwrap();
+    assert_eq!(copy.read_chunk().unwrap(), block);
+    assert_eq!(copy.read_chunk().unwrap(), vec![8; 19]);
+    drop(copy);
     let download = reader.export_file(first.clone(), card.id).unwrap();
     assert_eq!(download.read_chunk().unwrap(), block);
     assert_eq!(download.read_chunk().unwrap(), vec![8; 19]);

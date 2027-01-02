@@ -21,7 +21,9 @@ pub(crate) mod groups;
 pub(crate) use directory::Contacts;
 pub use directory::visibility::{ContactChange, ContactReview, ManagedContact, ManagedContacts};
 pub use directory::{Inbox, SearchTargets};
-pub use favorites::{FavoriteCard, FavoriteLine, FavoritePage, FavoriteVersion};
+pub use favorites::{
+    FavoriteAttachmentRef, FavoriteCard, FavoriteLine, FavoritePage, FavoriteVersion,
+};
 mod permissions;
 pub use permissions::{
     ContactAccess, PermissionAction, PermissionReview, PersonalPolicy, ReplyAccess,

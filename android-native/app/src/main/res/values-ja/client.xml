@@ -427,4 +427,6 @@
     <string name="photo_apply">編集を適用</string>
     <string name="photo_review">送信前に編集後の JPEG を確認してください。元の写真は変更されません。</string>
     <string name="photo_failed">編集できませんでした。別の写真をお試しください。</string>
+    <string name="favorite_missing">この端末にはコピーがありません。元の添付ファイルを受信してから再試行してください。</string>
+    <string name="favorite_retain">端末にコピーを保持</string>
 </resources>

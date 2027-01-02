@@ -249,9 +249,8 @@ internal fun Home(
         SearchChats(phone, me.accountId) { finding = false }
         return
     }
-    var favorites by remember(ui.lockGeneration, me.accountId) { mutableStateOf(false) }
-    if (favorites) {
-        Favorites(ui.favoriteRevision, phone.favorites) { favorites = false }
+    phone.favorites.position?.let { position ->
+        Favorites(ui.favoriteRevision, phone.favorites, phone.files, position, phone.favorites::close)
         return
     }
     val colors = LocalMeshColors.current
@@ -319,7 +318,7 @@ internal fun Home(
                 })
                 DropdownMenuItem(text = { Text(stringResource(R.string.favorites)) }, onClick = {
                     menu = false
-                    favorites = true
+                    phone.favorites.open()
                 })
                 DropdownMenuItem(text = { Text(stringResource(R.string.my_profile)) }, onClick = {
                     menu = false

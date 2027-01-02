@@ -1,5 +1,6 @@
 package org.octopusgarage.meshtalk
 
+import androidx.compose.runtime.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -48,7 +49,15 @@ internal class MessageAccess(
 
 }
 
+internal data class FavoritePosition(val query: String = "", val offsets: List<UInt> = listOf(0u))
+
 internal class FavoriteController(private val access: MessageAccess) {
+    var position by mutableStateOf<FavoritePosition?>(null)
+        private set
+
+    fun open(at: FavoritePosition = FavoritePosition()) { position = at }
+    fun close() { position = null }
+
     suspend fun load(query: String, offset: UInt): FavoritePage? =
         access(false) { it.favorites(query, offset) }
 

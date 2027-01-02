@@ -6,7 +6,7 @@ import uniffi.mesh_talk_mobile.FileCard
 
 class VideoPreviewTest {
     private fun card(mime: String = "video/mp4", name: String = "capture.mp4", size: Long = 2048) =
-        FileCard(name, size.toULong(), mime, false, true, true, null)
+        FileCard(name, size.toULong(), mime, false, true, true, null, true)
 
     @Test fun videoNeedsMatchingNameTypeBoundAndContainer() {
         val movie = "0000ftypisom".encodeToByteArray()

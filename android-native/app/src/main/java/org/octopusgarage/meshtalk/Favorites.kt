@@ -20,20 +20,25 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import uniffi.mesh_talk_mobile.FavoriteAttachmentRef
+import uniffi.mesh_talk_mobile.FavoriteLine
 import uniffi.mesh_talk_mobile.FavoriteCard
 import uniffi.mesh_talk_mobile.FavoritePage
 import uniffi.mesh_talk_mobile.FavoriteVersion
 
 @Composable
-internal fun Favorites(revision: ULong, controller: FavoriteController, back: () -> Unit) {
+internal fun Favorites(
+    revision: ULong, controller: FavoriteController, files: AttachmentController,
+    position: FavoritePosition, back: () -> Unit,
+) {
     BackHandler(onBack = back)
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val colors = LocalMeshColors.current
-    var input by remember { mutableStateOf("") }
-    var query by remember { mutableStateOf("") }
+    var input by remember { mutableStateOf(position.query) }
+    var query by remember { mutableStateOf(position.query) }
     // Core may cut a page early at the byte limit. Reuse actual offsets.
-    var offsets by remember { mutableStateOf(listOf(0u)) }
+    var offsets by remember { mutableStateOf(position.offsets) }
     var request by remember { mutableLongStateOf(0) }
     var result by remember { mutableStateOf<FavoritePage?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -114,7 +119,16 @@ internal fun Favorites(revision: ULong, controller: FavoriteController, back: ()
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(page?.items.orEmpty(), key = { it.version.id }) { item ->
                     FavoriteRow(item, onEdit = { id -> edit = FavoriteEdit(item, id); failed = false },
-                        onDelete = { deleting = item.version; failed = false })
+                        onDelete = { deleting = item.version; failed = false },
+                        onFile = { line ->
+                            if (!loading && !saving && result === page) {
+                                controller.open(FavoritePosition(query, offsets))
+                                files.openFavorite(
+                                    FavoriteAttachmentRef(query, offsets.last(), item.version, line.messageId),
+                                    checkNotNull(line.attachment), item.sourceLabel,
+                                )
+                            }
+                        })
                 }
             }
         }
@@ -169,7 +183,9 @@ internal fun Favorites(revision: ULong, controller: FavoriteController, back: ()
 }
 
 @Composable
-private fun FavoriteRow(item: FavoriteCard, onEdit: (String?) -> Unit, onDelete: () -> Unit) {
+private fun FavoriteRow(
+    item: FavoriteCard, onEdit: (String?) -> Unit, onDelete: () -> Unit, onFile: (FavoriteLine) -> Unit,
+) {
     val colors = LocalMeshColors.current
     Surface(color = colors.card, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -179,7 +195,9 @@ private fun FavoriteRow(item: FavoriteCard, onEdit: (String?) -> Unit, onDelete:
             item.messages.forEach { line ->
                 Text(line.sender, style = MaterialTheme.typography.labelMedium, color = colors.primary)
                 if (line.unavailable) Text(stringResource(R.string.message_unavailable), color = colors.muted_foreground)
-                else SelectionContainer { Text(line.text) }
+                else if (line.attachment != null) OutlinedButton(onClick = { onFile(line) }) {
+                    Text(stringResource(R.string.file_card, checkNotNull(line.attachment).name))
+                } else SelectionContainer { Text(line.text) }
                 val note = item.notes[line.messageId]
                 if (note != null) Text(note, style = MaterialTheme.typography.bodySmall)
                 if (!line.unavailable) TextButton(onClick = { onEdit(line.messageId) }) {

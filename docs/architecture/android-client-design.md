@@ -996,8 +996,8 @@ reducing the selection. Core orders the snapshot by conversation order. The
 passes no UI-provided body to Core. Use the account's existing snapshot,
 protected-content exclusion, expiry, synchronization and deletion rules.
 Opening Favorites reads at most 16 items within Core's 1 MiB page limit.
-Continue by the number actually returned. Skip unavailable attachment
-bodies and display a sticker's text fallback. A linked change invalidates
+Continue by the number actually returned. Display a safe attachment name
+without reading any content. Keep sticker transport markers hidden. A linked change invalidates
 the current page. Use one deadline for the first expiring message on that
 page and release the page on exit.
 
@@ -1007,6 +1007,36 @@ Both edit and removal must supply the original revision and writer device.
 If another device won, reload and preserve its change. Removing a saved
 snapshot leaves the source transcript intact. Attachment access requires
 separate controls.
+
+### Open a saved attachment
+
+Choose **Add to Favorites** on a ready attachment in a regular private
+conversation, Message Yourself or an active group. This action is distinct
+from sharing with another account. It needs no new delivery or forwarding
+permission. Reject protected, timed, recalled, temporary, oversized, pending
+and declined attachments. Check actual consent and readiness at capture.
+Use Core's existing guarded snapshot and encrypted favorite media store.
+Account replication carries the saved record. A record on a linked device
+does not by itself guarantee that a local copy is present.
+
+The [phone adapter](../../crates/mesh-talk-mobile-ffi/src/chat/favorites.rs)
+resolves a selected file against the same query, page, record ID, writer
+device, revision and logical message. A displaced or changed item must be
+reopened. Never accept a storage path or an arbitrary media ID. Loading a
+list reads no image or file bytes. Check one selected attachment on open,
+on a saved-record change or explicitly. Keep the current page and search
+in memory only until leaving Favorites or locking.
+
+From the saved copy, offer the existing photo preview, voice and video
+players, and **Save a copy**. Check identity again after the system picker
+and recheck the exact snapshot before and after preparing the verified
+stream. Share the single profile-scoped transfer lease, 128 MiB file limit,
+8 MiB photo limit and chunk budget. A changed or removed record must fail
+before opening the destination. Clearing chat history alone never invalidates
+a retained favorite. For a missing copy, offer explicit local retention
+through Core only after the original is received. Never auto-accept a
+transfer, silently fetch from another device or substitute original history
+for the saved snapshot.
 
 ### Forward selected text
 

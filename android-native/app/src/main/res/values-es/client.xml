@@ -427,4 +427,6 @@
     <string name="photo_apply">Aplicar</string>
     <string name="photo_review">Revisa el JPEG antes de enviarlo. El original se conserva.</string>
     <string name="photo_failed">No se pudo editar. Prueba con otra foto.</string>
+    <string name="favorite_missing">No hay una copia en este teléfono. Recibe primero el archivo original y vuelve a intentarlo.</string>
+    <string name="favorite_retain">Guardar una copia local</string>
 </resources>

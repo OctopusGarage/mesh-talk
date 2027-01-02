@@ -427,4 +427,6 @@
     <string name="photo_apply">应用编辑</string>
     <string name="photo_review">发送前请确认编辑后的 JPEG 图片。原图保持不变。</string>
     <string name="photo_failed">无法编辑该照片，请换一张图片。</string>
+    <string name="favorite_missing">此手机上没有收藏副本。请先接收原附件，然后重试。</string>
+    <string name="favorite_retain">保留本地副本</string>
 </resources>

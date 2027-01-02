@@ -3,6 +3,7 @@
 use super::*;
 use crate::MobileSession;
 use mesh_talk_core::{
+    eventlog::ConversationId,
     file::{manifest::FileKind, sticker},
     node::{FileHistoryInfo, HistoryEntry, ReceiveDecision},
     util::savename::sanitize_filename,
@@ -23,7 +24,7 @@ mod overview;
 const STAGE: &str = "mobile-transfer";
 const CHUNK: usize = 256 * 1024;
 const MAX_PROTECTED_IMAGE: u64 = 16 * 1024 * 1024;
-const MAX_BYTES: u64 = 128 * 1024 * 1024;
+pub(super) const MAX_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(uniffi::Record)]
 pub struct StickerCard {
@@ -33,10 +34,14 @@ pub struct StickerCard {
 
 impl StickerCard {
     pub(super) fn read(file: &FileHistoryInfo) -> Option<Self> {
-        if !sticker::valid_manifest(&file.name, &file.mime, file.size, file.media) {
+        Self::from_parts(&file.name, &file.mime, file.size, file.media)
+    }
+
+    fn from_parts(name: &str, mime: &str, size: u64, media: bool) -> Option<Self> {
+        if !sticker::valid_manifest(name, mime, size, media) {
             return None;
         }
-        let meta = sticker::from_name(&file.name)?;
+        let meta = sticker::from_name(name)?;
         Some(Self {
             fallback: meta.fallback,
             label: meta.label,
@@ -63,6 +68,7 @@ pub struct FileCard {
     pub encrypted: bool,
     pub forwardable: bool,
     pub sticker: Option<StickerCard>,
+    pub favoritable: bool,
 }
 
 #[derive(uniffi::Enum)]
@@ -106,7 +112,30 @@ pub(super) fn file_card(entry: &HistoryEntry) -> Option<FileCard> {
         media: file.media,
         encrypted: file.transfer_mode.is_encrypted(),
         forwardable: forwardable(entry, file),
+        favoritable: entry.expires_at_ms.is_none() && file.size <= MAX_BYTES,
     })
+}
+
+pub(super) fn saved_card(file: &mesh_talk_core::node::FavoriteFile) -> FileCard {
+    let sticker = StickerCard::from_parts(&file.name, &file.mime, file.size, file.media);
+    FileCard {
+        name: match &sticker {
+            Some(card) => card.save_name(&file.name),
+            None => sanitize_filename(&file.name),
+        },
+        sticker,
+        size: file.size,
+        mime: file.mime.clone(),
+        media: file.media,
+        encrypted: true,
+        forwardable: false,
+        favoritable: false,
+    }
+}
+
+enum AttachmentUse {
+    Forward,
+    Favorite,
 }
 
 // A process may die before TempDir can drop. Only this dedicated directory
@@ -284,6 +313,15 @@ impl State {
         source: String,
         id: String,
     ) -> Result<mesh_talk_core::node::FavoriteSource> {
+        self.selected_attachment(source, id, AttachmentUse::Forward)
+    }
+
+    fn selected_attachment(
+        &mut self,
+        source: String,
+        id: String,
+        purpose: AttachmentUse,
+    ) -> Result<mesh_talk_core::node::FavoriteSource> {
         let group = source.len() != 32;
         if group
             && self
@@ -295,7 +333,11 @@ impl State {
         self.attachment_routes(&source)?;
         let entry = self.retained_message(&source, &id)?;
         let file = entry.file.as_ref().ok_or(MobileError::Unavailable)?;
-        if !forwardable(&entry, file) || !self.file_available(file)? {
+        let eligible = match purpose {
+            AttachmentUse::Forward => forwardable(&entry, file),
+            AttachmentUse::Favorite => entry.expires_at_ms.is_none() && file.size <= MAX_BYTES,
+        };
+        if !eligible || !self.file_available(file)? {
             return Err(MobileError::Unavailable);
         }
         Ok(mesh_talk_core::node::FavoriteSource {
@@ -588,6 +630,70 @@ impl MobileSession {
             }
             s.refresh_sent_contact(target.target);
             Ok(None)
+        })
+    }
+
+    pub fn favorite_attachment(&self, source: String, message_id: String) -> Result<()> {
+        self.access(|s, _| {
+            let source = s.selected_attachment(source, message_id, AttachmentUse::Favorite)?;
+            s.node
+                .save_message_favorite_guarded(source, Default::default(), |commit| commit())
+                .map_err(unavailable)?;
+            Ok(())
+        })
+    }
+
+    pub fn favorite_attachment_status(
+        &self,
+        selected: FavoriteAttachmentRef,
+    ) -> Result<AttachmentStatus> {
+        self.access(|s, _| {
+            let file = s.saved_file(&selected)?;
+            let id = ConversationId::new(decode(&file.file_conv)?);
+            let ready = s.node.favorite_file_available(id);
+            Ok(AttachmentStatus {
+                ready,
+                done: 0,
+                total: 0,
+                consent: FileConsent::Automatic,
+            })
+        })
+    }
+
+    pub fn retain_favorite_attachment(&self, selected: FavoriteAttachmentRef) -> Result<()> {
+        self.access(|s, _| {
+            let file = s.saved_file(&selected)?;
+            let id = ConversationId::new(decode(&file.file_conv)?);
+            if !s.node.favorite_file_available(id) {
+                if matches!(
+                    s.node.attachment_consent_status(id).map_err(unavailable)?,
+                    Some(ReceiveDecision::Pending | ReceiveDecision::Declined)
+                ) {
+                    return Err(MobileError::Unavailable);
+                }
+                s.node
+                    .retain_favorite_file(id, None, |commit| commit())
+                    .map_err(unavailable)?;
+            }
+            s.saved_file(&selected)?;
+            Ok(())
+        })
+    }
+
+    pub fn export_favorite_file(
+        &self,
+        selected: FavoriteAttachmentRef,
+    ) -> Result<Arc<MobileTransfer>> {
+        self.access(|s, _| {
+            let file = s.saved_file(&selected)?;
+            let id = ConversationId::new(decode(&file.file_conv)?);
+            let dir = s.stage_dir()?;
+            let path = dir.path().join("verified");
+            s.node.save_favorite_file(id, &path).map_err(unavailable)?;
+            if s.saved_file(&selected)? != file {
+                return Err(MobileError::Unavailable);
+            }
+            Ok(s.stream(dir, Some(File::open(path).map_err(unavailable)?), None))
         })
     }
 

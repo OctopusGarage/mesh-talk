@@ -100,3 +100,94 @@ fn offline_favorites_recheck_the_source_and_reject_stale_edits_and_deletion() {
     assert_eq!(phone.history(own, 1).unwrap().len(), 1);
     phone.lock().unwrap();
 }
+
+#[test]
+fn favorite_files_outlive_local_history_and_recheck_the_exact_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = create(&dir, "Photos");
+    let own = phone.identity().unwrap().account_id;
+    let bytes = attachments::sticker_png();
+    let upload = phone
+        .begin_file(own.clone(), "Sample.png".into(), true)
+        .unwrap();
+    upload.write_chunk(bytes.clone()).unwrap();
+    phone.submit_file(upload).unwrap();
+    let id = phone.history(own.clone(), 1).unwrap().pop().unwrap().id;
+    assert!(
+        phone
+            .favorite_attachment("ab".repeat(16), id.clone())
+            .is_err()
+    );
+    assert!(phone.favorite_text(own.clone(), id.clone()).is_err());
+    phone.favorite_attachment(own.clone(), id.clone()).unwrap();
+    let saved = phone
+        .favorites("Sample".into(), 0)
+        .unwrap()
+        .items
+        .pop()
+        .unwrap();
+    let line = &saved.messages[0];
+    assert!(!line.unavailable && line.text.is_empty());
+    let file = line.attachment.as_ref().unwrap();
+    assert_eq!(file.name, "Sample.png");
+    assert!(!file.forwardable);
+    let mut selected = FavoriteAttachmentRef {
+        query: "Sample".into(),
+        offset: 0,
+        version: saved.version.clone(),
+        message_id: id.clone(),
+    };
+    assert!(
+        phone
+            .favorite_attachment_status(selected.clone())
+            .unwrap()
+            .ready
+    );
+    let bad = FavoriteAttachmentRef {
+        message_id: "ab".repeat(32),
+        ..selected.clone()
+    };
+    assert!(phone.export_favorite_file(bad).is_err());
+    let skipped = FavoriteAttachmentRef {
+        offset: 16,
+        ..selected.clone()
+    };
+    assert!(phone.export_favorite_file(skipped).is_err());
+    let rev = phone
+        .message_window(own.clone(), None)
+        .unwrap()
+        .history_revision;
+    phone
+        .clear_local_history(own.clone(), rev, id.clone())
+        .unwrap();
+    assert!(phone.export_file(own, id).is_err());
+    phone.lock().unwrap();
+    let phone =
+        MobileSession::open(dir.path().display().to_string(), PASSWORD.into(), None).unwrap();
+    let export = phone.export_favorite_file(selected.clone()).unwrap();
+    assert_eq!(export.read_chunk().unwrap(), bytes);
+    assert!(matches!(
+        phone.export_favorite_file(selected.clone()),
+        Err(MobileError::Busy)
+    ));
+    drop(export);
+    phone
+        .edit_favorite(
+            selected.version.clone(),
+            "Saved".into(),
+            String::new(),
+            Default::default(),
+        )
+        .unwrap();
+    assert!(phone.export_favorite_file(selected.clone()).is_err());
+    selected.version = phone
+        .favorites("Sample".into(), 0)
+        .unwrap()
+        .items
+        .pop()
+        .unwrap()
+        .version;
+    phone.remove_favorite(selected.version.clone()).unwrap();
+    assert!(phone.export_favorite_file(selected).is_err());
+    phone.lock().unwrap();
+}

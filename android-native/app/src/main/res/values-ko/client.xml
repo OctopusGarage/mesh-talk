@@ -427,4 +427,6 @@
     <string name="photo_apply">편집 적용</string>
     <string name="photo_review">전송하기 전에 편집된 JPEG를 확인하세요. 원본은 그대로 유지됩니다.</string>
     <string name="photo_failed">사진을 편집할 수 없습니다. 다른 사진을 사용해 보세요.</string>
+    <string name="favorite_missing">이 휴대전화에 사본이 없습니다. 먼저 원본 첨부 파일을 받은 후 다시 시도하세요.</string>
+    <string name="favorite_retain">로컬 사본 보관</string>
 </resources>
