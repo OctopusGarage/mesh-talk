@@ -1047,6 +1047,7 @@
       ],
       "frontend": [
         "src/store/drafts.test.ts",
+        "src/features/chat/LinkDeviceDialog.test.ts",
         "src/features/chat/ConversationView.test.ts",
         "src/features/chat/ComposerAdmission.test.ts"
       ],
@@ -1055,7 +1056,7 @@
         "guide": "docs/help/topics/history.md#keep-an-unfinished-message",
         "invariants": [
           {
-            "name": "Ten-second idle saves send only dirty conversation patches; retired sessions and stale versions cannot overwrite a newer account draft",
+            "name": "Ten-second idle saves send only dirty conversation patches. Pairing sign-out requires the latest acknowledged write and no dirty keys, even when a concurrent send enqueues a clear. Retired sessions and stale versions cannot overwrite a newer account draft.",
             "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           },
           {
@@ -1709,6 +1710,10 @@
         "frontend/src/features/chat/AccountProtectionNotice.tsx",
         "frontend/e2e/login-recovery.spec.ts",
         "frontend/src/features/auth/DeviceEnrollmentDialog.tsx",
+        "frontend/src/features/auth/PairingCodeInput.tsx",
+        "frontend/src/features/auth/PairingCodeInput.test.ts",
+        "frontend/src/lib/linkedDevices/pairingCode.ts",
+        "frontend/src/features/chat/imageQr.worker.ts",
         "frontend/src/features/auth/DeviceEnrollmentDialog.test.ts",
         "frontend/src/lib/api/auth.ts",
         "frontend/src/store/auth.ts",
@@ -1718,11 +1723,13 @@
         "src/store/auth.test.ts",
         "src/features/auth/LoginScreen.test.ts",
         "src/features/auth/DeviceEnrollmentDialog.test.ts",
+        "src/features/auth/PairingCodeInput.test.ts",
+        "src/features/chat/LocalSessionActions.test.ts",
         "src/lib/api.test.ts"
       ],
       "escalation": [
         "Run login-recovery browser scenarios for account switching and return to the previous login, create-and-enter, partial entry failure, password visibility, retrying saved login, entering only the second factor after the native store supplies the password, and optional backup; include minimum-window, macOS guidance and visual evidence. Post-entry assertions await the shared chat-shell readiness owner before their unchanged behavior deadlines; lazy startup keeps its existing platform budget. Actual OS Keychain prompts and restart resume require native evidence.",
-        "Run e2e/device-enrollment.spec.ts for signed-out linking and narrow-window cancellation. Real discovery, certified source identity, encrypted credential transfer, publication and OS credential persistence require native cross-device evidence."
+        "Run e2e/device-enrollment.spec.ts for confirmed logout, lock and rename during cancellation, hidden Forum edits across failed and successful nickname changes, local QR input, cancellation and recovery. Check hidden drafts and publication acknowledgement in e2e/moments.spec.ts. Check the issuing computer in e2e/audit-fixes.spec.ts and form controls in e2e/touch-targets.spec.ts. Real discovery, certified source identity, encrypted credential transfer, publication and OS credential persistence require native cross-device evidence."
       ],
       "capability": {
         "summary": "Create or unlock a local account, or enroll this device directly from an authenticated source without creating an unrelated temporary account.",
@@ -1737,7 +1744,7 @@
             "reference": "docs/help/topics/first-run.md#keep-access-to-your-account"
           },
           {
-            "name": "Signed-out enrollment requires a verified source and explicit shared-login/profile consent; cancellation retires provisional work and only a current native success publishes the authenticated session",
+            "name": "Only a confirmed sign-out can open enrollment from chat. Unsent chat work and unfinished edits in visible or hidden workspaces must be resolved first. A local image or typed code cannot submit without a selected source and fresh consent. Rescan or editing clears consent. A sole returning source shows its device ID and accepts a code for sign-in and sync. It never prompts for the account password or overwrites the local history choice. Ambiguous aliases cannot submit. Multiple sources or a new transfer require a user selection. An unresolved source receipt preserves local sign-in with a separate notice. A first transfer requires opting in to history for the selected signed account. Only a retry of that account can preserve the choice. A held second factor exposes recovery without resubmission. A stop racing a factor challenge leads to saved-account recovery in either response order, even if a recheck is pending. Expiry or cancellation after publication explains that the account is saved. Publication conflicts and saved accounts return to sign-in without reusing the code. Only confirmed retirement of the exact native ticket can release stalled enrollment. A missing response offers recovery guidance without permitting replay. Failure after requesting cancellation requires a fresh native ticket even when the old stop reply is still pending. Check the exact live invitation and deadline again after clipboard confirmation. One explicit recheck may target the same stalled stop. A dismissed cancellation preserves the outcome of that invitation without dismissing a later visit or another pane.",
             "reference": "docs/help/topics/link-devices.md"
           }
         ]
@@ -2097,7 +2104,9 @@
         "frontend/e2e/automatic-delivery.spec.ts",
         "frontend/src/lib/api.test.ts",
         "frontend/src/features/chat/LinkDeviceDialog.tsx",
+        "frontend/src/features/chat/pairingSession.ts",
         "frontend/src/features/chat/LinkDeviceDialog.test.ts",
+        "frontend/src/lib/linkedDevices/pairingCode.ts",
         "frontend/e2e/audit-fixes.spec.ts",
         "frontend/src/lib/i18n.ts",
         "frontend/src/store/privacy.ts",
@@ -2146,19 +2155,23 @@
         "guide": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery",
         "invariants": [
           {
-            "name": "Ready linked readers share a policy observation within one runtime, account and notification or recovery dispatch. Later work reads again, including retries after timeout.",
+            "name": "A pending appearance invalidation blocks stale theme adoption until policy is refreshed. Ready linked readers share a policy observation within one runtime, account and notification or recovery dispatch. Later work reads again, including retries after timeout.",
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           },
           {
-            "name": "Phone and browser enrollment stays separate from computer account adoption and sync status. Focus the title on entry, keep the contact selector above a fully visible square QR at minimum desktop size and retry failed cancellation within the original deadline. Block gateway writes during issuance. Both panes distinguish pending and unconfirmed cancellation, using the latest possible host expiry for a failed stop even after a delayed visible code. Replacing a launcher cancels its visible invitation only on the issuing runtime. Keep an expired public fingerprint until successful replacement or configuration change. Reveal Retry for a stopped gateway. Report late rotation only within the originating login and return focus to recovery after capture failure.",
+            "name": "An exact invitation receipt automatically closes its QR and returns focus. Reopening retires the prior confirmation. Expiry conceals the QR without ignoring an authorization already committed. Owner-scoped changes refresh names and revocations even with unchanged device IDs. A failed directory refresh cannot restore a revoked device to either status list. Invalidation removes the copy action and offers regeneration. Sync rows distinguish identical names even with matching ID suffixes. No additional stop is sent. A missed withdrawal waits for the issuing channel and unpublished failures abandon their callbacks before cleanup. A canceled, stale or replaced channel cannot dismiss a newer code or imply remote sign-in.",
+            "reference": "docs/architecture/event-driven-design.md#event-catalog-and-registration"
+          },
+          {
+            "name": "Phone and browser enrollment stays separate from computer invitations and sync status. Focus the title on entry, keep the contact selector above a fully visible square QR at minimum desktop size and retry failed cancellation within the original deadline. Block gateway writes during issuance. Both panes distinguish pending and unconfirmed cancellation, using the latest possible host expiry for a failed stop even after a delayed visible code. Replacing a launcher cancels its visible invitation only on the issuing runtime. Keep an expired public fingerprint until successful replacement or configuration change. Reveal Retry for a stopped gateway. Report late rotation only within the originating login and return focus to recovery after capture failure.",
             "reference": "docs/decisions.md#keep-phone-pairing-scannable-at-minimum-desktop-size"
           },
           {
-            "name": "Web grants and sibling sync progress use account-scoped names. Compare full device IDs before withdrawal. Sync availability never establishes presence. Keep actionable progress visible and reuse names across status-only refreshes.",
+            "name": "Web grants and sibling sync progress use account-scoped names. Compare full device IDs before withdrawal. While the web grant list is visible, coalesce document changes and suspend withdrawal until the gateway confirms the current inventory. Observe invalidations during the initial gateway read too. Discard confirmations for missing or unverified grants. Sync availability never establishes presence. Keep actionable progress visible and reuse names across status-only refreshes.",
             "reference": "docs/help/topics/link-devices.md#identify-a-device-before-revoking-access"
           },
           {
-            "name": "Device linking makes account replacement explicit, invalidates stale consent, prepares source preferences before complete-sync enrollment, excludes mailbox-only peers and preserves scoped recovery",
+            "name": "A signed-in computer can issue a single-use invitation after preparing requested source preferences. Receiving requires a separate signed-out session and a fresh direct probe. A roster entry never authorizes enrollment.",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
@@ -2927,6 +2940,7 @@
         "frontend/src/features/chat/settings/SecuritySettings.test.ts",
         "frontend/e2e/security-levels.spec.ts",
         "frontend/src/features/chat/LinkDeviceDialog.tsx",
+        "frontend/src/features/chat/pairingSession.ts",
         "frontend/src/features/chat/LinkDeviceDialog.test.ts",
         "frontend/src/lib/api/settings.ts",
         "frontend/src/lib/api/recovery.ts",
@@ -4145,6 +4159,7 @@
         "frontend/src/index.css",
         "frontend/src/features/chat/TransferBar.tsx",
         "frontend/src/features/chat/LinkDeviceDialog.tsx",
+        "frontend/src/features/chat/pairingSession.ts",
         "frontend/DESIGN.md",
         "frontend/src/features/chat/ConversationView.tsx",
         "frontend/src/features/chat/useMessageArrivalMotion.ts",
@@ -4518,14 +4533,28 @@
         "frontend/src/features/auth/RestoreBackup.tsx",
         "frontend/src/components/ui/label.tsx",
         "frontend/src/features/auth/DeviceEnrollmentDialog.tsx",
+        "frontend/src/features/auth/PairingCodeInput.tsx",
+        "frontend/src/features/auth/PairingCodeInput.test.ts",
+        "frontend/src/lib/linkedDevices/pairingCode.ts",
+        "frontend/src/features/chat/imageQr.worker.ts",
         "frontend/src/features/auth/DeviceEnrollmentDialog.test.ts",
         "frontend/src/lib/api/auth.ts",
+        "frontend/src/features/chat/LinkDeviceDialog.tsx",
+        "frontend/src/features/chat/pairingSession.ts",
+        "frontend/src/features/chat/DesktopWorkspaces.tsx",
+        "frontend/src/features/chat/nearby/NearbyContents.tsx",
+        "frontend/src/features/chat/nearby/NearbySavedPanel.tsx",
+        "frontend/src/features/chat/nearby/NearbyConflictEditor.tsx",
+        "frontend/src/store/auth.ts",
         "frontend/e2e/login-layout.spec.ts"
       ],
       "browser": [
         "e2e/chat.spec.ts",
         "e2e/recovery.spec.ts",
         "e2e/device-enrollment.spec.ts",
+        "e2e/moments.spec.ts",
+        "e2e/audit-fixes.spec.ts",
+        "e2e/touch-targets.spec.ts",
         "e2e/login-layout.spec.ts"
       ]
     },

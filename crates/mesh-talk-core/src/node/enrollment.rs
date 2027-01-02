@@ -4,7 +4,7 @@ use super::{
     AccountAccessSnapshot, AccountProfile, BackfillRecord, LinkingError, Node, NodeError,
     PairingCode,
     account_devices::AccountDevice,
-    linking::{pairing_exchange, receive_pairing_backfill},
+    linking::{PairingAccess, pairing_exchange, receive_pairing_backfill},
     session_pool::SessionPool,
 };
 use crate::{
@@ -170,14 +170,10 @@ impl DeviceEnrollment {
         }
         Ok(sources)
     }
-    pub async fn enroll(
+    async fn connect(
         &self,
         source: &EnrollmentSource,
-        code_hex: &str,
-        history: bool,
-    ) -> Result<EnrolledDevice, NodeError> {
-        let code = PairingCode::from_hex(code_hex)
-            .ok_or_else(|| NodeError::InvalidInput("invalid pairing code".into()))?;
+    ) -> Result<SecureChannel<TcpStream>, NodeError> {
         let public = source.public_identity();
         let permits = self
             .sessions
@@ -213,13 +209,97 @@ impl DeviceEnrollment {
         }) {
             return Err(NodeError::Linking(LinkingError::InvalidResponse));
         }
+        Ok(channel)
+    }
+
+    /// Request only the signed login snapshot. No account key, certificate,
+    /// profile or history is requested. Never retry using the enrollment protocol.
+    pub async fn authorize_login(
+        &self,
+        source: &EnrollmentSource,
+        code_hex: &str,
+    ) -> Result<AccountAccessSnapshot, NodeError> {
+        let code = PairingCode::from_hex(code_hex)
+            .ok_or_else(|| NodeError::InvalidInput("invalid pairing code".into()))?;
+        let mut channel = self.connect(source).await?;
+        let public = source.public_identity();
+        let joiner = self.identity.public();
+        let tag = code.login_tag(&public.ed25519_pub, &joiner.ed25519_pub);
+        let request = super::pairing::PairingRequest { joiner, tag };
+        let access = tokio::time::timeout(
+            self.sessions.control_timeout(&public, source.address),
+            async {
+                channel
+                    .send(&request.encode_login())
+                    .await
+                    .map_err(LinkingError::Protocol)?;
+                let bytes = zeroize::Zeroizing::new(channel.recv().await.map_err(|e| match e {
+                    crate::transport::TransportError::Io(ref io)
+                        if io.kind() == std::io::ErrorKind::UnexpectedEof =>
+                    {
+                        LinkingError::UpgradeRequired
+                    }
+                    error => LinkingError::Protocol(error),
+                })?);
+                super::wire::unframe::<AccountAccessSnapshot>(b"MTPS5", &bytes)
+                    .ok_or(LinkingError::InvalidResponse)
+            },
+        )
+        .await
+        .map_err(|_| NodeError::Linking(LinkingError::ResponseTimeout))?
+        .map_err(NodeError::Linking)?;
+        if source
+            .announce
+            .account_cert
+            .as_ref()
+            .is_none_or(|cert| !access.valid_for(&cert.account_ed25519_pub))
+        {
+            return Err(NodeError::Linking(LinkingError::InvalidResponse));
+        }
+        Ok(access)
+    }
+
+    pub async fn enroll(
+        &self,
+        source: &EnrollmentSource,
+        code_hex: &str,
+        history: bool,
+    ) -> Result<EnrolledDevice, NodeError> {
+        self.exchange(source, code_hex, history, PairingAccess::Enroll)
+            .await
+            .map(|(device, _)| device)
+    }
+
+    /// Prepare a private desktop installation. Only acknowledge publication
+    /// once the host has atomically installed the verified profile.
+    pub async fn prepare_install(
+        &self,
+        source: &EnrollmentSource,
+        code_hex: &str,
+        history: bool,
+    ) -> Result<(EnrolledDevice, EnrollmentReceipt), NodeError> {
+        self.exchange(source, code_hex, history, PairingAccess::Install)
+            .await
+    }
+
+    async fn exchange(
+        &self,
+        source: &EnrollmentSource,
+        code_hex: &str,
+        history: bool,
+        purpose: PairingAccess,
+    ) -> Result<(EnrolledDevice, EnrollmentReceipt), NodeError> {
+        let code = PairingCode::from_hex(code_hex)
+            .ok_or_else(|| NodeError::InvalidInput("invalid pairing code".into()))?;
+        let public = source.public_identity();
+        let mut channel = self.connect(source).await?;
         let (response, created_at, access, profile) = pairing_exchange(
             &mut channel,
             &self.identity.public(),
             &public,
             &code,
             history,
-            true,
+            purpose,
             self.sessions.control_timeout(&public, source.address),
         )
         .await
@@ -252,18 +332,39 @@ impl DeviceEnrollment {
         }
         let backfill = receive_pairing_backfill(&mut channel, history, || true).await?;
         let secrets = zeroize::Zeroizing::new(self.identity.secret_bytes());
-        Ok(EnrolledDevice {
-            identity: DeviceIdentity::from_secret_bytes(secrets.0, secrets.1),
-            account,
-            source: source.clone(),
-            certificate: response.cert,
-            access,
-            profile,
-            history,
-            backfill,
-        })
+        Ok((
+            EnrolledDevice {
+                identity: DeviceIdentity::from_secret_bytes(secrets.0, secrets.1),
+                account,
+                source: source.clone(),
+                certificate: response.cert,
+                access,
+                profile,
+                history,
+                backfill,
+            },
+            EnrollmentReceipt(channel),
+        ))
     }
 }
+/// A single-use continuation of the Noise session. Dropping it aborts
+/// registration on the source, including when publication fails locally.
+pub struct EnrollmentReceipt(SecureChannel<TcpStream>);
+impl EnrollmentReceipt {
+    pub async fn published(mut self) -> bool {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            self.0.send(b"MTPA6").await.is_ok()
+                && self
+                    .0
+                    .recv()
+                    .await
+                    .is_ok_and(|response| response == b"MTPD6")
+        })
+        .await
+        .unwrap_or(false)
+    }
+}
+
 /// Validated enrollment material. Secrets are never included in Debug or exposed
 /// as raw keys; the host publishes its private staging directory separately.
 pub struct EnrolledDevice {

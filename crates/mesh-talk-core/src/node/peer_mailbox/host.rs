@@ -289,6 +289,20 @@ mod tests {
             host.handle_mail(&b.public(), register(LEASE_SECONDS))
                 .is_some()
         );
+        // A stale or misindexed row cannot transfer the signed permit.
+        host.storage.database().transaction(|tx| {
+            tx.execute("INSERT INTO client_grant SELECT ?1,scope,sender,expires,permit FROM client_grant WHERE recipient=?2", params![a.user_id(), b.user_id()])?;
+            Ok(())
+        }).unwrap();
+        assert!(host.grant(&b.user_id(), scope).is_some());
+        assert!(host.grant(&a.user_id(), scope).is_none());
+        host.storage
+            .database()
+            .transaction(|tx| {
+                tx.execute("DELETE FROM client_grant WHERE recipient=?1", [a.user_id()])?;
+                Ok(())
+            })
+            .unwrap();
         let deposit = || {
             let inner = Event::new(
                 &a,

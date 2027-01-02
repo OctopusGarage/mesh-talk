@@ -7,6 +7,11 @@ use tokio::sync::mpsc;
 
 const QUEUE: usize = 4;
 
+fn initial_read_timeout(size: u64) -> Duration {
+    let warmup = size.div_ceil(512 * 1024).min(120);
+    READ_TIMEOUT + Duration::from_secs(warmup + size / (16 * 1024 * 1024))
+}
+
 fn unavailable() -> NodeError {
     NodeError::Authorization("favorite attachment unavailable".into())
 }
@@ -341,9 +346,7 @@ impl Node {
         // sending the first frame. The worker still owns the whole deadline.
         // Allow slow initial reads without extending per-frame stalls or
         // adding an unbounded startup allowance on very large files.
-        let warmup = expected.size.div_ceil(512 * 1024).min(120);
-        let initial =
-            READ_TIMEOUT + Duration::from_secs(warmup + expected.size / (16 * 1024 * 1024));
+        let initial = initial_read_timeout(expected.size);
         let AccountHistoryFrame::AttachmentStart {
             file_conv,
             size,
@@ -450,5 +453,24 @@ impl Node {
             Ok(())
         })
         .await
+    }
+}
+
+#[test]
+fn favorite_first_frame_budget_rounds_warmup_and_counts_whole_blocks() {
+    let mib = 1024 * 1024;
+    for (size, seconds) in [
+        (0, 0),
+        (1, 1),
+        (mib / 2, 1),
+        (mib / 2 + 1, 2),
+        (16 * mib - 1, 32),
+        (16 * mib, 33),
+        (64 * mib, 124),
+    ] {
+        assert_eq!(
+            initial_read_timeout(size),
+            READ_TIMEOUT + Duration::from_secs(seconds)
+        );
     }
 }

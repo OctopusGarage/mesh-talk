@@ -518,6 +518,15 @@ export function DesktopWorkspaces({
               id={workspaceId + k}
               aria-label={titles[k]}
               data-active-workspace={active === k}
+              data-unsaved-workspace={
+                k === "moments" &&
+                (momentDraft.text ||
+                  momentDraft.images.length ||
+                  momentDraft.interruptedImage ||
+                  momentDraft.pendingWrite)
+                  ? "moments"
+                  : undefined
+              }
               onFocusCapture={(event) => {
                 workspaceFocused.current = true;
                 if (event.target === event.currentTarget) {

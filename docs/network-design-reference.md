@@ -2384,7 +2384,7 @@ to a metadata-losing response after connection, protocol or capability failure.
 Responders still accept frozen V1/V2 request layouts and preserve their exact
 response bytes; old clients do not gain new account metadata implicitly.
 
-Desktop pairing requires `MTPQ4` / `MTPS4`: the response includes a validated
+The existing full-access exchange uses `MTPQ4` / `MTPS4`: the response includes a validated
 signed private account-access snapshot before the joining node adopts account
 keys, together with optional signed account profile and immutable creation
 metadata. It never falls back to V1/V2/V3, including when history is enabled. An older
@@ -2420,7 +2420,41 @@ only for a matching persisted, device-bound explicit adoption intent.
 
 Signed-out enrollment uses `node/enrollment.rs` with only a device identity to
 send anonymous discovery queries and pin a signed source announcement before
-the same V4 pairing exchange. It creates no temporary account or public presence.
+a purpose-specific pairing exchange. It creates no temporary account or public presence.
+A source need not have issued a code for discovery. Match the verified
+account IDs in one namespace read against the local account login envelopes.
+Only a matching source receives a local sign-in hint in the WebView. An
+ambiguous match leaves the name empty. The hint never leaves the receiver,
+unlocks a session or modifies a profile. A confirmed returning login uses
+`MTPQ5` / `MTPS5`. Its separate proof binds the source and temporary
+Noise identity. The only response is a bounded, signed access snapshot for
+the pinned account. Consume the exact invitation without issuing a device
+certificate, registering a device, sending account keys or streaming history.
+The host verifies the unique local envelope, account keystore and any second
+factor. No failure can retry as a full enrollment.
+
+A new desktop installation uses a distinct `MTPQ6` proof including the
+history choice. Reuse the signed V4 response and backfill framing. The
+source authorizes the transfer and retires the code before releasing data.
+It waits for `MTPA6` on that same authenticated channel before adding the
+device to its durable inventory. Only successful local publication may send
+that receipt. Abandonment, a conflicting login and failed staging drop the
+channel. Registration rechecks channel admission and replies `MTPD6`.
+The receipt is evidence of publication, never a means to retract keys already
+delivered. If the connection breaks after publication, the receiver keeps
+its verified profile and the source can lack the new entry. Check both
+inventories and sync separately. Never replay the invitation. Stage a
+secret-free, owner-scoped reminder with the new profile before publication.
+Clear it on a confirmed receipt or explicit dismissal by the authenticated
+owner. A cancelled or expired second factor, ordinary sign-in or a WebView
+reload must not discard it. The reminder cannot authorize access. Older source
+builds require an update for these two requests. Legacy V4 clients retain
+the original registration timing. Names and public
+nicknames cannot establish an account match. Check again before spending a
+code and at publication under the namespace lock so a concurrent local
+installation of the same account never creates a duplicate login. Unbound
+legacy logins retain the existing no-overwrite rule.
+
 A pending explicit code permits an authenticated accountless device only on a
 pairing-restricted channel; code proof still binds both device keys and history
 selection before any account data is released. Anonymous discovery queries carry
@@ -2450,19 +2484,36 @@ If the archive changes, retain accepted preferences and fail the page without
 advancing history. A known digest still requires comparison before sending
 preferences. Continuations never repeat them.
 
-The device dialog names the enrollment direction before either action: the code
-issuer keeps its account, and the code submitter adopts it. The submitter sees the
-selected device, current/target account IDs, and explicit consent to replace this
-device's account login name and password with the source account's credentials.
-The source shows its login name separately from its account nickname.
-Consent is invalidated by a different selection, account binding, route removal or
-new dialog lifetime. A checked complete-sync option enables all five supported
-categories on each participating UI before its code/request; opting out retains
-saved category choices without changing global defaults. Source contact and
+Issuing a desktop or browser code replaces the current invitation and its
+local observer together. Only successful registration under the matching
+pending code consumes it. After releasing the pending and privacy guards,
+notify that observer once. Cancellation, replacement, expiry and rejected
+proofs cannot signal authorization. A dropped sender retires an invalid
+code immediately and offers a fresh attempt. Withdrawal returns whether it
+removed a pending invitation under the same lock. When it did not, only the
+invitation's observer can distinguish invalidation from authorization. Drop
+the observer when an undisplayed issuance fails, before requesting cleanup.
+The signal never carries a code or identity and requires no wire change.
+A dismissed cancellation retains only an opaque receipt identity in the
+login owner. A lost withdrawal reports uncertainty until the matching
+receipt arrives or the deadline passes. A delayed success can notify that
+login without closing a new visit. Successful withdrawal or a new issuance
+retire the prior receipt. The source warns about possible durable sync
+changes if prepared full-sync issuance fails.
+Authorization closes the issuing dialog. Only
+the receiving device can confirm transfer, local publication and sign-in.
+
+A signed-in computer issues invitations and shows the login name separately
+from the account nickname. The desktop receiver starts at sign-in, after
+confirmed logout if launched from chat. The WebView passes an opaque source
+selection, the code and a history choice to the native enrollment owner.
+Changing the selection or probing again clears the code and consent. Editing
+the code requires fresh confirmation. A local QR image supplies only the code.
+The source can enable all five sync categories explicitly. Source contact and
 appearance snapshots are durably prepared before category enablement/code
 issuance. Joiners never seed their unrelated local defaults over source data.
-Explicit joining-device category choices are captured with device-bound adoption
-intent and survive credential installation. Signed-out enrollment stages its
+The older native adoption path retains its device-bound intent for compatibility.
+The desktop pairing UI never invokes it. Signed-out enrollment stages its
 chosen history policy and application marker with the verified profile; a source
 full-sync default cannot silently enable declined history after startup.
 
@@ -2490,12 +2541,15 @@ uses the shared signed account profile. It never derives a nickname from a login
 name or a contact remark. Credential synchronization preserves the private local
 storage username while presenting the canonical shared login name.
 
-The device-link picker excludes peers explicitly reported as having no known direct
-application route. Mailbox-only presence is not pairing eligibility. A selected
-peer that disappears or loses its direct route cannot be submitted; discovery can
-make it selectable again. A discovered LAN or routed/VPN candidate still requires
-transport verification. Older hosts without route provenance retain dial-time
-validation.
+The signed-out picker uses only signed direct probe results for this
+enrollment attempt. Starting a probe retires the previous selection before
+address parsing. Only the latest probe may install results. Publication
+checks the same opaque source ticket again under the enrollment lock.
+Roster and mailbox presence cannot authorize a source.
+The native host authenticates the selected device on a fresh connection
+before exchanging account data. A conflicting login preserves the existing
+local user. Successful publication retires the ticket before sign-in, even
+when another authentication factor is required.
 
 Each pairing dial, including permit/admission waiting and staggered candidates,
 has a 25-second ceiling. The shared dialer also caps the entire route race at

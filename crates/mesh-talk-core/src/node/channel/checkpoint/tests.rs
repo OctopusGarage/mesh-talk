@@ -837,6 +837,28 @@ fn channel_batch_terminal_is_durable_after_source_deletion_and_owner_reopen() {
             .unwrap();
         assert_eq!(published.batch_size, index + 1);
         assert!(!published.batch_complete);
+        for (complete, size) in [(true, published.batch_size), (false, 0)] {
+            let invalid = ReceptionMetadata {
+                batch_complete: complete,
+                batch_size: size,
+                ..published.clone()
+            };
+            assert!(
+                fixture
+                    .store
+                    .profile
+                    .database()
+                    .transaction(|c| {
+                        ChannelCheckpointStore::install_batch_on(
+                            c,
+                            &prepared,
+                            ChannelReceptionRole::Message,
+                            &invalid,
+                        )
+                    })
+                    .is_err()
+            );
+        }
     }
     fixture
         .received
@@ -2332,6 +2354,16 @@ fn channel_causal_query_yields_exact_work_and_preserves_strict_ancestry() {
         "unfinished canonical legacy discovery cannot authorize a causal query"
     );
     fixture.project();
+    fixture
+        .store
+        .start_causal_projection(fixture.channel, &[target; 256], true)
+        .unwrap();
+    assert!(matches!(
+        fixture
+            .store
+            .start_causal_projection(fixture.channel, &[target; 257], true),
+        Err(LogError::InvalidPageBudget)
+    ));
     let mut query = fixture
         .store
         .start_causal_projection(fixture.channel, &[target], false)

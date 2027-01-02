@@ -518,11 +518,7 @@ impl Node {
             });
             {
                 let _operation = self.privacy.gate.read().await;
-                if account_id != &self.account_id()
-                    || !channel.io_admitted()
-                    || !self.certified_sibling(channel.peer_identity())
-                    || !self.account_allowed(channel.peer_identity(), channel.peer_announcement())
-                {
+                if account_id != &self.account_id() || !self.sibling_channel_admitted(&channel) {
                     return;
                 }
             }

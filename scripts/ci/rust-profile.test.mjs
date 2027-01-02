@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 
 test("CI and sanitizer archives use line tables without changing mutation or release profiles", () => {
-  for (const name of ["ci.yml", "windows-workspace.yml", "e2e-backend.yml", "sanitizers.yml"]) {
+  for (const name of ["ci.yml", "windows-build.yml", "windows-workspace.yml", "e2e-backend.yml", "sanitizers.yml"]) {
     const workflow = readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
     for (const profile of ["DEV", "TEST"]) assert.match(workflow, new RegExp(`^  CARGO_PROFILE_${profile}_DEBUG: line-tables-only$`, "m"), name);
   }

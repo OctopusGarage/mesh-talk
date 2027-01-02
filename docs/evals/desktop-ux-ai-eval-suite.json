@@ -45,18 +45,43 @@
       "name": "Link a signed-out desktop",
       "subject_file": "frontend/src/features/auth/DeviceEnrollmentDialog.tsx",
       "min_score": 0.85,
-      "scenario": "Review the desktop flow to link a signed-out desktop.",
+      "scenario": "From sign-in, pair a computer with an existing desktop. Try a rescan, changing the selected computer, a bad code or image, cancellation, a local login collision and a completed transfer that still needs sign-in.",
       "rubric": [
-        "Explain each pairing step, expiry and cancellation before activating a device."
+        "Withhold the source inventory receipt after first publication. Check that the new computer stays signed in, explains the uncertainty and directs the user to verify both devices. Cancel, expire or hold a second-factor challenge and check that a saved account is not re-enrolled.",
+        "Try a returning account. Require source authorization, a visible device ID, explicit confirmation and an authenticated match to sign in and sync without typing the password again. Preserve local identity, history policy and second-factor checks. Discovery alone cannot log in. Check ambiguous aliases, stale tickets and same-name different accounts. Verify what happens to the transfer device at each end.",
+        "Explain each pairing step, expiry and cancellation before activating a device.",
+        "Require fresh device confirmation before submitting, preserve the history choice on recoverable errors and avoid replaying a completed transfer. Check keyboard access and corrective feedback."
       ],
       "context_files": [
+        "crates/mesh-talk-core/src/node/enrollment.rs",
+        "crates/mesh-talk-core/src/node/linking.rs",
+        "src-tauri/src/services/auth_service.rs",
+        "crates/mesh-talk-core/src/identity/account_login.rs",
+        "frontend/src/features/auth/LoginScreen.tsx",
         "frontend/src/store/auth.ts",
-        "frontend/src/locales/en.json"
+        "frontend/src/features/chat/AccountProtectionNotice.tsx",
+        "frontend/src/features/chat/LocalSessionActions.test.ts",
+        "frontend/src/features/auth/PairingCodeInput.tsx",
+        "frontend/src/lib/linkedDevices/pairingCode.ts",
+        "frontend/src/features/chat/imageQr.worker.ts",
+        "frontend/src/features/auth/DeviceEnrollmentDialog.test.ts",
+        "frontend/e2e/device-enrollment.spec.ts",
+        "src-tauri/src/device_enrollment.rs",
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json"
       ],
       "context_json_sections": {
         "frontend/src/locales/en.json": [
           "deviceEnrollment",
-          "linkDevice"
+          "totp",
+          "linkDevice",
+          "common"
+        ],
+        "frontend/src/locales/zh-Hans.json": [
+          "deviceEnrollment",
+          "totp",
+          "linkDevice",
+          "common"
         ]
       }
     },
@@ -849,10 +874,23 @@
       "min_score": 0.85,
       "scenario": "Review the desktop flow to pair, inspect and revoke devices. Prepare to share on one PC and request viewing from the selected linked PC.",
       "rubric": [
-        "Distinguish active, pending and expired pairing, and make device identity visible before removal.",
+        "Once the original computer authorizes this exact invitation, the QR and code close automatically. Check early invalidation after rejected proofs, regeneration, stale callbacks, cancellation and keyboard return. Authorization alone must never claim remote sign-in or transfer completion.",
+        "Distinguish active, pending and expired pairing. Distinguish same-name devices before expansion and make full device identity visible before removal.",
         "Check the peer ID and distinguish viewing from keyboard and mouse control. Verify that a canceled picker cannot resume sharing and that downgrading to viewing stops input across visits."
       ],
       "context_files": [
+        "frontend/src/lib/syncInvalidation.ts",
+        "frontend/src/lib/readDeadline.ts",
+        "frontend/src/lib/recoveryRefresh.ts",
+        "frontend/src/features/chat/personalDevice.ts",
+        "frontend/src/features/chat/pairingSession.ts",
+        "frontend/src/features/auth/PairingCodeInput.tsx",
+        "src-tauri/src/device_enrollment.rs",
+        "frontend/src/lib/api/sensitiveInvoke.ts",
+        "frontend/src/lib/api/chat.ts",
+        "src-tauri/src/chat_commands/account.rs",
+        "crates/mesh-talk-core/src/node/linking.rs",
+        "frontend/e2e/device-enrollment.spec.ts",
         "frontend/src/features/chat/PersonalDeviceRow.tsx",
         "frontend/src/features/chat/PersonalDevices.tsx",
         "frontend/src/features/chat/LinkedClipboard.tsx",
@@ -2248,25 +2286,131 @@
       "name": "Offer a computer link to phones, tablets and browsers",
       "subject_file": "frontend/src/features/chat/LinkDeviceDialog.tsx",
       "min_score": 0.85,
-      "scenario": "From the desktop offer a link to an iPhone, iPad or browser on this same computer. Check what to do if the gateway is unavailable, a code expires or cancellation fails. Contrast the steps for adopting another desktop account. Separate source judgments from measurements that require a rendered window or real device.",
+      "scenario": "From the desktop offer a link to an iPhone, iPad or browser on this same computer. Check what to do if the gateway is unavailable, a code expires or cancellation fails. Check how users distinguish a phone invitation from signed-out computer pairing. Separate source judgments from measurements that require a rendered window or real device.",
       "rubric": [
+        "Once the original computer authorizes this exact invitation, the QR and code close automatically. Check early invalidation after rejected proofs, regeneration, stale callbacks, cancellation and keyboard return. Authorization alone must never claim remote sign-in or transfer completion.",
         "The primary action, account, destination and prerequisites are clear. The phone and web path is distinct from the computer account and sync controls.",
         "The QR code and essential instructions fit the minimum desktop window. Smaller views retain access to all actions. Same-screen and camera users have a usable path without exposing codes to a third party.",
         "Cancellation, expiration, retry, keyboard focus and recovery are coherent. Neither a stale response nor a hidden code should be presented as a successful cancellation or link.",
         "Choosing another source cannot reuse previous consent. Sensitive links and identity changes remain deliberate."
       ],
       "context_files": [
+        "frontend/src/features/chat/personalDevice.ts",
+        "frontend/src/features/chat/PersonalDeviceRow.tsx",
+        "src-tauri/src/device_enrollment.rs",
+        "frontend/src/lib/api/sensitiveInvoke.ts",
+        "frontend/src/lib/api/chat.ts",
+        "src-tauri/src/chat_commands/account.rs",
+        "crates/mesh-talk-core/src/node/linking.rs",
+        "frontend/e2e/device-enrollment.spec.ts",
+        "crates/mesh-talk-core/src/browser_gateway.rs",
+        "crates/mesh-talk-core/src/node/pairing_selection_tests.rs",
+        "frontend/src/features/chat/pairingSession.ts",
+        "frontend/src/store/appLock.ts",
         "frontend/src/features/chat/LinkDeviceDialog.test.ts",
         "frontend/src/features/chat/PersonalDevices.tsx",
+        "frontend/src/lib/linkedDevices/pairingCode.ts",
+        "frontend/src/store/drafts.ts",
         "frontend/src/index.css",
         "frontend/src/locales/en.json",
         "frontend/src/locales/zh-Hans.json",
         "frontend/e2e/audit-fixes.spec.ts",
-        "docs/help/topics/link-devices.md"
-      ]
+        "docs/help/topics/link-devices.md",
+        "frontend/src/features/auth/DeviceEnrollmentDialog.tsx",
+        "frontend/src/features/auth/PairingCodeInput.tsx",
+        "frontend/src/store/auth.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "deviceEnrollment",
+          "linkDevice",
+          "common"
+        ],
+        "frontend/src/locales/zh-Hans.json": [
+          "deviceEnrollment",
+          "linkDevice",
+          "common"
+        ]
+      }
     },
     {
       "id": "MT-UX-078",
+      "name": "Pair two computers without replacing a signed-in account",
+      "subject_file": "frontend/src/features/chat/LinkDeviceDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Start with a signed-in source and a second computer on another local login. Trace both sides from opening Computers to transfer, cancellation, failure, and return to sign-in. Try a stale logout, changed device, image paste, replay after publication and a delayed cancellation. Separate code evidence from rendered, native and real-network evidence.",
+      "rubric": [
+        "Withhold the source inventory receipt after first publication. Check that the new computer stays signed in, explains the uncertainty and directs the user to verify both devices. Cancel, expire or hold a second-factor challenge and check that a saved account is not re-enrolled.",
+        "Try a returning account. Require source authorization, a visible device ID, explicit confirmation and an authenticated match to sign in and sync without typing the password again. Preserve local identity, history policy and second-factor checks. Discovery alone cannot log in. Check ambiguous aliases, stale tickets and same-name different accounts. Verify what happens to the transfer device at each end.",
+        "Once the original computer authorizes this exact invitation, the QR and code close automatically. Check early invalidation after rejected proofs, regeneration, stale callbacks, cancellation and keyboard return. Authorization alone must never claim remote sign-in or transfer completion.",
+        "The source shows one clear invitation action, identifies the account and matching device ID, and explains expiry, sync changes and credential sharing before issuing. Receiving is distinct from phone access.",
+        "Only explicit, successful sign-out can hand off from chat. Draft failure, a superseding login, an old source selection or late QR result must not initiate or authorize a new pairing.",
+        "Check direct authenticated transfer, local single-use code handling, explicit confirmation, separate history choice, cancellation and failure recovery. No password, image or code belongs in a diagnostic or persisted WebView store.",
+        "A saved account needing a second factor, a login name conflict and a retryable connection failure each lead to an appropriate next action. Check accessible focus and the minimum desktop layout without assuming runtime results."
+      ],
+      "context_files": [
+        "src-tauri/src/services/auth_service.rs",
+        "frontend/src/features/chat/personalDevice.ts",
+        "frontend/src/features/chat/PersonalDeviceRow.tsx",
+        "frontend/src/lib/api/sensitiveInvoke.ts",
+        "frontend/src/lib/api/chat.ts",
+        "frontend/src/features/chat/LinkDeviceDialog.test.ts",
+        "frontend/src/features/chat/pairingSession.ts",
+        "frontend/src/store/appLock.ts",
+        "frontend/src/features/auth/DeviceEnrollmentDialog.tsx",
+        "frontend/src/features/auth/LoginScreen.tsx",
+        "frontend/src/features/auth/PairingCodeInput.tsx",
+        "frontend/src/lib/linkedDevices/pairingCode.ts",
+        "frontend/src/features/chat/imageQr.worker.ts",
+        "frontend/src/store/auth.ts",
+        "frontend/src/features/chat/AccountProtectionNotice.tsx",
+        "frontend/src/features/chat/LocalSessionActions.test.ts",
+        "frontend/src/App.tsx",
+        "frontend/src/store/drafts.ts",
+        "src-tauri/src/device_enrollment.rs",
+        "crates/mesh-talk-core/src/identity/account_login.rs",
+        "crates/mesh-talk-core/src/node/enrollment.rs",
+        "crates/mesh-talk-core/src/node/linking.rs",
+        "src-tauri/src/chat_commands/account.rs",
+        "frontend/src/features/auth/DeviceEnrollmentDialog.test.ts",
+        "frontend/src/features/chat/DesktopWorkspaces.tsx",
+        "frontend/src/features/chat/nearby/NearbyConflictEditor.tsx",
+        "frontend/src/features/chat/nearby/NearbySavedPanel.tsx",
+        "frontend/src/features/chat/nearby/NearbyContents.tsx",
+        "frontend/src/lib/api/nearby.ts",
+        "src-tauri/src/chat_commands/nearby.rs",
+        "crates/mesh-talk-core/src/node/forum_local.rs",
+        "frontend/src/lib/sensitiveClipboard.ts",
+        "frontend/e2e/device-enrollment.spec.ts",
+        "docs/help/topics/link-devices.md",
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json"
+      ],
+      "context_skip_test_modules": [
+        "src-tauri/src/services/auth_service.rs",
+        "src-tauri/src/device_enrollment.rs",
+        "crates/mesh-talk-core/src/node/enrollment.rs",
+        "crates/mesh-talk-core/src/identity/account_login.rs",
+        "src-tauri/src/chat_commands/nearby.rs",
+        "src-tauri/src/chat_commands/account.rs"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "deviceEnrollment",
+          "totp",
+          "linkDevice",
+          "common"
+        ],
+        "frontend/src/locales/zh-Hans.json": [
+          "deviceEnrollment",
+          "totp",
+          "linkDevice",
+          "common"
+        ]
+      }
+    },
+    {
+      "id": "MT-UX-079",
       "name": "Save privately or relay selected forum comments",
       "subject_file": "frontend/src/features/chat/nearby/DiscussionPanel.tsx",
       "min_score": 0.85,

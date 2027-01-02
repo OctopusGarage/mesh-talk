@@ -672,3 +672,14 @@ async fn queued_wake_revisits_an_earlier_document_after_local_deferral() {
     );
     assert_eq!(passes, 2, "one original sweep and one fresh follow-up");
 }
+
+#[test]
+fn parked_control_failure_is_visible_while_foreground_is_healthy() {
+    use crate::node::account_documents::sync::DocumentSyncCursor as Cursor;
+    let current: DocumentCheckpoint = Cursor::control().into();
+    let failed = Cursor::control_test_timeout(std::time::Instant::now()).into();
+    let pair = ControlComparisonPair::new(failed, ControlDemand::new(), None);
+    let (phase, error, _) = pair.status(&current, DeviceSyncPolicy::default());
+    assert_eq!(phase, SyncPhase::Error);
+    assert!(error.is_some());
+}

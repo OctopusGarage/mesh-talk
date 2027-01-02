@@ -1147,6 +1147,9 @@ mod tests {
 
     #[test]
     fn drain_deferrals_are_separate_from_exchange_failures() {
+        let mut observed = None;
+        Node::record_host_activity(reason::DRAIN_RESOURCE, |event| observed = Some(event));
+        assert!(matches!(observed, Some(Activity::Resource)));
         use crate::eventlog::LogError;
         use crate::node::session::SessionError;
         use crate::transport::TransportError;

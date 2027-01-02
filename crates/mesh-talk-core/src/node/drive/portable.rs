@@ -262,3 +262,19 @@ impl Node {
         result
     }
 }
+
+#[test]
+fn portable_drive_limits_empty_folders_even_without_file_bytes() {
+    let records: Vec<_> = (0..=MAX_ITEMS)
+        .map(|_| Record {
+            id: String::new(),
+            parent: String::new(),
+            name: String::new(),
+            size: 0,
+            key: None,
+            digest: None,
+        })
+        .collect();
+    assert_eq!(bytes(&records[..MAX_ITEMS]).unwrap(), 0);
+    assert!(bytes(&records).is_err());
+}

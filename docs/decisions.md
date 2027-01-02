@@ -64,6 +64,12 @@ Keep provider-confirmed job timeouts visible even when the run was cancelled.
 Match main costs to the actual merge commits before declaring trial savings.
 Run historical ASan push comparisons on demand while no push producer exists.
 
+[Schedule archive builds](ci-maintenance.md#scheduling-full-verification) by
+their actual inputs. Windows compilation can overlap Linux compilation.
+Native selection still needs the authoritative Linux inventory. Live test
+annotations and mutation summaries are advisory. Neither authorizes a retry,
+a narrower test selection or an early merge.
+
 Keep Windows release and test-driver Cargo invocations separate. Verify
 the test-only feature boundary from the actual compiler records. Tune
 the example independently and [measure both commands](ci-maintenance.md#measure-the-bottleneck-before-choosing-the-optimization)
@@ -726,9 +732,11 @@ nonce-matched response before releasing the source intent.
 Its [Wake hold](ai-coding-reliability.md#failure-injection-and-observable-outcomes)
 belongs at the shared receiver. A recent session rejection can route a
 certified sibling's next Wake directly over a fresh authenticated socket.
-The selected executor fixture lets both directions finish unrelated setup
-pages before the Wake and the natural read. Both spend the same peer socket
-budget, even when only one direction owns the Control comparison.
+The selected executor and queued-source fixtures let both directions finish
+unrelated setup pages before the Wake and the natural read. Both directions
+spend the same peer socket budget, even when only one owns the Control
+comparison. Recheck after signed role pulls because the startup acknowledgement
+remains valid while new pages occupy those sockets.
 The pair-retirement and paid-pair controls use the [normal Wake publisher](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress)
 for replacement. A direct duplicate can finish while that publisher still
 owes the same revision. The late receive-key control waits for the worker
@@ -895,8 +903,11 @@ Four round-robin Chromium partitions left only 46 seconds for a group voice
 journey previously measured at 53 seconds, with another case still queued.
 Use five Linux partitions from the [shared CLI inventory](ci-maintenance.md)
 and one worker per partition. Firefox uses two workers in its Linux job after
-serial execution reached only 110 of 111 cases. Keep zero retries, the original
-job deadlines and complete coverage and report collection.
+serial execution reached only 110 of 111 cases. Run at most 40 Firefox scenarios
+per Linux process. Later navigations in a long run can consume most of a
+two-login journey before its second chat view loads. Restart the browser
+and Vite together between batches. Keep zero retries, the original job
+deadlines and complete coverage and report collection.
 
 ## Share a verified group directory only within its publication
 
@@ -2441,12 +2452,56 @@ for member repair. Newly admitted local account-group text and stickers can
 claim live priority once for the exact committed effect. Keep this hint out
 of durable state so replay cannot consume the interactive reservation.
 
+## Pair a new computer from sign-in
+
+The signed-in desktop issues an invitation. The receiving desktop must be
+signed out before discovery. This removes the ambiguous choice of which
+local identity to replace. A user who starts in chat can explicitly sign out
+after drafts are saved. Resolve conflicting edits, pending attachments and
+failed sends in chat first. Hidden workspaces retain unsaved edits even
+while effects are suspended. Inspect their edit flags on sign-out and let
+the user resolve them in the owning workspace. Only a confirmed logout from the same session opens
+pairing. No code or selected peer crosses logout. A typed code and a locally
+decoded QR use the same [direct enrollment proof](network-design-reference.md#g-linking-and-ongoing-account-synchronization).
+Confirm the device for both paths. On a first transfer, message history
+requires opt-in. Preserve that choice only when retrying the same signed
+account. A different account needs a fresh choice. Submitting
+can authorize the device at the source before the new computer saves it.
+Offer cancellation before submission and avoid promising a rollback after
+the source can commit. Retire the
+ticket at durable publication. If sign-in needs another step, direct the user
+to the saved account. Never replay enrollment or overwrite a local login.
+
+Identify a returning account by the signed account ID. A sole source
+with a matching login may be displayed immediately. Keep its device ID
+visible and require explicit confirmation and a single-use code. A unique
+local binding uses the authorized credential to unlock the existing device,
+preserving its history and sync choices. Check the encrypted binding, local
+account keystore and second-factor policy before activating that session.
+Discovery and aliases grant no access. The [returning exchange](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+neither creates another local profile nor certifies a transfer identity.
+A first installation acknowledges publication on its existing channel
+before the source records a linked device. The original QR disappears at
+authorization, independently of local sign-in. Multiple sources require selection. An ambiguous or changed
+binding fails closed. Only a conflicting name on a different account
+follows collision recovery.
+While local setup is slow, allow an explicit stop only before publication.
+The local stop cannot undo a grant already issued on another device.
+Closing the cancellation view on the source retires sensitive fields.
+The login retains an opaque receipt identity so a delayed authorization
+can still be reported without dismissing a later visit.
+
 ## Keep phone pairing scannable at minimum desktop size
 
 Separate mobile and browser enrollment, computer account linking and sync
-settings. Only the visible sync pane observes sync status. A changed source
-invalidates the input and consent, including submissions still waiting for
-drafts to save. Retiring a launcher with a visible invitation requests
+settings. Only the visible sync pane observes sync status.
+Locking clears the renderer’s sensitive state. Issuance and stop progress
+belong to the authenticated login, which survives lock, unlock and nickname
+edits. Only a new login replaces this identity, even for the same user. Keep
+that progress and any unconfirmed cancellation deadline above the lock
+screen without retaining codes or user input. Retry only from the original
+runtime. A new invitation requires a fresh sync opt-in.
+Retiring a launcher with a visible invitation requests
 cancellation only while the issuing runtime still owns it.
 Keep gateway reads available during QR issuance and block conflicting writes.
 On a failed cancellation, hide the code and offer a retry until the original
@@ -2466,7 +2521,21 @@ rotation only to the login that requested it, without including command data.
 Focus the QR title on entry so optional controls cannot change the starting
 point or put the site shortcut under an immediate Enter keypress.
 Only open the public installation URL from the site shortcut. Count from before
-native issuance. The open dialog owns one deadline timer. Update only
+native issuance. For computer pairing the host verifies identity, requests
+the selected snapshots and waits for a single acknowledgement from the
+issuing WebView. Recheck the session before enabling additional categories
+or issuing the code. No native lock is held over renderer preparation.
+A fresh, verified desktop command retires any previous
+invitation on that admitted runtime immediately before creating its code.
+A lost reply cannot give a reused code another two minutes on screen.
+Close the QR on [authorization of that invitation](network-design-reference.md#g-linking-and-ongoing-account-synchronization).
+A cancellation wins only when the host removes the pending invitation. If it
+is already gone, conceal the code on schedule and accept a queued result
+only while that visit and invitation still own the dialog. A fresh attempt
+discards the previous callback and authorization notice.
+Roster changes can arrive independently and cannot prove code use or sign-in.
+The receiving device reports its own result.
+The open dialog owns one deadline timer. Update only
 the countdown text while visible, recheck wall time after wake and
 stop the timer on expiry or dismissal.
 

@@ -3281,6 +3281,7 @@ it("requires explicit replacement or discard of a parked merge and accepts new w
   const saved = { text: "retained", markdown: false, images: [] };
   const drafts = new Map([[post.id, saved]]);
   const onReview = vi.fn();
+  const onDraftCountChange = vi.fn();
   const render = (id: string) =>
     act(async () =>
       root.render(
@@ -3291,6 +3292,7 @@ it("requires explicit replacement or discard of a parked merge and accepts new w
           drafts,
           onResolved: vi.fn(),
           onReview,
+          onDraftCountChange,
         }),
       ),
     );
@@ -3316,7 +3318,13 @@ it("requires explicit replacement or discard of a parked merge and accepts new w
   await click("Cancel");
   expect(drafts.has(post.id)).toBe(true);
   await click(i18n.t("workspace.discard"));
+  drafts.set("other", saved);
   await click(i18n.t("nearby.confirmDraft"));
+  expect(onDraftCountChange).toHaveBeenLastCalledWith(1);
+  await render("other");
+  await click(i18n.t("workspace.discard"));
+  await click(i18n.t("nearby.confirmDraft"));
+  expect(onDraftCountChange).toHaveBeenLastCalledWith(0);
   expect(drafts.size).toBe(0);
   for (let i = 0; i < 8; i++) drafts.set(String(i), saved);
   await render("new");

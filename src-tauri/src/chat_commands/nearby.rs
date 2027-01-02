@@ -754,6 +754,8 @@ mod tests {
         assert!(grant.consume(&lease, "first", &path).is_err());
         let views = NearbyView::default();
         views.reserve(&lease, "first").unwrap();
+        assert!(views.reserve(&lease, "").is_err());
+        assert!(views.reserve(&lease, &"x".repeat(129)).is_err());
         let lock = crate::app_lock::AppLock::default();
         let (_feature, feature) = watch::channel(true);
         let mut lifetime = ViewLifetime {

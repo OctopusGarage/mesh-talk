@@ -53,6 +53,15 @@ struct Scope {
     device: String,
     mailbox: String,
 }
+
+impl Scope {
+    fn matches_presence(&self, lease: &Scope, phone: Option<&str>) -> bool {
+        self.account == lease.account
+            && self.mailbox == lease.mailbox
+            && phone.is_none_or(|expected| lease.device == expected)
+    }
+}
+
 #[derive(Deserialize)]
 struct Grant {
     #[serde(flatten)]
@@ -1537,9 +1546,7 @@ impl Office {
             .unwrap_or_default()
             .as_secs();
         let a = lease.announce;
-        if scope.account != id.account
-            || scope.mailbox != id.mailbox
-            || phone.is_some_and(|expected| id.device != expected)
+        if !scope.matches_presence(&id, phone)
             || !self.phone_allowed(&id)
             || (scope != &id && !self.bridge_allowed(scope))
             || lease.expires <= now
@@ -1827,6 +1834,27 @@ fn custody_rejection(error: LogError) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presence_lease_must_match_account_mailbox_and_requested_phone() {
+        let scope = Scope {
+            account: "a".into(),
+            mailbox: "mail".into(),
+            device: "bridge".into(),
+        };
+        let mut lease = Scope {
+            device: "phone".into(),
+            ..scope.clone()
+        };
+        assert!(scope.matches_presence(&lease, None));
+        assert!(scope.matches_presence(&lease, Some("phone")));
+        assert!(!scope.matches_presence(&lease, Some("other")));
+        lease.account = "other".into();
+        assert!(!scope.matches_presence(&lease, None));
+        lease.account.clone_from(&scope.account);
+        lease.mailbox = "other".into();
+        assert!(!scope.matches_presence(&lease, None));
+    }
 
     #[test]
     fn public_challenge_windows_reset_without_spending_another_scopes_nonce() {

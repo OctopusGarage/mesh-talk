@@ -27,6 +27,7 @@ export function NearbyConflictEditor({
   onRebase,
   disabled,
   drafts,
+  onDraftCountChange,
   onResolved,
 }: {
   api: Api;
@@ -42,6 +43,7 @@ export function NearbyConflictEditor({
     { text: string; markdown: boolean; images: ForumImage[] }
   >;
   id: string;
+  onDraftCountChange?: (count: number) => void;
   onResolved: () => void;
 }) {
   const { t } = useTranslation();
@@ -75,6 +77,7 @@ export function NearbyConflictEditor({
     setDiscard(false);
     setText(text);
     setMarkdown(markdown);
+    const previousCount = drafts.size;
     drafts.set(id, {
       text,
       markdown,
@@ -84,6 +87,7 @@ export function NearbyConflictEditor({
         )
         .slice(0, maxImages),
     });
+    if (drafts.size !== previousCount) onDraftCountChange?.(drafts.size);
     setReplace(false);
   }
   const [needsRefresh, requireRefresh] = useState(false);
@@ -236,7 +240,7 @@ export function NearbyConflictEditor({
         attachments,
       );
       if (owner.current() && drafts.get(id) === submitted) {
-        drafts.delete(id);
+        if (drafts.delete(id)) onDraftCountChange?.(drafts.size);
         onResolved();
       } else if (owner.current()) {
         setStatus(t("common.done"));
@@ -334,7 +338,7 @@ export function NearbyConflictEditor({
                 return;
               }
               setDiscard(false);
-              drafts.delete(id);
+              if (drafts.delete(id)) onDraftCountChange?.(drafts.size);
               setText("");
               setMarkdown(false);
             }}

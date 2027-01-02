@@ -460,6 +460,31 @@ impl PendingRecovery {
     }
 }
 
+/// A new full sweep covers the hint. A partially completed sweep may have
+/// already passed the newly reachable peer's channel.
+fn retain_route_hint(
+    discovered: bool,
+    remaining: usize,
+    now: tokio::time::Instant,
+    full_at: tokio::time::Instant,
+) -> bool {
+    !discovered && (remaining != 0 || now < full_at)
+}
+
+#[test]
+fn fresh_sweep_covers_route_hints_but_an_unfinished_sweep_may_have_passed_them() {
+    let now = tokio::time::Instant::now();
+    assert!(!retain_route_hint(false, 0, now, now));
+    assert!(retain_route_hint(false, 1, now, now));
+    assert!(retain_route_hint(
+        false,
+        0,
+        now,
+        now + Duration::from_secs(1)
+    ));
+    assert!(!retain_route_hint(true, 1, now, now));
+}
+
 /// Select a bounded lexical successor batch. A hot requeued low ID cannot
 /// displace later pending groups, even when the previously served ID was removed.
 fn take_channel_recovery_targets(
@@ -3119,11 +3144,13 @@ impl Node {
                     .lock()
                     .expect("roster mutex")
                     .take_channel_routes();
-                // A fresh full sweep already admits all these members. A sweep
-                // in progress may have passed their group, so retain the hint.
                 if !peers.is_empty()
-                    && !discovered
-                    && (fallback_remaining != 0 || tokio::time::Instant::now() < full_repair_at)
+                    && retain_route_hint(
+                        discovered,
+                        fallback_remaining,
+                        tokio::time::Instant::now(),
+                        full_repair_at,
+                    )
                 {
                     let scoped = self
                         .run_channel_repair_turn(move |node| {

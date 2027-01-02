@@ -1186,13 +1186,30 @@ jobs:
           test "$PRODUCER_RESULT" = skipped
           test "$CONSUMERS_RESULT" = skipped
 
-  windows:
+  # Only test selection needs the Linux inventory. Compile both archives
+  # after the shared frontend, keeping the protected Windows job name.
+  windows-build:
+    name: windows
     if: ${{ !cancelled() && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
-    needs: [scope, verified-workspace, frontend, checks]
+    needs: [scope, verified-workspace, frontend]
+    uses: ./.github/workflows/windows-build.yml
+    with:
+      frontend_artifact: ${{ needs.frontend.outputs.artifact }}
+      verified_source: ${{ needs.verified-workspace.outputs.windows_source }}
+      full: ${{ needs.scope.outputs.native_profile == 'web' && 'windows-web' || needs.scope.outputs.full }}
+      upstream_result: ${{ needs.frontend.result == 'success' && needs.scope.result || 'failure' }}
+      diagnostic_timing: ${{ inputs.diagnostic_timing || false }}
+
+  windows:
+    if: ${{ !cancelled() && needs.windows-build.result == 'success' && needs.checks.result == 'success' && !(github.event_name == 'pull_request' && github.base_ref == 'main' && github.event.pull_request.draft) }}
+    needs: [scope, verified-workspace, frontend, windows-build, checks]
     uses: ./.github/workflows/windows-workspace.yml
     with:
       max_parallel: ${{ fromJSON(needs.scope.outputs.limits || '{}').windows || 8 }}
-      frontend_artifact: ${{ needs.frontend.outputs.artifact }}
+      verified: ${{ needs.windows-build.outputs.verified }}
+      rust: ${{ needs.windows-build.outputs.rust }}
+      producer_attempt: ${{ needs.windows-build.outputs.producer_attempt }}
+      archive_id: ${{ needs.windows-build.outputs.archive_id }}
       verified_source: ${{ needs.verified-workspace.outputs.windows_source }}
       full: ${{ needs.scope.outputs.native_profile == 'web' && 'windows-web' || needs.scope.outputs.full }}
       linux_metadata: ${{ needs.checks.outputs.metadataId || needs.verified-workspace.outputs.inventory_id }}

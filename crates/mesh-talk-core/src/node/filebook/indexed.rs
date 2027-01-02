@@ -3391,6 +3391,12 @@ mod tests {
             .committed_headers_page(None, 128)
             .unwrap();
         f.book.discover_receives(None, &rows, own).unwrap();
+        for (rows, bytes) in [(0, 4096), (129, 4096), (1, 0), (1, 8 * 1024 * 1024 + 1)] {
+            assert!(matches!(
+                f.book.receive_candidates(other, rows, bytes),
+                Err(crate::eventlog::LogError::InvalidPageBudget)
+            ));
+        }
         assert!(
             f.book
                 .receive_candidates(other, 8, 4096)

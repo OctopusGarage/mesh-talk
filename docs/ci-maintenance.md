@@ -35,6 +35,15 @@ platform. The checkout's `rust-toolchain.toml` can override the runner default
 with a different cached stable release. Keep the manifest compiler comparison
 and the [consumer regression](../scripts/diagnostics/ci-latency.test.mjs).
 
+During Nextest execution, the archive consumers, ASan partitions and native
+macOS selection annotate the first recognized failed test in the live log.
+The observer accepts complete JSON lines up to 256 KiB and emits only a
+validated test identifier. It ignores build output and the intentional ASan
+smoke failure. Shards continue collecting evidence. An absent annotation says
+nothing about success. Check the exit status, complete inventory and receipts.
+Measure time to the annotation separately from time to the first completed
+failed job.
+
 The PR first-failure workflow inspects completed first attempts of CI and
 Sanitizers, including forks with a branch named main. The source event must
 be a pull request. Forks receive job links and manual guidance in the read-only
@@ -429,6 +438,12 @@ attempt through the existing evidence owner. Preserve raw tool reports: an
 external baseline is separate verified evidence, never an invented tool outcome.
 Failed-only reruns may reuse the attested successful producer attempt from the
 same run. Missing or mismatched evidence must fail before mutant execution.
+Review each worker's advisory survivor table against the tested revision.
+Use the raw report for the exact operator, scope and source. Reproduce the
+behavior with a boundary test before attributing a survivor to missing coverage.
+Trace equivalent outcomes, platform-only paths and source changes separately.
+Only a matching rerun can establish that a previously missed change was caught.
+Keep unviable changes, timeouts and infrastructure failures separate.
 Install and select the planner's exact Rust release in the baseline and each
 worker with `RUSTUP_TOOLCHAIN`. The workspace's `stable` pin can override the
 runner default. Retain the complete compiler and Cargo identity comparison
@@ -912,6 +927,14 @@ settings, admin enforcement and every strict app binding.
 
 ### Scheduling full verification
 
+Start the [Windows archive producer](../.github/workflows/windows-build.yml)
+and Linux producer together after scope, main evidence lookup and shared
+frontend preparation. Only the [Windows test shards](../.github/workflows/windows-workspace.yml)
+consume Linux inventory. Require both producers to succeed and validate the
+original Windows artifact ID, Rust version and producer attempt on a native
+rerun. Keep the upload credential confined to the coverage consumer. Compare
+actual producer overlap and queued time on full PRs before claiming savings.
+
 The [capacity selector](../scripts/ci/pr-capacity.mjs) limits simultaneous
 workers in each full PR matrix. All original partitions, evidence validators,
 timeouts, fail-fast policy and coverage thresholds remain in force.
@@ -977,12 +1000,17 @@ Each job uses one worker. [PR admission](#scheduling-full-verification)
 limits concurrent jobs. Other events default to five. Include repeated setup
 and report upload when measuring the slowest shard.
 The Ubuntu Firefox job and the scheduled or manually extended Chromium
-job each opt into two workers sharing one Vite server per job. Only extended
+job each opt into two workers sharing one Vite server per process. Only extended
 Chromium accepts its parallel flag. Other portable invocations default to
 one worker. Preserve isolated contexts, zero retries, per-test traces,
 screenshots and the exact inventory. Compare the same extended inventory
 with and without the flag, including validation and upload time. To roll
 back, remove the Chromium opt-in and update its scheduling assertion.
+Run Linux Firefox in sequential batches of at most 40 scenarios within
+the existing job. A fresh Playwright process and Vite server bound the
+accumulation of navigation and module loading time. Count both workers
+together. Validate the complete core and extended inventories against actual
+Playwright shard discovery and retain each batch's own evidence directory.
 With both Firefox workers fetching lazy Vite modules, allow 30 seconds for
 post-login chat-shell visibility on Linux. Keep the 90-second journey limit,
 zero retries and the original unread badge assertions. For a focused check,

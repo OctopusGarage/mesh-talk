@@ -5,6 +5,22 @@ failure, or reconcile after missing an event. The [event-driven design
 guide](event-driven-design.md) owns event semantics and subscription rules.
 The [performance guide](../performance-requirements.md) owns resource budgets.
 
+The source can wait for one snapshot acknowledgement after verification.
+Bound that wait to two minutes, retire the WebView request on failure or
+timeout and revalidate the issuing session before changing policy.
+The desktop [invitation receipt](event-driven-design.md#event-catalog-and-registration)
+waits at most one code lifetime without holding a runtime guard. Dropping
+the sender invalidates the code without a success message. The visible countdown still expires
+if the WebView misses the signal. Never poll device inventory for completion.
+A signed-out transfer owns one 30-second timer to reveal local recovery.
+Clear it on completion or unmount. After an explicit stop, a ten-second
+watchdog offers recovery instructions if the native reply is still missing.
+It never retries or unlocks sign-in. One user-requested recheck may
+repeat the exact withdrawal while the original reply is outstanding. Retire it on reply, completion or
+unmount. Only the native owner's confirmation
+of removing the selected unpublished ticket can release sign-in early.
+A busy commit, missing ticket or unknown result cannot permit resubmission.
+
 The private file scheduler checks current destination eligibility before
 admission. With no retry deadline or cursor, defer route preparation to
 worker reservation. During failure backoff, compare live routes with the
@@ -550,7 +566,10 @@ For example, a settings panel that reads sync status should register with the
 existing serial refresh hook and select the relevant invalidation. The feature
 provides its scoped query and current-owner result handler. Device linking
 subscribes to same-owner sync status and retains its five-second visible fallback
-for time-derived availability changes. The hook owns event
+for time-derived availability changes. The independent account-login reader
+wakes on the owner's account-profile event. It retains its own five-second
+visible deadline for peer acknowledgements that do not change the profile.
+Neither wake resets the other reader's deadline. The hook owns event
 delivery, one in-flight read, foreground refresh, hidden behavior and cleanup.
 A delivery retry instead registers with the Core delivery owner so it retains
 durable work identity and the existing policy for eligible destinations.

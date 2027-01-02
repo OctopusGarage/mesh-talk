@@ -4,7 +4,7 @@ import { LinkedViewDialog } from "./LinkedViewDialog";
 import { useSettings } from "@/store/settings";
 import { isTauri } from "@tauri-apps/api/core";
 import { lacksSystemWindowPicker } from "@/lib/platform";
-import { deviceTitle, deviceSummary } from "./personalDevice";
+import { deviceTitle, deviceSummary, deviceIdHints } from "./personalDevice";
 import {
   DeviceDetails,
   PersonalDeviceRow,
@@ -209,13 +209,14 @@ function AccountDevices({
         // The native history seeds every certified device, even an unused phone.
         // That baseline controls hiding only and is not a phone observation.
         unknown: unavailable || (phone && !online.has(id)),
-        duplicate: false,
       };
     },
   );
   const counts = new Map<string, number>();
   for (const d of devices) counts.set(d.title, (counts.get(d.title) ?? 0) + 1);
-  for (const d of devices) d.duplicate = (counts.get(d.title) ?? 0) > 1;
+  const hints = deviceIdHints(devices.map((d) => d.id));
+  for (const d of devices)
+    if ((counts.get(d.title) ?? 0) > 1) d.idHint = hints.get(d.id);
   const detail = devices.find((d) => d.id === detailId);
   if (detailId && !detail) showDetails(undefined);
   function toggle(next: boolean) {
@@ -248,7 +249,7 @@ function AccountDevices({
   const peer = detail && siblingPeer(detail.id);
   const targetName =
     detail &&
-    deviceSummary(detail.title, detail.info) + " · " + detail.id.slice(-6);
+    deviceSummary(detail.title, detail.info) + " · " + hints.get(detail.id);
   // A live route can outlast presence. Hosts without route flags retain the old online gate.
   const canAttempt =
     peer?.directly_reachable === true ||

@@ -420,6 +420,7 @@ export function NearbySavedPanel({
           : "nearby.cached";
   return (
     <section
+      data-unsaved-workspace={dirty ? "forum" : undefined}
       className="grid gap-3"
       onKeyDown={(e) => {
         if (

@@ -273,11 +273,7 @@ impl Node {
     ) {
         let response = {
             let _operation = self.privacy.gate.read().await;
-            if !channel.io_admitted()
-                || request.account_id != self.account_id()
-                || !self.certified_sibling(channel.peer_identity())
-                || !self.account_allowed(channel.peer_identity(), channel.peer_announcement())
-            {
+            if request.account_id != self.account_id() || !self.sibling_channel_admitted(channel) {
                 return;
             }
             let snapshot = self
@@ -330,10 +326,7 @@ impl Node {
             super::wire::unframe(b"MTAS1", &bytes).ok_or(Failure::UnsupportedProtocol)?;
         {
             let _operation = self.privacy.gate.read().await;
-            if !channel.io_admitted()
-                || !self.certified_sibling(channel.peer_identity())
-                || !self.account_allowed(channel.peer_identity(), channel.peer_announcement())
-            {
+            if !self.sibling_channel_admitted(&channel) {
                 return Err(Failure::PermissionDenied);
             }
             if let Some(snapshot) = response.snapshot {
@@ -685,6 +678,53 @@ mod tests {
                 .unwrap();
         }
     }
+    #[tokio::test]
+    async fn sibling_channel_rechecks_remote_certificate_host_policy_and_io_independently() {
+        use crate::{discovery::visibility::DiscoveryVisibility, transport::SecureChannel};
+        use std::sync::Arc;
+        use tokio::net::{TcpListener, TcpStream};
+
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let local = open_node(&dir.path().join("local"), &account);
+        let remote = open_node(&dir.path().join("remote"), &account);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (mut channel, _remote) = tokio::join!(
+            async {
+                SecureChannel::connect(
+                    TcpStream::connect(addr).await.unwrap(),
+                    &local.identity,
+                    Some(&remote.identity.public()),
+                )
+                .await
+                .unwrap()
+            },
+            async {
+                SecureChannel::accept(listener.accept().await.unwrap().0, &remote.identity)
+                    .await
+                    .unwrap()
+            }
+        );
+        assert!(!local.sibling_channel_admitted(&channel));
+        local
+            .configure_privacy(
+                &dir.path().join("local"),
+                "pw",
+                &local.signed_announce("local", 9),
+                Arc::new(DiscoveryVisibility::new(true)),
+            )
+            .unwrap();
+        local.set_invisible(true).await.unwrap();
+        // Certification alone does not populate the privacy proof directory.
+        certify_pair(&local, &remote, &account);
+        assert!(!local.sibling_channel_admitted(&channel));
+        local.set_invisible(false).await.unwrap();
+        assert!(local.sibling_channel_admitted(&channel));
+        channel.set_io_admission(Arc::new(tokio::sync::RwLock::new(())), Arc::new(|| false));
+        assert!(!local.sibling_channel_admitted(&channel));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn access_worker_parks_until_an_observed_sibling_is_certified() {
         use std::{

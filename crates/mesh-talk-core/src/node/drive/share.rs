@@ -59,6 +59,33 @@ struct PublicAudience {
     reachable: bool,
 }
 
+fn decode_drive_page(bytes: &[u8]) -> Result<DrivePage, NodeError> {
+    if bytes.len() > 48 * 1024 {
+        return Err(unavailable());
+    }
+    let mut entries: Vec<DriveEntry> = serde_json::from_slice(bytes).map_err(|_| unavailable())?;
+    if entries.len() > 21
+        || entries.iter().any(|e| {
+            e.folder
+                || e.sha256
+                    .as_ref()
+                    .is_some_and(|d| d.len() != 64 || !d.bytes().all(|b| b.is_ascii_hexdigit()))
+                || e.size > 64 << 30
+                || Uuid::parse_str(&e.id).is_err()
+                || name_ok(&e.name).is_err()
+        })
+    {
+        return Err(unavailable());
+    }
+    let more = crate::node::catalog::take_page(&mut entries, 20);
+    Ok(DrivePage {
+        entries,
+        more,
+        bytes: 0,
+        ..Default::default()
+    })
+}
+
 impl Node {
     // Resolve group state outside SQL. A request never supplies its own audience.
     fn drive_audience(
@@ -438,31 +465,7 @@ impl Node {
                     ..Default::default()
                 });
             }
-            if bytes.len() > 48 * 1024 {
-                return Err(unavailable());
-            }
-            let mut entries: Vec<DriveEntry> =
-                serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
-            if entries.len() > 21
-                || entries.iter().any(|e| {
-                    e.folder
-                        || e.sha256.as_ref().is_some_and(|d| {
-                            d.len() != 64 || !d.bytes().all(|b| b.is_ascii_hexdigit())
-                        })
-                        || e.size > 64 << 30
-                        || Uuid::parse_str(&e.id).is_err()
-                        || name_ok(&e.name).is_err()
-                })
-            {
-                return Err(unavailable());
-            }
-            let more = crate::node::catalog::take_page(&mut entries, 20);
-            Ok(DrivePage {
-                entries,
-                more,
-                bytes: 0,
-                ..Default::default()
-            })
+            decode_drive_page(&bytes)
         })
         .await
         .map_err(|_| unavailable())?
@@ -619,5 +622,21 @@ impl Node {
         })
         .await
         .map_err(|_| FetchError::Source)?
+    }
+}
+
+#[test]
+fn remote_drive_accepts_legacy_entries_and_checks_each_advertised_digest() {
+    let mut page = serde_json::json!([{
+        "id": Uuid::new_v4().to_string(), "name": "report.txt", "parent": "",
+        "size": 4, "folder": false, "revision": 1, "modified": 1, "shared": true,
+    }]);
+    let decode = |page: &serde_json::Value| decode_drive_page(&serde_json::to_vec(page).unwrap());
+    assert!(decode(&page).unwrap().entries[0].sha256.is_none());
+    page[0]["sha256"] = "aF".repeat(32).into();
+    assert_eq!(decode(&page).unwrap().entries.len(), 1);
+    for digest in ["a".repeat(63), "a".repeat(65), "g".repeat(64)] {
+        page[0]["sha256"] = digest.into();
+        assert!(decode(&page).is_err());
     }
 }

@@ -1952,11 +1952,18 @@
             "runtime_bootstrap::tests::",
             "app_lock::tests::",
             "recovery::tests::",
-            "device_enrollment::tests::"
+            "device_enrollment::tests::",
+            "invitation_channel_distinguishes_authorization_from_invalidation",
+            "invitation_preparation_is_scoped_single_use_and_fails_closed"
           ]
         }
       ],
-      "frontend": ["src/features/chat/LinkDeviceDialog.test.ts"],
+      "frontend": [
+        "src/features/chat/LinkDeviceDialog.test.ts",
+        "src/features/auth/DeviceEnrollmentDialog.test.ts",
+        "src/features/chat/LocalSessionActions.test.ts",
+        "src/store/auth.test.ts"
+      ],
       "consumers": [
         "desktop-session",
         "desktop-app-lock",
@@ -1967,6 +1974,10 @@
         "summary": "Apply unified account login credentials only to the exact live desktop session and preserve private storage keys.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
+          {
+            "name": "After verification, wait for a single WebView-scoped preparation reply before desktop issuance. Forward one authorization bit only to the originating invitation channel. Dropped invitations invalidate the code without reporting success. Withdrawal reports whether the host removed the pending invitation.",
+            "reference": "docs/architecture/event-driven-design.md#event-catalog-and-registration"
+          },
           {
             "name": "Explicit source selection shares account login name and password; nickname remains a separate public account profile field",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
@@ -1980,7 +1991,7 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "Signed-out enrollment creates only a device identity until source proof validates; shared credentials and the verified account profile publish together through the recovery journal with login namespace and generation guards",
+            "name": "Signed-out enrollment creates only a device identity until source proof validates; shared credentials and the verified account profile publish together through the recovery journal with login namespace and generation guards. A rescan retires source tickets immediately, including on failure. Commit verifies the selected ticket and retires enrollment even if sign-in fails. A unique returning profile consumes a verified code and authenticates the encrypted local binding and account keystore without publishing a new user. Preserve device identity, second-factor enforcement and sync choices. An unconfirmed registration reminder survives factor cancellation, expiry and ordinary sign-in until confirmation or owner dismissal. Recheck under the namespace lock. Cancellation acknowledges only removal of the matching unpublished ticket. Only a confirmed name collision without a matching account reports a local login conflict.",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {

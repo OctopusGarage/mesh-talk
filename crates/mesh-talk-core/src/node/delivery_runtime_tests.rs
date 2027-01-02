@@ -14774,7 +14774,18 @@ async fn owned_read_failure_manifest_recovery_uses_complete_wal_before_retiremen
         sender.log.lock().unwrap().get(&target),
         Err(LogError::Io(_))
     ));
+    let revision = || {
+        sender
+            .privacy
+            .projection_revision
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
+    let before = revision();
     sender.recover_delivery(&mut sender.delivery.lock().unwrap()).expect("owned WAL events must complete scope preparation without a backing read after retirement");
+    // Reading the durable manifest alone cannot prove that cached privacy
+    // projections were invalidated for both destinations during replay.
+    assert!(revision().wrapping_sub(before) >= 2);
+
     assert!(
         sender
             .delivery
