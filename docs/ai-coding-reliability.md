@@ -5646,6 +5646,11 @@ send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
 
+Scope disclosure styles and browser locators to the owning `details > summary`.
+An error can insert nested help after the initial render. Exercise both
+controls in that state, as the [office fixture](../scripts/validation/pwa-office-fixture.mjs)
+does with certificate help inside the add-office form.
+
 For a browser operation that can move between HTTPS and WebSocket, match
 the reply to the same device and request scope on either transport. Check
 the visible outcome while the evidence is current. The [native office

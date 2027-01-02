@@ -1508,16 +1508,16 @@ main[data-view="choose"] #title {
   padding: 6px 14px;
   margin-block: 10px;
 }
-#manual-office summary {
+#manual-office > summary {
   color: var(--accent);
   justify-content: flex-start;
 }
-#manual-office summary::after { margin-inline-start: auto; }
-#manual-office summary::before {
+#manual-office > summary::after { margin-inline-start: auto; }
+#manual-office > summary::before {
   content: "+";
   font-size: 1.15em;
 }
-#manual-office[open] summary::before { content: "−"; }
+#manual-office[open] > summary::before { content: "−"; }
 #office-save-status:empty { display: none; }
 #office-save-status { overflow-wrap: anywhere; }
 #details #manual-office label {

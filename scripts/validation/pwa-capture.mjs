@@ -59,7 +59,7 @@ export async function capturePhone(page, name) {
   // the content as visible. Frame its last field before masking it.
   const anchor = {
     devices: "#peer-details",
-    suggested: "#manual-office summary",
+    suggested: "#manual-office > summary",
     grant: "#copy-grant",
   }[name];
   if (anchor) {

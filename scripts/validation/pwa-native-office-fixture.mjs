@@ -529,7 +529,7 @@ export async function verifyNativeOffice({
     for (const socket of localSockets) socket.destroy();
     // Select the native office directly. No bridge rounds or desktop HTTP
     // requests are needed for custody, replies, or recipient confirmation.
-    await page.locator("#manual-office summary").click();
+    await page.locator("#manual-office > summary").click();
     await page.locator("#office-url").fill(local);
     await page.locator("#office-key").fill(identity.publicKey);
     await page

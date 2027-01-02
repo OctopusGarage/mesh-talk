@@ -472,7 +472,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
   await page.locator("#office-settings > summary").click();
   await capturePhone(page, "suggested");
   assert.ok(await page.locator("#deposit").isHidden());
-  await page.locator("#manual-office summary").click();
+  await page.locator("#manual-office > summary").click();
   await page.locator("#office-url").waitFor();
   await capturePhone(page, "office-form");
   await page.getByText("Show mailbox grant details", { exact: true }).click();
@@ -534,7 +534,16 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       await page.locator("#office-guide a").getAttribute("href"),
       unavailable + "/",
     );
-    await page.locator("#manual-office summary").click();
+    const certificateHelp = page.locator("#office-guide details > summary");
+    assert.equal(
+      await certificateHelp.evaluate(el => getComputedStyle(el, "::before").content),
+      "none",
+      "Certificate help must not inherit the add-office toggle",
+    );
+    await certificateHelp.click();
+    await page.locator("#office-guide select").waitFor();
+    await page.locator("#manual-office > summary").click();
+    assert.ok(await page.locator("#office-url").isHidden());
     await verifyApplication(
       page,
       origin,
@@ -1007,7 +1016,7 @@ export async function verifyOfficeEntry(page) {
   const settled = () => page.waitForFunction(() => !document.querySelector("#office-manager").open &&
     history.state?.view === "details" && !history.state.sheet);
   try {
-    const add = page.locator("#manual-office summary");
+    const add = page.locator("#manual-office > summary");
     assert.ok(await add.isVisible(), "Global connection settings must offer Add post office");
     await add.click();
     for (const id of ["grant-info","history-grant","deposit","pull-mail","sync-access"])
