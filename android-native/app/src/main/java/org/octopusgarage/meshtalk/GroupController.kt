@@ -37,6 +37,7 @@ internal data class GroupView(
     val metadata: GroupMetadata? = null,
     val timeline: Timeline = Timeline(),
     val openingMatch: ChatMatch? = null,
+    val followUp: String? = null,
     val editor: Composer? = null,
     val changed: Boolean = false,
     val pending: List<GroupStatus> = emptyList(),
@@ -103,6 +104,9 @@ internal class GroupController(
 
     fun list(cursors: List<String> = emptyList()) = select(GroupView(cursors))
     fun open(id: String) = select(GroupView(view?.cursors.orEmpty(), id = id))
+
+    fun openFollowUp(id: String, message: String) =
+        select(GroupView(id = id, followUp = message))
 
     fun openMatch(id: String, match: ChatMatch) {
         if (match.id == id && match.matches.ids.isNotEmpty()) {
@@ -184,7 +188,7 @@ internal class GroupController(
             val next = withContext(io) {
                 val info = if (advanced) owner.groupInfo(id) else initial
                 val timeline = if (info.role.readable) {
-                    val target = here.openingMatch?.matches?.ids?.firstOrNull()
+                    val target = (here.followUp ?: here.openingMatch?.matches?.ids?.firstOrNull())
                         ?.takeIf { here.timeline.window == null && info.temporary == null }
                     here.timeline.load(target ?: here.timeline.anchor, target != null) { owner.groupHistory(id, it) }
                 } else Timeline()
@@ -210,7 +214,7 @@ internal class GroupController(
                 // A refresh must never replace an edit made during the read.
                 val live = view ?: return
                 val match = live.openingMatch?.takeIf { next.info?.role?.readable == true && next.info.temporary == null }
-                val shown = next.copy(openingMatch = match)
+                val shown = next.copy(openingMatch = match, followUp = null)
                 view = if ((next.info?.role?.active == true || next.info?.role == GroupRole.UNKNOWN) && live.editor != null)
                     shown.copy(editor = live.editor, changed = live.changed) else shown
             }

@@ -429,4 +429,11 @@
     <string name="photo_failed">Could not edit this photo. Try another image.</string>
     <string name="favorite_missing">This copy is missing on this phone. Receive the original attachment first, then try again.</string>
     <string name="favorite_retain">Keep a local copy</string>
+    <string name="follow_title">Follow-ups</string>
+    <string name="follow_add">Flag for follow-up</string>
+    <string name="follow_done">Mark done</string>
+    <string name="follow_undo">Undo completion</string>
+    <string name="follow_empty">Long-press a message to flag it for follow-up.</string>
+    <string name="follow_privacy">Only on this phone. Flags point to the original message and cannot keep it from expiring.</string>
+    <string name="follow_failed">Follow-ups unavailable or changed. Tap to retry.</string>
 </resources>

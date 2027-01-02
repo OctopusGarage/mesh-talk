@@ -109,6 +109,10 @@
             "reference": "docs/architecture/android-client-design.md#browse-file-transfers"
           },
           {
+            "name": "Keep phone follow-ups private to the current device. Resolve the exact original on read, jump and undo. Allow completion after loss of access without exposing the source.",
+            "reference": "docs/architecture/android-client-design.md#follow-up-on-a-message"
+          },
+          {
             "name": "Check the exact saved attachment, revision and writer before exporting a retained copy independently of chat history.",
             "reference": "docs/architecture/android-client-design.md#open-a-saved-attachment"
           },

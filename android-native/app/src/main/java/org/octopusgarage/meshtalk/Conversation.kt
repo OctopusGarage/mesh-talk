@@ -204,6 +204,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
                     openRecord = { record = row.id },
                     openFile = { phone.files.open(peer.accountId, title, row) },
                     loadSticker = { phone.files.stickerPreview(peer.accountId, row.id) },
+                    followUps = phone.followUps, source = peer.accountId,
                     copy = { copying = row.id },
                     react = { emoji, remove -> phone.react(peer.accountId, row.id, emoji, remove) },
                     recall = { recalling = row.id }, favorite = {
@@ -373,6 +374,7 @@ internal fun MessageBubble(
     jumpTo: (String) -> Unit, saving: Boolean, reactions: ReactionBatch = ReactionBatch(), react: ((String, Boolean) -> Unit)? = null,
     reveal: () -> Unit, openRecord: () -> Unit,
     openFile: () -> Unit, loadSticker: suspend () -> android.graphics.Bitmap?,
+    followUps: FollowUpController?, source: String,
     copy: (() -> Unit)? = null,
     recall: (() -> Unit)? = null, favorite: (() -> Unit)? = null, pick: (() -> Unit)? = null,
     forward: (() -> Unit)? = null, erase: (() -> Unit)? = null, group: Boolean = false, reply: (() -> Unit)?,
@@ -382,6 +384,8 @@ internal fun MessageBubble(
     val time = remember(message.sentAtMs) { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(message.sentAtMs.toLong())) }
     val mine = message.mine
     var showActions by remember { mutableStateOf(false) }
+    val canFlag = followUps != null && message.protection == null && !message.recalled &&
+        (!message.unavailable || message.attachment != null || message.forwardedCount > 0u)
     val counts = if (reactions.complete) reactions.byMessage[message.id].orEmpty() else emptyList()
     val status = stringResource(when {
         message.confirmed -> R.string.delivered
@@ -393,9 +397,9 @@ internal fun MessageBubble(
             modifier = Modifier.widthIn(max = width * 0.78f)
                 .combinedClickable(enabled = !message.recalled &&
                     (message.protection != null || message.forwardedCount > 0u || message.attachment != null ||
-                        !group || reply != null),
+                        !group || reply != null || canFlag),
                     onLongClickLabel = stringResource(R.string.actions),
-                    onLongClick = if (!message.unavailable) ({ showActions = true }) else null,
+                    onLongClick = if (!message.unavailable || canFlag) ({ showActions = true }) else null,
                     onClickLabel = when {
                         message.protection != null -> stringResource(checkNotNull(message.protection).action())
                         message.forwardedCount > 0u || message.attachment != null -> message.preview()
@@ -486,6 +490,11 @@ internal fun MessageBubble(
                 showActions = false
                 reply()
             })
+            if (canFlag && followUps != null) {
+                FollowUpAction(followUps, uniffi.mesh_talk_mobile.FollowUpRef(source, message.id), !saving) {
+                    showActions = false
+                }
+            }
             if (copy != null && message.copyable()) DropdownMenuItem(
                 text = { Text(stringResource(R.string.copy_messages)) }, enabled = !saving,
                 onClick = { showActions = false; copy() },

@@ -3764,10 +3764,12 @@ See [device-local attachment exports](ARCHITECTURE.md#device-local-attachment-ex
 ## Keep follow-ups bound to the original message
 
 [Follow-ups](help/topics/history.md#flag-a-message-for-follow-up) store an
-ordered list of exact references in the local desktop profile. Reading or
+ordered list of exact references in the local profile on each desktop or
+[Android device](architecture/android-client-design.md#follow-up-on-a-message).
+Flags remain private to that device, including on linked accounts. Reading or
 replying leaves the marker in place until explicit completion. A marker grants
 no access, creates no independent copy and never extends retention.
-Use an icon-only flag beside search. A confirmed empty list frees the full
+On desktop use an icon-only flag beside search. A confirmed empty list frees the full
 row for search. A failed read keeps the flag available for retry.
 
 ## Keep recoverable desktop business state in its native profile

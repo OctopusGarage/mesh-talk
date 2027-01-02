@@ -3,6 +3,7 @@ mod attachments;
 mod contacts;
 mod edit_profile;
 mod favorites;
+mod follow_ups;
 mod forwarding;
 mod linking;
 mod offices;

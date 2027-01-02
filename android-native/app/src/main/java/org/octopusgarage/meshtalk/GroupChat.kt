@@ -58,7 +58,8 @@ private data class Confirm(val action: GroupAction, val member: GroupMember? = n
 internal fun GroupChat(
     ui: GroupView, groups: GroupController, forwarding: ForwardController,
     files: AttachmentController, clipboard: MessageClipboard, timers: TextTimers,
-    reveals: ProtectedMessages, history: LocalHistory, online: Boolean, chooseGroupPhoto: () -> Unit,
+    reveals: ProtectedMessages, history: LocalHistory, followUps: FollowUpController,
+    online: Boolean, chooseGroupPhoto: () -> Unit,
 ) {
     val colors = LocalMeshColors.current
     val info = ui.info
@@ -266,6 +267,7 @@ internal fun GroupChat(
                         openRecord = { record = row.id },
                         openFile = { files.open(info.id, info.name, row) },
                         loadSticker = { files.stickerPreview(info.id, row.id) },
+                        followUps = followUps.takeIf { info.temporary == null }, source = info.id,
                         react = if (info.role.active) ({ emoji, remove -> groups.react(row.id, emoji, remove) }) else null,
                         recall = if (info.role.active) ({ recalling = row.id }) else null,
                         pick = if (info.role.active && info.temporary == null) ({ picking = row.id }) else null,

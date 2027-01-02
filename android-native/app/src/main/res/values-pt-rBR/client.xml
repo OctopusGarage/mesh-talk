@@ -429,4 +429,11 @@
     <string name="photo_failed">Não foi possível editar. Tente outra foto.</string>
     <string name="favorite_missing">Não há cópia neste celular. Receba o anexo original e tente novamente.</string>
     <string name="favorite_retain">Manter cópia local</string>
+    <string name="follow_title">Pendências</string>
+    <string name="follow_add">Marcar como pendente</string>
+    <string name="follow_done">Concluir</string>
+    <string name="follow_undo">Desfazer conclusão</string>
+    <string name="follow_empty">Pressione uma mensagem para marcá-la como pendente.</string>
+    <string name="follow_privacy">Somente neste celular. As marcações apontam para a mensagem original e não impedem que ela expire.</string>
+    <string name="follow_failed">As pendências mudaram ou estão indisponíveis. Toque para tentar de novo.</string>
 </resources>

@@ -429,4 +429,11 @@
     <string name="photo_failed">編集できませんでした。別の写真をお試しください。</string>
     <string name="favorite_missing">この端末にはコピーがありません。元の添付ファイルを受信してから再試行してください。</string>
     <string name="favorite_retain">端末にコピーを保持</string>
+    <string name="follow_title">要対応</string>
+    <string name="follow_add">要対応にする</string>
+    <string name="follow_done">完了にする</string>
+    <string name="follow_undo">完了を取り消す</string>
+    <string name="follow_empty">メッセージを長押しして要対応にします。</string>
+    <string name="follow_privacy">この端末にのみ保存されます。元のメッセージへの参照で、有効期限は変わりません。</string>
+    <string name="follow_failed">内容が変更されたか利用できません。タップして再試行してください。</string>
 </resources>

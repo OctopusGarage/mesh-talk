@@ -429,4 +429,11 @@
     <string name="photo_failed">無法編輯此照片，請換一張圖片。</string>
     <string name="favorite_missing">此手機上沒有收藏副本。請先接收原附件，然後再試一次。</string>
     <string name="favorite_retain">保留本機副本</string>
+    <string name="follow_title">訊息待辦</string>
+    <string name="follow_add">設為待辦</string>
+    <string name="follow_done">標為完成</string>
+    <string name="follow_undo">復原完成</string>
+    <string name="follow_empty">長按訊息即可設為待辦。</string>
+    <string name="follow_privacy">僅保存在本機。待辦只指向原訊息，無法防止訊息到期。</string>
+    <string name="follow_failed">待辦無法使用或已變更，點按重試。</string>
 </resources>

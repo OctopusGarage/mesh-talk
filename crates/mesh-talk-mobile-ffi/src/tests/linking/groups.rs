@@ -667,6 +667,17 @@ fn protected_group_text_cannot_be_downgraded_on_replay() {
     });
     let rows = phone.group_history(group.clone(), None).unwrap().messages;
     let row = rows.iter().find(|m| m.protection == mode).unwrap();
+    assert!(
+        phone
+            .set_follow_up(
+                crate::FollowUpRef {
+                    target: group.clone(),
+                    message_id: row.id.clone()
+                },
+                true
+            )
+            .is_err()
+    );
     assert!(row.text.is_empty() && row.unavailable);
     assert_eq!(
         phone
@@ -906,6 +917,22 @@ fn group_sticker_search_uses_the_visible_label_and_exact_received_id() {
             .unwrap()
             .ids
     };
+    let reference = crate::FollowUpRef {
+        target: group.clone(),
+        message_id: row.id.clone(),
+    };
+    phone.set_follow_up(reference.clone(), true).unwrap();
+    assert!(
+        phone
+            .follow_up_target(reference.clone())
+            .unwrap()
+            .person
+            .is_none()
+    );
+    let flagged = phone.follow_ups(0).unwrap().items.pop().unwrap();
+    assert!(flagged.attachment && flagged.preview.is_some());
+    assert!(!flagged.preview.unwrap().contains("mt-sticker"));
+    phone.set_follow_up(reference, false).unwrap();
     assert_eq!(find("早安"), std::slice::from_ref(&row.id));
     assert_eq!(find("🖼️"), [row.id]);
     assert!(find("mt-sticker").is_empty());

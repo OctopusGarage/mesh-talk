@@ -236,7 +236,7 @@ internal fun Home(
     if (groups?.id != null) {
         key(ui.lockGeneration, groups.id) {
             GroupChat(groups, phone.groups, phone.forwarding, phone.files, phone.clipboard, phone.timers,
-                phone.reveals, phone.localHistory, ui.network == NetworkState.Active, chooseGroupPhoto)
+                phone.reveals, phone.localHistory, phone.followUps, ui.network == NetworkState.Active, chooseGroupPhoto)
         }
         return
     }
@@ -247,6 +247,11 @@ internal fun Home(
     var finding by remember(ui.lockGeneration, me.accountId) { mutableStateOf(false) }
     if (finding) {
         SearchChats(phone, me.accountId) { finding = false }
+        return
+    }
+    var following by remember(ui.lockGeneration, me.accountId) { mutableStateOf(false) }
+    if (following) {
+        FollowUpScreen(phone, me.accountId) { following = false }
         return
     }
     phone.favorites.position?.let { position ->
@@ -315,6 +320,10 @@ internal fun Home(
                 DropdownMenuItem(text = { Text(stringResource(R.string.transfers)) }, onClick = {
                     menu = false
                     phone.transfers.open()
+                })
+                DropdownMenuItem(text = { Text(stringResource(R.string.follow_title)) }, onClick = {
+                    menu = false
+                    following = true
                 })
                 DropdownMenuItem(text = { Text(stringResource(R.string.favorites)) }, onClick = {
                     menu = false

@@ -985,6 +985,28 @@ for optional language tags and longer fences around embedded backticks.
 Render the body as literal monospaced text. Copy it without the fence or
 language tag. Leave prose containing partial or multiple blocks unchanged.
 
+### Follow up on a message
+
+Long-press an eligible message in a private chat, **Message Yourself** or
+a persistent group. **Flag for follow-up** keeps its exact conversation and
+message IDs on this phone. Reading or replying leaves the flag in place.
+Open **Follow-ups** from the conversation list menu to return to the
+original in context. Mark a flag done in either place. Offer undo for five
+seconds while the source remains readable. Close an empty list after undo
+expires. Leave a failed read available for retry.
+
+The [phone session](../../crates/mesh-talk-mobile-ffi/src/chat/follow_ups.rs)
+owns one encrypted list per local account and device. Load on first demand
+and publish changes atomically, newest first, up to 1,024 distinct markers.
+Do not sync flags, save previews or extend retention. Reject a corrupt,
+duplicate or foreign list without overwriting it. Resolve only the visible
+page of 20 references using Core's selected history reader. Recheck access
+on add, undo and jump. Render a removed or unreadable source without its
+title or preview and allow completion. Exclude provisional messages,
+temporary chats, hidden rows and protected content. Refresh on visible
+changes and at the earliest expiry on the page. Cancel the deadline and
+discard previews on exit. No work runs for a closed list.
+
 ### Save and browse Favorites
 
 Save one message or a group of texts from one conversation window. The

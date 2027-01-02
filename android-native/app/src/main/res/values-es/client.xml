@@ -429,4 +429,11 @@
     <string name="photo_failed">No se pudo editar. Prueba con otra foto.</string>
     <string name="favorite_missing">No hay una copia en este teléfono. Recibe primero el archivo original y vuelve a intentarlo.</string>
     <string name="favorite_retain">Guardar una copia local</string>
+    <string name="follow_title">Pendientes</string>
+    <string name="follow_add">Marcar como pendiente</string>
+    <string name="follow_done">Completar</string>
+    <string name="follow_undo">Deshacer</string>
+    <string name="follow_empty">Mantén pulsado un mensaje para marcarlo.</string>
+    <string name="follow_privacy">Solo en este teléfono. Las marcas apuntan al mensaje original y no evitan que caduque.</string>
+    <string name="follow_failed">Los pendientes han cambiado o no están disponibles. Toca para reintentar.</string>
 </resources>

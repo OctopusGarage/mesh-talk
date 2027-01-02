@@ -214,14 +214,39 @@ impl State {
         Some((version, preview))
     }
 
-    fn person(
+    pub(super) fn reference_person(&mut self, id: &str) -> Result<Person> {
+        self.contacts.labels.refresh(&self.node);
+        self.person(
+            id,
+            &self.node.account_id(),
+            &self.nearby()?,
+            &BTreeSet::new(),
+            true,
+        )
+    }
+
+    pub(super) fn reference_names<'a>(
+        &mut self,
+        ids: impl Iterator<Item = &'a str>,
+    ) -> Result<BTreeMap<String, String>> {
+        let ids = ids.collect::<BTreeSet<_>>();
+        if ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        self.contacts.labels.refresh(&self.node);
+        let nearby = self.nearby()?;
+        let own = self.node.account_id();
+        ids.into_iter()
+            .map(|id| Ok((id.to_owned(), self.contact_name(id, &own, &nearby)?.0)))
+            .collect()
+    }
+
+    fn contact_name(
         &self,
         id: &str,
         own: &str,
         nearby: &BTreeMap<String, String>,
-        pending: &BTreeSet<String>,
-        search: bool,
-    ) -> Result<Person> {
+    ) -> Result<(String, String, Option<ContactLabel>)> {
         let original_name = if id == own {
             "Message Yourself".to_owned()
         } else if let Some(name) = nearby.get(id) {
@@ -242,6 +267,18 @@ impl State {
             .as_ref()
             .and_then(|label| label.alias.clone())
             .unwrap_or_else(|| original_name.clone());
+        Ok((name, original_name, label))
+    }
+
+    fn person(
+        &self,
+        id: &str,
+        own: &str,
+        nearby: &BTreeMap<String, String>,
+        pending: &BTreeSet<String>,
+        search: bool,
+    ) -> Result<Person> {
+        let (name, original_name, label) = self.contact_name(id, own, nearby)?;
         let (unread, first_unread) = self.read_summary(id);
         Ok::<_, MobileError>(Person {
             unread,
@@ -490,15 +527,7 @@ impl MobileSession {
             if chat.len() != 32 || s.contact_excluded(&chat)? {
                 return Err(MobileError::Unavailable);
             }
-            s.contacts.labels.refresh(&s.node);
-            s.person(
-                &chat,
-                &s.node.account_id(),
-                &s.nearby()?,
-                &BTreeSet::new(),
-                true,
-            )
-            .map(Some)
+            s.reference_person(&chat).map(Some)
         })
     }
 

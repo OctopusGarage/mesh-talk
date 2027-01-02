@@ -111,6 +111,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     val reveals = protectedMessages(messageAccess)
     val timers = TextTimerStore(messageAccess)
     val favorites = FavoriteController(messageAccess)
+    val followUps = FollowUpController(messageAccess)
     val forwarding = ForwardController(messageAccess)
     val files = AttachmentController(app, viewModelScope, io, { session }, { ui.me }) { refreshes.trySend(it) }
     val transfers = TransferBrowser(MessageAccess(io, {
@@ -242,6 +243,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                         if (inbox.more) refreshes.trySend(owner)
                         continue
                     }
+                    followUps.invalidate?.invoke()
                     if (inbox.favoriteRevision != ui.favoriteRevision) files.favoritesChanged(owner)
                     ui = if (directory === ui.directory) ui.copy(
                         people = inbox.people, me = identity, unreadFull = inbox.unreadFull,
@@ -765,7 +767,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         refreshes.trySend(owner)
     }
 
-    fun open(peer: Person, match: ChatMatch? = null) {
+    fun open(peer: Person, match: ChatMatch? = null, followUp: String? = null) {
         val owner = session ?: return
         if (match != null && match.id != peer.accountId) return
         val selection = ++screen
@@ -776,7 +778,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                 val (pending, page, draft) = withContext(io) {
                     val pending = owner.pendingSend(peer.accountId)
                     val draft = owner.draft(peer.accountId)
-                    val target = match?.matches?.ids?.firstOrNull()
+                    val target = followUp ?: match?.matches?.ids?.firstOrNull()
                     val page = Timeline().load(target, target != null) { owner.messageWindow(peer.accountId, it) }
                     val shown = if (page.missing) Timeline(window = owner.messageWindow(peer.accountId, null), missing = true) else page
                     Triple(pending, shown, draft)
