@@ -42,10 +42,15 @@ internal fun AttachmentScreen(
     forwarding: ForwardController,
     choose: (Boolean) -> Unit,
     folder: () -> Unit,
+    choosePack: () -> Unit,
     save: (String) -> Unit,
     camera: (CaptureKind, android.net.Uri) -> Unit,
 ) {
     var library by remember(page.target) { mutableStateOf(false) }
+    if (page.packs && page.result == null && page.canUsePacks) {
+        StickerPacksScreen(page, files, choosePack)
+        return
+    }
     if (library && !page.busy && page.result == null && !page.receiving && !page.selected &&
         page.target.imageProtection == null && page.protection == null) {
         StickerLibraryScreen(page.target, files) { library = false }
@@ -133,6 +138,7 @@ internal fun AttachmentScreen(
                         if (protectedPhoto) Text(stringResource(R.string.image_limit))
                         else {
                             OutlinedButton(onClick = { library = true }) { Text(stringResource(R.string.my_stickers)) }
+                            OutlinedButton(onClick = files::showPacks) { Text(stringResource(R.string.sticker_packs)) }
                             CameraActions(page, files, camera)
                             Text(stringResource(R.string.file_limit))
                             Text(stringResource(R.string.file_picker))

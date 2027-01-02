@@ -21,7 +21,10 @@ use std::{
 mod folders;
 mod overview;
 mod sticker_library;
+mod sticker_packs;
 pub use sticker_library::{SavedSticker, SavedStickerRef, StickerPage};
+use sticker_packs::StickerSource;
+pub use sticker_packs::{MobileStickerPack, StickerPackInfo};
 
 const STAGE: &str = "mobile-transfer";
 const CHUNK: usize = 256 * 1024;
@@ -180,7 +183,7 @@ struct Upload {
     protection: Option<MessageProtection>,
     written: u64,
     sticker: bool,
-    saved: Option<SavedStickerRef>,
+    saved: Option<StickerSource>,
     folder: Option<folders::Folder>,
 }
 

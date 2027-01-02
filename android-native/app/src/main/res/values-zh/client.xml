@@ -378,6 +378,14 @@
     <string name="search_contacts">搜索联系人</string>
     <string name="search_contacts_hint">可按名字、私人备注或账号 ID 查找联系人，也能找到尚未聊过天的附近联系人。</string>
     <string name="sticker_replay">重播贴纸</string>
+    <string name="sticker_packs">贴纸包</string>
+    <string name="pack_choose">选择 ZIP 文件</string>
+    <string name="pack_empty">可安装不超过 12 MiB 的 Mesh Talk 贴纸包。</string>
+    <string name="pack_error">无法打开贴纸包，请检查 ZIP 文件后重试。</string>
+    <string name="pack_install">安装贴纸包</string>
+    <string name="pack_replace">替换已安装的贴纸包</string>
+    <string name="pack_remove">移除贴纸包</string>
+    <string name="pack_remove_confirm">移除此贴纸包？已发送和已保存的贴纸会保留。</string>
     <string name="my_stickers">我的贴纸</string>
     <string name="sticker_save">添加到我的贴纸</string>
     <string name="sticker_saved">已添加到我的贴纸</string>

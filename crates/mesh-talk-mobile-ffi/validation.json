@@ -145,6 +145,10 @@
             "reference": "docs/architecture/android-client-design.md#take-a-photo-or-record-a-video"
           },
           {
+            "name": "Install only a reviewed desktop sticker ZIP under the same session and document version. Bound decompression and image work, reject other appearance kinds and retire stale selections.",
+            "reference": "docs/architecture/android-client-design.md#install-sticker-packs-from-files"
+          },
+          {
             "name": "Keep personal stickers independent of messages and installed packs. Recheck exact document versions before editing or resending and preserve desktop artwork without canonical publisher hints.",
             "reference": "docs/architecture/android-client-design.md#keep-personal-stickers"
           },

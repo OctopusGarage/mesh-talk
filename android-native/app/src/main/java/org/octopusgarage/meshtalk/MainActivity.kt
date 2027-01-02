@@ -45,6 +45,9 @@ class MainActivity : ComponentActivity() {
     private val chooseFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
         phone.files.receive(it)
     }
+    private val packFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+        phone.files.receive(it, packPicker = true)
+    }
     private val saveFile = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
         phone.files.receive(it)
     }
@@ -215,6 +218,7 @@ class MainActivity : ComponentActivity() {
                                             else chooseDocuments.launch(arrayOf("*/*"))
                                         },
                                         folder = { chooseFolder.launch(null) },
+                                        choosePack = { packFile.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
                                         save = { name -> saveFile.launch(name) }, camera = ::openCamera)
                                 } else if (switching != null) {
                                     SwitchDevice(identity, switching, phone.switching)

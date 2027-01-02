@@ -378,6 +378,14 @@
     <string name="search_contacts">Buscar contatos</string>
     <string name="search_contacts_hint">Busque por nome, apelido particular ou ID da conta. É possível encontrar contatos por perto mesmo antes da primeira conversa.</string>
     <string name="sticker_replay">Reproduzir figurinha novamente</string>
+    <string name="sticker_packs">Pacotes de figurinhas</string>
+    <string name="pack_choose">Escolher arquivo ZIP</string>
+    <string name="pack_empty">Escolha um pacote de figurinhas do Mesh Talk de até 12 MiB.</string>
+    <string name="pack_error">Não foi possível abrir o pacote. Confira o arquivo ZIP e tente de novo.</string>
+    <string name="pack_install">Instalar pacote de figurinhas</string>
+    <string name="pack_replace">Substituir pacote instalado</string>
+    <string name="pack_remove">Remover pacote</string>
+    <string name="pack_remove_confirm">Remover este pacote? As figurinhas enviadas e salvas serão mantidas.</string>
     <string name="my_stickers">Minhas figurinhas</string>
     <string name="sticker_save">Salvar nas minhas figurinhas</string>
     <string name="sticker_saved">Salvo nas minhas figurinhas</string>

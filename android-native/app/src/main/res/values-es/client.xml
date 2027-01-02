@@ -378,6 +378,14 @@
     <string name="search_contacts">Buscar contactos</string>
     <string name="search_contacts_hint">Busca por nombre, apodo privado o ID de cuenta. Puedes encontrar contactos cercanos aunque nunca hayan hablado.</string>
     <string name="sticker_replay">Volver a reproducir el sticker</string>
+    <string name="sticker_packs">Paquetes de stickers</string>
+    <string name="pack_choose">Elegir archivo ZIP</string>
+    <string name="pack_empty">Elige un paquete de stickers de Mesh Talk de hasta 12 MiB.</string>
+    <string name="pack_error">No se puede abrir el paquete. Revisa el archivo ZIP e inténtalo de nuevo.</string>
+    <string name="pack_install">Instalar paquete de stickers</string>
+    <string name="pack_replace">Reemplazar paquete instalado</string>
+    <string name="pack_remove">Eliminar paquete</string>
+    <string name="pack_remove_confirm">¿Eliminar este paquete? Se conservarán los stickers enviados y guardados.</string>
     <string name="my_stickers">Mis stickers</string>
     <string name="sticker_save">Guardar en mis stickers</string>
     <string name="sticker_saved">Guardado en mis stickers</string>

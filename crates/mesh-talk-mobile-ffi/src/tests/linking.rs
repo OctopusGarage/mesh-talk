@@ -674,6 +674,8 @@ fn linked_stickers_follow_appearance_independently_of_chat_history() {
     let saved = desktop
         .save_chat_sticker(account.clone(), message.id)
         .unwrap();
+    let pack = super::sticker_packs::checked(&desktop, super::sticker_packs::market("cats"));
+    desktop.install_sticker_pack(pack).unwrap();
     let await_document = |client: &MobileSession, present: bool| {
         client
             .access(|s, runtime| {
@@ -681,13 +683,17 @@ fn linked_stickers_follow_appearance_independently_of_chat_history() {
                 let key = mesh_talk_core::node::AccountDocumentKey::CustomizationPack {
                     pack_id: format!(".sticker-v1-{}", saved.hash),
                 };
+                let archive = mesh_talk_core::node::AccountDocumentKey::CustomizationPack {
+                    pack_id: "cats".into(),
+                };
                 runtime.block_on(async {
                     tokio::time::timeout(std::time::Duration::from_secs(30), async {
                         loop {
-                            if s.node
-                                .account_document_meta(&key)
-                                .is_some_and(|m| m.tombstone != present)
-                            {
+                            if [&key, &archive].into_iter().all(|k| {
+                                s.node
+                                    .account_document_meta(k)
+                                    .is_some_and(|m| m.tombstone != present)
+                            }) {
                                 break;
                             }
                             changes.changed().await.unwrap();
@@ -714,8 +720,20 @@ fn linked_stickers_follow_appearance_independently_of_chat_history() {
         sticker_png()
     );
     assert!(phone.history(account.clone(), 10).unwrap().is_empty());
+    let pack = phone.open_sticker_pack("cats".into()).unwrap();
+    assert_eq!(
+        phone
+            .pack_sticker(pack.clone(), 0)
+            .unwrap()
+            .card
+            .label
+            .as_deref(),
+        Some("Cool cat")
+    );
+    phone.remove_sticker_pack(pack).unwrap();
     phone.remove_sticker(item).unwrap();
     await_document(&desktop, false);
+    assert!(desktop.sticker_pack_ids().unwrap().is_empty());
     assert!(phone.history(account, 10).unwrap().is_empty());
     assert!(desktop.saved_stickers(0).unwrap().items.is_empty());
     phone.lock().unwrap();

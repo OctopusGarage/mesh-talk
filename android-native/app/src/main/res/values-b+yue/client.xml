@@ -378,6 +378,14 @@
     <string name="search_contacts">搜尋聯絡人</string>
     <string name="search_contacts_hint">可以用名、私人備註或者帳戶 ID 搵聯絡人，未傾過偈嘅附近聯絡人都搵到。</string>
     <string name="sticker_replay">重播貼圖</string>
+    <string name="sticker_packs">貼圖包</string>
+    <string name="pack_choose">揀 ZIP 檔案</string>
+    <string name="pack_empty">可安裝最多 12 MiB 嘅 Mesh Talk 貼圖包。</string>
+    <string name="pack_error">開唔到貼圖包，請檢查 ZIP 檔案再試。</string>
+    <string name="pack_install">安裝貼圖包</string>
+    <string name="pack_replace">取代已安裝嘅貼圖包</string>
+    <string name="pack_remove">移除貼圖包</string>
+    <string name="pack_remove_confirm">移除呢個貼圖包？傳送咗同儲存咗嘅貼圖會保留。</string>
     <string name="my_stickers">我嘅貼圖</string>
     <string name="sticker_save">加入我嘅貼圖</string>
     <string name="sticker_saved">已加入我嘅貼圖</string>

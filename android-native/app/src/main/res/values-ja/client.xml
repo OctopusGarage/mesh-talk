@@ -378,6 +378,14 @@
     <string name="search_contacts">連絡先を検索</string>
     <string name="search_contacts_hint">名前、個人用のニックネーム、アカウント ID で検索できます。まだチャットしていない近くの人も見つかります。</string>
     <string name="sticker_replay">ステッカーをもう一度再生</string>
+    <string name="sticker_packs">スタンプパック</string>
+    <string name="pack_choose">ZIP ファイルを選択</string>
+    <string name="pack_empty">12 MiB 以下の Mesh Talk スタンプパックを選択してください。</string>
+    <string name="pack_error">パックを開けません。ZIP ファイルを確認して再試行してください。</string>
+    <string name="pack_install">スタンプパックをインストール</string>
+    <string name="pack_replace">インストール済みのパックを置換</string>
+    <string name="pack_remove">パックを削除</string>
+    <string name="pack_remove_confirm">パックを削除しますか？送信済み・保存済みのスタンプは残ります。</string>
     <string name="my_stickers">マイステッカー</string>
     <string name="sticker_save">マイステッカーに保存</string>
     <string name="sticker_saved">マイステッカーに保存しました</string>

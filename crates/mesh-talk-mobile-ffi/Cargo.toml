@@ -20,10 +20,13 @@ required-features = ["bindgen"]
 
 [features]
 default = ["participant"]
-participant = ["dep:mesh-talk-core", "dep:mesh-talk-app", "dep:crc32fast", "dep:url"]
+participant = ["dep:mesh-talk-core", "dep:mesh-talk-app", "dep:crc32fast", "dep:url", "dep:zip", "dep:unicode-segmentation", "dep:base64"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+base64 = { workspace = true, optional = true }
+unicode-segmentation = { version = "1.12", optional = true }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"], optional = true }
 crc32fast = { version = "1", optional = true }
 url = { version = "2", optional = true }
 mesh-talk-app = { path = "../mesh-talk-app", optional = true }

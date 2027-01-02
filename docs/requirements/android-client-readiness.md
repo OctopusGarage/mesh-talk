@@ -552,6 +552,18 @@ personal artwork. Disable both history and attachment sync to isolate a
 linked appearance change, including deletion. Verify that disabled
 appearance sync keeps local changes private until enabled.
 
+Run `tests::sticker_packs`, `StickerPackDeviceTest` and the linked
+sticker case above. Open [Cat Stickers](../../site/market/packs/cats.zip)
+and [Google Noto](../../site/market/packs/google-noto.zip) from the system
+picker offline. Confirm the name, version, count and whether the selected
+ID would be replaced. Try a corrupt ZIP, change the provider file after
+review, cancel validation and switch accounts while the picker is open.
+Confirm the exact installed bytes on a linked device with attachment
+and history sync disabled. Send a member, remove its pack on the other
+device and verify that the stale selection cannot send again. Reopen the
+message and any independent personal copy. Measure latency, cancellation,
+peak memory and return to idle on representative devices.
+
 For protected photos, run
 `protected_image_staging_freezes_policy_and_never_falls_back_to_ordinary_media`,
 `protected_group_image_uses_the_same_reveal_gate_as_private_media` and

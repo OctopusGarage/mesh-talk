@@ -34,8 +34,34 @@ internal class StickerLibrary(private val access: MessageAccess) {
     suspend fun remove(item: SavedStickerRef) = access(false) { it.removeSticker(item) } != null
     suspend fun tag(item: SavedStickerRef, value: String) = access(false) { it.tagSticker(item, value) } != null
 
-    suspend fun preview(item: SavedStickerRef): StickerThumbnail? = artwork.withLock {
-        val result = access(false) { it.savedSticker(item) } ?: return@withLock null
+    suspend fun syncEnabled() = access(false) { it.deviceOverview().appearanceEnabled }
+
+    suspend fun packPage(offset: Int): PackPage? {
+        val ids = access(false) { it.stickerPackIds() } ?: return null
+        val synced = syncEnabled() ?: return null
+        // Themes and avatar collections share the namespace. Read at most
+        // one archive at a time and keep only titles on the list screen.
+        val details = ids.drop(offset).take(8).mapNotNull { id ->
+            access(false) { owner -> owner.openStickerPack(id).use { it.details() } }
+        }
+        return PackPage(details, ids.size > offset + 8, synced)
+    }
+
+    suspend fun preview(item: SavedStickerRef) = thumbnail { access(false) { it.savedSticker(item) } }
+
+    suspend fun preview(item: PackSelection, index: UInt) = thumbnail {
+        try {
+            withContext(Dispatchers.Default) { item.handle.checkMember(index) }
+            access(false) { it.packSticker(item.handle, index) }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun thumbnail(read: suspend () -> uniffi.mesh_talk_mobile.SavedSticker?) = artwork.withLock {
+        val result = read() ?: return@withLock null
         withContext(Dispatchers.Default) {
             try {
                 StickerThumbnail(result.card, result.tag, AvatarImage.stickerThumbnail(result.bytes))

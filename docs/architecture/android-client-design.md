@@ -1480,6 +1480,44 @@ Project 20 entries, decode only visible thumbnails one at a time with a
 removable. Discard the page and cancel queued reads on exit or lock.
 There is no timer, background publisher or independent image store.
 
+### Install sticker packs from files
+
+Choose **Attachment → Sticker packs → Choose a ZIP file**. Use a
+temporary system grant bound to the original account, phone and chat.
+Read one immutable snapshot. Show the name, ID, version, count, sync
+setting and any replacement before installing. A cancelled picker, locked
+session or changed target cannot approve an install. An incoming sticker
+never starts a download. Catalog browsing and publisher subscriptions
+are separate from this offline flow.
+
+Use the [desktop archive](../features/customization-packs.md) unchanged
+as the encrypted customization document for that ID. Replicate it only
+under **Appearance**. Reject a conflicting document of a different kind.
+Compare the exact previous revision, writer and digest, including any
+tombstone, before replacing or removing content. Removing a pack stops
+new sends from that selection. It preserves the copies already sent or
+saved to a personal library.
+
+The [Android archive reader](../../crates/mesh-talk-mobile-ffi/src/chat/attachments/sticker_packs/archive.rs)
+accepts format 1 sticker manifests in ordinary single-disk ZIPs using
+stored or deflated entries. Bound the archive to 12 MiB, its directory to
+256 entries and the uncompressed total to 24 MiB. Bound each JSON file to
+64 KiB and each image to 3 MiB. Require 1–100 members. Reject duplicate,
+traversing, mismatched, unsupported or unreferenced entries. Never
+extract paths or evaluate creator data. Validate every image and every
+animation frame before installation. Check cancellation between images.
+
+List up to eight candidate documents per page, opening one at a time
+only on demand. Opening a pack retains one compressed snapshot until
+exit. Check visible artwork serially outside the profile dispatcher and
+keep only a verification bit per member and visible thumbnails. Bind the
+send to the same unlocked session and pack revision, recheck at transfer
+submission and use the desktop sticker marker and original bytes.
+Bound labels at whole grapheme boundaries. No new polling, startup
+decoding, public storage permission or additional image database is
+required. Measure peak memory and install latency separately on a phone,
+especially for full animated packs.
+
 ### Record and play voice messages
 
 Start from the attachment action. Request microphone access only for a

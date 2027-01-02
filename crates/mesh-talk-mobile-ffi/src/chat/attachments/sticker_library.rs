@@ -9,7 +9,7 @@ const PREFIX: &str = ".sticker-v1-";
 const MAX_HEADER: usize = 1024;
 const MAX_RECORD: usize = sticker::MAX_STICKER_BYTES + MAX_HEADER;
 const PAGE: usize = 20;
-const MAX_KEYS: usize = 4096;
+pub(super) const MAX_KEYS: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct SavedStickerRef {
@@ -213,19 +213,7 @@ impl MobileSession {
         self.access(|s, _| {
             // Sort by latest edit on the phone. Load artwork only for a
             // visible row, never all images or unrelated pack archives.
-            let mut items = Vec::new();
-            let mut after = None;
-            for _ in 0..MAX_KEYS / 64 {
-                let page = s
-                    .node
-                    .account_documents(AccountDocumentDomain::CustomizationPack, after.as_ref(), 64)
-                    .map_err(unavailable)?;
-                items.extend(page.items.iter().filter_map(selection));
-                after = page.next;
-                if after.is_none() {
-                    break;
-                }
-            }
+            let mut items = s.customization_list(selection)?;
             items.sort_unstable_by(|a, b| {
                 b.revision
                     .cmp(&a.revision)
@@ -293,7 +281,24 @@ impl MobileSession {
     ) -> Result<Arc<MobileTransfer>> {
         let data = self.access(|s, _| item.read(s))?;
         let (header, bytes) = Header::decode(&data, Some(&item.hash))?;
-        let transfer = self.begin_file(destination, header.name, true)?;
+        self.stage_sticker(
+            destination,
+            header.name,
+            bytes,
+            StickerSource::Personal(item),
+        )
+    }
+}
+
+impl MobileSession {
+    pub(super) fn stage_sticker(
+        &self,
+        destination: String,
+        name: String,
+        bytes: &[u8],
+        item: StickerSource,
+    ) -> Result<Arc<MobileTransfer>> {
+        let transfer = self.begin_file(destination, name, true)?;
         for chunk in bytes.chunks(CHUNK) {
             transfer.write_chunk(chunk.to_vec())?;
         }

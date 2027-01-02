@@ -26,6 +26,16 @@ class AttachmentTest {
         assertEquals("attachment", documentName("图".repeat(86)))
     }
 
+    @Test fun packsAreOnlyAvailableForUnprotectedChatComposition() {
+        val target = AttachmentTarget("a", "d", "peer", "Alice")
+        val page = AttachmentView(target)
+        assertTrue(page.canUsePacks)
+        assertFalse(page.copy(protection = uniffi.mesh_talk_mobile.Protection.AUTHENTICATE).canUsePacks)
+        assertFalse(page.copy(selected = true).canUsePacks)
+        assertFalse(page.copy(target = target.copy(message = "file")).canUsePacks)
+        assertFalse(page.copy(result = R.string.file_queued).canUsePacks)
+    }
+
     @Test fun grantsAreBoundToBothIdentitiesAndTheSizeLimitIsInclusive() {
         val target = AttachmentTarget("a", "d", "peer", "Alice")
         fun identity(account: String, device: String) =

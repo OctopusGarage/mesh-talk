@@ -5,6 +5,8 @@ import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
+import java.io.ByteArrayOutputStream
+import kotlin.coroutines.coroutineContext
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -66,7 +68,10 @@ internal data class AttachmentView(
     val sticker: StickerDraft? = null,
     val batch: FileBatch? = null,
     val folder: FolderPlan? = null,
+    val packs: Boolean = false,
+    val pack: PackSelection? = null,
 ) {
+    val canUsePacks get() = !receiving && !selected && result == null && target.imageProtection == null && protection == null
     val receiving get() = target.message != null
     val outgoingPhoto get() = selected && media && !receiving
     val canEditPhoto get() = outgoingPhoto && sticker == null && edited == null && editor == null &&
@@ -93,7 +98,7 @@ private data class FilePickerRequest(
     val target: AttachmentTarget, val media: Boolean, val uri: Uri? = null, val sharingAs: String? = null,
     val camera: CameraOutput? = null, val checkedSize: Deferred<Long?>? = null,
     val documents: List<Uri> = emptyList(), val invalidSelection: Boolean = false,
-    val tree: Boolean = false,
+    val tree: Boolean = false, val packPicker: Boolean = false,
 )
 
 // The picker can lock the phone. Retain only a transient provider grant and
@@ -179,10 +184,86 @@ internal class AttachmentController(
         page.copy(stickerSaved = true)
     }
 
-    fun sendSticker(target: AttachmentTarget, item: SavedStickerRef) = perform { owner, page ->
+    fun showPacks() {
+        val page = view ?: return
+        if (!page.canUsePacks || page.busy || pending != null ||
+            voice.take != null || voice.stage != VoiceStage.Idle) return
+        view = page.copy(packs = true, error = null)
+    }
+
+    fun leavePack() {
+        val page = view ?: return
+        if (page.busy || !page.packs) return
+        page.pack?.handle?.close()
+        view = page.copy(packs = page.pack != null, pack = null, error = null)
+    }
+
+    fun openPack(id: String) = loadPack(null, id)
+
+    private fun loadPack(uri: Uri?, id: String?) = perform { owner, page ->
+        check(page.packs && page.pack == null && page.canUsePacks)
+        var opened: MobileStickerPack? = null
+        try {
+            val input = uri?.let {
+                withContext(Dispatchers.IO) { readDocumentBytes(app.contentResolver, it, MAX_PACK_BYTES) }
+            }
+            // Keep the handle reachable across a cancelled dispatcher return.
+            withContext(io) {
+                opened = if (input != null) owner.reviewStickerPack(input)
+                    else owner.openStickerPack(checkNotNull(id))
+            }
+            val handle = checkNotNull(opened)
+            currentCoroutineContext().ensureActive()
+            check(owner === session() && page === view)
+            page.copy(pack = PackSelection(handle, handle.details(), input != null)).also { opened = null }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            page.copy(error = R.string.pack_error)
+        } finally {
+            opened?.close()
+        }
+    }
+
+    fun applyPack(selected: PackSelection) = perform { owner, page ->
+        check(page.packs && page.canUsePacks && page.pack === selected)
+        try {
+            val handle = selected.handle
+            if (selected.review) {
+                // Decode at most one image between cancellation points.
+                withContext(Dispatchers.Default) {
+                    repeat(selected.info.count.toInt()) {
+                        ensureActive()
+                        handle.checkMember(it.toUInt())
+                    }
+                }
+                currentCoroutineContext().ensureActive()
+                check(owner === session() && page === view)
+                withContext(io) { owner.installStickerPack(handle) }
+            } else {
+                withContext(io) { owner.removeStickerPack(handle) }
+            }
+            if (session() === owner) changed(owner)
+            page.copy(pack = null)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            page.copy(pack = null, error = R.string.pack_error)
+        } finally {
+            selected.handle.close()
+        }
+    }
+
+    fun sendPackSticker(target: AttachmentTarget, selected: PackSelection, index: UInt) {
+        if (view?.pack !== selected || selected.review) return
+        sendArtwork(target) { it.beginPackSticker(target.conversation, selected.handle, index) }
+    }
+
+    fun sendSticker(target: AttachmentTarget, item: SavedStickerRef) =
+        sendArtwork(target) { it.beginSavedSticker(target.conversation, item) }
+
+    private fun sendArtwork(target: AttachmentTarget, open: (MobileSession) -> MobileTransfer) = perform { owner, page ->
         check(target === page.target && !page.receiving && !page.selected && target.imageProtection == null &&
             page.protection == null && voice.take == null && voice.stage == VoiceStage.Idle)
-        useTransfer({ owner.beginSavedSticker(target.conversation, item) }) { handle ->
+        useTransfer({ open(owner) }) { handle ->
             val status = try {
                 withContext(io) { owner.submitFile(handle) }
             } catch (error: Exception) {
@@ -305,13 +386,14 @@ internal class AttachmentController(
         }
     }
 
-    fun pick(media: Boolean, tree: Boolean = false, launch: () -> Unit) {
+    fun pick(media: Boolean, tree: Boolean = false, packPicker: Boolean = false, launch: () -> Unit) {
         val page = view ?: return
         if (page.busy || pending != null || page.receiving && page.status?.ready != true) return
         if (voice.take != null || voice.stage != VoiceStage.Idle) return
         if (!media && page.target.imageProtection != null) return
         if (tree && (media || page.receiving || page.selected)) return
-        pending = FilePickerRequest(page.target, media, tree = tree)
+        if (packPicker != page.packs || packPicker && (tree || media || !page.canUsePacks || page.pack != null)) return
+        pending = FilePickerRequest(page.target, media, tree = tree, packPicker = packPicker)
         try {
             launch()
         } catch (_: RuntimeException) {
@@ -380,7 +462,7 @@ internal class AttachmentController(
 
     fun receiveDocuments(input: List<Uri>) {
         val request = pending ?: return
-        if (request.tree || request.media || request.camera != null || request.target.message != null ||
+        if (request.packPicker || request.tree || request.media || request.camera != null || request.target.message != null ||
             request.target.imageProtection != null || request.uri != null || request.invalidSelection) return
         pending = when {
             input.isEmpty() -> null
@@ -392,9 +474,9 @@ internal class AttachmentController(
         resumePicker()
     }
 
-    fun receive(uri: Uri?) {
+    fun receive(uri: Uri?, packPicker: Boolean = false) {
         val request = pending ?: return
-        if (request.tree || request.camera != null) return
+        if (request.packPicker != packPicker || request.tree || request.camera != null) return
         pending = if (uri?.scheme == ContentResolver.SCHEME_CONTENT) request.copy(uri = uri) else null
         resumePicker()
     }
@@ -427,6 +509,11 @@ internal class AttachmentController(
         }
         val uri = request.uri ?: return
         pending = null
+        if (request.packPicker) {
+            view = AttachmentView(request.target, packs = true)
+            loadPack(uri, null)
+            return
+        }
         captured = request.camera
         documents = request.documents
         document = uri.takeIf { request.documents.isEmpty() }
@@ -750,6 +837,7 @@ internal class AttachmentController(
         video?.stop()
         video = null
         voice.clear()
+        view?.pack?.handle?.close()
         view = null
         document = null
         documents = emptyList()
@@ -810,4 +898,22 @@ internal suspend fun copyDocument(
         }
     }
     return copied
+}
+
+internal suspend fun readDocumentBytes(resolver: ContentResolver, uri: Uri, limit: Int): ByteArray {
+    require(uri.scheme == ContentResolver.SCHEME_CONTENT && limit in 1..MAX_PACK_BYTES)
+    val bytes = checkNotNull(resolver.openInputStream(uri)).use { input ->
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(32 * 1024)
+        while (true) {
+            coroutineContext.ensureActive()
+            val count = input.read(buffer)
+            if (count < 0) break
+            require(count > 0 && output.size() + count <= limit)
+            output.write(buffer, 0, count)
+        }
+        output.toByteArray()
+    }
+    coroutineContext.ensureActive()
+    return bytes
 }

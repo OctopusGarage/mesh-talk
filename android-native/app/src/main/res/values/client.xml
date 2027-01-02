@@ -378,6 +378,14 @@
     <string name="search_contacts">Search contacts</string>
     <string name="search_contacts_hint">Find a contact by name, private nickname or account ID. Nearby contacts can appear before your first chat.</string>
     <string name="sticker_replay">Replay sticker</string>
+    <string name="sticker_packs">Sticker packs</string>
+    <string name="pack_choose">Choose a ZIP file</string>
+    <string name="pack_empty">Choose a Mesh Talk sticker pack up to 12 MiB.</string>
+    <string name="pack_error">Cannot open this pack. Check the ZIP file and try again.</string>
+    <string name="pack_install">Install sticker pack</string>
+    <string name="pack_replace">Replace installed pack</string>
+    <string name="pack_remove">Remove pack</string>
+    <string name="pack_remove_confirm">Remove this pack? Sent and saved stickers will stay.</string>
     <string name="my_stickers">My stickers</string>
     <string name="sticker_save">Save to my stickers</string>
     <string name="sticker_saved">Saved to my stickers</string>

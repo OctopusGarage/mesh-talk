@@ -378,6 +378,14 @@
     <string name="search_contacts">연락처 검색</string>
     <string name="search_contacts_hint">이름, 나만의 별명 또는 계정 ID로 검색하세요. 아직 대화하지 않은 근처 연락처도 찾을 수 있습니다.</string>
     <string name="sticker_replay">스티커 다시 재생</string>
+    <string name="sticker_packs">스티커 팩</string>
+    <string name="pack_choose">ZIP 파일 선택</string>
+    <string name="pack_empty">12 MiB 이하의 Mesh Talk 스티커 팩을 선택하세요.</string>
+    <string name="pack_error">팩을 열 수 없습니다. ZIP 파일을 확인하고 다시 시도하세요.</string>
+    <string name="pack_install">스티커 팩 설치</string>
+    <string name="pack_replace">설치된 팩 교체</string>
+    <string name="pack_remove">팩 삭제</string>
+    <string name="pack_remove_confirm">팩을 삭제할까요? 이미 보내거나 저장한 스티커는 유지됩니다.</string>
     <string name="my_stickers">내 스티커</string>
     <string name="sticker_save">내 스티커에 저장</string>
     <string name="sticker_saved">내 스티커에 저장됨</string>

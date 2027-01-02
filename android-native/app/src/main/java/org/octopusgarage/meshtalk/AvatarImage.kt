@@ -8,8 +8,6 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
 import java.io.ByteArrayOutputStream
-import kotlinx.coroutines.ensureActive
-import kotlin.coroutines.coroutineContext
 
 // A transient picker grant never becomes an account document. Read once,
 // cap compressed and decoded data, apply orientation, then discard metadata.
@@ -23,21 +21,8 @@ internal object AvatarImage {
         encode(readBytes(resolver, uri, MAX_SOURCE), maxUrl)
 
     suspend fun readBytes(resolver: ContentResolver, uri: Uri, limit: Int): ByteArray {
-        require(uri.scheme == ContentResolver.SCHEME_CONTENT && limit in 1..MAX_SOURCE)
-        val bytes = checkNotNull(resolver.openInputStream(uri)).use { input ->
-            val output = ByteArrayOutputStream()
-            val buffer = ByteArray(32 * 1024)
-            while (true) {
-                coroutineContext.ensureActive()
-                val count = input.read(buffer)
-                if (count < 0) break
-                require(count > 0 && output.size() + count <= limit)
-                output.write(buffer, 0, count)
-            }
-            output.toByteArray()
-        }
-        coroutineContext.ensureActive()
-        return bytes
+        require(limit in 1..MAX_SOURCE)
+        return readDocumentBytes(resolver, uri, limit)
     }
 
     fun stickerThumbnail(bytes: ByteArray) = preview(bytes, MAX_STICKER_BYTES.toInt(), 192)

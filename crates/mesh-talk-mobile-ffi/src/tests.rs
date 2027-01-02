@@ -13,6 +13,7 @@ mod retention;
 mod routed;
 mod security;
 mod sticker_library;
+mod sticker_packs;
 mod submissions;
 mod switching;
 use super::*;
