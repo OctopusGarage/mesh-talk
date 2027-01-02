@@ -1725,7 +1725,7 @@ Compare hosted queue, execution and all-required-check completion after deployme
 
 Two WebKit partitions feed the protected `WebKit portable evidence` check.
 The evidence owner validates source, run, attempt and scenario inventory.
-Full Chromium uses five Linux partitions by default, with one worker and
+Full Chromium uses six Linux partitions by default, with one worker and
 zero retries per runner. Missing or mismatched partitions fail verification.
 The full Chromium command reuses the validation process owner through
 `scripts/ci/ui-runner.mjs`. Its absolute deadline includes setup since budget

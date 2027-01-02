@@ -904,10 +904,14 @@ separate from both local acceptance and post-office custody.
 
 ## Bound Linux browser partitions without extending deadlines
 
-Four round-robin Chromium partitions left only 46 seconds for a group voice
-journey previously measured at 53 seconds, with another case still queued.
-Use five Linux partitions from the [shared CLI inventory](ci-maintenance.md)
-and one worker per partition. Firefox uses two workers in its Linux job after
+With five round-robin Chromium partitions, one runner had only 29 seconds
+left for a group voice journey measured at 53 seconds. Split the 961 cases
+from the [shared CLI inventory](ci-maintenance.md) into six Linux partitions
+of 160 or 161 cases. This adds one setup and upload while keeping the same
+number of PR waves at both two and four concurrent runners. Keep one worker
+per partition and require all six results for coverage, reports and reuse.
+
+Firefox uses two workers in its Linux job after
 serial execution reached only 110 of 111 cases. Run at most 40 Firefox scenarios
 per Linux process. Later navigations in a long run can consume most of a
 two-login journey before its second chat view loads. Restart the browser
