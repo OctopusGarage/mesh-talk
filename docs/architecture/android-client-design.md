@@ -1649,6 +1649,24 @@ callbacks. Unregister both listeners, cancel the deadline and release
 the call override before restoring audio mode and focus. Keep output names
 local to the call. No persisted preference, startup scan or idle poll.
 
+### Read a shared window
+
+In a live video call, **Expand video** replaces the embedded renderer
+and hides the local preview. Fit the incoming video to the screen, drag
+and pinch around the point of interest, or use **Actual size (1:1)**.
+A double tap switches between fit and actual size. Tap to hide or reveal
+controls. Choose **Restore view** or Back to return without hanging up.
+This also works when the other endpoint replaces its camera with a
+[shared window](../help/topics/calls.md#share-a-window).
+
+Keep one incoming sink, with no extra decoder, captured images or
+renegotiation. Use the decoded dimensions after rotation. A changed
+source size or viewport resets the fit. Keep the longer edge within
+4096 pixels or the original fit, whichever is larger. Offer 1:1 only
+through 4096 pixels on the longer edge. Conflate size events. Retire
+the renderer on restore, session replacement, lock or hangup. No
+presentation state enters a profile.
+
 ### Sketch during a call
 
 On a live direct voice or video call, choose **Invite to whiteboard**.

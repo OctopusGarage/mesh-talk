@@ -813,6 +813,18 @@ On separate phone and desktop networks, deny direct media and verify a
 selected relay pair and bidirectional audio and video. Then deny the
 issuer and verify direct operation on a shared LAN.
 
+### Incoming presentations
+
+Run `PresentationViewTest` and the isolated media fixture. Add
+`-e screenFixture isolated` to `CallMediaDeviceTest` to exercise
+actual size, fit and restore with a decoded remote video frame. Share a
+desktop window during a direct video call. Try portrait, landscape,
+pinch, drag, double tap, 1:1, fit, hidden controls and local preview.
+Check that each edge is reachable and a source resize re-centers the
+frame. Back must restore the embedded call. Hang up remotely and lock
+while expanded. Confirm that the old renderer releases the surface
+without leaving a second audio stream or restarting the camera.
+
 ### Call whiteboard
 
 Run `CallBoardTest`, `CallBoardDeviceTest`, the isolated

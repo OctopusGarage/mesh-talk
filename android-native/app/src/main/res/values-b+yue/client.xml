@@ -292,6 +292,13 @@
     <string name="board_rejected">上個標記未送出，請再畫一次。</string>
     <string name="board_full">已達上限，撤銷一個標記先可以繼續畫。</string>
     <string name="board_error">匯出唔到草圖，請檢查可用空間再試。</string>
+    <string name="call_expand">放大視像</string>
+    <string name="call_restore">還原畫面</string>
+    <string name="call_fit">配合螢幕</string>
+    <string name="call_actual">原本大小 (1:1)</string>
+    <string name="call_show_self">顯示我嘅預覽</string>
+    <string name="call_hide_self">隱藏我嘅預覽</string>
+    <string name="call_shared_content">對方嘅視像。用兩隻手指縮放，拖動睇細節。</string>
     <string name="call_speaker">用喇叭</string>
     <string name="call_auto_audio">用預設音訊輸出</string>
     <string name="call_stop_video">關閉鏡頭</string>

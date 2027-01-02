@@ -292,6 +292,13 @@
     <string name="board_rejected">Last mark wasn’t sent. Try drawing it again.</string>
     <string name="board_full">Undo a mark to keep drawing.</string>
     <string name="board_error">Couldn’t export this sketch. Check available space and try again.</string>
+    <string name="call_expand">Expand video</string>
+    <string name="call_restore">Restore view</string>
+    <string name="call_fit">Fit to view</string>
+    <string name="call_actual">Actual size (1:1)</string>
+    <string name="call_show_self">Show my preview</string>
+    <string name="call_hide_self">Hide my preview</string>
+    <string name="call_shared_content">Incoming video. Pinch to zoom and drag to pan.</string>
     <string name="call_speaker">Use speaker</string>
     <string name="call_auto_audio">Use default audio output</string>
     <string name="call_stop_video">Turn camera off</string>

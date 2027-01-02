@@ -292,6 +292,13 @@
     <string name="board_rejected">No se envió el último trazo. Vuelve a dibujarlo.</string>
     <string name="board_full">Deshaz un trazo para seguir dibujando.</string>
     <string name="board_error">No se pudo exportar el dibujo. Comprueba el espacio disponible y vuelve a intentarlo.</string>
+    <string name="call_expand">Ampliar vídeo</string>
+    <string name="call_restore">Restaurar vista</string>
+    <string name="call_fit">Ajustar a pantalla</string>
+    <string name="call_actual">Tamaño real (1:1)</string>
+    <string name="call_show_self">Mostrar mi vista previa</string>
+    <string name="call_hide_self">Ocultar mi vista previa</string>
+    <string name="call_shared_content">Vídeo entrante. Pellizca para ampliar y arrastra para desplazarte.</string>
     <string name="call_speaker">Usar altavoz</string>
     <string name="call_auto_audio">Usar salida de audio predeterminada</string>
     <string name="call_stop_video">Desactivar cámara</string>

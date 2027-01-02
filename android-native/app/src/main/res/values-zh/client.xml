@@ -292,6 +292,13 @@
     <string name="board_rejected">上一个标记未发出，请重新绘制。</string>
     <string name="board_full">已达上限，撤销一个标记后可继续绘制。</string>
     <string name="board_error">无法导出草图，请检查可用空间后再试。</string>
+    <string name="call_expand">放大视频</string>
+    <string name="call_restore">还原视图</string>
+    <string name="call_fit">适应屏幕</string>
+    <string name="call_actual">原始尺寸 (1:1)</string>
+    <string name="call_show_self">显示我的预览</string>
+    <string name="call_hide_self">隐藏我的预览</string>
+    <string name="call_shared_content">对方的视频。双指缩放，拖动查看细节。</string>
     <string name="call_speaker">使用扬声器</string>
     <string name="call_auto_audio">使用默认音频输出</string>
     <string name="call_stop_video">关闭摄像头</string>

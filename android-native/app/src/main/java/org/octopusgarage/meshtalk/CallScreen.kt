@@ -23,6 +23,13 @@ import org.webrtc.SurfaceViewRenderer
 
 @Composable
 internal fun CallScreen(call: CallView, calls: DirectCalls, files: AttachmentController) {
+    var expanded by remember(call.lifetime) { mutableStateOf(false) }
+    val engine = calls.media
+    val graphics = engine?.context
+    if (expanded && call.phase == CallPhase.Live && call.video && engine != null && graphics != null) {
+        Presentation(call, engine, graphics) { expanded = false }
+        return
+    }
     BackHandler(onBack = calls::hangUp)
     if (call.phase == CallPhase.Permission) MediaPermission(call, calls)
     val status = when (call.phase) {
@@ -43,14 +50,13 @@ internal fun CallScreen(call: CallView, calls: DirectCalls, files: AttachmentCon
         Text(call.name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(call.account, style = MaterialTheme.typography.bodySmall)
         Text(stringResource(status), style = MaterialTheme.typography.titleMedium)
-        val engine = calls.media
-        val graphics = engine?.context
         if (engine != null && graphics != null && call.video && call.phase == CallPhase.Live) {
             Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
                 VideoTile(graphics, engine.incoming, false, Modifier.fillMaxSize())
                 if (call.camera) VideoTile(graphics, engine.outgoing, true,
                     Modifier.align(Alignment.BottomEnd).fillMaxWidth(0.30f).aspectRatio(3f / 4f))
             }
+            OutlinedButton(onClick = { expanded = true }) { Text(stringResource(R.string.call_expand)) }
         }
         if (call.phase == CallPhase.Incoming) {
             Button(onClick = calls::accept, modifier = Modifier.fillMaxWidth()) {
@@ -110,12 +116,16 @@ private fun MediaPermission(call: CallView, calls: DirectCalls) {
 }
 
 @Composable
-private fun VideoTile(graphics: EglBase.Context, video: CallVideo, local: Boolean, modifier: Modifier) {
+internal fun VideoTile(
+    graphics: EglBase.Context, video: CallVideo, local: Boolean, modifier: Modifier,
+    events: RendererCommon.RendererEvents? = null,
+) {
     AndroidView(
         modifier = modifier,
         factory = { context ->
             SurfaceViewRenderer(context).apply {
-                init(graphics, null)
+                init(graphics, events)
+                if (events != null) setEnableHardwareScaler(true)
                 setZOrderMediaOverlay(local)
                 setMirror(local)
                 setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)

@@ -292,6 +292,13 @@
     <string name="board_rejected">最後の描画を送信できませんでした。もう一度描いてください。</string>
     <string name="board_full">上限に達しました。1 つ取り消すと描画を続けられます。</string>
     <string name="board_error">スケッチを出力できません。空き容量を確認して再試行してください。</string>
+    <string name="call_expand">映像を拡大</string>
+    <string name="call_restore">元の表示に戻す</string>
+    <string name="call_fit">画面に合わせる</string>
+    <string name="call_actual">実際のサイズ (1:1)</string>
+    <string name="call_show_self">自分の映像を表示</string>
+    <string name="call_hide_self">自分の映像を隠す</string>
+    <string name="call_shared_content">相手の映像。ピンチで拡大縮小し、ドラッグで移動します。</string>
     <string name="call_speaker">スピーカーを使う</string>
     <string name="call_auto_audio">標準の音声出力に戻す</string>
     <string name="call_stop_video">カメラをオフ</string>

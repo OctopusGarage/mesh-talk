@@ -45,6 +45,10 @@
             "reference": "docs/architecture/android-client-design.md#set-up-calls-through-a-post-office"
           },
           {
+            "name": "Display the rotated incoming video or shared window at fit or bounded actual size. Release its only renderer on exit.",
+            "reference": "docs/architecture/android-client-design.md#read-a-shared-window"
+          },
+          {
             "name": "Require mutual support and acceptance to edit a bounded, call-local whiteboard. Export only the selected committed marks to the original conversation.",
             "reference": "docs/architecture/android-client-design.md#sketch-during-a-call"
           },

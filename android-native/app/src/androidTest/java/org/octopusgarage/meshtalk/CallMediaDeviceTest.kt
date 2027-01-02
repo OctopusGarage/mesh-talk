@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import androidx.activity.compose.setContent
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -32,7 +33,8 @@ class CallMediaDeviceTest {
         )
         try {
             val sites = readLocalFixture(app)
-            exercise(app, outgoingVideo = true, sites = sites)
+            val preview = InstrumentationRegistry.getArguments().getString("screenFixture") == "isolated"
+            exercise(app, outgoingVideo = true, sites = sites, activity = if (preview) activity as MainActivity else null)
             exercise(app, outgoingVideo = false)
             checkDiagnostics(sites.flatMap { it.urls + listOfNotNull(it.username, it.credential) })
         } finally {
@@ -77,7 +79,10 @@ class CallMediaDeviceTest {
         assertFalse("WebRTC emitted private signaling in system logs", leaked)
     }
 
-    private fun exercise(app: Application, outgoingVideo: Boolean, sites: List<CallIceEndpoint> = emptyList()) {
+    private fun exercise(
+        app: Application, outgoingVideo: Boolean, sites: List<CallIceEndpoint> = emptyList(),
+        activity: MainActivity? = null,
+    ) {
         val audio = checkNotNull(app.getSystemService(AudioManager::class.java))
         val mode = audio.mode
         val events = ArrayBlockingQueue<String>(8)
@@ -123,6 +128,7 @@ class CallMediaDeviceTest {
                 assertTrue("Remote audio track", other.hasAudio)
                 if (outgoingVideo) {
                     assertTrue("Remote decoded video", other.frame.await(30, TimeUnit.SECONDS))
+                    if (activity != null) exercisePresentation(activity, media, other)
                     media.camera(false)
                     checkNotNull(other.board).exchange(media, boards)
                 }
@@ -135,6 +141,62 @@ class CallMediaDeviceTest {
             assertTrue("Native media release", released.await(30, TimeUnit.SECONDS))
             assertNull(media.context)
             assertEquals(mode, audio.mode)
+        }
+    }
+
+    private fun exercisePresentation(activity: MainActivity, media: CallMedia, remote: Receiver) {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val automation = runner.uiAutomation
+        val graphics = checkNotNull(media.context)
+        val restored = CountDownLatch(1)
+        val state = androidx.compose.runtime.mutableStateOf(true)
+        val live = CallView("presentation", "peer", "Synthetic device", true, CallPhase.Live)
+        remote.renderTo(media.incoming)
+        try {
+            runner.runOnMainSync {
+                activity.setContent {
+                    androidx.compose.material3.MaterialTheme {
+                        if (state.value) Presentation(live, media, graphics) {
+                            state.value = false
+                            restored.countDown()
+                        }
+                    }
+                }
+            }
+            fun click(label: Int) {
+                val title = activity.getString(label)
+                var status = "missing"
+                val until = android.os.SystemClock.elapsedRealtime() + 20_000
+                do {
+                    if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+                    val root = automation.rootInActiveWindow
+                    if (root != null && root.packageName?.toString() == activity.packageName) {
+                        // Compose can expose a button and its text on separate virtual nodes.
+                        val nodes = mutableListOf(root)
+                        var index = 0
+                        while (index < nodes.size && index < 128) {
+                            val node = nodes[index++]
+                            repeat(node.childCount) { n -> node.getChild(n)?.let(nodes::add) }
+                            if (node.text?.toString() != title) continue
+                            var target = node
+                            while (!target.isClickable) target = target.parent ?: break
+                            status = "visible=${target.isVisibleToUser}, enabled=${target.isEnabled}, action=${target.isClickable}"
+                            if (target.isVisibleToUser && target.isEnabled && target.isClickable &&
+                                target.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) return
+                        }
+                    }
+                    android.os.SystemClock.sleep(100)
+                } while (android.os.SystemClock.elapsedRealtime() < until)
+                fail("Presentation control unavailable: $title ($status)")
+            }
+            click(R.string.call_actual)
+            click(R.string.call_fit)
+            click(R.string.call_restore)
+            assertTrue(restored.await(20, TimeUnit.SECONDS))
+        } finally {
+            remote.stopRendering(media.incoming)
+            runner.runOnMainSync { state.value = false }
+            runner.waitForIdleSync()
         }
     }
 
@@ -246,6 +308,9 @@ class CallMediaDeviceTest {
         val frame = CountDownLatch(1)
         private val sink = VideoSink { frame.countDown() }
         private var video: VideoTrack? = null
+
+        fun renderTo(output: VideoSink) = checkNotNull(video).addSink(output)
+        fun stopRendering(output: VideoSink) = checkNotNull(video).removeSink(output)
 
         fun remote(type: SessionDescription.Type, sdp: String) {
             val result = Result()
