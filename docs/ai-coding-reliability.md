@@ -1249,6 +1249,14 @@ scenario checks that two listeners bind to the resulting downstream grant.
 
 ## R05: Bounded work must also make progress
 
+Identify who advances a pending read when the network participant is
+stopped. A notification to an absent worker cannot finish a checkpoint.
+For [offline group access](architecture/android-client-design.md#use-one-group-membership-across-devices),
+exercise an immediate lock after a local append, then reopen offline.
+Only the selected group may advance. Recheck its role before revealing
+data and stop work when the user leaves. See `GroupViewTest` and
+`group_metadata_uses_owner_revisions_and_keeps_removal_after_unlock`.
+
 Bound the work between two opportunities to reconsider queued arrivals.
 An individual request limit still lets a chain of presence, download and
 upload operations monopolize a paced writer. Preserve the ordinary scan

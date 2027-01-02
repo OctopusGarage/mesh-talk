@@ -361,4 +361,6 @@
     <string name="contact_reopen_scope">A conversa é reaberta nos dispositivos vinculados. Isso não recupera o histórico apagado nem desfaz a ocultação neste celular. Conversas vazias podem aparecer apenas quando o contato estiver por perto.</string>
     <string name="contact_unhide">Voltar a mostrar neste celular</string>
     <string name="contact_none">Nenhum contato nesta lista</string>
+    <string name="search_contacts">Buscar contatos</string>
+    <string name="search_contacts_hint">Busque por nome, apelido particular ou ID da conta. É possível encontrar contatos por perto mesmo antes da primeira conversa.</string>
 </resources>

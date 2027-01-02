@@ -285,7 +285,11 @@ class NativeProfileTest {
                 val photo = java.io.ByteArrayOutputStream().use { stream ->
                     check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream))
                     image.recycle()
-                    AvatarImage.encode(stream.toByteArray())
+                    val bytes = stream.toByteArray()
+                    val cover = AvatarImage.encode(bytes, maxUrl = 32 * 1024)
+                    assertTrue(cover.length <= 32 * 1024)
+                    assertThrows(IllegalStateException::class.java) { AvatarImage.encode(bytes, maxUrl = 20) }
+                    AvatarImage.encode(bytes)
                 }
                 assertTrue(photo.startsWith("data:image/jpeg;base64,"))
                 assertTrue(photo.length <= 48 * 1024)
@@ -297,6 +301,11 @@ class NativeProfileTest {
                 assertNull(AvatarImage.decode("data:image/svg+xml;base64,PHN2Zz4="))
                 val edited = phone.saveMyProfile(current.copy(displayName = "  小雨  ", bio = "Hello", avatar = photo))
                 assertEquals("小雨", phone.identity().displayName)
+                val card = phone.contactProfile(edited.accountId)
+                assertEquals(edited.displayName, card.displayName)
+                assertEquals(edited.bio, card.bio)
+                assertEquals(edited.avatar, card.avatar)
+                assertThrows(MobileException.Unavailable::class.java) { phone.contactProfile("99".repeat(16)) }
                 assertThrows(MobileException.Conflict::class.java) { phone.saveMyProfile(current) }
                 phone.setAppearance(current.accountId, AppearanceField.THEME, "oled")
                 phone.setAppearance(current.accountId, AppearanceField.LANGUAGE, "zh-Hans")

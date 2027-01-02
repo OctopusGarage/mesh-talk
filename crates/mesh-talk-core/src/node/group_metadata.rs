@@ -21,6 +21,23 @@ const MAX_ANNOUNCEMENT: usize = 4096;
 const MAX_RECIPIENTS: usize = 128;
 const MAX_HISTORY: usize = 20;
 
+/// An already accepted publication. A disconnected participant can drop
+/// this first delivery attempt without discarding the signed change.
+#[must_use = "flush on the originating participant, or drop when offline"]
+pub struct ChannelMetadataDispatch {
+    node: std::sync::Arc<Node>,
+    channel: ConversationId,
+    recipients: Option<Vec<PublicIdentity>>,
+}
+
+impl ChannelMetadataDispatch {
+    pub async fn flush(self) {
+        if let Some(members) = self.recipients {
+            self.node.distribute_channel(self.channel, &members).await;
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct MetadataCache {
     values: std::collections::VecDeque<CachedMetadata>,
@@ -445,8 +462,26 @@ impl Node {
         expected_revision: Option<EventId>,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<(), NodeError> {
-        self.set_channel_metadata_if(channel, Field::Cover, content, expected_revision, authorize)
-            .await
+        self.accept_channel_cover_if(channel, content, expected_revision, authorize)?
+            .flush()
+            .await;
+        Ok(())
+    }
+
+    pub fn accept_channel_cover_if(
+        self: &std::sync::Arc<Self>,
+        channel: ConversationId,
+        content: Option<&str>,
+        expected_revision: Option<EventId>,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<ChannelMetadataDispatch, NodeError> {
+        self.accept_channel_metadata_if(
+            channel,
+            Field::Cover,
+            content,
+            expected_revision,
+            authorize,
+        )
     }
     pub async fn set_channel_announcement_if(
         self: &std::sync::Arc<Self>,
@@ -455,14 +490,26 @@ impl Node {
         expected_revision: Option<EventId>,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<(), NodeError> {
-        self.set_channel_metadata_if(
+        self.accept_channel_announcement_if(channel, content, expected_revision, authorize)?
+            .flush()
+            .await;
+        Ok(())
+    }
+
+    pub fn accept_channel_announcement_if(
+        self: &std::sync::Arc<Self>,
+        channel: ConversationId,
+        content: Option<&str>,
+        expected_revision: Option<EventId>,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<ChannelMetadataDispatch, NodeError> {
+        self.accept_channel_metadata_if(
             channel,
             Field::Announcement,
             content,
             expected_revision,
             authorize,
         )
-        .await
     }
     pub async fn set_group_recall_mode_if(
         self: &std::sync::Arc<Self>,
@@ -521,14 +568,14 @@ impl Node {
         }
         Ok(())
     }
-    async fn set_channel_metadata_if(
+    fn accept_channel_metadata_if(
         self: &std::sync::Arc<Self>,
         channel: ConversationId,
         field: Field,
         content: Option<&str>,
         expected_revision: Option<EventId>,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
-    ) -> Result<(), NodeError> {
+    ) -> Result<ChannelMetadataDispatch, NodeError> {
         validate_content(field, content)?;
         let mut recipients = None;
         super::message_actions::commit_control_if(authorize, || {
@@ -632,10 +679,11 @@ impl Node {
             recipients = Some(state.members().to_vec());
             Ok(())
         })?;
-        if let Some(members) = recipients {
-            self.distribute_channel(channel, &members).await;
-        }
-        Ok(())
+        Ok(ChannelMetadataDispatch {
+            node: self.clone(),
+            channel,
+            recipients,
+        })
     }
     /// Bounded existing control worker; no additional network loop. Any accepted
     /// holder can share the current metadata keys after the owner goes offline.

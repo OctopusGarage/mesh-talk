@@ -23,16 +23,19 @@ fn version(profile: &AccountProfile) -> String {
     hex::encode(profile.signature)
 }
 
+pub(super) fn avatar_url(bytes: Option<Vec<u8>>) -> Option<String> {
+    bytes
+        .and_then(|data| String::from_utf8(data).ok())
+        .filter(|url| mesh_talk_app::valid_avatar_url(url))
+}
+
 fn present(profile: AccountProfile) -> MyProfile {
     MyProfile {
         account_id: profile.account_id(),
         version: Some(version(&profile)),
         display_name: profile.display_name,
         bio: profile.bio,
-        avatar: profile
-            .avatar
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .filter(|url| mesh_talk_app::valid_avatar_url(url)),
+        avatar: avatar_url(profile.avatar),
     }
 }
 

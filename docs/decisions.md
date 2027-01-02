@@ -110,6 +110,9 @@ Use [one account membership](architecture/android-client-design.md#use-one-group
 for Android and desktop groups. Keep membership independent of execution
 availability. Resolve a phone submission against its native operation ID,
 and never consume a draft on the strength of a foreign lookup.
+[Shared group information](architecture/android-client-design.md#publish-group-photos-and-announcements)
+uses one Core publication path. Acceptance records the change before any
+network wait. A phone assigns that initial send to the originating participant.
 Keep [Android document grants](architecture/android-client-design.md#send-and-save-attachments)
 in the phone UI. Use one bounded, disposable stream per profile and the
 same verified copy operation as Drive. A failed provider write must leave

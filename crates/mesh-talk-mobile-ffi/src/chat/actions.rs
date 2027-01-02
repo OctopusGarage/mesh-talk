@@ -38,6 +38,22 @@ impl State {
         if peer != self.node.account_id() && self.lan.is_none() {
             self.offline_routes()?;
         }
+        self.accept_control(
+            runtime,
+            |node| accept(node).map_err(unavailable),
+            AccountControlDispatch::flush,
+        )
+    }
+
+    pub(super) fn accept_control<D, F>(
+        &mut self,
+        runtime: &Runtime,
+        accept: impl FnOnce(&std::sync::Arc<Node>) -> Result<D>,
+        flush: impl FnOnce(D) -> F,
+    ) -> Result<()>
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
         // Never accept a new live control without room for its initial
         // best-effort flush. Offline admission starts no network work.
         let slot = self
@@ -50,11 +66,12 @@ impl State {
                     .map_err(|_| MobileError::Busy)
             })
             .transpose()?;
-        let dispatch = accept(&self.node).map_err(unavailable)?;
+        let dispatch = accept(&self.node)?;
         if let (Some(lan), Some(slot)) = (&mut self.lan, slot) {
+            let send = flush(dispatch);
             lan.register_host_task(runtime.spawn(async move {
                 let _slot = slot;
-                dispatch.flush().await;
+                send.await;
             }));
         }
         Ok(())

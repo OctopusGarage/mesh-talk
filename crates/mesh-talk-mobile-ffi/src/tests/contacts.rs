@@ -22,6 +22,21 @@ fn a_private_pin_changes_pages_without_creating_a_send_route() {
     session
         .save_draft(last.clone(), "on a later page".into(), None)
         .unwrap();
+    let first = session.contact_targets(None).unwrap();
+    assert_eq!(first.people.len(), 48);
+    assert!(
+        first
+            .people
+            .iter()
+            .all(|p| !p.has_history && p.draft_preview.is_none())
+    );
+    let second = session.contact_targets(first.next).unwrap();
+    assert_eq!(second.people.len(), 3);
+    assert_eq!(second.people.last().unwrap().account_id, last);
+    assert!(second.next.is_none());
+    assert!(session.contact_targets(Some("bad cursor".into())).is_err());
+    // Draft-only contacts are searchable but never become forwarding targets.
+    assert_eq!(session.search_targets(None).unwrap().people.len(), 1);
     let before = label(&session, &last).unwrap();
     assert!(!before.pinned && before.alias.is_none());
     assert!(!session.device_overview().unwrap().contacts_enabled);

@@ -467,6 +467,173 @@ fn joined_group(
 }
 
 #[test]
+fn group_metadata_uses_owner_revisions_and_keeps_removal_after_unlock() {
+    use crate::{GroupField, GroupMetadata, GroupRoute, GroupUpdate};
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (owner, member, group) = joined_group(&a, &b);
+    // Publication acknowledges the signed append. As in the open chat, read
+    // the current role first and wait for its bounded projection to catch up.
+    #[track_caller]
+    fn read(
+        phone: &MobileSession,
+        group: &str,
+        ready: impl Fn(&GroupMetadata) -> bool,
+    ) -> GroupMetadata {
+        let mut observed = None;
+        wait_for(|| {
+            let info = phone.group_info(group.to_owned()).unwrap();
+            if info.role == GroupRole::Unknown {
+                assert_eq!(info.route, GroupRoute::Reconciling);
+                return false;
+            }
+            assert!(matches!(info.role, GroupRole::Owner | GroupRole::Member));
+            // A live control can invalidate the role between these two
+            // session calls. Reopen through the role check, as the UI does.
+            let current = match phone.group_metadata(group.to_owned()) {
+                Err(MobileError::Unavailable) if phone.identity().unwrap().connected => {
+                    return false;
+                }
+                result => result.unwrap(),
+            };
+            if current.query_pending || !ready(&current) {
+                return false;
+            }
+            observed = Some(current);
+            true
+        });
+        observed.unwrap()
+    }
+    let edit = |base: &GroupMetadata, field: GroupField, value: Option<&str>| GroupUpdate {
+        account_id: base.account_id.clone(),
+        device_id: base.device_id.clone(),
+        group: group.clone(),
+        expected_revision: match field {
+            GroupField::Announcement => base.announcement.as_ref(),
+            GroupField::Cover => base.cover.as_ref(),
+        }
+        .map(|v| v.revision.clone()),
+        field,
+        content: value.map(str::to_owned),
+    };
+    let first = read(&owner, &group, |info| info.can_edit);
+    let member_view = read(&member, &group, |_| true);
+    assert!(!owner.advance_offline_group(group.clone()).unwrap());
+    assert!(!member_view.can_edit);
+    assert!(
+        member
+            .publish_group_update(edit(&member_view, GroupField::Announcement, Some("no")))
+            .is_err()
+    );
+    assert!(
+        member
+            .publish_group_update(edit(&first, GroupField::Announcement, Some("no")))
+            .is_err()
+    );
+    for invalid in ["  ", "a\0b", &"界".repeat(1366)] {
+        assert!(matches!(
+            owner.publish_group_update(edit(&first, GroupField::Announcement, Some(invalid))),
+            Err(MobileError::InvalidInput)
+        ));
+    }
+    let text = "Start at ten\n十点出发";
+    owner
+        .publish_group_update(edit(&first, GroupField::Announcement, Some(text)))
+        .unwrap();
+    let published = read(&owner, &group, |info| info.announcement.is_some());
+    assert_eq!(
+        published.announcement.as_ref().unwrap().content.as_deref(),
+        Some(text)
+    );
+    assert!(matches!(
+        owner.publish_group_update(edit(&first, GroupField::Announcement, Some("old"))),
+        Err(MobileError::Conflict)
+    ));
+    assert!(
+        owner
+            .publish_group_update(edit(
+                &first,
+                GroupField::Cover,
+                Some("data:image/png;base64,broken")
+            ))
+            .is_err()
+    );
+    let cover = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    owner
+        .publish_group_update(edit(&first, GroupField::Cover, Some(cover)))
+        .unwrap();
+    let updated = read(&owner, &group, |current| {
+        current.can_edit && current.cover.is_some()
+    });
+    assert_eq!(
+        updated.announcement.as_ref().unwrap().revision,
+        published.announcement.as_ref().unwrap().revision
+    );
+    read(&member, &group, |current| {
+        current
+            .announcement
+            .as_ref()
+            .is_some_and(|value| value.content.as_deref() == Some(text))
+            && current
+                .cover
+                .as_ref()
+                .is_some_and(|value| value.content.as_deref() == Some(cover))
+    });
+    owner
+        .publish_group_update(edit(&published, GroupField::Announcement, Some(text)))
+        .unwrap();
+    assert_eq!(read(&owner, &group, |_| true).announcement_history.len(), 1);
+    owner
+        .publish_group_update(edit(&published, GroupField::Announcement, None))
+        .unwrap();
+    read(&member, &group, |current| {
+        current
+            .announcement
+            .as_ref()
+            .is_some_and(|v| v.content.is_none())
+    });
+    let removed = read(&owner, &group, |_| true);
+    assert_eq!(removed.announcement_history.len(), 2);
+    assert_eq!(
+        removed.cover.as_ref().unwrap().content.as_deref(),
+        Some(cover)
+    );
+    owner.disconnect().unwrap();
+    owner
+        .publish_group_update(edit(&removed, GroupField::Cover, None))
+        .unwrap();
+    owner.lock().unwrap();
+    let reopened = MobileSession::open(root(&a), PASSWORD.into(), None).unwrap();
+    // Closing immediately after the offline append can leave the local
+    // membership checkpoint stale. The directory must stay redacted. Only
+    // selecting this group advances the local projection.
+    let pending = reopened
+        .groups(None)
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|g| g.id == group)
+        .unwrap();
+    assert_eq!(pending.role, GroupRole::Unknown);
+    assert!(pending.name.is_empty());
+    assert!(reopened.group_metadata(group.clone()).is_err());
+    for _ in 0..8 {
+        if !reopened.advance_offline_group(group.clone()).unwrap() {
+            break;
+        }
+    }
+    assert!(!reopened.advance_offline_group(group.clone()).unwrap());
+    let current = read(&reopened, &group, |_| true);
+    assert!(current.cover.unwrap().content.is_none());
+    assert!(current.announcement.unwrap().content.is_none());
+    assert!(
+        reopened
+            .publish_group_update(edit(&published, GroupField::Announcement, Some("stale")))
+            .is_err()
+    );
+}
+
+#[test]
 fn protected_group_text_cannot_be_downgraded_on_replay() {
     use crate::chat::Protection;
     let a = tempfile::tempdir().unwrap();

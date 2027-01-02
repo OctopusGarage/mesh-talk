@@ -354,6 +354,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                 ui = PhoneState(lockGeneration = ticket, me = me, discoveryMode = mode, lockDelay = delay)
                 resumeNearby = mode == DiscoveryMode.AfterUnlock
                 profile.resumePicker()
+                groups.photos.resume(me)
                 security.resumeDestination()
                 files.resumePicker()
                 refreshes.trySend(owner)
@@ -413,7 +414,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             files.view == null && security.view == null && switching.view == null && profile.view == null &&
             linking.devicesView == null && linking.joinView == null && calls.view == null &&
             archives.view == null && shares.review == null && groups.view?.let {
-                !it.saving && !it.creating && it.info?.temporary == null
+                !it.saving && !it.creating && !groups.photos.picking && it.info?.temporary == null
             } != false
         if (!ordinaryChat || !away.begin(ui.network == NetworkState.Active)) return lock()
         stopDiscovery()
@@ -692,6 +693,14 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     fun consumedMatch() { ui = ui.copy(openingMatch = null) }
 
+    suspend fun contactProfile(account: String): ContactProfile? {
+        if (ui.peer?.accountId != account) return null
+        val selection = screen
+        return messageAccess(false) { it.contactProfile(account) }?.takeIf {
+            screen == selection && it.accountId == account && ui.peer?.accountId == account
+        }
+    }
+
     suspend fun verification(account: String): ContactVerification? {
         if (ui.peer?.accountId != account) return null
         return messageAccess(false) { it.contactVerification(account) }
@@ -761,7 +770,9 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    suspend fun searchChats(query: String, first: String?, progress: (ChatMatch) -> Unit): SearchCut? {
+    suspend fun searchChats(
+        query: String, first: String?, contacts: Boolean, progress: (SearchHit) -> Unit,
+    ): SearchCut? {
         val owner = session ?: return null
         val selection = screen
         if (ui.peer != null) return null
@@ -771,15 +782,21 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             // Release the serial dispatcher and recheck session ownership between
             // conversations so a slow search cannot hold up lock across the roster.
             repeat(4) {
-                val targets = withContext(io) { owner.searchTargets(cursor) }
+                val targets = withContext(io) {
+                    if (contacts) owner.contactTargets(cursor) else owner.searchTargets(cursor)
+                }
                 if (session !== owner || screen != selection) return null
                 for ((index, peer) in targets.people.withIndex()) {
-                    val found = withContext(io) { owner.findMessages(peer.accountId, query) }
-                    if (session !== owner || screen != selection) return null
-                    if (found.ids.isNotEmpty()) {
-                        progress(ChatMatch(peer, query, found))
-                        if (++hits == 48) return SearchCut(targets.people.getOrNull(index + 1)?.accountId ?: targets.next)
+                    if (contacts) {
+                        if (!peer.matchesContact(query)) continue
+                        progress(SearchHit(peer))
+                    } else {
+                        val found = withContext(io) { owner.findMessages(peer.accountId, query) }
+                        if (session !== owner || screen != selection) return null
+                        if (found.ids.isEmpty()) continue
+                        progress(SearchHit(peer, ChatMatch(peer, query, found)))
                     }
+                    if (++hits == 48) return SearchCut(targets.people.getOrNull(index + 1)?.accountId ?: targets.next)
                 }
                 cursor = targets.next ?: return SearchCut(null)
             }

@@ -19,7 +19,7 @@ internal object AvatarImage {
     private const val MAX_SIDE = 256
     private const val JPEG = "data:image/jpeg;base64,"
 
-    suspend fun read(resolver: ContentResolver, uri: Uri): String {
+    suspend fun read(resolver: ContentResolver, uri: Uri, maxUrl: Int = MAX_URL): String {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT)
         val bytes = checkNotNull(resolver.openInputStream(uri)).use { input ->
             val output = ByteArrayOutputStream()
@@ -34,7 +34,7 @@ internal object AvatarImage {
             output.toByteArray()
         }
         coroutineContext.ensureActive()
-        return encode(bytes)
+        return encode(bytes, maxUrl)
     }
 
     private fun sampled(bytes: ByteArray): Bitmap {
@@ -82,7 +82,8 @@ internal object AvatarImage {
         return image
     }
 
-    fun encode(bytes: ByteArray): String {
+    fun encode(bytes: ByteArray, maxUrl: Int = MAX_URL): String {
+        require(maxUrl in 1..MAX_URL)
         require(bytes.size in 1..MAX_SOURCE)
         val source = sampled(bytes)
         try {
@@ -99,7 +100,7 @@ internal object AvatarImage {
                     val stream = ByteArrayOutputStream()
                     check(image.compress(Bitmap.CompressFormat.JPEG, 86, stream))
                     val url = JPEG + Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
-                    if (url.length <= MAX_URL) return url
+                    if (url.length <= maxUrl) return url
                 } finally {
                     if (image !== source) image.recycle()
                 }

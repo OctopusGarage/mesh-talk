@@ -11,6 +11,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import uniffi.mesh_talk_mobile.ContactProfile
 import uniffi.mesh_talk_mobile.Person
 
 internal fun validAlias(value: String) =
@@ -29,6 +30,9 @@ internal fun ContactDetails(
     // Keep the version that opened the sheet even if a sibling changes
     // the displayed name. Reopening explicitly adopts the current version.
     val original = remember(peer.accountId) { peer.label }
+    val profile by produceState<ContactProfile?>(null, peer.accountId) {
+        value = phone.contactProfile(peer.accountId)
+    }
     val actions = rememberCoroutineScope()
     var pinned by remember(peer.accountId) { mutableStateOf(original?.pinned == true) }
     var input by remember(peer.accountId) { mutableStateOf(original?.alias.orEmpty()) }
@@ -62,7 +66,11 @@ internal fun ContactDetails(
         title = { Text(stringResource(R.string.view_account)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(peer.originalName, style = MaterialTheme.typography.titleMedium)
+                val card = profile?.takeIf { it.accountId == peer.accountId }
+                val name = card?.displayName?.takeIf { it.isNotBlank() } ?: peer.originalName
+                card?.avatar?.let { url -> key(url) { Portrait(url, name) } }
+                Text(name, style = MaterialTheme.typography.titleMedium)
+                card?.bio?.takeIf { it.isNotBlank() }?.let { Text(it) }
                 SelectionContainer { Text(peer.accountId, fontFamily = FontFamily.Monospace) }
                 if (self) OutlinedButton(onClick = {
                     close()

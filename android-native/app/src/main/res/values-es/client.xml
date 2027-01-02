@@ -361,4 +361,6 @@
     <string name="contact_reopen_scope">El chat se vuelve a abrir en los dispositivos vinculados. El historial borrado no se recupera y el contacto sigue oculto si lo ocultaste en este teléfono. Los chats vacíos pueden aparecer solo cuando el contacto esté cerca.</string>
     <string name="contact_unhide">Dejar de ocultar en este teléfono</string>
     <string name="contact_none">No hay contactos en esta lista</string>
+    <string name="search_contacts">Buscar contactos</string>
+    <string name="search_contacts_hint">Busca por nombre, apodo privado o ID de cuenta. Puedes encontrar contactos cercanos aunque nunca hayan hablado.</string>
 </resources>

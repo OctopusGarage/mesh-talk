@@ -17,7 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-private fun Portrait(url: String?, name: String) {
+internal fun Portrait(url: String?, name: String, label: Int = R.string.profile_photo, compact: Boolean = false) {
     val bitmap by produceState<ImageBitmap?>(null, url) {
         value = null
         if (url != null) {
@@ -26,10 +26,10 @@ private fun Portrait(url: String?, name: String) {
     }
     val current = bitmap
     if (current != null) {
-        Image(current, stringResource(R.string.profile_photo), Modifier.size(88.dp).clip(CircleShape),
+        Image(current, stringResource(label), Modifier.size(if (compact) 38.dp else 88.dp).clip(CircleShape),
             contentScale = ContentScale.Crop)
     } else {
-        Avatar(name, nearby = false, self = true, description = stringResource(R.string.profile_photo))
+        Avatar(name, nearby = false, self = true, description = stringResource(label))
     }
 }
 

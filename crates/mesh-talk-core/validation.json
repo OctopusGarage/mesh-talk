@@ -2286,6 +2286,10 @@
           ]
         },
         {
+          "package": "mesh-talk-mobile-ffi",
+          "filters": ["tests::linking::groups::group_metadata_uses_owner_revisions_and_keeps_removal_after_unlock"]
+        },
+        {
           "package": "mesh-talk-core",
           "filters": [
             "node::channel_account_authority::tests::",
@@ -2318,6 +2322,10 @@
         "summary": "Authorize account membership and owner roles once, inherit them on certified independent devices, and revoke every sibling through one signed account grant lifetime.",
         "guide": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery",
         "invariants": [
+          {
+            "name": "An offline selection can advance stale local membership one bounded step at a time. Only a fresh role check can reveal the group or permit publication.",
+            "reference": "docs/architecture/android-client-design.md#use-one-group-membership-across-devices"
+          },
           {
             "name": "Group proof snapshots borrow current directory records within one observation and recheck private owner visibility on the next observation. Scalar authority reads reuse the statement and recheck the source on every lookup. A binding transition page qualifies the requester and filters recipients with one fresh membership projection. Group evidence checks share a read guard for at most 32 IDs and propagate retirement and read failures in order without retaining authority across pages.",
             "reference": "docs/performance-requirements.md#group-evidence-and-direct-offer-reads"
@@ -4288,6 +4296,10 @@
           {
             "name": "Only the owner changes group recall. A pending policy index cannot reject ordinary sends or supply an extra grant. A matching signed grant on the original message survives a later stop without upgrading earlier messages.",
             "reference": "docs/help/topics/delivery.md#unlimited-recall"
+          },
+          {
+            "name": "Group publication commits before the initial network attempt. Dropping the dispatch leaves the accepted revision readable and cannot authorize another write.",
+            "reference": "docs/architecture/android-client-design.md#publish-group-photos-and-announcements"
           },
           {
             "name": "Only the current accepted owner account publishes; former-owner forks cannot replace transferred metadata. Current field keys reach accepted new members through retained holders independently of pre-join message history, without sharing sender chains.",

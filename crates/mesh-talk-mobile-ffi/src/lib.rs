@@ -30,13 +30,15 @@ mod tests;
 pub use appearance::{AppearanceField, PhoneAppearance};
 pub use chat::attachments::{AttachmentStatus, FileCard, FileConsent, MobileTransfer};
 pub use chat::groups::{
-    GroupAction, GroupInfo, GroupMember, GroupPage, GroupRole, GroupRoute, GroupStatus,
+    AnnouncementChange, GroupAction, GroupField, GroupInfo, GroupMember, GroupMetadata,
+    GroupMetadataValue, GroupPage, GroupRole, GroupRoute, GroupStatus, GroupUpdate,
     MobileGroupCreation, OperationState, TemporaryRule, TemporaryWindow,
 };
 pub use chat::{ContactAccess, PermissionAction, PermissionReview, PersonalPolicy, ReplyAccess};
 pub use chat::{ContactChange, ContactReview, ManagedContact, ManagedContacts};
 pub use chat::{
-    ContactLabel, ForwardOutcome, ForwardSelection, ForwardedLine, ForwardedRecord, SearchTargets,
+    ContactLabel, ContactProfile, ForwardOutcome, ForwardSelection, ForwardedLine, ForwardedRecord,
+    SearchTargets,
 };
 use chat::{Draft, Message};
 pub use chat::{

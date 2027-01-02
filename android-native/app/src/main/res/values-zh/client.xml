@@ -361,4 +361,6 @@
     <string name="contact_reopen_scope">重新打开会同步到关联设备，无法恢复已清空的记录或取消本机单独设置的隐藏。没有记录的联系人可能只在附近在线时显示。</string>
     <string name="contact_unhide">在本机取消隐藏</string>
     <string name="contact_none">此列表中没有联系人</string>
+    <string name="search_contacts">搜索联系人</string>
+    <string name="search_contacts_hint">可按名字、私人备注或账号 ID 查找联系人，也能找到尚未聊过天的附近联系人。</string>
 </resources>

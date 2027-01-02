@@ -219,7 +219,7 @@ internal fun Welcome(
 @Composable
 internal fun Home(
     ui: PhoneState, phone: PhoneModel, theme: AppTheme,
-    nearby: () -> Unit,
+    nearby: () -> Unit, chooseGroupPhoto: () -> Unit,
 ) {
     val me = ui.me ?: return
     val groups = phone.groups.view
@@ -236,7 +236,7 @@ internal fun Home(
     if (groups?.id != null) {
         key(ui.lockGeneration, groups.id) {
             GroupChat(groups, phone.groups, phone.forwarding, phone.files, phone.clipboard, phone.timers,
-                phone.reveals, phone.localHistory, ui.network == NetworkState.Active)
+                phone.reveals, phone.localHistory, ui.network == NetworkState.Active, chooseGroupPhoto)
         }
         return
     }

@@ -10,7 +10,7 @@ pub use calls::{CallDispatch, DirectSignal, IncomingCallSignal};
 pub(crate) mod attachments;
 pub use actions::{ReactionCount, ReactionCounts};
 mod contacts;
-pub use contacts::ContactLabel;
+pub use contacts::{ContactLabel, ContactProfile};
 mod directory;
 mod expiry;
 pub(crate) use expiry::TextTimers;

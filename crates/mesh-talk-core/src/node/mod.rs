@@ -121,7 +121,7 @@ mod group_file_delivery;
 mod group_file_delivery_tests;
 mod group_metadata;
 mod join_history;
-pub use group_metadata::{ChannelMetadata, ChannelMetadataValue};
+pub use group_metadata::{ChannelMetadata, ChannelMetadataDispatch, ChannelMetadataValue};
 pub(crate) mod lifecycle;
 pub(crate) mod linking;
 pub(crate) mod media_store;

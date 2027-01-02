@@ -361,4 +361,6 @@
     <string name="contact_reopen_scope">Reopening applies to linked devices. It cannot recover cleared history or undo a separate hide on this phone. Empty chats may only appear when the contact is nearby.</string>
     <string name="contact_unhide">Unhide on this phone</string>
     <string name="contact_none">No contacts in this list</string>
+    <string name="search_contacts">Search contacts</string>
+    <string name="search_contacts_hint">Find a contact by name, private nickname or account ID. Nearby contacts can appear before your first chat.</string>
 </resources>

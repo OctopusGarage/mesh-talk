@@ -58,4 +58,19 @@
     <string name="group_mute">Solo avisar si me mencionan en este teléfono</string>
     <string name="group_unmute">Activar avisos en este teléfono</string>
     <string name="group_muted">Solo menciones · %1$d sin leer</string>
+    <string name="group_information">Foto y anuncio del grupo</string>
+    <string name="group_photo">Foto del grupo</string>
+    <string name="group_announcement">Anuncio del grupo</string>
+    <string name="group_announcement_edit">Escribir o editar anuncio</string>
+    <string name="group_announcement_remove">Eliminar anuncio</string>
+    <string name="group_announcement_none">Todavía no hay anuncios</string>
+    <string name="group_announcement_removed">Anuncio eliminado</string>
+    <string name="group_previous">Cambios anteriores</string>
+    <string name="group_content_scope">Los miembros del grupo verán el cambio. Puede sincronizarse al volver a conectarte.</string>
+    <string name="group_content_pending">La información del grupo aún no está disponible.</string>
+    <string name="group_content_changed">No se pudo confirmar el cambio. Abre los ajustes del grupo y revisa la versión actual antes de volver a intentarlo.</string>
+    <string name="group_content_remove">¿Eliminar este contenido para todo el grupo?</string>
+    <string name="group_content_bytes">%1$d / 4096 bytes</string>
+    <string name="group_preview">Vista previa</string>
+    <string name="group_publish">Publicar</string>
 </resources>

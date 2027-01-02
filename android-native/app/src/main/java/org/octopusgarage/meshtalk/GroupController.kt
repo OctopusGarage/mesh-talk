@@ -7,6 +7,18 @@ import uniffi.mesh_talk_mobile.*
 
 internal val GroupRole.active get() = this == GroupRole.MEMBER || this == GroupRole.OWNER
 internal val GroupRole.readable get() = this != GroupRole.INVITED && this != GroupRole.UNKNOWN
+
+// A selected offline group can need several checkpoint phases. Yield the
+// session dispatcher between steps and leave long backlogs to explicit retry.
+internal suspend fun advanceMembership(
+    info: GroupInfo, current: () -> Boolean, step: suspend () -> Boolean,
+): Boolean {
+    if (info.role != GroupRole.UNKNOWN || info.route != GroupRoute.RECONCILING) return false
+    var turns = 0
+    while (turns < 8 && current() && step()) turns++
+    return turns > 0 && current()
+}
+
 internal val OperationState.terminal get() = this == OperationState.COMMITTED ||
     this == OperationState.CANCELLED || this == OperationState.REJECTED
 
@@ -22,6 +34,7 @@ internal data class GroupView(
     val sampledAt: Long = 0L,
     val id: String? = null,
     val info: GroupInfo? = null,
+    val metadata: GroupMetadata? = null,
     val timeline: Timeline = Timeline(),
     val editor: Composer? = null,
     val changed: Boolean = false,
@@ -41,8 +54,13 @@ internal data class GroupView(
         return sampledAt + remaining.toLong()
     }
 
-    fun updated(info: GroupInfo, page: Timeline, initial: Composer?, work: List<GroupStatus>, status: GroupStatus?) =
-        copy(info = info, timeline = page, loading = false, pending = work, last = status,
+    fun updated(
+        info: GroupInfo, page: Timeline, initial: Composer?, work: List<GroupStatus>, status: GroupStatus?,
+        shared: GroupMetadata? = null,
+    ) = copy(info = info, timeline = page, loading = false, pending = work, last = status,
+            metadata = shared?.takeIf {
+                it.group == id && id == info.id && info.role.active && info.temporary == null
+            },
             editor = when {
                 info.role.active -> editor ?: initial
                 info.role == GroupRole.UNKNOWN -> editor
@@ -62,6 +80,7 @@ internal class GroupController(
 ) {
     var view by mutableStateOf<GroupView?>(null)
         private set
+    val photos = GroupPhotos(this)
     private var revision = 0L
     private var save: Job? = null
     private var creating: MobileGroupCreation? = null
@@ -70,6 +89,7 @@ internal class GroupController(
     }
 
     private fun select(next: GroupView?) {
+        photos.dismiss()
         revision++
         save?.cancel()
         save = null
@@ -94,6 +114,7 @@ internal class GroupController(
     }
 
     fun reset(): GroupEdit? {
+        photos.lock()
         val draft = view?.unsaved
         val task = creating
         creating = null
@@ -144,9 +165,14 @@ internal class GroupController(
                 if (valid(owner, version)) view = here.copy(page = groups, sampledAt = sampled, loading = false, error = null)
                 return
             }
+            val start = SystemClock.elapsedRealtime()
+            val initial = withContext(io) { owner.groupInfo(id) }
+            val advanced = advanceMembership(initial, { valid(owner, version) }) {
+                withContext(io) { owner.advanceOfflineGroup(id) }
+            }
+            if (!valid(owner, version)) return
             val next = withContext(io) {
-                val start = SystemClock.elapsedRealtime()
-                val info = owner.groupInfo(id)
+                val info = if (advanced) owner.groupInfo(id) else initial
                 val timeline = if (info.role.readable) {
                     here.timeline.load { owner.groupHistory(id, it) }
                 } else Timeline()
@@ -160,7 +186,12 @@ internal class GroupController(
                     pending.find { it.id == known.id }
                         ?: if (known.state.terminal || pending.size >= 32) known else owner.groupOperation(id, known.id)
                 }
-                here.updated(info, timeline, draft, pending, latest)
+                // Only the open, non-temporary group requests shared content.
+                // An unavailable projection must not replace or block chat.
+                val metadata = if (info.role.active && info.temporary == null) {
+                    try { owner.groupMetadata(id) } catch (_: MobileException) { null }
+                } else null
+                here.updated(info, timeline, draft, pending, latest, metadata)
                     .copy(sampledAt = if (info.temporary == null) 0L else start)
             }
             if (valid(owner, version)) {
@@ -177,7 +208,7 @@ internal class GroupController(
                 return
             }
             view = view?.copy(
-                info = null, timeline = Timeline(), loading = false, error = R.string.group_failed,
+                info = null, metadata = null, timeline = Timeline(), loading = false, error = R.string.group_failed,
                 editor = if (here.info?.temporary != null) null else view?.editor,
             )
         }
@@ -341,6 +372,17 @@ internal class GroupController(
                     view = view?.copy(editor = draft?.copy(requestId = request, expiresAtMs = deadline), changed = false)
                 }
             }
+        }
+    }
+
+    suspend fun publish(update: GroupUpdate): Boolean {
+        val owner = session() ?: return false
+        val here = view ?: return false
+        if (here.id != update.group || here.saving || !update.current(here.metadata)) return false
+        return try {
+            read { it.publishGroupUpdate(update) } != null
+        } finally {
+            if (session() === owner) wake(owner)
         }
     }
 

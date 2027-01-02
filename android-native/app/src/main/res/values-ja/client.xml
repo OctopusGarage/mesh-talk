@@ -361,4 +361,6 @@
     <string name="contact_reopen_scope">リンク済みの端末でも再開します。消去した履歴は復元されず、この端末の非表示設定は変わりません。履歴のない相手は近くにいるときだけ表示される場合があります。</string>
     <string name="contact_unhide">この端末で再表示</string>
     <string name="contact_none">この一覧に連絡先はありません</string>
+    <string name="search_contacts">連絡先を検索</string>
+    <string name="search_contacts_hint">名前、個人用のニックネーム、アカウント ID で検索できます。まだチャットしていない近くの人も見つかります。</string>
 </resources>

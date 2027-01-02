@@ -25,6 +25,13 @@ import uniffi.mesh_talk_mobile.Person
 
 internal data class ChatMatch(val peer: Person, val query: String, val matches: MessageMatches)
 internal data class SearchCut(val next: String?)
+internal data class SearchHit(val peer: Person, val chat: ChatMatch? = null)
+
+internal fun Person.matchesContact(input: String): Boolean {
+    val term = input.trim()
+    return term.isNotEmpty() && (name.contains(term, true) ||
+        originalName.contains(term, true) || accountId.contains(term, true))
+}
 
 @Composable
 internal fun SearchChats(phone: PhoneModel, own: String, back: () -> Unit) {
@@ -37,37 +44,53 @@ internal fun SearchChats(phone: PhoneModel, own: String, back: () -> Unit) {
     var turn by remember { mutableLongStateOf(0L) }
     var busy by remember { mutableStateOf(false) }
     var cut by remember { mutableStateOf<SearchCut?>(null) }
-    val results = remember(turn) { mutableStateListOf<ChatMatch>() }
+    var contacts by remember { mutableStateOf(false) }
+    val titleId = if (contacts) R.string.search_contacts else R.string.search_chats
+    val results = remember(turn) { mutableStateListOf<SearchHit>() }
 
+    fun start(value: String) {
+        query = value
+        pages = listOf(null)
+        cut = null
+        busy = false
+        turn++
+    }
     fun submit() {
         if (input.isBlank()) return
         focus.clearFocus()
-        query = input
-        pages = listOf(null)
-        cut = null
-        turn++
+        start(input)
     }
     LaunchedEffect(turn) {
         if (query.isBlank()) return@LaunchedEffect
         busy = true
         cut = null
-        cut = phone.searchChats(query, pages.last()) { results.add(it) }
+        cut = phone.searchChats(query, pages.last(), contacts) { results.add(it) }
         busy = false
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back_chats)) }
             OutlinedTextField(value = input, onValueChange = {
-                if (it.length <= 4096 && it.toByteArray().size <= 4096) input = it
+                if (it.length <= 4096 && it.toByteArray().size <= 4096) {
+                    input = it
+                    if (query.isNotEmpty() && query != it) start("")
+                }
             }, modifier = Modifier.weight(1f), singleLine = true,
-                label = { Text(stringResource(R.string.search_chats)) },
+                label = { Text(stringResource(titleId)) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { submit() }))
             IconButton(enabled = input.isNotBlank(), onClick = ::submit) {
-                Icon(Icons.Default.Search, stringResource(R.string.search_chats))
+                Icon(Icons.Default.Search, stringResource(titleId))
             }
         }
-        Text(stringResource(R.string.search_chats_hint), color = colors.muted_foreground,
+        Box(Modifier.padding(horizontal = 16.dp)) {
+            ChoiceRow(stringResource(R.string.search_contacts), contacts, true) {
+                contacts = it
+                if (input.isNotBlank()) submit()
+                else start("")
+            }
+        }
+        Text(stringResource(if (contacts) R.string.search_contacts_hint else R.string.search_chats_hint), color = colors.muted_foreground,
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (!busy && cut != null && results.isEmpty()) {
@@ -79,15 +102,25 @@ internal fun SearchChats(phone: PhoneModel, own: String, back: () -> Unit) {
                     val peer = hit.peer
                     val self = peer.accountId == own
                     val title = if (self) stringResource(R.string.message_self) else peer.name
-                    Row(Modifier.fillMaxWidth().clickable { phone.open(peer, hit) }.padding(16.dp),
+                    Row(Modifier.fillMaxWidth().clickable { phone.open(peer, hit.chat) }.padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Avatar(title, peer.nearby, self)
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(peer.accountId.take(10), style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground)
+                            if (hit.chat == null && peer.originalName != title) {
+                                Text(peer.originalName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(if (hit.chat == null) peer.accountId else peer.accountId.take(10),
+                                style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground)
                         }
-                        Text(hit.matches.ids.size.toString() + if (hit.matches.truncated) "+" else "", color = colors.primary)
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.jump_to_message))
+                        val found = hit.chat?.matches
+                        if (found != null) {
+                            Text(found.ids.size.toString() + if (found.truncated) "+" else "", color = colors.primary)
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.jump_to_message))
+                        } else {
+                            if (peer.nearby) Text(stringResource(R.string.nearby), color = colors.primary)
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, null)
+                        }
                     }
                     HorizontalDivider()
                 }

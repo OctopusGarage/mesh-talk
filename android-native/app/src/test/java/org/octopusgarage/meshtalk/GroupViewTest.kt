@@ -1,11 +1,29 @@
 package org.octopusgarage.meshtalk
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import uniffi.mesh_talk_mobile.*
 
 class GroupViewTest {
     private fun info(role: GroupRole) = GroupInfo("group", "Trip", role, GroupRoute.LOCAL, 0u, false, 0u, null, null)
+
+    @Test fun onlyTheCurrentSelectionCanAdvanceBoundedMembershipWork() = runBlocking {
+        var turns = 0
+        val pending = info(GroupRole.UNKNOWN).copy(route = GroupRoute.RECONCILING)
+        for (role in listOf(GroupRole.OWNER, GroupRole.INVITED, GroupRole.LEFT)) {
+            assertFalse(advanceMembership(pending.copy(role = role), { true }) { error("known role") })
+        }
+        assertFalse(advanceMembership(pending, { true }) { false })
+        assertTrue(advanceMembership(pending, { true }) { ++turns < 3 })
+        assertEquals(3, turns)
+        turns = 0
+        assertFalse(advanceMembership(pending, { turns == 0 }) { turns++; true })
+        assertEquals(1, turns)
+        turns = 0
+        assertTrue(advanceMembership(pending, { true }) { turns++; true })
+        assertEquals(8, turns)
+    }
 
     @Test fun temporaryGroupsUseOneDeadlineAndNeverStageAnAccountDraft() {
         val regular = info(GroupRole.OWNER)
@@ -52,6 +70,22 @@ class GroupViewTest {
         assertNull(removed.editor)
         assertNull(removed.unsaved)
         assertFalse(removed.changed)
+    }
+
+    @Test fun onlyFreshGroupInformationForAnActiveRoleCanEnterTheSelectedView() {
+        val active = info(GroupRole.OWNER)
+        val shared = GroupMetadata("group", "owner", "phone", true, false,
+            null, false, GroupMetadataValue("v", "notice", "alice", 1uL), false, emptyList())
+        val before = GroupView(id = "group", info = active, metadata = shared)
+        fun next(group: GroupInfo, value: GroupMetadata?) =
+            before.updated(group, Timeline(), null, emptyList(), null, value).metadata
+        assertEquals(shared, next(active, shared))
+        assertNull(next(active, null))
+        assertNull(next(active, shared.copy(group = "other")))
+        for (role in listOf(GroupRole.INVITED, GroupRole.UNKNOWN, GroupRole.LEFT, GroupRole.DISSOLVED)) {
+            assertNull(next(info(role), shared))
+        }
+        assertNull(next(active.copy(temporary = TemporaryWindow(false, null, 10000uL, 10000uL, 600uL)), shared))
     }
 
     @Test fun waitingForAnotherDeviceIsNotACompletedSend() {

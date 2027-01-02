@@ -58,4 +58,19 @@
     <string name="group_mute">この端末では自分宛のメンションのみ通知</string>
     <string name="group_unmute">この端末でミュートを解除</string>
     <string name="group_muted">メンションのみ通知 · 未読 %1$d 件</string>
+    <string name="group_information">グループ写真とお知らせ</string>
+    <string name="group_photo">グループ写真</string>
+    <string name="group_announcement">グループのお知らせ</string>
+    <string name="group_announcement_edit">お知らせを作成・編集</string>
+    <string name="group_announcement_remove">お知らせを削除</string>
+    <string name="group_announcement_none">お知らせはありません</string>
+    <string name="group_announcement_removed">お知らせは削除されました</string>
+    <string name="group_previous">以前の変更</string>
+    <string name="group_content_scope">変更はグループのメンバーに共有されます。再接続時に同期できます。</string>
+    <string name="group_content_pending">グループ情報はまだ利用できません。</string>
+    <string name="group_content_changed">更新を確認できませんでした。グループ設定を開き直し、現在の内容を確認してから再試行してください。</string>
+    <string name="group_content_remove">グループの全員からこの内容を削除しますか？</string>
+    <string name="group_content_bytes">%1$d / 4096 バイト</string>
+    <string name="group_preview">プレビュー</string>
+    <string name="group_publish">公開</string>
 </resources>

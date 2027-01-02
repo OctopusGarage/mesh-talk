@@ -70,6 +70,14 @@ class MainActivity : ComponentActivity() {
         if (it) scanForDevices() else phone.permissionDenied()
     }
 
+    private val groupPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) {
+        phone.groups.photos.receive(it, phone.state.value.me)
+    }
+
+    private fun chooseGroupPhoto() {
+        groupPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+
     private fun scanForDevices() {
         val state = phone.state.value
         val entry = state.entry ?: return
@@ -189,7 +197,7 @@ class MainActivity : ComponentActivity() {
                                     val screens = rememberSaveableStateHolder()
                                     if (state.peer != null) Conversation(state, phone)
                                     else screens.SaveableStateProvider(identity.deviceId) {
-                                        Home(state, phone, theme, ::enableNearby)
+                                        Home(state, phone, theme, ::enableNearby, ::chooseGroupPhoto)
                                     }
                                 }
                             }

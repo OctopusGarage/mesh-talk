@@ -822,9 +822,12 @@ async fn owner_metadata_revisions_preserve_other_fields_and_clear_tombstones() {
     )
     .unwrap();
     let channel = node.create_channel("metadata", vec![]).await.unwrap();
-    node.set_channel_announcement_if(channel, Some("Welcome\nMembers"), None, |commit| commit())
-        .await
+    // A phone may lose its participant after durable acceptance but
+    // before the first network attempt. The revision must already exist.
+    let dispatch = node
+        .accept_channel_announcement_if(channel, Some("Welcome\nMembers"), None, |commit| commit())
         .unwrap();
+    drop(dispatch);
     let first = metadata(&node, channel).announcement.unwrap();
     assert_eq!(first.content.as_deref(), Some("Welcome\nMembers"));
     assert!(

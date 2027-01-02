@@ -268,7 +268,7 @@ impl State {
         })
     }
 
-    fn search_targets(&mut self, first: Option<String>) -> Result<SearchTargets> {
+    fn search_targets(&mut self, first: Option<String>, contacts: bool) -> Result<SearchTargets> {
         self.load_visibility()?;
         self.history_contacts()?;
         self.contacts.labels.refresh(&self.node);
@@ -282,21 +282,50 @@ impl State {
             None => String::new(),
         };
         let mut ids = Vec::with_capacity(PAGE + 1);
-        if start.is_empty() {
-            ids.push(own.clone());
-        }
+        let pending = if contacts {
+            self.node.refresh_call_activity(&mut self.contacts.calls);
+            self.index_drafts()?;
+            self.pending_contacts()?
+        } else {
+            if start.is_empty() {
+                ids.push(own.clone());
+            }
+            BTreeSet::new()
+        };
+        // The smallest page of a union is contained in the smallest page
+        // of each input. Resolve names only after merging and deduplicating.
         let take = PAGE + 1 - ids.len();
-        ids.extend(
-            self.contacts
-                .history
-                .as_ref()
-                .expect("history loaded")
-                .1
-                .range(start..)
-                .filter(|(id, _)| **id != own && !self.contacts.visibility.excludes(id))
-                .take(take)
-                .map(|(id, _)| id.clone()),
-        );
+        let eligible = |id: &&String| **id != own && !self.contacts.visibility.excludes(id);
+        let history = &self.contacts.history.as_ref().expect("history loaded").1;
+        let mut candidates: BTreeSet<&String> = history
+            .range(start.clone()..)
+            .map(|(id, _)| id)
+            .filter(eligible)
+            .take(take)
+            .collect();
+        if contacts {
+            let drafts = &self.contacts.drafts.as_ref().expect("drafts loaded").1;
+            for index in [drafts, &pending] {
+                candidates.extend(index.range(start.clone()..).filter(eligible).take(take));
+            }
+            candidates.extend(
+                self.contacts
+                    .calls
+                    .clocks()
+                    .range(start.clone()..)
+                    .map(|(id, _)| id)
+                    .filter(eligible)
+                    .take(take),
+            );
+            candidates.extend(
+                nearby
+                    .range(start..)
+                    .map(|(id, _)| id)
+                    .filter(eligible)
+                    .take(take),
+            );
+        }
+        ids.extend(candidates.into_iter().take(take).cloned());
         let next = (ids.len() > PAGE).then(|| ids.pop().unwrap());
         let none = BTreeSet::new();
         let people = ids
@@ -425,7 +454,13 @@ impl MobileSession {
     /// A stable key page, independent of changing chat activity. Reading
     /// search targets never acknowledges or materializes a reception page.
     pub fn search_targets(&self, first: Option<String>) -> Result<SearchTargets> {
-        self.access(|s, _| s.search_targets(first))
+        self.access(|s, _| s.search_targets(first, false))
+    }
+
+    /// Include contacts without messages, but never expose a draft or
+    /// turn a search result into a delivery route.
+    pub fn contact_targets(&self, first: Option<String>) -> Result<SearchTargets> {
+        self.access(|s, _| s.search_targets(first, true))
     }
 
     pub fn inbox_page(

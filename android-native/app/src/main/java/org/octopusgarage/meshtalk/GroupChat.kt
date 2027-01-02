@@ -58,7 +58,7 @@ private data class Confirm(val action: GroupAction, val member: GroupMember? = n
 internal fun GroupChat(
     ui: GroupView, groups: GroupController, forwarding: ForwardController,
     files: AttachmentController, clipboard: MessageClipboard, timers: TextTimers,
-    reveals: ProtectedMessages, history: LocalHistory, online: Boolean,
+    reveals: ProtectedMessages, history: LocalHistory, online: Boolean, chooseGroupPhoto: () -> Unit,
 ) {
     val colors = LocalMeshColors.current
     val info = ui.info
@@ -125,8 +125,18 @@ internal fun GroupChat(
     var confirm by remember(info?.role) { mutableStateOf<Confirm?>(null) }
     var reload by remember { mutableStateOf(false) }
     var searching by remember(info?.role) { mutableStateOf(false) }
+    var details by remember(info?.role) { mutableStateOf(false) }
+    val photo = groups.photos.returned
+    val shared = info?.takeIf { it.role.active && it.temporary == null }
+    val showingDetails = shared != null && (details || photo != null)
+    if (shared != null && showingDetails) key(photo, shared.role) {
+        GroupSettingsDialog(groups, shared.name, ui.metadata, photo, chooseGroupPhoto) {
+            groups.photos.dismiss()
+            details = false
+        }
+    }
 
-    if (info?.role?.readable == true && available && !searching && !menu && !members && record == null &&
+    if (info?.role?.readable == true && available && !searching && !menu && !members && !showingDetails && record == null &&
         confirm == null && !reload && picking == null && copying == null && forwardingId == null &&
         recalling == null && reveals.current == null && page.messages.any { it.unread }) {
         VisibleReads(info.id, page, list, groups::markVisible)
@@ -144,6 +154,11 @@ internal fun GroupChat(
         } else Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = groups::back, enabled = !ui.saving) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.groups))
+            }
+            if (shared != null && ui.metadata?.cover?.content != null) {
+                IconButton(enabled = available, onClick = { details = true }) {
+                    Portrait(ui.metadata.cover?.content, shared.name, R.string.group_photo, compact = true)
+                }
             }
             Column(Modifier.weight(1f)) {
                 Text(info?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.groups), style = MaterialTheme.typography.titleMedium,
@@ -165,6 +180,8 @@ internal fun GroupChat(
                         DropdownMenuItem(text = { Text(stringResource(R.string.group_members)) },
                             onClick = { menu = false; members = true })
                         if (info.temporary == null) {
+                            DropdownMenuItem(text = { Text(stringResource(R.string.group_information)) },
+                                onClick = { menu = false; details = true })
                             DropdownMenuItem(text = {
                                 Text(stringResource(if (info.muted) R.string.group_unmute else R.string.group_mute))
                             }, onClick = { menu = false; groups.toggleMute() })
@@ -186,6 +203,12 @@ internal fun GroupChat(
         }
         HorizontalDivider()
         info?.temporary?.let { TemporaryNotice(it, info.role == GroupRole.INVITED) }
+        if (!searching && shared != null) ui.metadata?.announcement?.content?.let { text ->
+            TextButton(enabled = available, onClick = { details = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.group_announcement) + " · " + text,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
         if (!searching) info?.firstUnread?.let { id ->
             TextButton(onClick = { groups.page(id) }, enabled = available) {
                 Text(stringResource(R.string.first_unread, info.unread.toInt()))
@@ -215,6 +238,11 @@ internal fun GroupChat(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 color = if (status.state == OperationState.REJECTED || status.state == OperationState.ATTENTION)
                     colors.destructive else colors.muted_foreground)
+        }
+        if (info?.role == GroupRole.UNKNOWN && ui.error == null) {
+            TextButton(onClick = groups::retry, enabled = available, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.try_again))
+            }
         }
         if (info?.role == GroupRole.INVITED) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

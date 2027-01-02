@@ -699,7 +699,12 @@ routes and large lists on hardware.
 ### Name and pin a contact
 
 Open a private conversation's account details to see the original name
-and full account ID. A nickname changes the title in Chats, Nearby and
+and full account ID. Read the selected account's signed profile once per
+opening for the published name, bio and image. Use the current legacy
+photo projection only when there is no signed profile. Honor an explicit
+clear. Ignore a late result after navigation, decode the portrait off the
+UI thread, and release it on dismissal. Browsing the directory never
+requests a page of portraits. A nickname changes the title in Chats, Nearby and
 search. Pinning changes the Chats order only. Neither choice can add a
 recipient, authorize delivery, advertise a nickname or grant presence.
 
@@ -756,6 +761,22 @@ identities per page. Removing one filter preserves the other. Check current
 ownership and removal state again before restoring. Reopening cannot
 recover erased history. Test a large personal index and idle cost after
 repeated restores on hardware.
+
+### Find contacts without searching messages
+
+Switch the chat search to **Search contacts** to match the displayed
+name, original name or account ID, including a case-insensitive substring.
+A search turn checks up to four pages of 48 accounts and shows at most 48
+matches. Continue from the first unexamined account. Read only eligible
+keys from chat, call, draft, pending and Nearby indexes. Each source can
+contribute at most a page plus a continuation key to the merge. Resolve
+names after deduplication. Skip the active account and excluded contacts.
+Opening a result uses normal chat admission and current presence checks.
+
+This path never requests message matches, materializes draft previews,
+acknowledges receptions or expands the forwarding audience. Retire the
+search when its query, mode, selected screen or local session changes.
+No idle work or durable search index is added.
 
 ### Browse conversations and follow replies
 
@@ -1259,6 +1280,16 @@ bounded recent window as private search and retains at most 200 exact IDs
 from this group. Recheck role, group ID, expiry and recall on each jump.
 Opening search, a result or a modal never records a read by itself.
 
+An offline append followed immediately by lock can leave the membership
+checkpoint behind the signed log. The directory keeps that row redacted.
+When the user opens it, advance only that group's existing Core checkpoint
+with up to eight steps per refresh. Each step uses the standard limit of
+64 rows, 512 edges and 8 MiB. Return the session dispatcher between steps,
+stop on a session or selection change and read the current role again before
+displaying anything. Offer **Try again** for longer backlogs. Directory
+listing, startup and idle time perform no extra replay. An online participant
+keeps its normal recovery worker.
+
 Use Core's channel draft key and compare the writer's observed version.
 Check that each proposed send ID belongs to this device before touching the
 draft. Save the operation ID with the submitted text. A retained receipt
@@ -1279,6 +1310,37 @@ window. A reaction can change without a new bubble or a general UI wake.
 Leave the group to release the visible window and selection. Measure large
 directories, encrypted-store reads, slow authorization and the return to idle
 on physical devices before enabling public distribution.
+
+### Publish group photos and announcements
+
+In a regular group, use **Group settings → Group photo and announcement**.
+The photo and current announcement also open this view from the chat.
+Follow the [shared publication rules](../help/topics/channels.md#group-announcements).
+Read only for the active conversation under the existing coalesced refresh.
+Keep these publications out of the directory and the message log projection.
+An unavailable field has an explicit retry. Do not present a pending value
+as an empty one, or retain the previous group's content after access changes.
+Temporary chats have no editor for these durable publications.
+
+The current owner can preview and confirm a field independently. Bind each
+write to the same profile, device, group and exact field revision, including
+a cleared field. Core rechecks membership, ownership, revision and content
+at the signed append. A linked phone can publish only when Core grants that
+device management authority. A successful return acknowledges local acceptance.
+Reserve an existing control slot before online admission and give the initial
+send to that participant. Offline admission starts no task. Closing a
+participant may cancel delivery without undoing the accepted change.
+
+The photo picker keeps a transient grant and a revision across a lock.
+On return, check the owner and device before reentering that group and
+the cover revision before decoding. Use the existing 8 MiB input and
+sampled image pipeline with a 256 px square and 32 KiB encoded limit.
+Never publish an account portrait or a private group photo implicitly.
+Announcements are plain text up to 4,096 UTF-8 bytes. The bridge returns
+only the current text. Up to 20 recent publication records retain revision,
+time and removal state. A previous change cannot reveal superseded content.
+Release the selected metadata and any editor on exit. Verify refresh cost,
+picker round trips, delayed keys and reconnection on hardware.
 
 ### Start and end temporary chats
 

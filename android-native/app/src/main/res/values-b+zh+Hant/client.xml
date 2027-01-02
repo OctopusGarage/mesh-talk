@@ -361,4 +361,6 @@
     <string name="contact_reopen_scope">重新開啟會同步到已連結的裝置，無法復原已清除的記錄或取消此手機單獨設定的隱藏。沒有記錄的聯絡人可能只在附近上線時顯示。</string>
     <string name="contact_unhide">在此手機取消隱藏</string>
     <string name="contact_none">此清單沒有聯絡人</string>
+    <string name="search_contacts">搜尋聯絡人</string>
+    <string name="search_contacts_hint">可依名字、私人暱稱或帳號 ID 尋找聯絡人，也能找到尚未交談的附近聯絡人。</string>
 </resources>

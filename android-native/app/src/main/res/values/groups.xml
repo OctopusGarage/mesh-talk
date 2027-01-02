@@ -58,4 +58,19 @@
     <string name="group_mute">Only notify me of mentions on this phone</string>
     <string name="group_unmute">Unmute on this phone</string>
     <string name="group_muted">Mentions only · %1$d unread</string>
+    <string name="group_information">Group photo and announcement</string>
+    <string name="group_photo">Group photo</string>
+    <string name="group_announcement">Group announcement</string>
+    <string name="group_announcement_edit">Write or edit announcement</string>
+    <string name="group_announcement_remove">Remove announcement</string>
+    <string name="group_announcement_none">No announcement yet</string>
+    <string name="group_announcement_removed">Announcement removed</string>
+    <string name="group_previous">Earlier changes</string>
+    <string name="group_content_scope">This change will be shared with group members. It can sync when you reconnect.</string>
+    <string name="group_content_pending">Group information is not available yet.</string>
+    <string name="group_content_changed">Could not confirm the update. Reopen group settings and check the current version before trying again.</string>
+    <string name="group_content_remove">Remove this for all group members?</string>
+    <string name="group_content_bytes">%1$d / 4096 bytes</string>
+    <string name="group_preview">Preview</string>
+    <string name="group_publish">Publish</string>
 </resources>

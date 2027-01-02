@@ -9,9 +9,13 @@ use mesh_talk_core::{
 };
 
 mod creation;
+mod metadata;
 mod operations;
 mod temporary;
 pub use creation::MobileGroupCreation;
+pub use metadata::{
+    AnnouncementChange, GroupField, GroupMetadata, GroupMetadataValue, GroupUpdate,
+};
 pub use operations::{GroupAction, GroupStatus, OperationState};
 pub use temporary::{TemporaryRule, TemporaryWindow};
 
@@ -261,6 +265,25 @@ impl MobileSession {
                 .find(|row| row.id == id)
                 .ok_or(MobileError::Unavailable)?;
             s.group_row(summary)?.ok_or(MobileError::Unavailable)
+        })
+    }
+
+    /// The running participant owns recovery while connected. An offline
+    /// selection can advance only an unresolved, locally visible group.
+    pub fn advance_offline_group(&self, group: String) -> Result<bool> {
+        let id = channel(&group)?;
+        self.access(|s, _| {
+            if s.lan.is_some()
+                || !matches!(
+                    s.group_access(id)?,
+                    Some((GroupRole::Unknown, GroupRoute::Reconciling))
+                )
+            {
+                return Ok(false);
+            }
+            s.node
+                .advance_selected_group_membership(id)
+                .map_err(unavailable)
         })
     }
 

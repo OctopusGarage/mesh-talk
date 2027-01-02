@@ -57,6 +57,18 @@
             "reference": "docs/architecture/android-client-design.md#hide-or-delete-a-contact"
           },
           {
+            "name": "Resolve public contact details only on the selected profile and retain the distinction between a signed name and a private nickname.",
+            "reference": "docs/architecture/android-client-design.md#name-and-pin-a-contact"
+          },
+          {
+            "name": "Find contact names and account IDs across the bounded directory without searching draft bodies, acknowledging receptions or expanding message and forwarding targets.",
+            "reference": "docs/architecture/android-client-design.md#find-contacts-without-searching-messages"
+          },
+          {
+            "name": "Read current group information only for an active regular group. Review the exact owner, device and independent revision before publishing shared content.",
+            "reference": "docs/architecture/android-client-design.md#publish-group-photos-and-announcements"
+          },
+          {
             "name": "An Android permission prompt may consume one leave hint. A background stop and a later Home press still lock.",
             "reference": "docs/requirements/android-client-readiness.md#native-account-acceptance"
           },

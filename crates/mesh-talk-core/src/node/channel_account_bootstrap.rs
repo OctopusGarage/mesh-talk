@@ -531,6 +531,29 @@ impl super::Node {
         let response = AccountGroupResponse::BindingTransitions { patches, next };
         Ok((response.encode().len() <= MAX_CONTROL).then_some(response))
     }
+    /// An offline host can advance the selected group's stale membership
+    /// without launching a participant. One call performs at most one normal
+    /// checkpoint step. A true result means work ran, never that access is
+    /// granted. Read the current account role again before exposing data.
+    pub fn advance_selected_group_membership(
+        &self,
+        channel: ConversationId,
+    ) -> Result<bool, LogError> {
+        let log = self.log.lock().expect("log lock not poisoned");
+        match self.account_group_projection_with_log(&log, channel) {
+            Ok(_) => Ok(false),
+            Err(LogError::StaleCursor) => {
+                self.channel_checkpoints.project_step(
+                    log.repository()?,
+                    &self.identity,
+                    channel,
+                )?;
+                Ok(true)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub(super) fn account_group_projection(
         &self,
         channel: ConversationId,

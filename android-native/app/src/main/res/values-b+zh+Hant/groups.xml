@@ -58,4 +58,19 @@
     <string name="group_mute">這支手機只在有人提及我時通知</string>
     <string name="group_unmute">在這支手機取消靜音</string>
     <string name="group_muted">只通知提及我的訊息 · %1$d 則未讀</string>
+    <string name="group_information">群組相片與公告</string>
+    <string name="group_photo">群組相片</string>
+    <string name="group_announcement">群組公告</string>
+    <string name="group_announcement_edit">撰寫或編輯公告</string>
+    <string name="group_announcement_remove">刪除公告</string>
+    <string name="group_announcement_none">尚無公告</string>
+    <string name="group_announcement_removed">公告已刪除</string>
+    <string name="group_previous">先前的變更</string>
+    <string name="group_content_scope">此變更對群組成員可見，重新連線後即可同步。</string>
+    <string name="group_content_pending">群組資訊暫時無法使用。</string>
+    <string name="group_content_changed">無法確認更新。請重新開啟群組設定，核對目前版本後再試。</string>
+    <string name="group_content_remove">要為所有群組成員移除此內容嗎？</string>
+    <string name="group_content_bytes">%1$d / 4096 位元組</string>
+    <string name="group_preview">預覽</string>
+    <string name="group_publish">發佈</string>
 </resources>

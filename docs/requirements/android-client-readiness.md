@@ -80,7 +80,14 @@ applies only to the paired PWA. All Android release gates remain open.
   Repeat with a disconnected sibling and a pending send.
 - Run `tests::contacts::`, `contact::tests::`, `favorites::batch_tests::` and
   `contact_edits_follow_explicit_sibling_consent_without_history`.
-  Pin a later-page contact, change its nickname offline and restart.
+  Run `a_contact_card_uses_signed_profile_fields`. Verify the published
+  photo, bio and name separately from a private nickname and check a
+  stale result after a lock. Pin a later-page contact, change its
+  nickname offline and restart. Run `SearchChatsTest`. Look up a nearby
+  account before the first chat, a later-page draft by account ID, a
+  nickname and a public name. Verify the draft body cannot match. Change
+  search mode, hide the account and repeat. Check that selecting a
+  message result still jumps to its exact target.
   Verify the original identity remains visible, the saved pin stays below
   Message Yourself and no draft-only recipient gains a route. Enable
   Contacts on both devices while History stays off. Check an edit and a
@@ -114,6 +121,14 @@ applies only to the paired PWA. All Android release gates remain open.
   clears only the group receipt and that a recalled match disappears.
   Verify `paused_group_assistance_reports_authorized_have_without_offering_payloads`
   for authorized inventory, excluded bodies and outsider isolation.
+- Run `group_metadata_uses_owner`, Core's `node::group_metadata::tests::`,
+  `current_group_metadata_crosses_real_tcp_after_owner_goes_offline`,
+  `GroupMetadataTest`, `GroupViewTest` and
+  `privateAppearanceAndProfileSurviveLockWithNoNetwork`. Publish and
+  remove the photo and announcement independently. Test a member, a
+  stale owner, a changed field during preview, a picker returning after
+  account switch and a delayed key. Check that previous entries never
+  show superseded content and a cleared revision survives reopening.
 - Run `muting_preserves_group_unread_and_only_alerts_for_explicit_mentions`,
   `chat::unread::snapshot::tests::`, the shared `mentions::tests::` and
   desktop `events::notification_policy_tests::`. Distinguish ordinary
@@ -314,6 +329,13 @@ five minutes leaves the input intact until Send.
 | Open an older encrypted pending send after an interrupted upgrade. Try the wrong device and password. | Old requests retain the body, ID, reply, preparation time and draft revision with no deadline. Failed validation leaves the original bytes intact. |
 
 ### Group conversations
+
+Run `GroupViewTest` and
+`group_metadata_uses_owner_revisions_and_keeps_removal_after_unlock`.
+Clear the cover offline, lock immediately and reopen with discovery off.
+The directory must hide an unresolved name. Opening the group must recover
+the current role and both independent removal records. Check that leaving
+the chat stops preparation and that an old editor cannot republish its text.
 
 Run `GroupMentionsTest` and, on a dedicated API 33+ emulator, pass
 `-e editorFixture isolated -e class org.octopusgarage.meshtalk.ChatEditorDeviceTest`

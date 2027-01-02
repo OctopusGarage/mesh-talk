@@ -18,6 +18,25 @@ fn visible_in(phone: &MobileSession, id: &str, nearby: bool) -> bool {
     page.people.iter().any(|p| p.account_id == id)
 }
 
+// A sibling can advance the account-wide history revision while a review
+// is open. Simulate reopening it only when the exact chat tail is unchanged.
+// A conflict without a newer revision is a failure, not a reason to retry.
+#[track_caller]
+fn confirm_current(phone: &MobileSession, peer: &str, action: fn() -> ContactChange) {
+    let mut shown = review(phone, peer);
+    wait_for(|| match phone.change_contact(shown.clone(), action()) {
+        Ok(()) => true,
+        Err(MobileError::Conflict) => {
+            let next = review(phone, peer);
+            assert_eq!(next.latest_id, shown.latest_id);
+            assert_ne!(next.history_revision, shown.history_revision);
+            shown = next;
+            false
+        }
+        Err(error) => panic!("unexpected contact change failure: {error:?}"),
+    });
+}
+
 #[test]
 fn contact_visibility_hiding_is_local_and_linked_removal_outlives_discovery() {
     let a = tempfile::tempdir().unwrap();
@@ -71,13 +90,28 @@ fn contact_visibility_hiding_is_local_and_linked_removal_outlives_discovery() {
             .is_err()
     );
     assert!(visible_in(&phone, &peer, true));
-    phone
-        .change_contact(review(&phone, &peer), ContactChange::Hide)
-        .unwrap();
+    let directory = phone.contact_targets(None).unwrap();
+    assert_eq!(
+        directory
+            .people
+            .iter()
+            .filter(|p| p.account_id == peer)
+            .count(),
+        1
+    );
+    confirm_current(&phone, &peer, || ContactChange::Hide);
     assert!(!visible_in(&phone, &peer, true));
     assert!(!visible_in(&phone, &peer, false));
     let suppressed = phone.inbox_page(false, None, Some(peer.clone())).unwrap();
     assert!(suppressed.selected_excluded && suppressed.selected.is_none());
+    assert!(
+        phone
+            .contact_targets(None)
+            .unwrap()
+            .people
+            .iter()
+            .all(|p| p.account_id != peer)
+    );
     assert!(visible_in(&desktop, &peer, false));
     assert!(
         !phone
@@ -105,9 +139,7 @@ fn contact_visibility_hiding_is_local_and_linked_removal_outlives_discovery() {
         Err(MobileError::Conflict)
     ));
     assert_eq!(phone.history(peer.clone(), 3).unwrap().len(), 2);
-    phone
-        .change_contact(review(&phone, &peer), ContactChange::Delete)
-        .unwrap();
+    confirm_current(&phone, &peer, || ContactChange::Delete);
     wait_for(|| !visible_in(&desktop, &peer, false));
     for device in [&phone, &desktop] {
         observe(device, &other);
@@ -128,9 +160,7 @@ fn contact_visibility_hiding_is_local_and_linked_removal_outlives_discovery() {
     assert!(phone.restore_contact(old).is_err());
     assert_eq!(phone.history(peer.clone(), 4).unwrap().len(), 3);
     wait_for(|| desktop.history(peer.clone(), 4).unwrap().len() == 3);
-    phone
-        .change_contact(review(&phone, &peer), ContactChange::DeleteAndClear)
-        .unwrap();
+    confirm_current(&phone, &peer, || ContactChange::DeleteAndClear);
     wait_for(|| {
         !visible_in(&desktop, &peer, false) && desktop.history(peer.clone(), 4).unwrap().is_empty()
     });

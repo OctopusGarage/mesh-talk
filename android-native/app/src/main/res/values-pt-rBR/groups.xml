@@ -58,4 +58,19 @@
     <string name="group_mute">Neste celular, avisar só quando me mencionarem</string>
     <string name="group_unmute">Ativar avisos neste celular</string>
     <string name="group_muted">Só menções · %1$d não lidas</string>
+    <string name="group_information">Foto e aviso do grupo</string>
+    <string name="group_photo">Foto do grupo</string>
+    <string name="group_announcement">Aviso do grupo</string>
+    <string name="group_announcement_edit">Escrever ou editar aviso</string>
+    <string name="group_announcement_remove">Excluir aviso</string>
+    <string name="group_announcement_none">Ainda não há avisos</string>
+    <string name="group_announcement_removed">Aviso excluído</string>
+    <string name="group_previous">Alterações anteriores</string>
+    <string name="group_content_scope">Os membros do grupo verão a alteração. O app pode sincronizá-la quando você se reconectar.</string>
+    <string name="group_content_pending">As informações do grupo ainda não estão disponíveis.</string>
+    <string name="group_content_changed">Não foi possível confirmar a alteração. Reabra as configurações do grupo e confira a última versão antes de tentar de novo.</string>
+    <string name="group_content_remove">Remover este conteúdo para todo o grupo?</string>
+    <string name="group_content_bytes">%1$d / 4096 bytes</string>
+    <string name="group_preview">Prévia</string>
+    <string name="group_publish">Publicar</string>
 </resources>

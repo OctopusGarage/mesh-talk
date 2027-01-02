@@ -926,6 +926,69 @@ fn offline_self_reaction_and_recall_leave_independent_copies_alone() {
 }
 
 #[test]
+fn a_contact_card_uses_signed_profile_fields_and_keeps_the_private_label_separate() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let phone = create(&a, "Reader");
+    let peer = create(&b, "Writer");
+    let id = peer.identity().unwrap().account_id;
+    let me = phone.identity().unwrap().account_id;
+    let mut public = peer.my_profile().unwrap();
+    public.display_name = "Ada".into();
+    public.bio = "Coffee\n协作".into();
+    public.avatar = Some("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==".into());
+    let saved = peer.save_my_profile(public).unwrap();
+    assert!(phone.contact_profile(id.clone()).is_err());
+    assert!(phone.contact_profile("invalid".into()).is_err());
+    visible(&phone);
+    visible(&peer);
+    observe(&phone, &peer);
+    observe(&peer, &phone);
+    peer.send(me, "hello".into(), None, "c9".repeat(32))
+        .unwrap();
+    wait_for(|| {
+        phone
+            .history(id.clone(), 1)
+            .is_ok_and(|rows| !rows.is_empty())
+    });
+    wait_for(|| {
+        phone
+            .contact_profile(id.clone())
+            .is_ok_and(|p| p.bio == saved.bio && p.avatar == saved.avatar)
+    });
+    let selected = phone
+        .inbox_page(false, None, Some(id.clone()))
+        .unwrap()
+        .selected
+        .unwrap();
+    phone
+        .edit_contact(id.clone(), selected.label.unwrap(), true, "My label".into())
+        .unwrap();
+    phone.disconnect().unwrap();
+    let card = phone.contact_profile(id.clone()).unwrap();
+    assert_eq!(card.account_id, id);
+    assert_eq!(card.display_name.as_deref(), Some("Ada"));
+    assert_eq!(card.bio, saved.bio);
+    assert_eq!(card.avatar, saved.avatar);
+    assert_eq!(
+        phone
+            .inbox_page(false, None, Some(id.clone()))
+            .unwrap()
+            .selected
+            .unwrap()
+            .name,
+        "My label"
+    );
+    phone.lock().unwrap();
+    assert!(matches!(
+        phone.contact_profile(id.clone()),
+        Err(MobileError::Locked)
+    ));
+    let offline = MobileSession::open(root(&a), PASSWORD.into(), None).unwrap();
+    assert_eq!(offline.contact_profile(id).unwrap(), card);
+}
+
+#[test]
 fn contact_edits_follow_explicit_sibling_consent_without_history() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();

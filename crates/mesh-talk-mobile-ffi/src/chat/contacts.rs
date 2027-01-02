@@ -7,6 +7,16 @@ use mesh_talk_core::node::{AccountPreference, Node, SyncCategory};
 
 const CATEGORY: SyncCategory = SyncCategory::Contacts;
 
+/// Read-only fields from Core. Nicknames and profile editing tokens stay
+/// outside the public card, which is requested only for the opened account.
+#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ContactProfile {
+    pub account_id: String,
+    pub display_name: Option<String>,
+    pub bio: String,
+    pub avatar: Option<String>,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ContactLabel {
     pub pinned: bool,
@@ -64,6 +74,29 @@ impl Labels {
 
 #[uniffi::export]
 impl MobileSession {
+    pub fn contact_profile(&self, account_id: String) -> Result<ContactProfile> {
+        key(&account_id)?;
+        self.access(|s, _| {
+            if account_id != s.node.account_id() && !s.listed_contact(&account_id)? {
+                return Err(MobileError::Unavailable);
+            }
+            let profile = s.node.account_profile(&account_id).map_err(unavailable)?;
+            let (display_name, bio, avatar) = match profile {
+                Some(profile) => (Some(profile.display_name), profile.bio, profile.avatar),
+                None => {
+                    let legacy = s.node.current_profile(&account_id).map_err(unavailable)?;
+                    (None, String::new(), legacy.and_then(|p| p.avatar))
+                }
+            };
+            Ok(ContactProfile {
+                account_id,
+                display_name,
+                bio,
+                avatar: crate::edit_profile::avatar_url(avatar),
+            })
+        })
+    }
+
     pub fn edit_contact(
         &self,
         account_id: String,

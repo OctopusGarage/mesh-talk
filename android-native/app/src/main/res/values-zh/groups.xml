@@ -58,4 +58,19 @@
     <string name="group_mute">本机仅在有人提到我时提醒</string>
     <string name="group_unmute">在本机取消免打扰</string>
     <string name="group_muted">仅提醒提及我的消息 · %1$d 条未读</string>
+    <string name="group_information">群头像与公告</string>
+    <string name="group_photo">群头像</string>
+    <string name="group_announcement">群公告</string>
+    <string name="group_announcement_edit">编写或编辑公告</string>
+    <string name="group_announcement_remove">删除公告</string>
+    <string name="group_announcement_none">暂无公告</string>
+    <string name="group_announcement_removed">公告已删除</string>
+    <string name="group_previous">之前的变更</string>
+    <string name="group_content_scope">此更改对群成员可见，重新连接后可同步。</string>
+    <string name="group_content_pending">群信息暂不可用。</string>
+    <string name="group_content_changed">未能确认更新。请重新打开群设置，核对当前版本后再试。</string>
+    <string name="group_content_remove">要为所有群成员移除此内容吗？</string>
+    <string name="group_content_bytes">%1$d / 4096 字节</string>
+    <string name="group_preview">预览</string>
+    <string name="group_publish">发布</string>
 </resources>
