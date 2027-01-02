@@ -53,6 +53,12 @@ backup. Verify a missing source and an equal-size wrong import after clearing
 history. The [Favorites owner](features/favorites.md#lifetime-and-files) exercises these
 boundaries in `retained_copy_retries_verify_bytes_enforce_budget_and_survive_migration`.
 
+Check which verified source makes a transfer ready. A complete set of
+chunks may precede the durable media copy. Exercise the first possible
+preview, then recheck the exact message and consent before display.
+The [Android attachment checks](requirements/android-client-readiness.md#attachment-transfer)
+cover both the live receiver and a retained sticker.
+
 A saved path is evidence of a specific publication. When a confirmed overwrite
 and its database receipt have different commit boundaries, exercise process
 exit on each side of the filesystem operation with an identical file already
@@ -827,6 +833,11 @@ exempt a stopped Activity, external picker or later leave. Check denial in
 the real system window as well as a stale grant after account replacement.
 See `PermissionTransitionTest` and the
 [phone checks](requirements/android-client-readiness.md#native-account-acceptance).
+
+Check the owner of an external picker request on every sign-in, even
+while its result is outstanding. A switch away and back must retire the
+old request and its temporary output. `CameraCaptureDeviceTest` exercises
+both orders of the camera callback and the identity check.
 
 A pooled connection can outlive its last page. Keep the selection pinned
 while a cursor still needs it. After the final reply, test that a second

@@ -101,6 +101,14 @@
             "reference": "docs/architecture/android-client-design.md#send-and-save-attachments"
           },
           {
+            "name": "Bind a system camera result to a single private file and the original device, account and destination. Revoke access and require a separate confirmation.",
+            "reference": "docs/architecture/android-client-design.md#take-a-photo-or-record-a-video"
+          },
+          {
+            "name": "Recognize only canonical sticker media, preserve its label and fallback, enforce the 3 MiB limit and verify the current retained artwork before display.",
+            "reference": "docs/architecture/android-client-design.md#send-and-display-stickers"
+          },
+          {
             "name": "Keep bounded voice messages on the encrypted media path. Revalidate the selected source before playback and preserve the unrelated chat draft.",
             "reference": "docs/architecture/android-client-design.md#record-and-play-voice-messages"
           },

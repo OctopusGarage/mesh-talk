@@ -262,6 +262,7 @@ internal fun GroupChat(
                         reveal = { row.protection?.let { reveals.begin(info.id, row.id, it) } },
                         openRecord = { record = row.id },
                         openFile = { files.open(info.id, info.name, row) },
+                        loadSticker = { files.stickerPreview(info.id, row.id) },
                         react = if (info.role.active) ({ emoji, remove -> groups.react(row.id, emoji, remove) }) else null,
                         recall = if (info.role.active) ({ recalling = row.id }) else null,
                         pick = if (info.role.active && info.temporary == null) ({ picking = row.id }) else null,

@@ -19,8 +19,11 @@ internal object AvatarImage {
     private const val MAX_SIDE = 256
     private const val JPEG = "data:image/jpeg;base64,"
 
-    suspend fun read(resolver: ContentResolver, uri: Uri, maxUrl: Int = MAX_URL): String {
-        require(uri.scheme == ContentResolver.SCHEME_CONTENT)
+    suspend fun read(resolver: ContentResolver, uri: Uri, maxUrl: Int = MAX_URL): String =
+        encode(readBytes(resolver, uri, MAX_SOURCE), maxUrl)
+
+    suspend fun readBytes(resolver: ContentResolver, uri: Uri, limit: Int): ByteArray {
+        require(uri.scheme == ContentResolver.SCHEME_CONTENT && limit in 1..MAX_SOURCE)
         val bytes = checkNotNull(resolver.openInputStream(uri)).use { input ->
             val output = ByteArrayOutputStream()
             val buffer = ByteArray(32 * 1024)
@@ -28,13 +31,13 @@ internal object AvatarImage {
                 coroutineContext.ensureActive()
                 val count = input.read(buffer)
                 if (count < 0) break
-                require(count > 0 && output.size() + count <= MAX_SOURCE)
+                require(count > 0 && output.size() + count <= limit)
                 output.write(buffer, 0, count)
             }
             output.toByteArray()
         }
         coroutineContext.ensureActive()
-        return encode(bytes, maxUrl)
+        return bytes
     }
 
     private fun sampled(bytes: ByteArray): Bitmap {

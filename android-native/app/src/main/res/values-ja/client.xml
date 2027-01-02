@@ -363,4 +363,15 @@
     <string name="contact_none">この一覧に連絡先はありません</string>
     <string name="search_contacts">連絡先を検索</string>
     <string name="search_contacts_hint">名前、個人用のニックネーム、アカウント ID で検索できます。まだチャットしていない近くの人も見つかります。</string>
+    <string name="sticker">スタンプ</string>
+    <string name="send_sticker">スタンプとして送信</string>
+    <string name="sticker_label">スタンプ名（任意）</string>
+    <string name="sticker_label_limit">プレーンテキストで 80 バイトまで。相手にも表示されます。</string>
+    <string name="sticker_limit">3 MiB 以下の PNG、JPEG、GIF、WebP 画像を選択してください。スタンプは保護された写真として送信できません。</string>
+    <string name="camera_photo">写真を撮る</string>
+    <string name="camera_video">動画を撮る</string>
+    <string name="camera_notice">カメラアプリにコピーが残る場合があります。送信前に宛先を確認してください。</string>
+    <string name="camera_denied">カメラの使用を許可するか、ファイルを選択してください。</string>
+    <string name="camera_unavailable">カメラを開けませんでした。ファイルを選択できます。</string>
+    <string name="camera_invalid">撮影データを使用できません。128 MiB 以下の JPEG 写真か MP4 動画をお試しください。</string>
 </resources>

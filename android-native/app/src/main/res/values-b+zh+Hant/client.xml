@@ -363,4 +363,15 @@
     <string name="contact_none">此清單沒有聯絡人</string>
     <string name="search_contacts">搜尋聯絡人</string>
     <string name="search_contacts_hint">可依名字、私人暱稱或帳號 ID 尋找聯絡人，也能找到尚未交談的附近聯絡人。</string>
+    <string name="sticker">貼圖</string>
+    <string name="send_sticker">以貼圖傳送</string>
+    <string name="sticker_label">貼圖名稱（選填）</string>
+    <string name="sticker_label_limit">最多 80 位元組的純文字，收件人可見。</string>
+    <string name="sticker_limit">請選擇不超過 3 MiB 的 PNG、JPEG、GIF 或 WebP 圖片。貼圖無法以受保護相片傳送。</string>
+    <string name="camera_photo">拍照</string>
+    <string name="camera_video">錄影</string>
+    <string name="camera_notice">相機應用程式可能會保留副本。傳送前請確認收件人。</string>
+    <string name="camera_denied">請允許使用相機，或直接選擇檔案。</string>
+    <string name="camera_unavailable">無法開啟相機，仍可選擇檔案。</string>
+    <string name="camera_invalid">拍攝結果無法使用。請使用不超過 128 MiB 的 JPEG 相片或 MP4 影片。</string>
 </resources>

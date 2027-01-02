@@ -244,6 +244,51 @@ fn text_expiry_is_local_recoverable_and_part_of_the_request() {
 }
 
 #[test]
+fn sticker_media_crosses_a_live_private_route_without_an_installed_pack() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let sender = create(&a, "Sender");
+    let reader = create(&b, "Reader");
+    let first = sender.identity().unwrap().account_id;
+    let second = reader.identity().unwrap().account_id;
+    visible(&sender);
+    visible(&reader);
+    observe(&sender, &reader);
+    observe(&reader, &sender);
+    let bytes = crate::tests::attachments::sticker_png();
+    let upload = sender
+        .begin_file(second, crate::tests::attachments::SUN_STICKER.into(), true)
+        .unwrap();
+    upload.write_chunk(bytes.clone()).unwrap();
+    sender.submit_file(upload).unwrap();
+    let newest = || reader.history(first.clone(), 1).unwrap().pop();
+    wait_for(|| newest().is_some());
+    let row = newest().unwrap();
+    let card = row.attachment.unwrap();
+    assert_eq!(card.name, "早安.png");
+    assert_eq!(card.sticker.unwrap().label.as_deref(), Some("早安"));
+    let status = || {
+        reader
+            .attachment_status(first.clone(), row.id.clone())
+            .unwrap()
+    };
+    if matches!(status().consent, crate::chat::attachments::FileConsent::Ask) {
+        assert!(
+            reader
+                .attachment_preview(first.clone(), row.id.clone())
+                .is_err()
+        );
+        reader
+            .decide_file(first.clone(), row.id.clone(), true)
+            .unwrap();
+    }
+    wait_for(|| status().ready);
+    assert_eq!(reader.attachment_preview(first, row.id).unwrap(), bytes);
+    sender.lock().unwrap();
+    reader.lock().unwrap();
+}
+
+#[test]
 fn file_offer_can_be_declined_then_accepted_over_a_live_private_route() {
     use crate::chat::attachments::FileConsent;
     let a = tempfile::tempdir().unwrap();

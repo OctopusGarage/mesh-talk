@@ -28,7 +28,7 @@ pub use trust::ContactVerification;
 mod tests;
 
 pub use appearance::{AppearanceField, PhoneAppearance};
-pub use chat::attachments::{AttachmentStatus, FileCard, FileConsent, MobileTransfer};
+pub use chat::attachments::{AttachmentStatus, FileCard, FileConsent, MobileTransfer, StickerCard};
 pub use chat::groups::{
     AnnouncementChange, GroupAction, GroupField, GroupInfo, GroupMember, GroupMetadata,
     GroupMetadataValue, GroupPage, GroupRole, GroupRoute, GroupStatus, GroupUpdate,

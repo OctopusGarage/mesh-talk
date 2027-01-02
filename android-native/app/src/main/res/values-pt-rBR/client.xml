@@ -363,4 +363,15 @@
     <string name="contact_none">Nenhum contato nesta lista</string>
     <string name="search_contacts">Buscar contatos</string>
     <string name="search_contacts_hint">Busque por nome, apelido particular ou ID da conta. É possível encontrar contatos por perto mesmo antes da primeira conversa.</string>
+    <string name="sticker">Figurinha</string>
+    <string name="send_sticker">Enviar como figurinha</string>
+    <string name="sticker_label">Nome da figurinha (opcional)</string>
+    <string name="sticker_label_limit">Use até 80 bytes de texto simples. Quem receber verá este nome.</string>
+    <string name="sticker_limit">Escolha uma imagem PNG, JPEG, GIF ou WebP de até 3 MiB. Figurinhas não podem ser enviadas como fotos protegidas.</string>
+    <string name="camera_photo">Tirar foto</string>
+    <string name="camera_video">Gravar vídeo</string>
+    <string name="camera_notice">A câmera pode guardar uma cópia. Confira o destinatário antes de enviar.</string>
+    <string name="camera_denied">Permita o acesso à câmera ou escolha um arquivo.</string>
+    <string name="camera_unavailable">Não foi possível abrir a câmera. Você pode escolher um arquivo.</string>
+    <string name="camera_invalid">Não foi possível usar a captura. Tente uma foto JPEG ou um vídeo MP4 de até 128 MiB.</string>
 </resources>

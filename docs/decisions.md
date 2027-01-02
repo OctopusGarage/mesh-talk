@@ -117,6 +117,13 @@ Keep [Android document grants](architecture/android-client-design.md#send-and-sa
 in the phone UI. Use one bounded, disposable stream per profile and the
 same verified copy operation as Drive. A failed provider write must leave
 the original bytes available for another export.
+[Camera output](architecture/android-client-design.md#take-a-photo-or-record-a-video)
+belongs to the Android attachment picker. Scope the temporary grant to
+one private output and require review after the originating user returns.
+[Android stickers](architecture/android-client-design.md#send-and-display-stickers)
+use the existing encrypted media transfer and verified sticker reader.
+Only an explicit send choice may supply the versioned marker. Keep the
+original bytes independent of optional pack installation.
 Keep [incoming Android shares](architecture/android-client-design.md#receive-a-share-from-another-app)
 outside the composer. Only an explicit confirmation under the active account
 can submit text or read the contents of a granted provider stream.

@@ -23,6 +23,7 @@ internal fun AttachmentScreen(
     forwarding: ForwardController,
     choose: (Boolean) -> Unit,
     save: (String) -> Unit,
+    camera: (CaptureKind, android.net.Uri) -> Unit,
 ) {
     AccountScreen(stringResource(R.string.file_attach), files::close) {
         page.sharingAs?.let {
@@ -48,12 +49,31 @@ internal fun AttachmentScreen(
             }
             else -> {
                 if (page.oversized || page.bytes == 0L) {
-                    Text(stringResource(if (page.protection != null) R.string.image_limit else R.string.file_limit),
+                    Text(stringResource(when {
+                        page.stickerLabel != null -> R.string.sticker_limit
+                        page.protection != null -> R.string.image_limit
+                        else -> R.string.file_limit
+                    }),
                         color = MaterialTheme.colorScheme.error)
                 }
                 if (page.selected) {
                     if (page.media) Text(stringResource(R.string.file_metadata))
-                    if (page.outgoingPhoto) PhotoProtection(page, files)
+                    if (page.outgoingPhoto && page.stickerLabel == null) PhotoProtection(page, files)
+                    if (page.canChooseSticker) {
+                        val label = page.stickerLabel
+                        ChoiceRow(stringResource(R.string.send_sticker), label != null, true) {
+                            files.sticker(page, if (it) "" else null)
+                        }
+                        if (label != null) {
+                            OutlinedTextField(
+                                value = label, onValueChange = { files.sticker(page, it) },
+                                label = { Text(stringResource(R.string.sticker_label)) },
+                                singleLine = true, isError = !validStickerLabel(label),
+                                supportingText = { Text(stringResource(R.string.sticker_label_limit)) },
+                            )
+                            if (!page.oversized) Text(stringResource(R.string.sticker_limit))
+                        }
+                    }
                     Button(onClick = files::confirm, enabled = page.canConfirm) {
                         Text(stringResource(if (page.receiving) R.string.save else R.string.send_message))
                     }
@@ -65,6 +85,7 @@ internal fun AttachmentScreen(
                     if (files.voice.stage == VoiceStage.Idle && files.voice.take == null) {
                         if (protectedPhoto) Text(stringResource(R.string.image_limit))
                         else {
+                            CameraActions(page, files, camera)
                             Text(stringResource(R.string.file_limit))
                             Text(stringResource(R.string.file_picker))
                             Button(onClick = { files.pick(false) { choose(false) } }) {
@@ -152,6 +173,45 @@ private fun PhotoProtection(page: AttachmentView, files: AttachmentController) {
         label = { it?.action() ?: R.string.protection_normal }, dismiss = { choosing = false },
         select = { files.protect(page, it) },
     )
+}
+
+@Composable
+private fun CameraActions(
+    page: AttachmentView, files: AttachmentController, open: (CaptureKind, android.net.Uri) -> Unit,
+) {
+    val prompt = LocalPermissionTransition.current
+    val context = LocalContext.current
+    val target = page.target
+    var request by remember(target) { mutableStateOf<CaptureKind?>(null) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        prompt.end()
+        val kind = request
+        request = null
+        if (kind != null) files.capture(target, kind, granted, open)
+    }
+    fun start(kind: CaptureKind) {
+        val camera = Manifest.permission.CAMERA
+        if (context.checkSelfPermission(camera) == PackageManager.PERMISSION_GRANTED) {
+            files.capture(target, kind, true, open)
+        } else {
+            request = kind
+            try {
+                prompt.launch { permission.launch(camera) }
+            } catch (_: RuntimeException) {
+                request = null
+                files.capture(target, kind, false, open)
+            }
+        }
+    }
+    Text(stringResource(R.string.camera_notice), style = MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(modifier = Modifier.weight(1f), enabled = request == null, onClick = { start(CaptureKind.Photo) }) {
+            Text(stringResource(R.string.camera_photo))
+        }
+        OutlinedButton(modifier = Modifier.weight(1f), enabled = request == null, onClick = { start(CaptureKind.Video) }) {
+            Text(stringResource(R.string.camera_video))
+        }
+    }
 }
 
 @Composable

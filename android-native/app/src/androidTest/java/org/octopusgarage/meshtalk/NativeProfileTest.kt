@@ -99,6 +99,20 @@ class NativeProfileTest {
                     assertArrayEquals(byteArrayOf(9, 11), download.readChunk())
                     assertTrue(download.readChunk().isEmpty())
                 }
+
+                val art = "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082"
+                    .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+                val marker = stickerName(art, stickerMime(art), "早安")
+                phone.beginFile(own, marker, true).use { upload ->
+                    upload.writeChunk(art)
+                    phone.submitFile(upload)
+                }
+                val sent = phone.history(own, 1u).single()
+                assertEquals("早安", sent.attachment?.sticker?.label)
+                assertEquals("早安.png", sent.attachment?.name)
+                val preview = phone.attachmentPreview(own, sent.id)
+                assertArrayEquals(art, preview)
+                assertEquals(1, AvatarImage.preview(preview).width)
                 phone.lock()
             }
         } finally {

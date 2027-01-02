@@ -3,7 +3,7 @@
 use super::*;
 use crate::MobileSession;
 use mesh_talk_core::{
-    file::manifest::FileKind,
+    file::{manifest::FileKind, sticker},
     node::{FileHistoryInfo, HistoryEntry, ReceiveDecision},
     util::savename::sanitize_filename,
 };
@@ -23,6 +23,35 @@ const MAX_PROTECTED_IMAGE: u64 = 16 * 1024 * 1024;
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(uniffi::Record)]
+pub struct StickerCard {
+    pub fallback: String,
+    pub label: Option<String>,
+}
+
+impl StickerCard {
+    fn read(file: &FileHistoryInfo) -> Option<Self> {
+        if !sticker::valid_manifest(&file.name, &file.mime, file.size, file.media) {
+            return None;
+        }
+        let meta = sticker::from_name(&file.name)?;
+        Some(Self {
+            fallback: meta.fallback,
+            label: meta.label,
+        })
+    }
+
+    fn save_name(&self, marker: &str) -> String {
+        let extension = marker.rsplit_once('.').expect("validated sticker name").1;
+        let title = self
+            .label
+            .as_deref()
+            .unwrap_or("sticker")
+            .replace(['/', '\\'], "_");
+        sanitize_filename(&format!("{title}.{extension}"))
+    }
+}
+
+#[derive(uniffi::Record)]
 pub struct FileCard {
     pub name: String,
     pub size: u64,
@@ -30,6 +59,7 @@ pub struct FileCard {
     pub media: bool,
     pub encrypted: bool,
     pub forwardable: bool,
+    pub sticker: Option<StickerCard>,
 }
 
 #[derive(uniffi::Enum)]
@@ -59,8 +89,14 @@ pub(super) fn file_card(entry: &HistoryEntry) -> Option<FileCard> {
     if entry.recalled || entry.protection.is_some() {
         return None;
     }
-    entry.file.as_ref().map(|file| FileCard {
-        name: sanitize_filename(&file.name),
+    let file = entry.file.as_ref()?;
+    let sticker = StickerCard::read(file);
+    Some(FileCard {
+        name: match &sticker {
+            Some(card) => card.save_name(&file.name),
+            None => sanitize_filename(&file.name),
+        },
+        sticker,
         size: file.size,
         mime: file.mime.clone(),
         media: file.media,
@@ -84,6 +120,7 @@ struct Upload {
     media: bool,
     protection: Option<MessageProtection>,
     written: u64,
+    sticker: bool,
 }
 
 struct Stream {
@@ -138,7 +175,9 @@ impl MobileTransfer {
         let mut slot = self.stream.try_lock().map_err(|_| MobileError::Busy)?;
         let stream = slot.as_mut().ok_or(MobileError::Locked)?;
         let upload = stream.upload.as_mut().ok_or(MobileError::InvalidInput)?;
-        let limit = if upload.protection.is_some() {
+        let limit = if upload.sticker {
+            sticker::MAX_STICKER_BYTES as u64
+        } else if upload.protection.is_some() {
             MAX_PROTECTED_IMAGE
         } else {
             MAX_BYTES
@@ -256,7 +295,14 @@ impl MobileSession {
         media: bool,
         protection: Option<MessageProtection>,
     ) -> Result<Arc<MobileTransfer>> {
-        if name.len() > 255 || name != sanitize_filename(&name) {
+        // Only the canonical ASCII wire marker may exceed the general
+        // save-name limit. The parser forbids separators and padded base64.
+        let sticker = sticker::is_sticker_name(&name);
+        if sticker {
+            if protection.is_some() || !media || sticker::from_name(&name).is_none() {
+                return Err(MobileError::InvalidInput);
+            }
+        } else if name.len() > 255 || name != sanitize_filename(&name) {
             return Err(MobileError::InvalidInput);
         }
         self.access(|s, _| {
@@ -270,6 +316,7 @@ impl MobileSession {
                 Some(Upload {
                     target: destination,
                     path,
+                    sticker,
                     media,
                     protection,
                     written: 0,
@@ -286,6 +333,30 @@ impl MobileSession {
             let file = s.selected_file(&source, &message_id)?;
             if !file.media || !file.mime.starts_with("image/") || file.size > 8 * 1024 * 1024 {
                 return Err(MobileError::Unavailable);
+            }
+            if StickerCard::read(&file).is_some() {
+                // Received chunks can be complete before the durable media
+                // copy is available. Both Core readers verify the checksum
+                // and sticker frames. Recheck the source and consent after IO.
+                if !s.file_available(&file)? {
+                    return Err(MobileError::Unavailable);
+                }
+                let bytes = match s
+                    .node
+                    .read_media_checked(file.file_conv)
+                    .map_err(unavailable)?
+                {
+                    Some(bytes) => bytes,
+                    None => s.node.read_file(file.file_conv).map_err(unavailable)?,
+                };
+                let current = s.selected_file(&source, &message_id)?;
+                if current != file
+                    || current.size != bytes.len() as u64
+                    || !s.file_available(&current)?
+                {
+                    return Err(MobileError::Unavailable);
+                }
+                return Ok(bytes);
             }
             s.node
                 .read_media_preview(file.file_conv)

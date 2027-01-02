@@ -363,4 +363,15 @@
     <string name="contact_none">No contacts in this list</string>
     <string name="search_contacts">Search contacts</string>
     <string name="search_contacts_hint">Find a contact by name, private nickname or account ID. Nearby contacts can appear before your first chat.</string>
+    <string name="sticker">Sticker</string>
+    <string name="send_sticker">Send as sticker</string>
+    <string name="sticker_label">Sticker label (optional)</string>
+    <string name="sticker_label_limit">Use up to 80 bytes of plain text. The recipient can see this label.</string>
+    <string name="sticker_limit">Choose a PNG, JPEG, GIF or WebP image up to 3 MiB. Stickers cannot be sent as protected photos.</string>
+    <string name="camera_photo">Take photo</string>
+    <string name="camera_video">Record video</string>
+    <string name="camera_notice">The camera app may keep a copy. Review the recipient before sending.</string>
+    <string name="camera_denied">Allow camera access or choose a file instead.</string>
+    <string name="camera_unavailable">The camera could not open. You can still choose a file.</string>
+    <string name="camera_invalid">No usable capture. Try a JPEG photo or MP4 video up to 128 MiB.</string>
 </resources>

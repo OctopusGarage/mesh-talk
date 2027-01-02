@@ -363,4 +363,15 @@
     <string name="contact_none">此列表中没有联系人</string>
     <string name="search_contacts">搜索联系人</string>
     <string name="search_contacts_hint">可按名字、私人备注或账号 ID 查找联系人，也能找到尚未聊过天的附近联系人。</string>
+    <string name="sticker">贴纸</string>
+    <string name="send_sticker">作为贴纸发送</string>
+    <string name="sticker_label">贴纸名称（选填）</string>
+    <string name="sticker_label_limit">最多 80 字节纯文本，接收者可见。</string>
+    <string name="sticker_limit">请选择不超过 3 MiB 的 PNG、JPEG、GIF 或 WebP 图片。贴纸不支持受保护照片模式。</string>
+    <string name="camera_photo">拍照</string>
+    <string name="camera_video">录像</string>
+    <string name="camera_notice">相机应用可能保留副本。发送前请确认接收者。</string>
+    <string name="camera_denied">请允许使用相机，或直接选择文件。</string>
+    <string name="camera_unavailable">无法打开相机，仍可选择文件。</string>
+    <string name="camera_invalid">拍摄结果不可用。请使用不超过 128 MiB 的 JPEG 照片或 MP4 视频。</string>
 </resources>

@@ -1,5 +1,100 @@
 use super::*;
 
+// A labelled desktop v2 marker for an uninstalled pack and a 1x1 PNG.
+pub(super) const SUN_STICKER: &str = "mt-sticker-v2-cGFjazpmbG93ZXI6c3VuCvCflrzvuI8K5pep5a6J.png";
+pub(super) fn sticker_png() -> Vec<u8> {
+    hex::decode("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082").unwrap()
+}
+
+#[test]
+fn sticker_cards_use_compatible_labels_and_only_verified_media() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = create(&dir, "Phone");
+    let own = phone.identity().unwrap().account_id;
+    let bytes = sticker_png();
+    let phone_name = SUN_STICKER;
+    let pack_name = "mt-sticker-v2-cGFjazpza3k6c3RhcgrirZAKTW9ybmluZy9zdGFy.png";
+    let legacy = "mt-sticker-v1-cGFjazpza3k6c3RhcgrirZA.png";
+    phone
+        .save_draft(own.clone(), "still editing".into(), None)
+        .unwrap();
+    let send = |name: &str, image: &[u8]| {
+        let upload = phone.begin_file(own.clone(), name.into(), true).unwrap();
+        upload.write_chunk(image.to_vec()).unwrap();
+        phone.submit_file(upload)
+    };
+    assert!(
+        phone
+            .begin_file(own.clone(), phone_name.into(), false)
+            .is_err()
+    );
+    assert!(
+        phone
+            .begin_file(own.clone(), "mt-sticker-v1-../../a.png".into(), true)
+            .is_err()
+    );
+    assert!(
+        phone
+            .begin_protected_image(
+                own.clone(),
+                phone_name.into(),
+                crate::chat::Protection::Authenticate
+            )
+            .is_err()
+    );
+    let large = phone
+        .begin_file(own.clone(), phone_name.into(), true)
+        .unwrap();
+    for _ in 0..12 {
+        large.write_chunk(vec![1; 256 * 1024]).unwrap();
+    }
+    assert!(large.write_chunk(vec![1]).is_err());
+    assert!(phone.submit_file(large).is_err());
+    assert!(send(phone_name, b"not a sticker").is_err());
+    assert!(phone.history(own.clone(), 1).unwrap().is_empty());
+    for (name, fallback, label, suggested) in [
+        (phone_name, "🖼️", Some("早安"), "早安.png"),
+        (pack_name, "⭐", Some("Morning/star"), "Morning_star.png"),
+        (legacy, "⭐", None, "sticker.png"),
+    ] {
+        send(name, &bytes).unwrap();
+        let row = phone.history(own.clone(), 1).unwrap().pop().unwrap();
+        assert!(row.text.is_empty() && row.unavailable);
+        let card = row.attachment.unwrap();
+        let sticker = card.sticker.unwrap();
+        assert_eq!(sticker.fallback, fallback);
+        assert_eq!(sticker.label.as_deref(), label);
+        assert_eq!(card.name, suggested);
+        assert!(card.media && card.encrypted);
+        assert_eq!(
+            phone
+                .attachment_preview(own.clone(), row.id.clone())
+                .unwrap(),
+            bytes
+        );
+        assert!(
+            phone
+                .copy_messages(own.clone(), None, vec![row.id])
+                .is_err()
+        );
+    }
+    assert_eq!(phone.draft(own.clone()).unwrap().text, "still editing");
+    let card = phone.history(own.clone(), 1).unwrap().pop().unwrap();
+    assert!(
+        phone
+            .find_messages(own.clone(), "mt-sticker".into())
+            .unwrap()
+            .ids
+            .is_empty()
+    );
+    let page = phone.message_window(own.clone(), None).unwrap();
+    phone
+        .clear_local_history(own.clone(), page.history_revision, card.id.clone())
+        .unwrap();
+    assert!(phone.attachment_preview(own.clone(), card.id).is_err());
+    phone.lock().unwrap();
+}
+
 #[test]
 fn protected_image_staging_freezes_policy_and_never_falls_back_to_ordinary_media() {
     use crate::chat::Protection;

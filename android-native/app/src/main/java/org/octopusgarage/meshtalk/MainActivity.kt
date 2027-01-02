@@ -74,6 +74,23 @@ class MainActivity : ComponentActivity() {
         phone.groups.photos.receive(it, phone.state.value.me)
     }
 
+    private val cameraPhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) {
+        phone.files.captured(CaptureKind.Photo, it)
+    }
+    private val cameraVideo = registerForActivityResult(object : ActivityResultContracts.CaptureVideo() {
+        override fun createIntent(context: android.content.Context, input: android.net.Uri): Intent =
+            super.createIntent(context, input).putExtra(android.provider.MediaStore.EXTRA_SIZE_LIMIT, CaptureKind.Video.limit)
+    }) {
+        phone.files.captured(CaptureKind.Video, it)
+    }
+
+    private fun openCamera(kind: CaptureKind, output: android.net.Uri) {
+        when (kind) {
+            CaptureKind.Photo -> cameraPhoto.launch(output)
+            CaptureKind.Video -> cameraVideo.launch(output)
+        }
+    }
+
     private fun chooseGroupPhoto() {
         groupPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
@@ -176,7 +193,7 @@ class MainActivity : ComponentActivity() {
                                 } else if (attachment != null) {
                                     AttachmentScreen(attachment, phone.files, phone.forwarding,
                                         choose = { media -> chooseFile.launch(arrayOf(if (media) "image/*" else "*/*")) },
-                                        save = { name -> saveFile.launch(name) })
+                                        save = { name -> saveFile.launch(name) }, camera = ::openCamera)
                                 } else if (switching != null) {
                                     SwitchDevice(identity, switching, phone.switching)
                                 } else if (devices != null) {

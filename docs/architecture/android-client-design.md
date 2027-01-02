@@ -1133,6 +1133,74 @@ count matches. Invalidate handles on lock, release the staging directory
 when its owner retires and clear abandoned staging on the next authenticated
 open. Never sweep other directories or require broad storage access.
 
+### Take a photo or record a video
+
+Choose **Take photo** or **Record video** from an ordinary outgoing
+attachment. Request camera access for that choice alone. A denial or
+missing camera leaves the file picker available. Recheck the exact
+open target, active account and device after the permission result.
+A protected image request cannot switch to the camera. A camera app
+can retain its own copy, so explain this before launch.
+
+Pass a unique output URI to the system camera through a non-exported
+[provider](../../android-native/app/src/main/res/xml/camera_paths.xml).
+Its only root is a dedicated folder in the private cache. Opening the
+camera follows the same lock rule as opening a document picker. Retain
+the pending target and the URI only in memory. On a different account or
+device, release the request immediately, even if the camera has yet to
+return. Signing back into the first account cannot revive it. Never use a replacement
+URI supplied in a result. Revoke access on return and check the saved
+size and header on the file dispatcher. A capture request is limited to
+128 MiB for transfer. The video intent also supplies that size hint.
+Check the actual byte count again while streaming. JPEG is a photo,
+MP4 is an ordinary file. Always show the destination and require
+confirmation before sending.
+
+The [capture owner](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/CameraCapture.kt)
+removes its temporary output after dismissal, cancellation, failure,
+a mismatched sign-in or locking a resumed review. After process death,
+discard abandoned camera files on the next process start. Only the first
+capture waits for this cleanup. A result without its original in-memory
+target has no authority to send. This includes process termination when
+Android revokes a one-time camera grant. The user can take another photo
+after sign-in. No ongoing service or periodic scan is needed. Check
+external camera behavior, disk usage and cleanup on devices.
+
+### Send and display stickers
+
+Use the existing [sticker media contract](../features/customization-packs.md)
+for private conversations, Message Yourself and active groups. Choose a
+photo, select **Send as sticker**, optionally add a label and confirm the
+destination. A provider filename cannot enable this option. Keep the
+choice separate from photo protection, voice messages and ordinary files.
+Never fall back to an unprotected send after a rejected upload.
+
+Read the original image once, up to 3 MiB, including when the provider
+reports no size. Check the format from the image. Give the artwork a
+stable content ID, a picture emoji as fallback and up to 80 UTF-8 bytes
+of plain text. A blank label produces v1. A nonempty label produces v2.
+Use the same bytes for the ID and upload. Core validates the marker and
+every frame. This does not install a pack, subscribe to a catalog or
+write a separate sticker library.
+
+Recognize a received sticker only from the complete media manifest.
+Use its label in replies, accessibility text and save suggestions, with
+a localized generic label when needed. Keep the marker for transport.
+When a sticker enters the visible chat, permit one preview read and
+sampled decode at a time per phone. Require the retained message, current
+consent, exact verified media bytes and a second eligibility check before
+returning a preview. Prefer the durable media copy. If only the completed
+chunks are available, use Core's verified file reader, including its
+checksum and frame checks. Fit the still frame inside 128 dp. Keep the fallback
+visible if the image is missing. Opening the attachment offers transfer
+status and a new preview attempt once ready. Do not poll or decode again
+for each received chunk. Release the thumbnail when the row leaves the
+composition. Save and forward the original file, including animation.
+
+Measure first view, scrolling and lock latency with large animated images
+on hardware. Animated playback, sticker library management and sticker
+label search remain separate acceptance work.
+
 ### Record and play voice messages
 
 Start from the attachment action. Request microphone access only for a

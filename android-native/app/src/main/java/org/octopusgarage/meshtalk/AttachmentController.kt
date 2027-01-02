@@ -8,6 +8,8 @@ import android.provider.OpenableColumns
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import uniffi.mesh_talk_mobile.*
 
 internal const val MAX_ATTACHMENT_BYTES = 128L * 1024 * 1024
@@ -18,7 +20,10 @@ internal fun documentName(raw: String?): String {
     val name = raw.orEmpty().substringAfterLast('/').substringAfterLast('\\')
         .filterNot { it.isISOControl() || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' }
         .trim().trimEnd('.')
-    return name.takeIf { it.isNotEmpty() && it.length <= 255 && it.encodeToByteArray().size <= 255 }
+    // A provider display name is untrusted. Only explicit sticker sends
+    // can request Core's reserved presentation markers.
+    val ordinary = if (name.startsWith("mt-sticker-v1-") || name.startsWith("mt-sticker-v2-")) "_$name" else name
+    return ordinary.takeIf { it.isNotEmpty() && it.length <= 255 && it.encodeToByteArray().size <= 255 }
         ?: "attachment"
 }
 
@@ -44,17 +49,25 @@ internal data class AttachmentView(
     val voiceText: String? = null,
     val sharingAs: String? = null,
     val protection: Protection? = target.imageProtection,
+    val stickerLabel: String? = null,
 ) {
     val receiving get() = target.message != null
     val outgoingPhoto get() = selected && media && !receiving
-    private val limit get() = if (protection == null) MAX_ATTACHMENT_BYTES else MAX_PROTECTED_BYTES
+    val canChooseSticker get() = outgoingPhoto && protection == null && target.imageProtection == null
+    private val limit get() = when {
+        stickerLabel != null -> MAX_STICKER_BYTES
+        protection != null -> MAX_PROTECTED_BYTES
+        else -> MAX_ATTACHMENT_BYTES
+    }
     val oversized get() = bytes?.let { it < 0 || it > limit } == true
     val canConfirm get() = selected && !oversized && bytes != 0L && (!receiving || status?.ready == true) &&
-        (protection == null || outgoingPhoto)
+        (protection == null || outgoingPhoto) &&
+        (stickerLabel == null || canChooseSticker && validStickerLabel(stickerLabel))
 }
 
 private data class FilePickerRequest(
     val target: AttachmentTarget, val media: Boolean, val uri: Uri? = null, val sharingAs: String? = null,
+    val camera: CameraOutput? = null, val checkedSize: Deferred<Long?>? = null,
 )
 
 // The picker can lock the phone. Retain only a transient provider grant and
@@ -75,6 +88,8 @@ internal class AttachmentController(
     private val updates = Channel<MobileSession>(Channel.CONFLATED)
     private var pending: FilePickerRequest? = null
     private var document: Uri? = null
+    private val cameraFiles get() = (app as MeshTalkApplication).cameraFiles
+    private var captured: CameraOutput? = null
     private var work: Job? = null
     private var transfer: MobileTransfer? = null
     val availableForShare get() = view == null && pending == null
@@ -115,8 +130,34 @@ internal class AttachmentController(
     }
 
     fun protect(page: AttachmentView, mode: Protection?) {
-        if (view === page && page.outgoingPhoto && !page.busy && page.result == null) {
+        if (view === page && page.outgoingPhoto && !page.busy && page.result == null && page.stickerLabel == null) {
             view = page.copy(protection = mode)
+        }
+    }
+
+    fun sticker(page: AttachmentView, label: String?) {
+        if (view === page && page.canChooseSticker && !page.busy && page.result == null && (label == null || label.length <= 80)) {
+            view = page.copy(stickerLabel = label)
+        }
+    }
+
+    // One visible row at a time. Don't enqueue all visible images on the
+    // session dispatcher while lock or a user action is waiting.
+    private val artwork = Mutex()
+
+    suspend fun stickerPreview(conversation: String, id: String): Bitmap? {
+        val owner = session() ?: return null
+        return try {
+            artwork.withLock {
+                if (session() !== owner) return null
+                val bytes = withContext(io) { owner.attachmentPreview(conversation, id) }
+                val image = withContext(Dispatchers.Default) { AvatarImage.preview(bytes) }
+                image.takeIf { session() === owner }
+            }
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            // Missing or declined artwork keeps its semantic fallback.
+            null
         }
     }
 
@@ -134,8 +175,60 @@ internal class AttachmentController(
         }
     }
 
+    fun capture(target: AttachmentTarget, kind: CaptureKind, granted: Boolean, launch: (CaptureKind, Uri) -> Unit) {
+        val page = view ?: return
+        val owner = session() ?: return
+        if (!page.canCapture(target) || pending != null || identity()?.let(target::matches) != true ||
+            voice.take != null || voice.stage != VoiceStage.Idle) return
+        if (!granted) {
+            view = page.copy(error = R.string.camera_denied)
+            return
+        }
+        val waiting = page.copy(busy = true, error = null)
+        view = waiting
+        work = scope.launch {
+            var output: CameraOutput? = null
+            var launched = false
+            try {
+                // Assign ownership before cancellation can discard a newly
+                // created URI. A closed picker never launches the camera.
+                withContext(NonCancellable) { output = cameraFiles.create(kind) }
+                ensureActive()
+                if (view !== waiting || session() !== owner) return@launch
+                val file = checkNotNull(output)
+                pending = FilePickerRequest(target, kind.media, camera = file)
+                launch(kind, file.uri)
+                launched = true
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (view === waiting) view = page.copy(error = R.string.camera_unavailable)
+            } finally {
+                if (!launched) {
+                    if (pending?.camera === output && output != null) pending = null
+                    output?.let { cameraFiles.discard(it) }
+                }
+                if (view === waiting) view = page
+            }
+        }
+    }
+
+    fun captured(kind: CaptureKind, saved: Boolean) {
+        val request = pending ?: return
+        val output = request.camera ?: return
+        if (output.kind != kind || request.checkedSize != null) return
+        if (!saved) {
+            pending = null
+            cameraFiles.discard(output)
+            return
+        }
+        pending = request.copy(uri = output.uri, checkedSize = cameraFiles.finish(output))
+        resumePicker()
+    }
+
     fun receive(uri: Uri?) {
         val request = pending ?: return
+        if (request.camera != null) return
         pending = if (uri?.scheme == ContentResolver.SCHEME_CONTENT) request.copy(uri = uri) else null
         resumePicker()
     }
@@ -150,11 +243,18 @@ internal class AttachmentController(
 
     fun resumePicker() {
         val request = pending ?: return
-        val uri = request.uri ?: return
         val me = identity() ?: return
+        val owner = session()
+        // Unlock can precede the external result. Retire a foreign request
+        // now so switching back cannot revive it or keep the picker busy.
+        if (!request.target.matches(me) || owner == null) {
+            pending = null
+            request.camera?.let { cameraFiles.discard(it) }
+            return
+        }
+        val uri = request.uri ?: return
         pending = null
-        if (!request.target.matches(me)) return
-        val owner = session() ?: return
+        captured = request.camera
         document = uri
         val waiting = AttachmentView(request.target, selected = true, media = request.media,
             busy = true, sharingAs = request.sharingAs)
@@ -167,6 +267,10 @@ internal class AttachmentController(
                     }
                     check(status.ready)
                     waiting.copy(status = status)
+                } else if (request.camera != null) {
+                    val size = request.checkedSize?.await()
+                    if (size == null) waiting.copy(selected = false, error = R.string.camera_invalid)
+                    else waiting.copy(name = request.camera.kind.filename, bytes = size)
                 } else {
                     val (name, size) = withContext(Dispatchers.IO) {
                         if (request.sharingAs != null) check(hasReadGrant(app, uri))
@@ -257,6 +361,20 @@ internal class AttachmentController(
         }
         val caption = voice.caption
         val audio = take?.let { withContext(Dispatchers.Default) { it.withCaption(caption) } }
+        val sticker = page.stickerLabel?.let { label ->
+            try {
+                withContext(Dispatchers.IO) {
+                    val source = checkNotNull(uri)
+                    if (page.sharingAs != null) check(hasReadGrant(app, source))
+                    val bytes = AvatarImage.readBytes(app.contentResolver, source, MAX_STICKER_BYTES.toInt())
+                    stickerName(bytes, stickerMime(bytes), label) to bytes
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                return@perform page.copy(error = R.string.sticker_limit)
+            }
+        }
+        val payload = sticker?.second ?: audio
         useTransfer({
             if (page.receiving) {
                 owner.exportFile(page.target.conversation, checkNotNull(page.target.message))
@@ -264,16 +382,16 @@ internal class AttachmentController(
                 check(page.outgoingPhoto)
                 owner.beginProtectedImage(page.target.conversation, checkNotNull(page.name), page.protection)
             } else {
-                owner.beginFile(page.target.conversation, take?.name ?: checkNotNull(page.name), take != null || page.media)
+                owner.beginFile(page.target.conversation, sticker?.first ?: take?.name ?: checkNotNull(page.name), take != null || page.media)
             }
         }) { handle ->
             val count = withContext(Dispatchers.IO) {
-                if (audio != null) {
+                if (payload != null) {
                     var position = 0
-                    while (position < audio.size) {
+                    while (position < payload.size) {
                         currentCoroutineContext().ensureActive()
-                        val end = minOf(audio.size, position + ATTACHMENT_CHUNK)
-                        handle.writeChunk(audio.copyOfRange(position, end))
+                        val end = minOf(payload.size, position + ATTACHMENT_CHUNK)
+                        handle.writeChunk(payload.copyOfRange(position, end))
                         position = end
                     }
                     position.toLong()
@@ -348,6 +466,8 @@ internal class AttachmentController(
         voice.clear()
         view = null
         document = null
+        captured?.let { cameraFiles.discard(it) }
+        captured = null
         transfer?.cancel()
         transfer = null
         work?.cancel()
@@ -357,6 +477,7 @@ internal class AttachmentController(
 
     fun clear() {
         close()
+        pending?.camera?.let { cameraFiles.discard(it) }
         pending = null
         updates.close()
     }

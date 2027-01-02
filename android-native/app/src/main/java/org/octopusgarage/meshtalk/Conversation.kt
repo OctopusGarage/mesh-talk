@@ -203,6 +203,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
                     reveal = { row.protection?.let { phone.reveals.begin(peer.accountId, row.id, it) } },
                     openRecord = { record = row.id },
                     openFile = { phone.files.open(peer.accountId, title, row) },
+                    loadSticker = { phone.files.stickerPreview(peer.accountId, row.id) },
                     copy = { copying = row.id },
                     react = { emoji, remove -> phone.react(peer.accountId, row.id, emoji, remove) },
                     recall = { recalling = row.id }, favorite = {
@@ -358,7 +359,8 @@ internal fun ChatEditor(
 private fun Message.preview() = when {
     recalled -> stringResource(R.string.message_recalled)
     protection != null -> stringResource(R.string.reveal_title)
-    attachment != null -> attachment!!.voiceSeconds()?.let { stringResource(R.string.voice_message, it) }
+    attachment != null -> attachment!!.sticker?.summary()
+        ?: attachment!!.voiceSeconds()?.let { stringResource(R.string.voice_message, it) }
         ?: stringResource(R.string.file_card, attachment!!.name)
     forwardedCount > 0u -> stringResource(R.string.forward_record, forwardedCount.toInt())
     unavailable -> stringResource(R.string.message_unavailable)
@@ -370,7 +372,7 @@ internal fun MessageBubble(
     message: Message, parent: Message?, notes: Boolean, focused: Boolean,
     jumpTo: (String) -> Unit, saving: Boolean, reactions: ReactionBatch = ReactionBatch(), react: ((String, Boolean) -> Unit)? = null,
     reveal: () -> Unit, openRecord: () -> Unit,
-    openFile: () -> Unit,
+    openFile: () -> Unit, loadSticker: suspend () -> android.graphics.Bitmap?,
     copy: (() -> Unit)? = null,
     recall: (() -> Unit)? = null, favorite: (() -> Unit)? = null, pick: (() -> Unit)? = null,
     forward: (() -> Unit)? = null, erase: (() -> Unit)? = null, group: Boolean = false, reply: (() -> Unit)?,
@@ -426,10 +428,13 @@ internal fun MessageBubble(
                 val code = remember(message.unavailable, message.text) {
                     if (message.unavailable) null else chatCode(message.text)
                 }
+                val sticker = message.attachment?.sticker
                 val protection = message.protection
                 if (protection != null && !message.recalled) {
                     Text(stringResource(R.string.reveal_title), style = MaterialTheme.typography.labelMedium)
                     Text(stringResource(protection.action()), fontWeight = FontWeight.Medium, color = colors.primary)
+                } else if (sticker != null && !message.recalled) {
+                    ChatSticker(sticker, message.id, loadSticker)
                 } else if (code == null) {
                     Text(message.preview(), fontSize = 16.sp, lineHeight = 23.sp)
                 } else {

@@ -6,7 +6,7 @@ import uniffi.mesh_talk_mobile.FileCard
 
 class VoiceNoteTest {
     private val m4a = "0000ftypM4A sample".encodeToByteArray()
-    private fun card(name: String, mime: String) = FileCard(name, 128uL, mime, true, true, false)
+    private fun card(name: String, mime: String) = FileCard(name, 128uL, mime, true, true, false, null)
 
     @Test fun aVoiceNoteRequiresAnExactBoundedEncryptedMediaCard() {
         val file = card("voice-note-60s.m4a", "audio/mp4")

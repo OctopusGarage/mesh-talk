@@ -437,6 +437,34 @@ Run the mobile binding tests under `tests::attachments::`,
 `tests::linking::personal::file_offer_can_be_declined` and
 `tests::linking::groups::group_image_can_be_previewed`, plus the Android
 `AttachmentTest` and `NativeProfileTest.attachmentBytesSurviveAnOfflineUploadAndVerifiedExport`.
+Run `CameraCaptureTest` and `CameraCaptureDeviceTest`. Check that a
+provider URI cannot address profile files or unrelated cache entries.
+Exercise a device switch before the result arrives, then return to the
+original device. The stale callback must leave the picker available.
+Compare the bytes from an approved photo with its offline history entry.
+On hardware, deny camera access, cancel capture and test an unavailable
+camera. Take a JPEG and record a short MP4. Verify the lock on leaving
+the app, explicit destination confirmation on return and no send before
+confirmation. Switch profiles or end the process while the camera is
+open. Compare **Only this time** with **While using the app**. If a grant
+revocation terminates the process, check that the next launch removes
+the orphaned file before a second capture. A stale result must never
+open a review under another account.
+Check an empty output, wrong format and oversized video, then verify
+temporary files disappear and that file selection still works.
+
+For stickers, run `StickerTest`, `sticker_cards_use_compatible_labels_and_only_verified_media`
+and `sticker_media_crosses_a_live_private_route_without_an_installed_pack`.
+Send a labelled photo from the phone, then v1 and v2 media from desktop
+without installing the pack. Read the first ready transfer immediately,
+before a durable copy is guaranteed. Check the fallback before download, the
+thumbnail, quote, accessible label and safe save name. Compare the saved
+bytes to the original. Try a provider-supplied reserved name, an invalid
+label, a renamed file and 3 MiB plus one byte with unknown size. A protected
+selection cannot become a sticker. Lock during a read, reopen a different
+account and check for stale artwork. Measure peak memory while scrolling
+and confirm that decoding ends after the last visible row leaves.
+
 For protected photos, run
 `protected_image_staging_freezes_policy_and_never_falls_back_to_ordinary_media`,
 `protected_group_image_uses_the_same_reveal_gate_as_private_media` and
