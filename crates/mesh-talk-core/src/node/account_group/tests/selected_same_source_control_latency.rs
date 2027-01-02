@@ -1323,7 +1323,7 @@ async fn selected_executor_preparation_waits_for_real_a_inputs_and_pair_retireme
     .await;
 }
 
-fn executor_setup_lanes_idle(
+pub(super) fn executor_setup_lanes_idle(
     requester: &Mutex<ColdControlScope>,
     executor: &Mutex<ColdControlScope>,
 ) -> bool {

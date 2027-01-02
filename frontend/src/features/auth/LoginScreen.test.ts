@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import i18n, { SUPPORTED_LANGUAGES } from "@/lib/i18n";
 import { useAppBrand } from "@/lib/appIconTheme";
+import { auth } from "@/lib/api/auth";
 import { LoginScreen } from "./LoginScreen";
 
 const { authState, trayListen } = vi.hoisted(() => ({
@@ -469,6 +470,62 @@ it("focuses only the rejected credential and ignores a stale preference error wi
   } finally {
     act(() => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("returns from ambiguous enrollment to manual sign-in without choosing an alias", async () => {
+  authState.savedLoginPrompt = "retry";
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const begin = vi
+    .spyOn(auth, "beginDeviceEnrollment")
+    .mockResolvedValue({ id: "attempt" });
+  const probe = vi.spyOn(auth, "probeDeviceEnrollment").mockResolvedValue([
+    {
+      id: "source",
+      device_id: "desktop",
+      account_id: "existing",
+      nickname: "Other desktop",
+      addresses: [],
+      local_login: { name: null },
+    },
+  ]);
+  const cancel = vi
+    .spyOn(auth, "cancelDeviceEnrollment")
+    .mockResolvedValue(true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(LoginScreen)));
+    expect(host.querySelector("#password")).toBeNull();
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="login-link-device"]')!
+        .click(),
+    );
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="enrollment-sign-in"]')!
+        .click(),
+    );
+    expect(host.querySelector<HTMLInputElement>("#username")!.value).toBe("");
+    expect(host.querySelector<HTMLInputElement>("#password")!.value).toBe("");
+    expect(cancel).toHaveBeenCalledExactlyOnceWith("attempt");
+    expect(authState.login).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    begin.mockRestore();
+    probe.mockRestore();
+    cancel.mockRestore();
     vi.unstubAllGlobals();
   }
 });

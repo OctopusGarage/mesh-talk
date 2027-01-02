@@ -329,13 +329,15 @@ one Ubuntu runner. Verify its [worker and isolation policy](ci-maintenance.md#bo
 with Playwright discovery and the full extended evidence validator.
 Firefox uses the same evidence validator and job budget in both modes. Ordinary main pushes follow the
 [coverage publication rules](development/pr-merge-flow.md#desktop-chromium-reuse).
-Windows derives sequential process count from the actual inventory, retaining at
-least four processes and at most 20 scenarios per process; other platforms use one.
+The portable runner derives sequential process counts from the actual inventory.
+Windows retains at least four processes and at most 20 scenarios per process.
+Linux Firefox runs at most 40 scenarios per process across its two CI workers.
+Other standalone invocations use one process.
 Browser/dev-server lifetimes remain separate. Each shard writes a unique nested evidence
 root and must exit successfully. The runner merges every outcome and validates
 the unchanged full scenario inventory before the existing screenshot/trace
 validator runs. Missing, duplicate, skipped, flaky or failed cases remain failures.
-Discovery regressions derive the Windows batches from the live inventory and
+Discovery regressions derive the Windows and Linux Firefox batches from the live inventory and
 verify the per-process bound and exact once-only union. Full Chromium keeps
 its separate Linux partitions. Two 38-case processes exceeded the 20-minute hosted job
 deadline after 75 of 76 scenarios passed, with later page loads slowing down.

@@ -2,6 +2,10 @@
 
 Create a local identity, find someone nearby, and send your first message.
 
+Already use Mesh-Talk on another computer? Choose **Pair with another computer**
+on the sign-in screen and [follow the pairing steps](link-devices.md#open-device-linking).
+If Mesh Talk recognizes this account, confirm the other computer and choose **Sign in and sync**. The pairing code lets you resume your local chats without typing the shared password again.
+
 ## Create your identity
 
 1. Install Mesh-Talk from the project's GitHub Releases page on each computer.

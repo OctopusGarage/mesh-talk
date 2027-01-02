@@ -16,6 +16,7 @@ export interface UserInfo {
 export type SavedSessionStatus = "saved" | "failed" | "disabled";
 
 export interface LoginResult {
+  registration_unconfirmed?: boolean;
   saved_session?: SavedSessionStatus;
   success: boolean;
   token?: string;

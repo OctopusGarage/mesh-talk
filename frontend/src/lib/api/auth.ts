@@ -15,6 +15,8 @@ export interface EnrollmentSourceInfo {
   account_id: string;
   nickname: string;
   addresses: string[];
+  /** Only a unique local alias may resume with source authorization. */
+  local_login?: { name: string | null };
 }
 
 export const auth = {
@@ -30,15 +32,19 @@ export const auth = {
     sourceId: string,
     code: string,
     includeHistory: boolean,
+    totp?: string,
   ) =>
     invoke<LoginResult>("complete_device_enrollment", {
       enrollmentId,
       sourceId,
       code,
       includeHistory,
+      ...(totp === undefined ? {} : { totp }),
     }),
+  enrollmentRegistrationNotice: (owner: string, dismiss: boolean) =>
+    invoke<boolean>("enrollment_registration_notice", { owner, dismiss }),
   cancelDeviceEnrollment: (enrollmentId: string) =>
-    invoke<void>("cancel_device_enrollment", { enrollmentId }),
+    invoke<boolean>("cancel_device_enrollment", { enrollmentId }),
   login: (username: string, password: string, totp?: string) =>
     invoke<LoginResult>("login", {
       username,

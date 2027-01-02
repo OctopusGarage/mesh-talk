@@ -260,6 +260,71 @@ impl AuthService {
                 _ => AuthError::StorageError(format!("Failed to authenticate user: {}", e)),
             })?;
 
+        self.activate_login(resolved, password, proof)
+    }
+
+    /// Reuse the local storage owner and its normal second-factor policy.
+    /// Only the native enrollment worker supplies the transferred credential.
+    pub(crate) fn login_paired_session(
+        &self,
+        root: &std::path::Path,
+        account_id: &str,
+        alias: &str,
+        password: String,
+        proof: Option<String>,
+        incoming: Option<mesh_talk_core::identity::account_security::AccountSecurityPolicy>,
+    ) -> AuthResult<(User, String, crate::desktop_session::SessionLease)> {
+        let resolved = self
+            .identity_manager
+            .authenticate_paired_login(account_id, alias, &password)
+            .map_err(|_| AuthError::InvalidCredentials)?;
+        let directory = root.join("accounts").join(&resolved.user.user_id);
+        let account = mesh_talk_core::identity::account_keystore::load(
+            &directory.join("account.keystore"),
+            &resolved.node_storage_password,
+        )
+        .map_err(|_| AuthError::InvalidCredentials)?;
+        if account.account_id() != account_id {
+            return Err(AuthError::InvalidCredentials);
+        }
+        // An offline computer may predate two-factor enrollment. Import a
+        // newer enabled policy only after verifying both local bindings.
+        // A login request can never turn off a factor already required here.
+        if let Some(policy) = incoming.filter(|policy| policy.totp.is_some()) {
+            let local = self
+                .identity_manager
+                .export_account_security(&resolved.user.username, &resolved.identity_password)
+                .map_err(|_| AuthError::InvalidCredentials)?
+                .into_policy();
+            if policy.generation > local.generation {
+                self.identity_manager
+                    .import_account_security(
+                        &resolved.user.username,
+                        &resolved.identity_password,
+                        local.generation,
+                        policy.into_state(),
+                    )
+                    .map_err(|_| AuthError::InvalidCredentials)?;
+            } else if policy.generation == local.generation {
+                let encode = |policy| {
+                    serde_json::to_vec(policy)
+                        .map(zeroize::Zeroizing::new)
+                        .map_err(|_| AuthError::InvalidCredentials)
+                };
+                if encode(&policy)? != encode(&local)? {
+                    return Err(AuthError::InvalidCredentials);
+                }
+            }
+        }
+        self.activate_login(resolved, password, proof)
+    }
+
+    fn activate_login(
+        &self,
+        resolved: mesh_talk_core::identity::account_login::ResolvedAccountLogin,
+        password: String,
+        proof: Option<String>,
+    ) -> AuthResult<(User, String, crate::desktop_session::SessionLease)> {
         let policy = self
             .identity_manager
             .export_account_security(&resolved.user.username, &resolved.identity_password)

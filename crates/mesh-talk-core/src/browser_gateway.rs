@@ -591,13 +591,13 @@ pub fn router(access: Arc<BrowserAccess>, origins: PwaOrigins) -> Router {
 use crate::node::{Node, NodeRuntime};
 
 /// A camera can open this URL without transmitting the invitation to the PWA host.
-fn phone_url(node: &Node, app: &str, gateway: &str) -> String {
+fn phone_url(node: &Node, app: &str, gateway: &str, code: String) -> String {
     let announce = node.signed_announce("", 0);
     let source = announce.public();
     let account = announce.account_cert.expect("own signed account");
     format!(
         "{app}/mesh-talk/pwa/#link={}.{}.{}.{}.{}",
-        node.start_browser_linking(),
+        code,
         hex::encode(account.account_ed25519_pub),
         hex::encode(source.ed25519_pub),
         hex::encode(source.x25519_pub),
@@ -779,11 +779,25 @@ impl NodeRuntime {
     }
 
     pub fn phone_invitation(&self) -> Option<String> {
+        self.with_phone_endpoint(|node, app, gateway| {
+            phone_url(node, app, gateway, node.start_browser_linking())
+        })
+    }
+
+    /// Only this invitation can resolve the local, payload-free receipt.
+    pub fn issue_phone_invitation(&self) -> Option<(String, tokio::sync::oneshot::Receiver<()>)> {
+        self.with_phone_endpoint(|node, app, gateway| {
+            let (code, consumed) = node.issue_invitation(true);
+            (phone_url(node, app, gateway, code), consumed)
+        })
+    }
+
+    fn with_phone_endpoint<T>(&self, issue: impl FnOnce(&Node, &str, &str) -> T) -> Option<T> {
         let state = &self.phone_link.as_ref()?.ready;
         state.has_changed().ok()?;
         let current = state.borrow();
         let endpoint = current.as_ref()?;
-        Some(phone_url(&self.handle(), &endpoint.app, &endpoint.gateway))
+        Some(issue(&self.handle(), &endpoint.app, &endpoint.gateway))
     }
 }
 

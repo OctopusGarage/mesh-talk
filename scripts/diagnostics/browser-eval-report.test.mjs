@@ -123,6 +123,12 @@ test("isolated portable shards preserve the complete strict inventory and every 
   assert.equal(portableShards("win32"), 6);
   assert.equal(portableShards("win32", 80), 4);
   assert.equal(portableShards("win32", 81), 5);
+  assert.equal(portableShards("linux", 40, "firefox"), 1);
+  assert.equal(portableShards("linux", 41, "firefox"), 2);
+  assert.equal(portableShards("linux", 121, "firefox"), 4);
+  assert.equal(portableShards("linux", 114, "webkit"), 1);
+  assert.equal(portableShards("darwin", 114, "firefox"), 1);
+  assert.equal(portableShards("win32", 114, "firefox"), 6);
   for (const count of [0, -1, NaN, Infinity]) assert.throws(() => portableShards("win32", count), /inventory/);
   for (const os of ["darwin", "linux"]) assert.equal(portableShards(os), 1);
   const first = complete(), second = structuredClone(first);
@@ -171,22 +177,28 @@ for (const browser of ["chromium", "webkit", "firefox"]) for (const tier of ["co
   });
 }
 
-for (const tier of ["core", "extended"]) {
-  test(`Windows portable ${tier} batches bound the observed per-process slowdown without omitting scenarios`, async () => {
+for (const [platform, browser, limit] of [
+  ["win32", "chromium", 20],
+  ["linux", "firefox", 40],
+]) for (const tier of ["core", "extended"]) {
+  test(`${platform} portable ${browser} ${tier} batches bound per-process work without omitting scenarios`, async () => {
     const { portableShards } = await import("../evals/portable-runner.mjs");
     const { requiredBrowserPaths } = await import("../evals/browser-report.mjs");
     const expected = requiredBrowserPaths(tier).map(path => JSON.stringify(path)).sort();
-    const count = portableShards("win32", expected.length);
+    const count = portableShards(platform, expected.length, browser);
+    assert.equal(count, Math.ceil(expected.length / limit));
     const frontend = fileURLToPath(new URL("../../frontend/", import.meta.url));
     const cli = fileURLToPath(new URL("../../frontend/node_modules/@playwright/test/cli.js", import.meta.url));
     const actual = [];
     for (let shard = 1; shard <= count; shard++) {
       const listed = spawnSync(process.execPath, [cli, "test", "--config", "playwright.portable.config.ts", `--shard=${shard}/${count}`, "--list", "--reporter=json"], {
-        cwd: frontend, env: { ...process.env, EVAL_BROWSER: "chromium", EVAL_TIER: tier }, encoding: "utf8", maxBuffer: 8 * 1024 * 1024, timeout: 120_000,
+        cwd: frontend, env: { ...process.env, EVAL_BROWSER: browser, EVAL_TIER: tier, EVAL_FIREFOX_PARALLEL: "1", EVAL_CHROMIUM_PARALLEL: "0" }, encoding: "utf8", maxBuffer: 8 * 1024 * 1024, timeout: 120_000,
       });
       assert.equal(listed.status, 0, listed.stderr || listed.stdout);
       const report = JSON.parse(listed.stdout);
       assert.deepEqual(report.errors, []);
+      assert.equal(report.config.workers, browser === "firefox" ? 2 : 1);
+      assert.equal(report.config.projects[0].retries, 0);
       const paths = [];
       function visit(suite, parents = []) {
         const current = [...parents, suite.title];
@@ -194,7 +206,7 @@ for (const tier of ["core", "extended"]) {
         for (const child of suite.suites ?? []) visit(child, current);
       }
       for (const suite of report.suites ?? []) visit(suite);
-      assert.ok(paths.length > 0 && paths.length <= 20, `Windows process would run ${paths.length} scenarios; the hosted timeout followed 38-scenario batches`);
+      assert.ok(paths.length > 0 && paths.length <= limit, `${platform} ${browser} process would run ${paths.length} scenarios`);
       actual.push(...paths);
     }
     assert.deepEqual(actual.sort(), expected, "Every scenario must execute exactly once across the bounded batches");
