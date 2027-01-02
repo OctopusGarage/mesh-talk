@@ -164,13 +164,7 @@ private fun ReceiveFile(
                     } else {
                         Image(page.preview.asImageBitmap(), page.name, Modifier.fillMaxWidth().heightIn(max = 400.dp))
                         if (card.forwardable && card.sticker == null) {
-                            val text = page.qrText
-                            if (text == null) {
-                                OutlinedButton(onClick = files::readQr) { Text(stringResource(R.string.image_qr)) }
-                            } else {
-                                Text(stringResource(R.string.image_qr_result), style = MaterialTheme.typography.titleSmall)
-                                androidx.compose.foundation.text.selection.SelectionContainer { Text(text) }
-                            }
+                            PhotoRecognition(page, files)
                         }
                     }
                 }
@@ -348,5 +342,32 @@ private fun FileBatchReview(batch: FileBatch, busy: Boolean, files: AttachmentCo
         Button(onClick = files::confirm, enabled = batch.valid) {
             Text(stringResource(if (done == 0) R.string.file_batch_send else R.string.file_batch_continue))
         }
+    }
+}
+
+@Composable
+private fun PhotoRecognition(page: AttachmentView, files: AttachmentController) {
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    var choosing by remember(page.target) { mutableStateOf(false) }
+    val preferred = OcrLanguage.default(locale)
+    OutlinedButton(onClick = files::readQr) { Text(stringResource(R.string.image_qr)) }
+    Box {
+        OutlinedButton(onClick = { choosing = true }) { Text(stringResource(R.string.image_read)) }
+        DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+            OcrLanguage.entries.sortedBy { it != preferred }.forEach { language ->
+                DropdownMenuItem(text = { Text(language.label) }, onClick = {
+                    choosing = false
+                    files.readText(language)
+                })
+            }
+        }
+    }
+    page.qrText?.let {
+        Text(stringResource(R.string.image_qr_result), style = MaterialTheme.typography.titleSmall)
+        androidx.compose.foundation.text.selection.SelectionContainer { Text(it) }
+    }
+    page.photoText?.let {
+        Text(stringResource(R.string.image_read_result), style = MaterialTheme.typography.titleSmall)
+        androidx.compose.foundation.text.selection.SelectionContainer { Text(it) }
     }
 }

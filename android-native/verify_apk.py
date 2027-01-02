@@ -40,6 +40,7 @@ def check_signer(report, expected=None):
 def native_entries(entries):
     prefix = "lib/arm64-v8a/"
     required = {prefix + name for name in [
+        "libjpeg.so", "libleptonica.so", "libpngx.so", "libtesseract.so",
         "libmesh_talk_mobile.so", "libjnidispatch.so", "libjingle_peerconnection_so.so",
     ]}
     libs = [name for name in entries if name.endswith(".so")]
@@ -48,6 +49,16 @@ def native_entries(entries):
     ):
         raise ValueError("Missing, duplicated or misplaced native library")
     return libs
+
+
+def check_models(archive, hashes):
+    names = [name for name in archive.namelist() if name.endswith(".traineddata")]
+    if len(names) != len(set(names)) or set(names) != {"assets/tessdata/" + name for name in hashes}:
+        raise ValueError("Missing, duplicated or misplaced OCR models")
+    for name, expected in hashes.items():
+        with archive.open("assets/tessdata/" + name) as model:
+            if hashlib.file_digest(model, "sha256").hexdigest() != expected:
+                raise ValueError(f"Unexpected OCR model {name}")
 
 
 def check_elf(header, *, stripped=False):
@@ -102,6 +113,9 @@ def verify(args):
     run(tools / "zipalign", "-c", "-P", "16", "4", apk)
     with zipfile.ZipFile(apk) as archive:
         libs = native_entries(archive.namelist())
+        lock = Path(__file__).with_name("ocr-models.sha256")
+        hashes = {name: digest for digest, name in (line.split() for line in lock.read_text().splitlines())}
+        check_models(archive, hashes)
         for lib in libs:
             try:
                 header = run(readelf, "-h", "-l", "-S", "-W", "-", data=archive.read(lib))

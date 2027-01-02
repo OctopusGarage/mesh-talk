@@ -407,4 +407,7 @@
     <string name="image_qr">QR コードを読み取る</string>
     <string name="image_qr_empty">読み取れる QR コードがありません。</string>
     <string name="image_qr_result">QR コードの内容</string>
+    <string name="image_read">オフラインで文字を認識</string>
+    <string name="image_read_result">認識した文字</string>
+    <string name="image_read_empty">文字を認識できませんでした。鮮明な画像または別の言語をお試しください。</string>
 </resources>

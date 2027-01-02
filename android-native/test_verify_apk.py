@@ -1,8 +1,11 @@
 """Fixtures for the internal Android package checks. No SDK or signing key required."""
 
+import hashlib
+import io
 import unittest
+import zipfile
 
-from verify_apk import check_elf, check_package, check_signer, native_entries
+from verify_apk import check_models, check_elf, check_package, check_signer, native_entries
 
 
 def badging(code=1):
@@ -19,6 +22,10 @@ NATIVE = [
     "lib/arm64-v8a/libmesh_talk_mobile.so",
     "lib/arm64-v8a/libjnidispatch.so",
     "lib/arm64-v8a/libjingle_peerconnection_so.so",
+    "lib/arm64-v8a/libjpeg.so",
+    "lib/arm64-v8a/libleptonica.so",
+    "lib/arm64-v8a/libpngx.so",
+    "lib/arm64-v8a/libtesseract.so",
 ]
 ELF = """  Class:                  ELF64
   Type:                   DYN (Shared object file)
@@ -58,6 +65,20 @@ class InternalPackageTest(unittest.TestCase):
                         [*NATIVE, "assets/other.so"]):
             with self.subTest(entries=entries), self.assertRaises(ValueError):
                 native_entries(entries)
+
+    def test_require_pinned_offline_ocr_payload(self):
+        filename = "eng.traineddata"
+        expected = {filename: hashlib.sha256(b"model").hexdigest()}
+        with zipfile.ZipFile(io.BytesIO(), "w") as archive:
+            with self.assertRaises(ValueError):
+                check_models(archive, expected)
+            archive.writestr("assets/tessdata/" + filename, b"model")
+            check_models(archive, expected)
+            with self.assertRaises(ValueError):
+                check_models(archive, {filename: "00" * 32})
+            archive.writestr("assets/other/" + filename, b"model")
+            with self.assertRaises(ValueError):
+                check_models(archive, expected)
 
     def test_inspect_every_load_segment_and_the_actual_architecture(self):
         check_elf(ELF)

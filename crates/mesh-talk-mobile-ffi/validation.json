@@ -109,6 +109,10 @@
             "reference": "docs/architecture/android-client-design.md#browse-file-transfers"
           },
           {
+            "name": "Read text only on demand from ordinary verified photos using bundled offline models. Discard results at lock or loss of access.",
+            "reference": "docs/architecture/android-client-design.md#recognize-text-in-a-photo"
+          },
+          {
             "name": "Read a QR code from a selected ordinary photo offline and show the result as untrusted text only after checking visibility again.",
             "reference": "docs/architecture/android-client-design.md#read-a-qr-code-in-a-photo"
           },

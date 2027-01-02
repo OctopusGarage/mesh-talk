@@ -40,9 +40,10 @@ internal object AvatarImage {
         return bytes
     }
 
+    fun recognitionBitmap(bytes: ByteArray): Bitmap = preview(bytes, MAX_SOURCE, 1536)
+
     fun readQr(bytes: ByteArray): String? {
-        require(bytes.size in 1..MAX_SOURCE)
-        val image = sampled(bytes, 1536)
+        val image = recognitionBitmap(bytes)
         return try {
             val width = image.width
             val height = image.height
@@ -92,9 +93,9 @@ internal object AvatarImage {
     // Decode to the same sampled dimensions as an ordinary preview.
     fun protectedPreview(bytes: ByteArray) = preview(bytes, 16 * 1024 * 1024)
 
-    private fun preview(bytes: ByteArray, limit: Int): Bitmap {
+    private fun preview(bytes: ByteArray, limit: Int, side: Int = 2 * MAX_SIDE): Bitmap {
         require(bytes.size in 1..limit)
-        val source = sampled(bytes)
+        val source = sampled(bytes, side)
         val image = Bitmap.createBitmap(source, 0, 0, source.width, source.height, rotation(bytes), true)
         if (image !== source) source.recycle()
         return image

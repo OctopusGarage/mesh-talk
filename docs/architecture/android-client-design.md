@@ -1137,6 +1137,30 @@ compute dispatcher. Try regular and inverted contrast with one luminance
 buffer. Keep one operation per card. Recheck availability after decoding
 and discard a stale completion before publication.
 
+### Recognize text in a photo
+
+From the same verified preview choose **Recognize text offline**, then the
+language of the image. Offer the interface language first. Traditional Chinese
+also covers the Cantonese interface. Include English in each non-English
+recognition pass. Keep the same limits, orientation handling and visibility
+checks as QR recognition. Show only selectable plain text. Discard empty
+results and results above 16,384 UTF-16 units. Closing or locking invalidates
+the operation and drops the visible result.
+
+[ImageText](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/ImageText.kt)
+owns a single on-demand Tesseract engine across screens. Run native work
+off the UI and account dispatchers. A synchronous recognition call may finish
+after cancellation. Its worker recycles the engine and pixels before admitting
+more work. Only the selected public models enter a private scratch directory
+(at most 6.6 MB). Clear it before and after use. Never save input pixels or
+extracted text to that directory. Idle and startup do no recognition work.
+
+Package the seven fast models from one fixed upstream revision. Verify the
+[SHA-256 manifest](../../android-native/ocr-models.sha256) at build time and
+again in the signed APK. The phone requires no runtime model downloads,
+recognition service or new permissions. Update model hashes, attribution,
+device recognition fixtures and package measurements together.
+
 ### Play a received video
 
 Open the attachment in a conversation or File transfers and choose **Play

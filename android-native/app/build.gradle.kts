@@ -1,3 +1,6 @@
+import java.security.MessageDigest
+import java.util.HexFormat
+
 plugins {
     id("com.android.application") version "8.13.2"
     id("org.jetbrains.kotlin.android") version "2.2.21"
@@ -73,10 +76,54 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("net.java.dev.jna:jna:5.17.0@aar")
     implementation("com.google.zxing:core:3.6.0")
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("junit:junit:4.13.2")
 }
+
+// Fetch only the reviewed official fast models at build time. The app
+// never needs a network connection, a language download or Play Services.
+val modelRevision = "65727574dfcd264acbb0c3e07860e4e9e9b22185"
+val modelHashes = providers.fileContents(rootProject.layout.projectDirectory.file("ocr-models.sha256"))
+    .asText.get().trim().lines().associate { line ->
+        val (hash, filename) = line.split("  ")
+        filename to hash
+    }
+val ocrModels by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+for (name in modelHashes.keys) {
+    val language = name.removeSuffix(".traineddata")
+    dependencies.add(ocrModels.name, "org.tesseract-ocr.tessdata-fast:$language:$modelRevision@traineddata")
+}
+val ocrAssets = layout.buildDirectory.dir("generated/ocrAssets")
+val packageOcrModels = tasks.register("packageOcrModels") {
+    inputs.files(ocrModels)
+    inputs.property("hashes", modelHashes)
+    outputs.dir(ocrAssets)
+    doLast {
+        val dir = ocrAssets.get().dir("tessdata").asFile
+        check(dir.deleteRecursively() && dir.mkdirs())
+        val models = ocrModels.files.associateBy {
+            // Gradle may add the revision when populating its artifact cache.
+            it.nameWithoutExtension.removeSuffix("-$modelRevision") + ".traineddata"
+        }
+        check(models.keys == modelHashes.keys) { "Incomplete offline OCR model set" }
+        for ((name, file) in models) {
+            check(file.length() in 1..5_000_000L)
+            val bytes = file.readBytes()
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            check(HexFormat.of().formatHex(digest) == modelHashes.getValue(name)) {
+                "Unexpected OCR payload for $name"
+            }
+            dir.resolve(name).writeBytes(bytes)
+        }
+    }
+}
+android.sourceSets["main"].assets.srcDir(ocrAssets)
+tasks.named("preBuild") { dependsOn(packageOcrModels) }
 
 // The desktop CSS remains the single palette source. Fail on missing roles
 // instead of silently drifting to Material defaults.

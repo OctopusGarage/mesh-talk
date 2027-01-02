@@ -407,4 +407,7 @@
     <string name="image_qr">Read QR code</string>
     <string name="image_qr_empty">No readable QR code found.</string>
     <string name="image_qr_result">QR code content</string>
+    <string name="image_read">Recognize text offline</string>
+    <string name="image_read_result">Recognized text</string>
+    <string name="image_read_empty">Could not read text. Try a clearer image or another language.</string>
 </resources>

@@ -407,4 +407,7 @@
     <string name="image_qr">Ler código QR</string>
     <string name="image_qr_empty">Nenhum código QR legível foi encontrado.</string>
     <string name="image_qr_result">Conteúdo do código QR</string>
+    <string name="image_read">Reconhecer texto offline</string>
+    <string name="image_read_result">Texto reconhecido</string>
+    <string name="image_read_empty">Não foi possível ler o texto. Tente uma imagem mais nítida ou outro idioma.</string>
 </resources>

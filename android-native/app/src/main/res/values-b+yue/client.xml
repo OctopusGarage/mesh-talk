@@ -407,4 +407,7 @@
     <string name="image_qr">辨認二維碼</string>
     <string name="image_qr_empty">搵唔到可辨認嘅二維碼。</string>
     <string name="image_qr_result">二維碼內容</string>
+    <string name="image_read">離線辨識文字</string>
+    <string name="image_read_result">辨識到嘅文字</string>
+    <string name="image_read_empty">認唔到文字，請試吓用清楚啲嘅圖片或者揀其他語言。</string>
 </resources>

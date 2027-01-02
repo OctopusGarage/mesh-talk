@@ -407,4 +407,7 @@
     <string name="image_qr">识别二维码</string>
     <string name="image_qr_empty">未找到可识别的二维码。</string>
     <string name="image_qr_result">二维码内容</string>
+    <string name="image_read">离线识别文字</string>
+    <string name="image_read_result">识别出的文字</string>
+    <string name="image_read_empty">未能识别文字，请换一张更清晰的图片或选择其他语言。</string>
 </resources>

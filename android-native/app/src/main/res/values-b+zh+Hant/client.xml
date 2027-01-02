@@ -407,4 +407,7 @@
     <string name="image_qr">辨識 QR Code</string>
     <string name="image_qr_empty">找不到可辨識的 QR Code。</string>
     <string name="image_qr_result">QR Code 內容</string>
+    <string name="image_read">離線辨識文字</string>
+    <string name="image_read_result">辨識出的文字</string>
+    <string name="image_read_empty">無法辨識文字，請換一張更清晰的圖片或選擇其他語言。</string>
 </resources>

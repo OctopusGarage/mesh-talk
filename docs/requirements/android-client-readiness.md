@@ -460,6 +460,13 @@ Reconnect, resume, compare exported bytes and verify a single history entry.
 Repeat with decline, insufficient space and a completed transfer. Confirm
 that inline images, voice and outgoing files offer no receive controls.
 
+Run `OcrLanguageTest` and `ImageTextDeviceTest` with data and Wi-Fi off.
+Exercise each language on first use, a malformed image, mixed-language
+text and a blank image. Confirm that the model directory is reclaimed,
+changing cards or locking cannot show late results, and a timed or protected
+photo offers no recognition action. Check model digests in the signed APK,
+the ARM64 payload and the package size before and after model changes.
+
 Run `ImageQrTest` and `ImageQrDeviceTest`. Open an ordinary image offline
 and explicitly read a QR code. Verify UTF-8 text, reverse contrast, a blank
 image and a QR code with a URL. No browser, pairing flow or clipboard write
@@ -833,6 +840,15 @@ of readable installed code. The first optimized internal APK is
 of readable installed code on the same API 36 emulator. This is a
 separate baseline with a test certificate. Keep distribution measurements
 separate until the release identity and format are chosen.
+
+With offline photo recognition, the ARM64 internal debug APK is 98,704,270
+bytes. Against the same build with QR alone (80,612,877 bytes), the
+18,091,393-byte increase includes 10,499,430 compressed model bytes and
+7,514,368 additional native library bytes. The remaining 77,595 bytes
+include bytecode, resources, notices, signing and alignment. Readable
+installed code on the API 36 emulator grows from 78,692 to 96,332 KiB.
+Exclude runtime scratch data, ART output and user data. Repeat against the
+same signed release variant and ABI for a distribution budget.
 
 Attach results to the candidate review or CI artifacts. Record revision, build
 variant, device model, OS, peer versions, topology, permissions and outcomes.
