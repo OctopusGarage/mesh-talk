@@ -323,6 +323,15 @@ A reader can carry a saved version between networks without
 the author online. Offline nodes learn changes only after another exchange.
 There is no post-office custody or automatic scope expansion.
 
+For installed desktops, verify signed multicast presence in both directions
+on the physical LAN. Match the participant certificate and advertised TCP
+port to the desktop under test. A post office may share the discovery port,
+so a unicast announcement to that port can miss the desktop even when its
+authenticated TCP listener is reachable. Before diagnosing a disabled forum,
+repeat the probe with normal multicast discovery. Check V2 and V6 separately.
+A read-only V6 Start, valid Offers page and Skip confirm directory access.
+Use the three-host test below to verify delivery after the author exits.
+
 For a two-host transport check, run the ignored test
 `node::forum::tests::physical_forum_exchange` with `--nocapture --test-threads=1`
 on each host. Set `MESH_FORUM_TEST_ROLE` to `author` or `reader` and set

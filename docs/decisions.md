@@ -4760,6 +4760,9 @@ pair each LAN leg with signed announcements and renew presence through
 the discovery transport. Keep normal expiry in force across long scans.
 Require author process exit before the carrier reopens its profile and
 the fresh reader joins. Count protocol bytes separately from discovery.
+Check installed desktops with normal multicast discovery. Reserve directed
+discovery for the fixture's dedicated UDP endpoints. An authenticated TCP
+connection alone cannot establish the LAN presence required for sharing.
 
 ## Keep local GUI validation off the developer’s foreground desktop
 
