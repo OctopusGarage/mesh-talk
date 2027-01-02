@@ -375,10 +375,18 @@ internal class AttachmentController(
         } ?: DocumentInfo("attachment", null)
     }
 
-    fun decide(accept: Boolean) = perform { owner, page ->
+    fun receiveAction(action: ReceiveAction) = perform { owner, page ->
+        val status = page.status ?: return@perform page
+        if (action !in status.receiveActions(page.oversized)) return@perform page
+        val source = page.target.conversation
+        val id = checkNotNull(page.target.message)
         withContext(io) {
-            owner.decideFile(page.target.conversation, checkNotNull(page.target.message), accept)
-            page.copy(status = owner.attachmentStatus(page.target.conversation, page.target.message))
+            when (action) {
+                ReceiveAction.Receive, ReceiveAction.Resume -> owner.decideFile(source, id, true)
+                ReceiveAction.Decline -> owner.decideFile(source, id, false)
+                ReceiveAction.Pause -> owner.pauseFile(source, id)
+            }
+            page.copy(status = owner.attachmentStatus(source, id))
         }
     }
 

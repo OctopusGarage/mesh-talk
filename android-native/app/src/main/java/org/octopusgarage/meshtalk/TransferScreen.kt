@@ -113,6 +113,7 @@ private fun transferSummary(item: TransferItem): String {
         sent != null -> stringResource(R.string.transfer_acknowledged, sent.done.toLong(), sent.total.toLong())
         status == null -> stringResource(R.string.file_unavailable)
         status.ready -> stringResource(if (item.mine) R.string.transfer_local else R.string.transfer_ready)
+        status.consent == FileConsent.PAUSED -> stringResource(R.string.file_paused)
         status.consent == FileConsent.ASK -> stringResource(R.string.transfer_review)
         status.consent == FileConsent.DECLINED -> stringResource(R.string.file_declined)
         else -> stringResource(R.string.file_progress, status.done.toLong(), status.total.toLong())

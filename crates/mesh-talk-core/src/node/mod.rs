@@ -207,7 +207,7 @@ pub use account_devices::AccountDevice;
 pub use account_preferences::AccountPreference;
 pub use account_sync::{DeviceSyncStatus, SyncPhase};
 pub use account_sync_policy::{DeviceLabel, DeviceSyncPolicy, SyncCategory};
-pub use attachment_consent::ReceiveDecision;
+pub use attachment_consent::{AttachmentReceiveState, ReceiveDecision};
 pub use call::{
     CallSignal, ConferenceGrants, ConferenceHost, ConferenceMode, ConferenceScope,
     MeetingMediaGrant, ReceivedCallSignal,

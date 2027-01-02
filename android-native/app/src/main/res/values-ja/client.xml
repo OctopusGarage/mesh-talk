@@ -398,4 +398,7 @@
     <string name="transfer_local">送信したファイル · この端末で利用可能</string>
     <string name="transfer_ready">受信済み · 保存できます</string>
     <string name="transfer_review">受信の承認待ち</string>
+    <string name="file_pause">ダウンロードを一時停止</string>
+    <string name="file_resume">ダウンロードを再開</string>
+    <string name="file_paused">この端末で一時停止しました。受信した部分は保持されます。</string>
 </resources>

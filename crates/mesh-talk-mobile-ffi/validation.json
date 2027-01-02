@@ -105,6 +105,10 @@
             "reference": "docs/architecture/android-client-design.md#browse-file-transfers"
           },
           {
+            "name": "Restore author evidence offline and keep paused incoming files closed across lock, reopen and automatic receive changes until an explicit decision.",
+            "reference": "docs/architecture/android-client-design.md#browse-file-transfers"
+          },
+          {
             "name": "Reject unsafe, oversized or incomplete provider trees. Pack only a completed private staging tree through the existing directory attachment format and verify desktop extraction.",
             "reference": "docs/architecture/android-client-design.md#send-and-save-attachments"
           },

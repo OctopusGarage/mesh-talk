@@ -51,6 +51,7 @@ impl State {
     }
 
     fn transfer_page(&mut self, source: String, before: Option<String>) -> Result<TransferPage> {
+        self.attachment_routes(&source)?;
         let target = self.transfer_destination(source)?;
         let (mut rows, older) = if let Some(anchor) = before {
             let id = EventId::new(decode(&anchor)?);

@@ -127,6 +127,9 @@ attachment format. The host never gives a provider path to Core.
 The [transfer list](architecture/android-client-design.md#browse-file-transfers)
 reads bounded history and Core progress directly. Keep the external save
 location under Android's control. Do not maintain a second download journal.
+[Pause](architecture/attachment-transfer.md#shared-lifecycle) belongs to
+the receiving device's durable consent policy. Send the existing pending
+response and retain verified ranges. Recheck capacity on resume.
 [Camera output](architecture/android-client-design.md#take-a-photo-or-record-a-video)
 belongs to the Android attachment picker. Scope the temporary grant to
 one private output and require review after the originating user returns.

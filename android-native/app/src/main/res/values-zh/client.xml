@@ -398,4 +398,7 @@
     <string name="transfer_local">你发送的文件 · 本机可用</string>
     <string name="transfer_ready">已接收 · 可保存</string>
     <string name="transfer_review">等待你确认接收</string>
+    <string name="file_pause">暂停接收</string>
+    <string name="file_resume">继续接收</string>
+    <string name="file_paused">已在本机暂停，已接收的分块会保留。</string>
 </resources>

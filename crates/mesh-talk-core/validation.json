@@ -4375,6 +4375,7 @@
           "filters": [
             "node::group_file_delivery_tests::",
             "node::attachment_consent::indexed::tests::file_decision_reuses_the_plan_across_missing_offers",
+            "playback_uses_committed_download_when_source_has_disconnected",
             "consent_publication_reads_current_policy_once_per_offer",
             "node::attachment_consent::indexed::tests::scoped_receive_",
             "automatic_export_requires_current_consent_for_new_publication_only",

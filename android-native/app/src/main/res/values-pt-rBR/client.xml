@@ -398,4 +398,7 @@
     <string name="transfer_local">Seu arquivo · Disponível neste dispositivo</string>
     <string name="transfer_ready">Recebido · Pronto para salvar</string>
     <string name="transfer_review">Aguardando sua aprovação</string>
+    <string name="file_pause">Pausar download</string>
+    <string name="file_resume">Retomar download</string>
+    <string name="file_paused">Pausado neste dispositivo. As partes recebidas serão mantidas.</string>
 </resources>

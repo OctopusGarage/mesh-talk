@@ -15,8 +15,25 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import uniffi.mesh_talk_mobile.AttachmentStatus
 import uniffi.mesh_talk_mobile.FileConsent
 import uniffi.mesh_talk_mobile.Protection
+
+internal enum class ReceiveAction(val label: Int) {
+    Receive(R.string.file_accept), Decline(R.string.file_decline),
+    Pause(R.string.file_pause), Resume(R.string.file_resume),
+}
+
+internal fun AttachmentStatus.receiveActions(oversized: Boolean): List<ReceiveAction> = buildList {
+    if (ready || consent == FileConsent.AUTOMATIC) return@buildList
+    when (consent) {
+        FileConsent.ASK, FileConsent.DECLINED -> if (!oversized) add(ReceiveAction.Receive)
+        FileConsent.ACCEPTED -> add(ReceiveAction.Pause)
+        FileConsent.PAUSED -> if (!oversized) add(ReceiveAction.Resume)
+        FileConsent.AUTOMATIC -> Unit
+    }
+    if (consent != FileConsent.DECLINED) add(ReceiveAction.Decline)
+}
 
 @Composable
 internal fun AttachmentScreen(
@@ -163,17 +180,17 @@ private fun ReceiveFile(
             } else {
                 Text(stringResource(R.string.file_progress, status.done.toLong(), status.total.toLong()))
             }
-            if (status.consent == FileConsent.ASK || status.consent == FileConsent.DECLINED) {
-                Button(onClick = { files.decide(true) }, enabled = !page.oversized) {
-                    Text(stringResource(R.string.file_accept))
+            if (status.consent == FileConsent.PAUSED) Text(stringResource(R.string.file_paused))
+            for (action in status.receiveActions(page.oversized)) {
+                if (action == ReceiveAction.Decline) {
+                    OutlinedButton(onClick = { files.receiveAction(action) }) { Text(stringResource(action.label)) }
+                } else {
+                    Button(onClick = { files.receiveAction(action) }) { Text(stringResource(action.label)) }
                 }
-            }
-            if (status.consent == FileConsent.ASK || status.consent == FileConsent.ACCEPTED) {
-                OutlinedButton(onClick = { files.decide(false) }) { Text(stringResource(R.string.file_decline)) }
             }
         }
     }
-    if (status?.ready != true) {
+    if (status?.ready != true && status?.consent != FileConsent.PAUSED) {
         TextButton(onClick = files::refresh) { Text(stringResource(R.string.try_again)) }
     }
 }

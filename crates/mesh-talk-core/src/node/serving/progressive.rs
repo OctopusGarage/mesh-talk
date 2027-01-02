@@ -385,6 +385,25 @@ mod tests {
         );
         assert_eq!(read.unwrap(), [42; 16]);
         assert_eq!(b.file_progress(file).unwrap().unwrap().done, 1);
+
+        b.pause_attachment(file).unwrap();
+        let state = b.attachment_receive_state(file).unwrap();
+        assert!(state.paused && state.manual);
+        assert_eq!(state.decision, Some(crate::node::ReceiveDecision::Pending));
+        assert_eq!(
+            b.attachment_consent_for_peer(file, offer.id, &ap.public())
+                .unwrap(),
+            crate::node::ReceiveDecision::Pending
+        );
+        assert!(b.accepted_download_source(file).unwrap().is_none());
+        assert!(b.video_range(file, offer.id, 3, 16).await.is_err());
+        assert_eq!(b.file_progress(file).unwrap().unwrap().done, 1);
+        b.decide_attachment(file, true).unwrap();
+        assert!(!b.attachment_receive_state(file).unwrap().paused);
+        assert_eq!(
+            b.video_range(file, offer.id, 3, 16).await.unwrap(),
+            [42; 16]
+        );
     }
 
     #[tokio::test]

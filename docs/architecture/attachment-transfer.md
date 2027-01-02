@@ -96,6 +96,13 @@ clears session state. No background scans, polling or history are required.
    admission decision. Plaintext receivers and post offices reserve space for native
    payloads. Signed transfers estimate remaining payload and record overhead, then
    check admission as records arrive. Both modes charge the post office's shared budget.
+   A participant can pause an accepted, incomplete manual offer. Persist a
+   closed decision and its exact pause sequence in one transaction on that
+   device. The current sequence resolves to pending on the wire. Older readers
+   see a closed gate. A later explicit decision supersedes the marker, even
+   across equivalent offers. Automatic inline media remain independent.
+   Stop admitting new work and preserve committed ranges. Allow already
+   admitted work to settle. Resume uses the same checks as acceptance.
    Check the participant volume before committing manual acceptance. Reuse
    preallocated native files and account for missing signed records, the bitmap
    and a 4 MiB writer margin. The existing status batch samples free space once

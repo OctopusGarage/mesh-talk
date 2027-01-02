@@ -27,6 +27,25 @@ pub enum ReceiveDecision {
     Declined,
 }
 
+/// Only a local user action can distinguish a paused download from an
+/// unreviewed offer. Other devices receive the usual pending response.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AttachmentReceiveState {
+    pub decision: Option<ReceiveDecision>,
+    pub manual: bool,
+    pub paused: bool,
+}
+
+impl ReceiveDecision {
+    fn from_accept(accept: bool) -> Self {
+        if accept {
+            Self::Accepted
+        } else {
+            Self::Declined
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 enum Record {
     Global(bool),
@@ -201,13 +220,13 @@ impl ReceiveClass {
     // Explicit decisions and unconditional media never need preference reads.
     fn resolve_with(
         self,
-        explicit: Option<bool>,
+        explicit: Option<ReceiveDecision>,
         automatic: impl FnOnce() -> Result<bool, LogError>,
     ) -> Result<ReceiveDecision, LogError> {
         use ReceiveDecision::*;
         Ok(match (self, explicit) {
-            (Self::Automatic, _) | (_, Some(true)) => Accepted,
-            (_, Some(false)) => Declined,
+            (Self::Automatic, _) => Accepted,
+            (_, Some(decision)) => decision,
             (_, None) if automatic()? => Accepted,
             _ => Pending,
         })
@@ -390,6 +409,13 @@ impl Node {
         &self,
         file: ConversationId,
     ) -> Result<Option<ReceiveDecision>, LogError> {
+        Ok(self.attachment_receive_state(file)?.decision)
+    }
+
+    pub fn attachment_receive_state(
+        &self,
+        file: ConversationId,
+    ) -> Result<AttachmentReceiveState, LogError> {
         self.check_attachment_offers(file, |_, _| {})
     }
 
@@ -399,8 +425,9 @@ impl Node {
         &self,
         file: ConversationId,
         mut observe: impl FnMut(EventId, PublicIdentity),
-    ) -> Result<Option<ReceiveDecision>, LogError> {
+    ) -> Result<AttachmentReceiveState, LogError> {
         let explicit = self.equivalent_offer_decision(file)?;
+        let mut manual = false;
         let offers = self
             .files
             .lock()
@@ -416,6 +443,7 @@ impl Node {
                 continue;
             };
             observe(manifest, sender);
+            manual |= class != ReceiveClass::Automatic;
             found = true;
             match if class == ReceiveClass::Automatic {
                 ReceiveDecision::Accepted
@@ -427,13 +455,18 @@ impl Node {
                 ReceiveDecision::Declined => {}
             }
         }
-        Ok(found.then_some(if pending {
+        let decision = found.then_some(if pending {
             ReceiveDecision::Pending
         } else if accepted {
             ReceiveDecision::Accepted
         } else {
             ReceiveDecision::Declined
-        }))
+        });
+        Ok(AttachmentReceiveState {
+            decision,
+            manual,
+            paused: manual && explicit == Some(ReceiveDecision::Pending),
+        })
     }
 
     /// Match incoming_offer's deterministic source across equivalent offers.
@@ -443,12 +476,12 @@ impl Node {
         file: ConversationId,
     ) -> Result<Option<(EventId, PublicIdentity)>, LogError> {
         let mut source = None;
-        let decision = self.check_attachment_offers(file, |id, sender| {
+        let state = self.check_attachment_offers(file, |id, sender| {
             if source.as_ref().is_none_or(|(previous, _)| id < *previous) {
                 source = Some((id, sender));
             }
         })?;
-        Ok(source.filter(|_| decision == Some(ReceiveDecision::Accepted)))
+        Ok(source.filter(|_| state.decision == Some(ReceiveDecision::Accepted)))
     }
 
     /// Only the first exact sender match in offer order can identify the
@@ -459,12 +492,12 @@ impl Node {
         peer: &PublicIdentity,
     ) -> Result<AttachmentPeerRole, LogError> {
         let mut role = AttachmentPeerRole::Replica;
-        let decision = self.check_attachment_offers(file, |id, sender| {
+        let state = self.check_attachment_offers(file, |id, sender| {
             if role == AttachmentPeerRole::Replica && sender == *peer {
                 role = AttachmentPeerRole::Sender(id);
             }
         })?;
-        Ok(if decision == Some(ReceiveDecision::Accepted) {
+        Ok(if state.decision == Some(ReceiveDecision::Accepted) {
             role
         } else {
             AttachmentPeerRole::Blocked
@@ -498,7 +531,7 @@ impl Node {
     pub(in crate::node) fn equivalent_offer_decision(
         &self,
         file: ConversationId,
-    ) -> Result<Option<bool>, LogError> {
+    ) -> Result<Option<ReceiveDecision>, LogError> {
         self.attachment_consent
             .lock()
             .expect("consent lock")
@@ -507,7 +540,7 @@ impl Node {
     fn consent_for_file_account(
         &self,
         class: ReceiveClass,
-        explicit: Option<bool>,
+        explicit: Option<ReceiveDecision>,
         account: &str,
     ) -> Result<ReceiveDecision, LogError> {
         self.attachment_consent
@@ -533,6 +566,32 @@ impl Node {
     }
 
     pub fn decide_attachment(&self, file: ConversationId, accept: bool) -> Result<(), NodeError> {
+        self.change_attachment_decision(file, ReceiveDecision::from_accept(accept))
+    }
+
+    /// Withdraw demand on this device without discarding committed ranges.
+    /// Resuming uses the ordinary acceptance path and its capacity check.
+    pub fn pause_attachment(&self, file: ConversationId) -> Result<(), NodeError> {
+        let state = self.attachment_receive_state(file)?;
+        if !state.manual
+            || state.decision != Some(ReceiveDecision::Accepted)
+            || self
+                .attachment_card_status(file)?
+                .is_none_or(|card| card.ready)
+        {
+            return Err(NodeError::InvalidInput(
+                "attachment is not receiving".into(),
+            ));
+        }
+        self.change_attachment_decision(file, ReceiveDecision::Pending)
+    }
+
+    fn change_attachment_decision(
+        &self,
+        file: ConversationId,
+        decision: ReceiveDecision,
+    ) -> Result<(), NodeError> {
+        let accept = decision == ReceiveDecision::Accepted;
         let offers = self
             .files
             .lock()
@@ -571,11 +630,12 @@ impl Node {
                 .attachment_consent
                 .lock()
                 .expect("consent lock not poisoned");
-            let changed = diagnostics::observing_messages()
+            let changed = decision != ReceiveDecision::Pending
+                && diagnostics::observing_messages()
                 && consent
                     .file_decision(file)
-                    .is_ok_and(|decision| decision != Some(accept));
-            consent.decide_download(&book, file, event, accept)?;
+                    .is_ok_and(|current| current != Some(decision));
+            consent.decide_download(&book, file, event, decision)?;
             if changed {
                 diagnostics::record_message(|metrics| {
                     let counter = if accept {
@@ -675,7 +735,7 @@ mod tests {
     #[test]
     fn only_implicit_receive_preferences_propagate_lookup_failures() {
         use ReceiveClass::{Attachment, Automatic, Video};
-        use ReceiveDecision::{Accepted, Declined};
+        use ReceiveDecision::{Accepted, Declined, Pending};
         let failed = || Err(LogError::StaleCursor);
         for class in [
             Attachment {
@@ -688,10 +748,17 @@ mod tests {
                 class.resolve_with(None, failed),
                 Err(LogError::StaleCursor)
             ));
-            assert_eq!(class.resolve_with(Some(false), failed).unwrap(), Declined);
-            assert_eq!(class.resolve_with(Some(true), failed).unwrap(), Accepted);
+            assert_eq!(
+                class.resolve_with(Some(Declined), failed).unwrap(),
+                Declined
+            );
+            assert_eq!(
+                class.resolve_with(Some(Accepted), failed).unwrap(),
+                Accepted
+            );
+            assert_eq!(class.resolve_with(Some(Pending), failed).unwrap(), Pending);
         }
-        for explicit in [None, Some(true), Some(false)] {
+        for explicit in [None, Some(Accepted), Some(Declined), Some(Pending)] {
             assert_eq!(Automatic.resolve_with(explicit, failed).unwrap(), Accepted);
         }
     }

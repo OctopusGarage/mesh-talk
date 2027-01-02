@@ -6119,6 +6119,9 @@ does not identify the authorized device. The [temporary chat transition test](..
 keeps both siblings eligible and accepts on the signed invitation target.
 
 Retained attachment bytes and a committed offer do not establish receive consent.
+After an offline reopen, load persisted author evidence before resolving consent.
+Exercise that lookup with an empty live roster and verify that it opens no
+listener, as in [the mobile pause regression](../crates/mesh-talk-mobile-ffi/src/tests/linking/personal.rs).
 Exercise the same sender in private and group contexts through the
 [group delivery fixture](../crates/mesh-talk-core/src/node/group_file_delivery_tests.rs).
 Check pending status, ingress and signed replies together. For automatic

@@ -398,4 +398,7 @@
     <string name="transfer_local">你傳送的檔案 · 此裝置可用</string>
     <string name="transfer_ready">已接收 · 可儲存</string>
     <string name="transfer_review">等待你確認接收</string>
+    <string name="file_pause">暫停接收</string>
+    <string name="file_resume">繼續接收</string>
+    <string name="file_paused">已在此裝置暫停，已接收的區塊會保留。</string>
 </resources>

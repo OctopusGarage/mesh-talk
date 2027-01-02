@@ -33,6 +33,12 @@ CREATE TABLE attachment_direct_policy(account TEXT NOT NULL REFERENCES attachmen
 CREATE TABLE attachment_group_policy(account TEXT NOT NULL REFERENCES attachment_policy_state(account),channel BLOB NOT NULL CHECK(length(channel)=32),auto INTEGER NOT NULL CHECK(auto IN(0,1)),PRIMARY KEY(account,channel)) WITHOUT ROWID;
 CREATE TABLE attachment_auto_limits(account TEXT PRIMARY KEY REFERENCES attachment_policy_state(account),max_mib INTEGER NOT NULL CHECK(max_mib IN(10,50,100,500))) WITHOUT ROWID;
 ";
+// A pause is a closed receive gate with an exact action sequence. A
+// previous build sees a closed gate. A later accept or decline, including
+// from an older build, supersedes the marker without reviving it.
+const PAUSE_SCHEMA: &str = "
+CREATE TABLE attachment_download_pauses(account TEXT NOT NULL,event BLOB NOT NULL CHECK(length(event)=32),sequence INTEGER NOT NULL CHECK(typeof(sequence)='integer' AND sequence>0),PRIMARY KEY(account,event),FOREIGN KEY(account,event) REFERENCES attachment_offer_decisions(account,event) ON DELETE CASCADE) WITHOUT ROWID;
+";
 const VIDEO_SCHEMA: &str = "CREATE TABLE attachment_video_policy(account TEXT PRIMARY KEY REFERENCES attachment_policy_state(account),auto INTEGER NOT NULL CHECK(auto IN(0,1))) WITHOUT ROWID;";
 const SCHEMA: &str = "
 CREATE TABLE attachment_policy_state(account TEXT PRIMARY KEY REFERENCES participant_account_namespaces(account_id),global_auto INTEGER NOT NULL CHECK(global_auto IN(0,1)),generation INTEGER NOT NULL CHECK(typeof(generation)='integer' AND generation>=0),next_sequence INTEGER NOT NULL CHECK(typeof(next_sequence)='integer' AND next_sequence>=0)) WITHOUT ROWID;
@@ -144,6 +150,10 @@ impl IndexedAttachmentConsent {
                 c.execute_batch(SCHEMA)?;
             }
             crate::storage::profile::manifest::validate_ddl(c, SCHEMA)?;
+            if !c.table_exists(None, "attachment_download_pauses")? {
+                c.execute_batch(PAUSE_SCHEMA)?;
+            }
+            crate::storage::profile::manifest::validate_ddl(c, PAUSE_SCHEMA)?;
             if !c.table_exists(None, "attachment_video_policy")? {
                 c.execute_batch(VIDEO_SCHEMA)?;
             }
@@ -388,7 +398,7 @@ impl IndexedAttachmentConsent {
     pub(in crate::node) fn resolve(
         &self,
         class: ReceiveClass,
-        explicit: Option<bool>,
+        explicit: Option<ReceiveDecision>,
         contact: &str,
     ) -> Result<ReceiveDecision, LogError> {
         class.resolve_with(explicit, || {
@@ -409,8 +419,11 @@ impl IndexedAttachmentConsent {
     // Fixed typed keys keep STAT4 from recompiling the same lookup for
     // every offer. Bind the current account and file again on every call.
     const FILE_DECISION_SQL: &str = "
-        SELECT accepted,sequence FROM attachment_offer_decisions
-        WHERE account=CAST(?1 AS TEXT) AND sequence=(
+        SELECT d.accepted,d.sequence,EXISTS(
+            SELECT 1 FROM attachment_download_pauses p
+            WHERE p.account=d.account AND p.event=d.event AND p.sequence=d.sequence
+        ) FROM attachment_offer_decisions d
+        WHERE d.account=CAST(?1 AS TEXT) AND d.sequence=(
             SELECT MAX(d.sequence) FROM file_book_offers o
             JOIN attachment_offer_decisions d ON d.account=CAST(?1 AS TEXT) AND d.event=o.event
             WHERE o.account=CAST(?2 AS BLOB) AND o.file=CAST(?3 AS BLOB)
@@ -422,8 +435,8 @@ impl IndexedAttachmentConsent {
         c: &Connection,
         owner: &ParticipantEventOwner,
         file: ConversationId,
-    ) -> Result<Option<(bool, u64)>, LogError> {
-        let decision: Option<(bool, i64)> = c
+    ) -> Result<Option<(ReceiveDecision, u64)>, LogError> {
+        let decision: Option<(bool, i64, bool)> = c
             .prepare_cached(Self::FILE_DECISION_SQL)?
             .query_row(
                 params![
@@ -431,21 +444,29 @@ impl IndexedAttachmentConsent {
                     owner.account().as_slice(),
                     file.as_bytes().as_slice()
                 ],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
         decision
-            .map(|(accepted, sequence)| {
+            .map(|(accepted, sequence, paused)| {
+                let state = if paused {
+                    ReceiveDecision::Pending
+                } else {
+                    ReceiveDecision::from_accept(accepted)
+                };
                 u64::try_from(sequence)
-                    .map(|sequence| (accepted, sequence))
+                    .map(|sequence| (state, sequence))
                     .map_err(|_| invalid("invalid attachment decision sequence"))
             })
             .transpose()
     }
 
-    pub(crate) fn file_decision(&self, file: ConversationId) -> Result<Option<bool>, LogError> {
+    pub(crate) fn file_decision(
+        &self,
+        file: ConversationId,
+    ) -> Result<Option<ReceiveDecision>, LogError> {
         self.source.profile().database().read(|c| {
-            Ok(Self::file_decision_on(c, self.check_on(c)?, file)?.map(|(accepted, _)| accepted))
+            Ok(Self::file_decision_on(c, self.check_on(c)?, file)?.map(|(decision, _)| decision))
         })
     }
 
@@ -473,7 +494,7 @@ impl IndexedAttachmentConsent {
             let owner = self.check_on(c)?;
             let generation = Self::generation_on(c, owner)?;
             let explicit = Self::file_decision_on(c, owner, file)?;
-            let decision = class.resolve_with(explicit.map(|(accepted, _)| accepted), || {
+            let decision = class.resolve_with(explicit.map(|(decision, _)| decision), || {
                 Self::automatic_on(c, owner, class, contact)
             })?;
             let policy = PublicationPolicy {
@@ -541,11 +562,23 @@ impl IndexedAttachmentConsent {
         book: &IndexedFileBook,
         file: ConversationId,
         event: EventId,
-        accept: bool,
+        decision: ReceiveDecision,
     ) -> Result<(), LogError> {
         self.source.check_write()?;
         self.with_download_policy(book, |c, owner, previous| {
-            put_on(c, &owner.namespace(), Record::File { event, accept })?;
+            let account = owner.namespace();
+            let accept = decision == ReceiveDecision::Accepted;
+            put_on(c, &account, Record::File { event, accept })?;
+            let args = params![account, event.as_bytes().as_slice()];
+            if decision == ReceiveDecision::Pending {
+                c.execute(
+                    "INSERT OR REPLACE INTO attachment_download_pauses(account,event,sequence)
+                     SELECT account,event,sequence FROM attachment_offer_decisions WHERE account=?1 AND event=?2",
+                    args,
+                )?;
+            } else {
+                c.execute("DELETE FROM attachment_download_pauses WHERE account=?1 AND event=?2", args)?;
+            }
             book.queue_decision_on(c, file, event, previous)
         })
     }
@@ -565,7 +598,8 @@ impl IndexedAttachmentConsent {
                 group: None,
                 size: 1,
             },
-            self.decision(event)?.map(|(accepted, _)| accepted),
+            self.decision(event)?
+                .map(|(accepted, _)| ReceiveDecision::from_accept(accepted)),
             contact,
         )
     }
@@ -699,8 +733,14 @@ pub(super) mod tests {
             };
             assert_eq!(store.resolve(at, None, &sender).unwrap(), Accepted);
             assert_eq!(store.resolve(over, None, &sender).unwrap(), Pending);
-            assert_eq!(store.resolve(over, Some(true), &sender).unwrap(), Accepted);
-            assert_eq!(store.resolve(at, Some(false), &sender).unwrap(), Declined);
+            assert_eq!(
+                store.resolve(over, Some(Accepted), &sender).unwrap(),
+                Accepted
+            );
+            assert_eq!(
+                store.resolve(at, Some(Declined), &sender).unwrap(),
+                Declined
+            );
             assert_eq!(
                 store
                     .resolve(ReceiveClass::Video { group }, None, &sender)

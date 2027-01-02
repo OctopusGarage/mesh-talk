@@ -69,6 +69,7 @@ pub struct FileCard {
 pub enum FileConsent {
     Automatic,
     Ask,
+    Paused,
     Accepted,
     Declined,
 }
@@ -236,8 +237,18 @@ impl MobileTransfer {
 }
 
 impl State {
+    fn attachment_routes(&mut self, source: &str) -> Result<()> {
+        // A reopened session needs saved author proofs to resolve peer
+        // consent. Message Yourself also works before the first LAN start,
+        // when this profile has never created the discovery stores.
+        if self.lan.is_none() && source != self.node.account_id() {
+            self.offline_routes()?;
+        }
+        Ok(())
+    }
+
     pub(super) fn attachment_source(
-        &self,
+        &mut self,
         source: String,
         id: String,
     ) -> Result<mesh_talk_core::node::FavoriteSource> {
@@ -249,6 +260,7 @@ impl State {
         {
             return Err(MobileError::Unavailable);
         }
+        self.attachment_routes(&source)?;
         let entry = self.retained_message(&source, &id)?;
         let file = entry.file.as_ref().ok_or(MobileError::Unavailable)?;
         if !forwardable(&entry, file) || !self.file_available(file)? {
@@ -268,15 +280,16 @@ impl State {
             .attachment_card_status(file)
             .map_err(unavailable)?
             .ok_or(MobileError::Unavailable)?;
-        let consent = match self
+        let state = self
             .node
-            .attachment_consent_status(file)
-            .map_err(unavailable)?
-        {
+            .attachment_receive_state(file)
+            .map_err(unavailable)?;
+        let consent = match state.decision {
+            Some(ReceiveDecision::Pending) if state.paused => FileConsent::Paused,
             Some(ReceiveDecision::Pending) => FileConsent::Ask,
             Some(ReceiveDecision::Declined) => FileConsent::Declined,
-            Some(ReceiveDecision::Accepted) => FileConsent::Accepted,
-            None => FileConsent::Automatic,
+            Some(ReceiveDecision::Accepted) if state.manual => FileConsent::Accepted,
+            _ => FileConsent::Automatic,
         };
         Ok(AttachmentStatus {
             ready: status.ready
@@ -299,7 +312,8 @@ impl State {
             .map_err(unavailable)?)
     }
 
-    fn selected_file(&self, source: &str, id: &str) -> Result<FileHistoryInfo> {
+    fn selected_file(&mut self, source: &str, id: &str) -> Result<FileHistoryInfo> {
+        self.attachment_routes(source)?;
         self.retained_message(source, id)?
             .file
             .ok_or(MobileError::Unavailable)
@@ -418,7 +432,17 @@ impl MobileSession {
         source: String,
         message_id: String,
     ) -> Result<AttachmentStatus> {
-        self.access(|s, _| s.transfer_status(&s.selected_file(&source, &message_id)?))
+        self.access(|s, _| {
+            let info = s.selected_file(&source, &message_id)?;
+            s.transfer_status(&info)
+        })
+    }
+
+    pub fn pause_file(&self, source: String, message_id: String) -> Result<()> {
+        self.access(|s, _| {
+            let info = s.selected_file(&source, &message_id)?;
+            s.node.pause_attachment(info.file_conv).map_err(unavailable)
+        })
     }
 
     pub fn decide_file(&self, source: String, message_id: String, accept: bool) -> Result<()> {

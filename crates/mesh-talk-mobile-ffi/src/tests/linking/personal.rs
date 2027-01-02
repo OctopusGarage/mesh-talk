@@ -396,6 +396,92 @@ fn file_offer_can_be_declined_then_accepted_over_a_live_private_route() {
 }
 
 #[test]
+fn paused_receipt_survives_reopen_and_resumes_the_same_private_file() {
+    use crate::chat::attachments::FileConsent;
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let sender = create(&a, "Sender");
+    let reader = create(&b, "Reader");
+    let from = sender.identity().unwrap().account_id;
+    let to = reader.identity().unwrap().account_id;
+    reader
+        .access(|s, _| {
+            s.node.set_attachment_global_auto(false).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    visible(&sender);
+    visible(&reader);
+    observe(&sender, &reader);
+    observe(&reader, &sender);
+    let upload = sender.begin_file(to, "long.bin".into(), false).unwrap();
+    let block = vec![67; 256 * 1024];
+    for _ in 0..3 {
+        upload.write_chunk(block.clone()).unwrap();
+    }
+    sender.submit_file(upload).unwrap();
+    wait_for(|| {
+        reader
+            .history(from.clone(), 3)
+            .unwrap()
+            .iter()
+            .any(|m| m.attachment.is_some())
+    });
+    let id = reader.history(from.clone(), 3).unwrap().pop().unwrap().id;
+    // Commit the signed peer snapshot just as the phone's inbox would.
+    reader.inbox().unwrap();
+    reader.disconnect().unwrap();
+    assert!(!reader.identity().unwrap().connected);
+    assert!(matches!(
+        reader
+            .attachment_status(from.clone(), id.clone())
+            .unwrap()
+            .consent,
+        FileConsent::Ask
+    ));
+    assert!(reader.pause_file(from.clone(), id.clone()).is_err());
+    reader.decide_file(from.clone(), id.clone(), true).unwrap();
+    reader.pause_file(from.clone(), id.clone()).unwrap();
+    assert!(matches!(
+        reader
+            .attachment_status(from.clone(), id.clone())
+            .unwrap()
+            .consent,
+        FileConsent::Paused
+    ));
+    reader.lock().unwrap();
+    drop(reader);
+    let reader =
+        MobileSession::open(b.path().to_str().unwrap().into(), PASSWORD.into(), None).unwrap();
+    let state = || reader.attachment_status(from.clone(), id.clone()).unwrap();
+    reader
+        .access(|s, _| {
+            s.node.set_attachment_global_auto(true).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    assert!(matches!(state().consent, FileConsent::Paused));
+    assert!(!reader.identity().unwrap().connected);
+    assert!(!state().ready);
+    assert!(reader.export_file(from.clone(), id.clone()).is_err());
+    visible(&reader);
+    observe(&reader, &sender);
+    observe(&sender, &reader);
+    reader.decide_file(from.clone(), id.clone(), true).unwrap();
+    wait_for(|| state().ready);
+    assert!(matches!(state().consent, FileConsent::Accepted));
+    assert!(reader.pause_file(from.clone(), id.clone()).is_err());
+    let result = reader.export_file(from.clone(), id).unwrap();
+    for _ in 0..3 {
+        assert_eq!(result.read_chunk().unwrap(), block);
+    }
+    assert!(result.read_chunk().unwrap().is_empty());
+    assert_eq!(reader.history(from, 3).unwrap().len(), 1);
+    reader.lock().unwrap();
+    sender.lock().unwrap();
+}
+
+#[test]
 fn linked_devices_reconcile_offline_edits_without_history_or_a_second_save() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();

@@ -451,6 +451,15 @@ drafts and unread counts stay unchanged. Shorten local retention, then leave
 the list open through its deadline. Lock or change profiles during a read.
 An old selection must fail even when the original profile signs in again.
 
+Run `ReceiveActionsTest`, `paused_receipt_survives_reopen_and_resumes_the_same_private_file`
+and `playback_uses_committed_download_when_source_has_disconnected`. On two
+devices pause a partially received file. After outstanding work settles,
+check the saved part count and the sender's pending status. Lock, reopen
+offline and enable automatic receipt. The same file must still show Resume.
+Reconnect, resume, compare exported bytes and verify a single history entry.
+Repeat with decline, insufficient space and a completed transfer. Confirm
+that inline images, voice and outgoing files offer no receive controls.
+
 Run the mobile binding tests under `tests::attachments::`,
 `tests::linking::personal::file_offer_can_be_declined` and
 `tests::linking::groups::group_image_can_be_previewed`, plus the Android

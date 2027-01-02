@@ -1098,6 +1098,18 @@ Surface mixed device responses. Do not infer group delivery from the local
 copy. A selected card rechecks the original conversation, visibility and exact
 message. Its existing actions own consent, verified preview and export.
 
+Open an accepted, incomplete file or video to pause reception on this
+device. The sender sees a pending decision. Inline images, voice clips,
+outgoing transfers and completed downloads have no pause action. Closing a
+card or losing Wi-Fi leaves the decision unchanged. A paused download keeps
+verified parts across lock and restart. Resume rechecks the original message,
+current access and space before requesting missing parts. A decline replaces
+the pause. The [shared receive policy](attachment-transfer.md#shared-lifecycle)
+owns these transitions even when automatic receipt is enabled later.
+After an offline reopen, restore saved author proofs on the first peer or
+group attachment operation without opening a listener or marking anyone
+online. Message Yourself must work even before the first network connection.
+
 Read at most two roster pages and four conversations per step. For each,
 inspect the latest 40 messages with one lookahead or the older side of a
 bounded history window. Return at most eight files, newest first. Exclude
