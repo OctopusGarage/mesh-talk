@@ -739,13 +739,14 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       await page.reload();
       await page.locator("#compose:visible").waitFor();
     } else {
-      // Lose the page while the desktop route is being selected. A committed
-      // intent must survive without ever submitting to two delivery owners.
+      // Stop at the submission boundary after the enqueue commit. A live
+      // office socket can bypass the desktop HTTP challenge entirely. The
+      // first HTTP challenge may already be for sibling history after custody.
       await page.evaluate(() => {
-        const send = window.fetch;
-        window.fetch = (url, ...args) => {
+        const request = navigator.locks.request.bind(navigator.locks);
+        navigator.locks.request = (name, ...args) => {
           if (
-            String(url).endsWith("/v1/challenge") &&
+            name === "mesh-talk-pwa/submission" &&
             document.querySelector("#send").hasAttribute("aria-busy") &&
             document.querySelector("#reply-list li.own:last-child button")
               ?.textContent === "Offline custody via public office"
@@ -753,7 +754,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
             window.selectingRoute = true;
             return new Promise(() => {});
           }
-          return send.call(window, url, ...args);
+          return request(name, ...args);
         };
       });
       await page
@@ -764,8 +765,19 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       await page
         .getByText("Offline custody via public office", { exact: true })
         .waitFor();
+      assert.ok(await page.evaluate(async () => {
+        const { borrowDatabase, releaseDatabase } = await import("./device.js");
+        const { result } = await import("./message-storage.js");
+        const db = await borrowDatabase();
+        try {
+          const rows = await result(db.transaction("outbox").objectStore("outbox").getAll());
+          return rows.length === 1 && !rows[0].custody;
+        } finally {
+          releaseDatabase(db);
+        }
+      }), "The first submission must still be pending before reload");
       await page.reload();
-      console.log("Restarted after durable send before gateway selection.");
+      console.log("Restarted after durable enqueue before submission.");
     }
 
     await page

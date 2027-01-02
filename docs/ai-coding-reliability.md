@@ -3861,6 +3861,9 @@ intent can switch to its authorized backup. Before custody, retry an existing
 multi-office envelope only within both its original and current approvals. Freeze the desktop route before sending,
 or atomically replace the pending entry with its office envelope and ratchet
 checkpoint. Exercise page loss during route selection as well as response loss.
+For restart before submission, intercept acquisition of the submission lock
+after enqueue and verify the pending row has no custody receipt. A live
+WebSocket can carry the deposit before the first HTTP challenge.
 A recent-message display window can evict pending rows. Test a hidden
 queued item, a denied submission and a forged response across reloads.
 
