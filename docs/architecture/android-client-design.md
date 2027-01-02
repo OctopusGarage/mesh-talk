@@ -1082,6 +1082,32 @@ size limits, cancellation, encryption and final authority. Request no
 persistable permission. Idle and signed-out sessions perform no provider
 reads or network work on behalf of the share.
 
+### Browse file transfers
+
+Open **File transfers** from the conversation list menu. Use the same
+visible accounts, Message Yourself and readable permanent groups as global
+search. Return to the current batch of conversations after closing a card.
+Follow **Earlier files** for one conversation or page through the roster.
+Do not mark a message read, open a stream or change consent while browsing.
+
+[Transfer summaries](../../crates/mesh-talk-mobile-ffi/src/chat/attachments/overview.rs)
+project the current history and Core progress on demand. They store no
+second log, exported path or provider grant. Keep local availability separate
+from recipient confirmation. Count the other account's confirmed parts only.
+Surface mixed device responses. Do not infer group delivery from the local
+copy. A selected card rechecks the original conversation, visibility and exact
+message. Its existing actions own consent, verified preview and export.
+
+Read at most two roster pages and four conversations per step. For each,
+inspect the latest 40 messages with one lookahead or the older side of a
+bounded history window. Return at most eight files, newest first. Exclude
+recalled, timed and protected records. Advance by the last inspected message
+even through a text-only interval. A missing anchor fails closed. Limit
+back navigation to 32 positions, discard it at lock and never persist it.
+Refresh on entry, navigation or request. Discard the visible snapshot at
+the earliest local retention deadline, including query time. Only an open
+card observes file activity. The list schedules no recurring work.
+
 ### Send and save attachments
 
 Open the attachment action in a private chat, Message Yourself or an

@@ -388,4 +388,14 @@
     <string name="camera_denied">請允許使用相機，或者直接揀檔案。</string>
     <string name="camera_unavailable">開唔到相機，仲可以揀檔案。</string>
     <string name="camera_invalid">拍攝結果用唔到。請用唔超過 128 MiB 嘅 JPEG 相片或者 MP4 影片。</string>
+    <string name="transfers">檔案傳輸</string>
+    <string name="transfer_refresh">重新整理</string>
+    <string name="transfer_empty">呢頁冇檔案傳輸記錄。</string>
+    <string name="transfer_earlier">呢個對話之前嘅檔案</string>
+    <string name="transfer_mixed">對方各部裝置嘅接收進度唔同</string>
+    <string name="transfer_refused">對方已經拒絕</string>
+    <string name="transfer_acknowledged">對方已確認 %1$d / %2$d 個區塊</string>
+    <string name="transfer_local">你傳送嘅檔案 · 呢部裝置有副本</string>
+    <string name="transfer_ready">已收到 · 可以儲存</string>
+    <string name="transfer_review">等你確認接收</string>
 </resources>

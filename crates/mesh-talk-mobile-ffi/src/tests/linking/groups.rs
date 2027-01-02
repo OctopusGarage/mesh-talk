@@ -1146,6 +1146,14 @@ fn an_android_folder_extracts_through_the_desktop_save_path_for_another_group_me
             .attachment_status(group.clone(), message.clone())
             .is_ok_and(|s| s.ready)
     });
+    let summary = phone
+        .transfer_page(group.clone(), None)
+        .unwrap()
+        .items
+        .pop()
+        .unwrap();
+    assert_eq!(summary.id, message);
+    assert!(summary.status.unwrap().ready && !summary.mine && summary.delivery.is_none());
     let channel = ConversationId::new(hex::decode(group).unwrap().try_into().unwrap());
     let id = EventId::new(hex::decode(message).unwrap().try_into().unwrap());
     let saved = phone

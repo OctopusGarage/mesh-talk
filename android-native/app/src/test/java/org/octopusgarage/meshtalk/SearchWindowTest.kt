@@ -11,6 +11,30 @@ class SearchWindowTest {
         GroupInfo(id, "Trip", role, GroupRoute.LOCAL, 0u, false, 0u, null, null)
     private fun found(key: String) = MessageMatches(listOf("exact-$key"), 1u, false)
 
+    @Test fun transferRosterResumesFromTheNextAccountOrAfterTheLastReadableGroup() = runBlocking {
+        val chats = listOf("self", "a", "b", "c", "d")
+        val rooms = listOf("i", "j", "k", "l", "m", "n")
+        suspend fun slice(start: SearchPosition) = checkNotNull(transferTargets(start,
+            { first ->
+                // Self is injected once before the first sorted contact page.
+                val visible = if (first == null) chats else chats.drop(1).filter { it >= first }
+                SearchTargets(visible.map(::peer), null)
+            },
+            { after -> GroupPage(rooms.filter { after == null || it > after }.map {
+                group(it, if (it == "j") GroupRole.INVITED else GroupRole.MEMBER)
+            }, null) }))
+        assertNull(transferTargets(SearchPosition.Accounts(), { null }, { error("stale") }))
+        val first = slice(SearchPosition.Accounts())
+        assertEquals(chats.take(4), first.targets.map { it.id })
+        assertEquals(SearchPosition.Accounts("d"), first.next)
+        val second = slice(checkNotNull(first.next))
+        assertEquals(listOf("d", "i", "k", "l"), second.targets.map { it.id })
+        assertEquals(SearchPosition.Groups("l"), second.next)
+        val last = slice(checkNotNull(second.next))
+        assertEquals(listOf("m", "n"), last.targets.map { it.id })
+        assertNull(last.next)
+    }
+
     @Test fun searchesReadablePermanentGroupsAfterTheAccountDirectory() = runBlocking {
         val results = mutableListOf<SearchHit>()
         val queried = mutableListOf<String>()

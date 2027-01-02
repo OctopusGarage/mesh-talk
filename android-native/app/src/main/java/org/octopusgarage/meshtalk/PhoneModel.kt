@@ -113,6 +113,9 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     val favorites = FavoriteController(messageAccess)
     val forwarding = ForwardController(messageAccess)
     val files = AttachmentController(app, viewModelScope, io, { session }, { ui.me }) { refreshes.trySend(it) }
+    val transfers = TransferBrowser(MessageAccess(io, {
+        session?.takeIf { readable() && ui.peer == null && groups.view == null && !switching.busy }
+    }) {}, files)
     val shares = ShareController(viewModelScope, messageAccess, { ui.me }, files)
     val reactions = ReactionReader(io) { account ->
         session?.takeIf { ui.peer?.accountId == account }
@@ -1102,6 +1105,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         alerts.reset()
         val current = ui
         val groupDraft = groups.reset()
+        transfers.close()
         files.close()
         profile.close()
         security.close()

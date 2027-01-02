@@ -388,4 +388,14 @@
     <string name="camera_denied">Permita o acesso à câmera ou escolha um arquivo.</string>
     <string name="camera_unavailable">Não foi possível abrir a câmera. Você pode escolher um arquivo.</string>
     <string name="camera_invalid">Não foi possível usar a captura. Tente uma foto JPEG ou um vídeo MP4 de até 128 MiB.</string>
+    <string name="transfers">Transferências de arquivos</string>
+    <string name="transfer_refresh">Atualizar</string>
+    <string name="transfer_empty">Nenhuma transferência nesta página.</string>
+    <string name="transfer_earlier">Arquivos anteriores desta conversa</string>
+    <string name="transfer_mixed">O progresso varia entre os dispositivos de destino</string>
+    <string name="transfer_refused">O destinatário recusou</string>
+    <string name="transfer_acknowledged">O destinatário confirmou %1$d de %2$d partes</string>
+    <string name="transfer_local">Seu arquivo · Disponível neste dispositivo</string>
+    <string name="transfer_ready">Recebido · Pronto para salvar</string>
+    <string name="transfer_review">Aguardando sua aprovação</string>
 </resources>

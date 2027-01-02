@@ -23,6 +23,55 @@ internal data class ChatMatch(val id: String, val query: String, val matches: Me
 internal data class SearchCut(val next: SearchPosition?)
 internal data class SearchHit(val target: SearchTarget, val chat: ChatMatch? = null)
 
+internal data class SourcePage(val targets: List<SearchTarget>, val next: SearchPosition?) {
+    fun after(index: Int): SearchPosition? {
+        if (index == targets.lastIndex) return next
+        return when (val target = targets[index]) {
+            is SearchTarget.Account -> SearchPosition.Accounts(targets[index + 1].id)
+            is SearchTarget.Group -> SearchPosition.Groups(target.id)
+        }
+    }
+}
+
+private suspend fun sourcePage(
+    cursor: SearchPosition, contacts: Boolean, accounts: suspend (String?) -> SearchTargets?,
+    groups: suspend (String?) -> GroupPage?,
+): SourcePage? {
+    return when (cursor) {
+        is SearchPosition.Accounts -> {
+            val page = accounts(cursor.first) ?: return null
+            val next = page.next?.let { SearchPosition.Accounts(it) } ?: if (contacts) null else SearchPosition.Groups()
+            SourcePage(page.people.map { SearchTarget.Account(it) }, next)
+        }
+        is SearchPosition.Groups -> if (contacts) {
+            SourcePage(emptyList(), null)
+        } else {
+            val page = groups(cursor.after) ?: return null
+            val targets = page.items.filter { it.role.readable && it.temporary == null }
+                .map { SearchTarget.Group(it.id, it.name) }
+            SourcePage(targets, page.next?.let { SearchPosition.Groups(it) })
+        }
+    }
+}
+
+// Four conversations at most, even for a large roster. A page of invitations
+// must still advance the group cursor without opening a history.
+internal suspend fun transferTargets(
+    first: SearchPosition, accounts: suspend (String?) -> SearchTargets?, groups: suspend (String?) -> GroupPage?,
+): SourcePage? {
+    var cursor = first
+    val selected = mutableListOf<SearchTarget>()
+    repeat(2) {
+        val page = sourcePage(cursor, false, accounts, groups) ?: return null
+        for ((index, target) in page.targets.withIndex()) {
+            selected.add(target)
+            if (selected.size == 4) return SourcePage(selected, page.after(index))
+        }
+        cursor = page.next ?: return SourcePage(selected, null)
+    }
+    return SourcePage(selected, cursor)
+}
+
 // Keep at most one input page. Each read returns to the session owner before
 // issuing another request, so a closed search never queues a roster of work.
 internal suspend fun searchWindow(
@@ -36,21 +85,8 @@ internal suspend fun searchWindow(
     var hits = 0
     repeat(4) {
         if (!active()) return null
-        val next: SearchPosition?
-        val targets = when (val start = cursor) {
-            is SearchPosition.Accounts -> {
-                val page = accounts(start.first)
-                next = page.next?.let { SearchPosition.Accounts(it) } ?: if (contacts) null else SearchPosition.Groups()
-                page.people.map { SearchTarget.Account(it) }
-            }
-            is SearchPosition.Groups -> {
-                if (contacts) return SearchCut(null)
-                val page = groups(start.after)
-                next = page.next?.let { SearchPosition.Groups(it) }
-                page.items.filter { it.role.readable && it.temporary == null }
-                    .map { SearchTarget.Group(it.id, it.name) }
-            }
-        }
+        val page = sourcePage(cursor, contacts, accounts, groups) ?: return null
+        val targets = page.targets
         if (!active()) return null
         for ((index, target) in targets.withIndex()) {
             if (!active()) return null
@@ -63,15 +99,9 @@ internal suspend fun searchWindow(
                 if (result == null || result.ids.isEmpty()) continue
                 progress(SearchHit(target, ChatMatch(target.id, query, result)))
             }
-            if (++hits == 48) {
-                if (index == targets.lastIndex) return SearchCut(next)
-                return SearchCut(when (target) {
-                    is SearchTarget.Account -> SearchPosition.Accounts(targets[index + 1].id)
-                    is SearchTarget.Group -> SearchPosition.Groups(target.id)
-                })
-            }
+            if (++hits == 48) return SearchCut(page.after(index))
         }
-        cursor = next ?: return SearchCut(null)
+        cursor = page.next ?: return SearchCut(null)
     }
     return SearchCut(cursor)
 }

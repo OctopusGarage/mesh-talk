@@ -139,9 +139,21 @@ internal class AttachmentController(
         val me = identity() ?: return
         val owner = session() ?: return
         if (view != null || pending != null || row != null && row.attachment == null) return
-        view = AttachmentView(AttachmentTarget(me.accountId, me.deviceId, conversation, label,
-            row?.id, row?.attachment, imageProtection))
-        if (row != null) filesChanged(owner)
+        show(AttachmentTarget(me.accountId, me.deviceId, conversation, label,
+            row?.id, row?.attachment, imageProtection), owner)
+    }
+
+    fun openTransfer(source: String, label: String, id: String, card: FileCard): Boolean {
+        val me = identity() ?: return false
+        val owner = session() ?: return false
+        if (view != null || pending != null) return false
+        show(AttachmentTarget(me.accountId, me.deviceId, source, label, id, card), owner)
+        return true
+    }
+
+    private fun show(target: AttachmentTarget, owner: MobileSession) {
+        view = AttachmentView(target)
+        if (target.message != null) filesChanged(owner)
     }
 
     fun protect(page: AttachmentView, mode: Protection?) {

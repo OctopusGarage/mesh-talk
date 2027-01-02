@@ -390,3 +390,65 @@ fn folder_upload_preserves_the_desktop_archive_and_rejects_incomplete_trees() {
     assert!(revoked.write_chunk(vec![1]).is_err());
     assert!(revoked.finish_entry().is_err());
 }
+
+#[test]
+fn transfer_pages_keep_exact_boundaries_and_exclude_protected_material() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = create(&dir, "Transfers");
+    let own = phone.identity().unwrap().account_id;
+    phone
+        .save_draft(own.clone(), "Unsent".into(), None)
+        .unwrap();
+    for n in 0..11 {
+        let upload = phone
+            .begin_file(own.clone(), format!("entry-{n}.bin"), false)
+            .unwrap();
+        upload.write_chunk(vec![n; 16]).unwrap();
+        phone.submit_file(upload).unwrap();
+    }
+    let photo = phone
+        .begin_protected_image(
+            own.clone(),
+            "secret.png".into(),
+            crate::chat::Protection::Authenticate,
+        )
+        .unwrap();
+    photo.write_chunk(sticker_png()).unwrap();
+    phone.submit_file(photo).unwrap();
+    assert!(
+        phone
+            .transfer_page(own.clone(), None)
+            .unwrap()
+            .refresh_after_ms
+            .is_none()
+    );
+    phone.set_history_retention(0, 86400).unwrap();
+    let first = phone.transfer_page(own.clone(), None).unwrap();
+    assert!(
+        first
+            .refresh_after_ms
+            .is_some_and(|n| n > 0 && n <= 86400000)
+    );
+    assert_eq!(first.items.len(), 8);
+    let anchor = first.before.unwrap();
+    assert_eq!(anchor, first.items.last().unwrap().id);
+    let second = phone.transfer_page(own.clone(), Some(anchor)).unwrap();
+    assert_eq!(second.items.len(), 3);
+    assert!(second.before.is_none());
+    let expected: std::collections::BTreeSet<_> =
+        (0..11).map(|n| format!("entry-{n}.bin")).collect();
+    let mut seen = std::collections::BTreeSet::new();
+    for row in first.items.into_iter().chain(second.items) {
+        assert!(row.mine && row.delivery.is_none() && row.status.unwrap().ready);
+        assert!(seen.insert(row.card.name));
+    }
+    assert_eq!(seen, expected);
+    assert!(
+        phone
+            .transfer_page(own.clone(), Some("ee".repeat(32)))
+            .is_err()
+    );
+    assert_eq!(phone.draft(own.clone()).unwrap().text, "Unsent");
+    phone.lock().unwrap();
+    assert!(phone.transfer_page(own, None).is_err());
+}

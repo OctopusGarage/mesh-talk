@@ -101,6 +101,10 @@
             "reference": "docs/architecture/android-client-design.md#send-and-save-attachments"
           },
           {
+            "name": "Page through visible transfers by exact message ID, honor local retention, exclude protected content and distinguish local availability from recipient progress.",
+            "reference": "docs/architecture/android-client-design.md#browse-file-transfers"
+          },
+          {
             "name": "Reject unsafe, oversized or incomplete provider trees. Pack only a completed private staging tree through the existing directory attachment format and verify desktop extraction.",
             "reference": "docs/architecture/android-client-design.md#send-and-save-attachments"
           },

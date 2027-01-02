@@ -438,6 +438,19 @@ recipient, a pending invitation, a joined group and a temporary chat.
 
 ### Attachment transfer
 
+Run `transfer_pages_keep_exact_boundaries_and_exclude_protected_material`,
+`SearchWindowTest` and `TransferBrowserDeviceTest` for the
+[transfer list](../architecture/android-client-design.md#browse-file-transfers).
+Open it with Wi-Fi off. Check a protected photo, 11 normal files and a text-only
+gap. Verify the exclusive cursor, missing anchor, account to group transition
+and the next page after invitations. Check the recipient waiting, declining
+and approving a private file. Compare local availability with actual remote
+progress and different responses from linked devices. Check a group file
+without inferring delivery. Open, save, close and refresh a card. Verify
+drafts and unread counts stay unchanged. Shorten local retention, then leave
+the list open through its deadline. Lock or change profiles during a read.
+An old selection must fail even when the original profile signs in again.
+
 Run the mobile binding tests under `tests::attachments::`,
 `tests::linking::personal::file_offer_can_be_declined` and
 `tests::linking::groups::group_image_can_be_previewed`, plus the Android

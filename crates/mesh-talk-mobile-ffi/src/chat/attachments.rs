@@ -18,6 +18,7 @@ use std::{
 };
 
 mod folders;
+mod overview;
 
 const STAGE: &str = "mobile-transfer";
 const CHUNK: usize = 256 * 1024;
@@ -260,6 +261,32 @@ impl State {
         })
     }
 
+    fn transfer_status(&self, info: &FileHistoryInfo) -> Result<AttachmentStatus> {
+        let file = info.file_conv;
+        let status = self
+            .node
+            .attachment_card_status(file)
+            .map_err(unavailable)?
+            .ok_or(MobileError::Unavailable)?;
+        let consent = match self
+            .node
+            .attachment_consent_status(file)
+            .map_err(unavailable)?
+        {
+            Some(ReceiveDecision::Pending) => FileConsent::Ask,
+            Some(ReceiveDecision::Declined) => FileConsent::Declined,
+            Some(ReceiveDecision::Accepted) => FileConsent::Accepted,
+            None => FileConsent::Automatic,
+        };
+        Ok(AttachmentStatus {
+            ready: status.ready
+                && matches!(consent, FileConsent::Automatic | FileConsent::Accepted),
+            done: status.progress.done,
+            total: status.progress.total,
+            consent,
+        })
+    }
+
     fn file_available(&self, info: &FileHistoryInfo) -> Result<bool> {
         Ok(!matches!(
             self.node
@@ -391,31 +418,7 @@ impl MobileSession {
         source: String,
         message_id: String,
     ) -> Result<AttachmentStatus> {
-        self.access(|s, _| {
-            let file = s.selected_file(&source, &message_id)?.file_conv;
-            let status = s
-                .node
-                .attachment_card_status(file)
-                .map_err(unavailable)?
-                .ok_or(MobileError::Unavailable)?;
-            let consent = match s
-                .node
-                .attachment_consent_status(file)
-                .map_err(unavailable)?
-            {
-                Some(ReceiveDecision::Pending) => FileConsent::Ask,
-                Some(ReceiveDecision::Declined) => FileConsent::Declined,
-                Some(ReceiveDecision::Accepted) => FileConsent::Accepted,
-                None => FileConsent::Automatic,
-            };
-            Ok(AttachmentStatus {
-                ready: status.ready
-                    && matches!(consent, FileConsent::Automatic | FileConsent::Accepted),
-                done: status.progress.done,
-                total: status.progress.total,
-                consent,
-            })
-        })
+        self.access(|s, _| s.transfer_status(&s.selected_file(&source, &message_id)?))
     }
 
     pub fn decide_file(&self, source: String, message_id: String, accept: bool) -> Result<()> {

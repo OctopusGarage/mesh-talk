@@ -388,4 +388,14 @@
     <string name="camera_denied">请允许使用相机，或直接选择文件。</string>
     <string name="camera_unavailable">无法打开相机，仍可选择文件。</string>
     <string name="camera_invalid">拍摄结果不可用。请使用不超过 128 MiB 的 JPEG 照片或 MP4 视频。</string>
+    <string name="transfers">文件传输</string>
+    <string name="transfer_refresh">刷新</string>
+    <string name="transfer_empty">本页没有文件传输记录。</string>
+    <string name="transfer_earlier">此会话中更早的文件</string>
+    <string name="transfer_mixed">对方各设备的接收进度不同</string>
+    <string name="transfer_refused">对方已拒绝</string>
+    <string name="transfer_acknowledged">对方已确认 %1$d / %2$d 个分块</string>
+    <string name="transfer_local">你发送的文件 · 本机可用</string>
+    <string name="transfer_ready">已接收 · 可保存</string>
+    <string name="transfer_review">等待你确认接收</string>
 </resources>

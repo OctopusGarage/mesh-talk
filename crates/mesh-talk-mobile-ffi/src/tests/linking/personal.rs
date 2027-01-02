@@ -315,7 +315,7 @@ fn file_offer_can_be_declined_then_accepted_over_a_live_private_route() {
     observe(&sender, &reader);
     observe(&reader, &sender);
     let upload = sender
-        .begin_file(second, "report.bin".into(), false)
+        .begin_file(second.clone(), "report.bin".into(), false)
         .unwrap();
     let block = vec![7; 256 * 1024];
     upload.write_chunk(block.clone()).unwrap();
@@ -334,10 +334,34 @@ fn file_offer_can_be_declined_then_accepted_over_a_live_private_route() {
     };
     assert!(matches!(status().consent, FileConsent::Ask));
     assert!(!status().ready);
+    let incoming = || {
+        reader
+            .transfer_page(first.clone(), None)
+            .unwrap()
+            .items
+            .pop()
+            .unwrap()
+    };
+    let request = incoming();
+    assert_eq!(request.id, card.id);
+    assert!(!request.mine && request.delivery.is_none());
+    assert!(matches!(request.status.unwrap().consent, FileConsent::Ask));
+    let outbound = sender
+        .transfer_page(second.clone(), None)
+        .unwrap()
+        .items
+        .pop()
+        .unwrap();
+    assert!(outbound.mine && outbound.status.unwrap().ready);
+    assert!(!outbound.delivery.unwrap().delivered);
     reader
         .decide_file(first.clone(), card.id.clone(), false)
         .unwrap();
     assert!(matches!(status().consent, FileConsent::Declined));
+    assert!(matches!(
+        incoming().status.unwrap().consent,
+        FileConsent::Declined
+    ));
     assert!(reader.export_file(first.clone(), card.id.clone()).is_err());
     assert!(
         reader
@@ -355,6 +379,14 @@ fn file_offer_can_be_declined_then_accepted_over_a_live_private_route() {
         .decide_file(first.clone(), card.id.clone(), true)
         .unwrap();
     wait_for(|| status().ready);
+    assert!(incoming().status.unwrap().ready);
+    assert_eq!(
+        reader
+            .transfer_card(first.clone(), card.id.clone())
+            .unwrap()
+            .name,
+        "report.bin"
+    );
     let download = reader.export_file(first.clone(), card.id).unwrap();
     assert_eq!(download.read_chunk().unwrap(), block);
     assert_eq!(download.read_chunk().unwrap(), vec![8; 19]);

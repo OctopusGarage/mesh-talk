@@ -388,4 +388,14 @@
     <string name="camera_denied">Allow camera access or choose a file instead.</string>
     <string name="camera_unavailable">The camera could not open. You can still choose a file.</string>
     <string name="camera_invalid">No usable capture. Try a JPEG photo or MP4 video up to 128 MiB.</string>
+    <string name="transfers">File transfers</string>
+    <string name="transfer_refresh">Refresh</string>
+    <string name="transfer_empty">No transfers on this page.</string>
+    <string name="transfer_earlier">Earlier files in this chat</string>
+    <string name="transfer_mixed">Progress varies across recipient devices</string>
+    <string name="transfer_refused">Recipient declined</string>
+    <string name="transfer_acknowledged">Recipient confirmed %1$d of %2$d parts</string>
+    <string name="transfer_local">Your file · Available on this device</string>
+    <string name="transfer_ready">Received · Ready to save</string>
+    <string name="transfer_review">Waiting for your approval</string>
 </resources>

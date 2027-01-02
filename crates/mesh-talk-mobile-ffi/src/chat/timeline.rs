@@ -189,7 +189,7 @@ impl State {
         }
     }
 
-    fn history_tail(
+    pub(super) fn history_tail(
         &self,
         destination: &MessageDestination,
         limit: usize,
@@ -197,6 +197,20 @@ impl State {
         match destination {
             MessageDestination::Account(account) => self.node.account_history(account, limit),
             MessageDestination::Channel(group) => self.node.channel_history(*group, limit),
+        }
+        .map_err(unavailable)
+    }
+
+    pub(super) fn history_context(
+        &self,
+        destination: &MessageDestination,
+        target: EventId,
+    ) -> Result<Option<SearchContext>> {
+        match destination {
+            MessageDestination::Account(account) => {
+                self.node.account_history_window(account, target)
+            }
+            MessageDestination::Channel(group) => self.node.channel_history_window(*group, target),
         }
         .map_err(unavailable)
     }
@@ -228,13 +242,7 @@ impl State {
             });
         };
         let target = EventId::new(decode(&anchor)?);
-        let context = match &destination {
-            MessageDestination::Account(account) => {
-                self.node.account_history_window(account, target)
-            }
-            MessageDestination::Channel(group) => self.node.channel_history_window(*group, target),
-        }
-        .map_err(unavailable)?;
+        let context = self.history_context(&destination, target)?;
         let Some(context) = context else {
             return Ok(MessageWindow {
                 missing: true,

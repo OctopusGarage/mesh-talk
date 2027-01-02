@@ -388,4 +388,14 @@
     <string name="camera_denied">カメラの使用を許可するか、ファイルを選択してください。</string>
     <string name="camera_unavailable">カメラを開けませんでした。ファイルを選択できます。</string>
     <string name="camera_invalid">撮影データを使用できません。128 MiB 以下の JPEG 写真か MP4 動画をお試しください。</string>
+    <string name="transfers">ファイル転送</string>
+    <string name="transfer_refresh">更新</string>
+    <string name="transfer_empty">このページには転送がありません。</string>
+    <string name="transfer_earlier">このチャットの以前のファイル</string>
+    <string name="transfer_mixed">相手の端末ごとに進捗が異なります</string>
+    <string name="transfer_refused">相手が受信を拒否しました</string>
+    <string name="transfer_acknowledged">相手が %1$d / %2$d 個のパートを確認済み</string>
+    <string name="transfer_local">送信したファイル · この端末で利用可能</string>
+    <string name="transfer_ready">受信済み · 保存できます</string>
+    <string name="transfer_review">受信の承認待ち</string>
 </resources>

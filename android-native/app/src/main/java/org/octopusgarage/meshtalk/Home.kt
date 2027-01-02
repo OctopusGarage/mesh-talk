@@ -240,6 +240,10 @@ internal fun Home(
         }
         return
     }
+    phone.transfers.position?.let { cursor ->
+        key(cursor) { TransferScreen(phone.transfers, cursor, me.accountId) }
+        return
+    }
     var finding by remember(ui.lockGeneration, me.accountId) { mutableStateOf(false) }
     if (finding) {
         SearchChats(phone, me.accountId) { finding = false }
@@ -308,6 +312,10 @@ internal fun Home(
                 DropdownMenuItem(text = { Text(stringResource(R.string.switch_account)) }, onClick = {
                     menu = false
                     phone.lock()
+                })
+                DropdownMenuItem(text = { Text(stringResource(R.string.transfers)) }, onClick = {
+                    menu = false
+                    phone.transfers.open()
                 })
                 DropdownMenuItem(text = { Text(stringResource(R.string.favorites)) }, onClick = {
                     menu = false
