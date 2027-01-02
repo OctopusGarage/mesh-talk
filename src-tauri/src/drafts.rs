@@ -568,7 +568,7 @@ mod tests {
         resize(limit + 1);
         assert!(matches!(
             read_legacy_drafts(&path, "pw"),
-            Err(CommandError::Validation(_))
+            Err(CommandError::InvalidInput(_))
         ));
     }
 
