@@ -376,6 +376,7 @@
       "id": "desktop-group-voice-admission",
       "paths": [
         "src-tauri/src/settings.rs",
+        "src-tauri/src/settings/shared.rs",
         "src-tauri/src/chat_commands/messaging.rs",
         "src-tauri/src/chat_commands/conference.rs"
       ],
@@ -384,7 +385,7 @@
         "guide": "docs/help/topics/calls.md",
         "invariants": [
           {
-            "name": "Default to automatic Opus on upgrade and preserve the local account's PCMU override across reload, partial edits and linked preference imports.",
+            "name": "Default to automatic Opus on upgrade and preserve the local account's PCMU override across reload, partial edits and linked preference imports. A codec-only edit leaves node policy and retention work unchanged.",
             "reference": "docs/network-design-reference.md#distributed-audio-codec-negotiation"
           },
           {
@@ -402,6 +403,7 @@
             "settings::tests::network_assistance_is_device_local_and_survives_reopen",
             "settings::tests::voice_relay_consent_is_local_and_must_be_explicit",
             "settings::tests::group_voice_opus_defaults_on_and_preserves_local_compatibility_mode",
+            "settings::tests::successful_settings_save_releases_serialization_before_live_application",
             "owner_commands::tests::registered_group_voice_commands_enforce_scope_and_retire_handles"
           ]
         }

@@ -1807,6 +1807,7 @@ async fn save_chat_reading(
                 inner.current.speech_language = next.speech_language;
                 inner.current.speech_auto_transcribe = next.speech_auto_transcribe;
                 inner.current.speech_shortcut = next.speech_shortcut;
+                inner.current.group_voice_opus = next.group_voice_opus;
                 inner.current.message_sound = next.message_sound;
                 inner.current.sound_profile = next.sound_profile;
                 inner.current.send_sound = next.send_sound;
@@ -2615,7 +2616,7 @@ mod tests {
         .expect("save must release serialization before applying")
         .unwrap();
         assert_eq!(state.get().ringtone, "digital");
-        let chat_patch = |expected_account, side| {
+        let local_patch = |expected_account, patch| {
             set_app_settings(
                 app.handle().clone(),
                 app.state(),
@@ -2623,32 +2624,58 @@ mod tests {
                 app.state(),
                 Some(lease.owner().into()),
                 state.get(),
-                Some(serde_json::json!({"chat_message_side": side})),
+                Some(patch),
                 expected_account,
                 None,
             )
         };
+        let left = || serde_json::json!({"chat_message_side": "left"});
+        let opus = |enabled: bool| serde_json::json!({"group_voice_opus": enabled});
         assert!(matches!(
-            chat_patch(Some("stale".into()), "left").await,
+            local_patch(Some("stale".into()), left()).await,
             Err(CommandError::Authorization(_))
         ));
         assert_eq!(state.get().chat_message_side, ChatMessageSide::Right);
-        // A reading-only edit leaves in-flight runtime policy and retention work valid.
+        assert!(matches!(
+            local_patch(Some("stale".into()), opus(false)).await,
+            Err(CommandError::Authorization(_))
+        ));
+        assert!(state.get().group_voice_opus);
+        // Renderer-only changes leave in-flight node policy and retention work valid.
         let policy_revision = state.snapshot(lease.owner()).unwrap().0;
-        chat_patch(Some(account.clone()), "left").await.unwrap();
+        local_patch(Some(account.clone()), left()).await.unwrap();
         assert_eq!(state.snapshot(lease.owner()).unwrap().0, policy_revision);
         assert_eq!(state.get().chat_message_side, ChatMessageSide::Left);
+        local_patch(Some(account.clone()), opus(false))
+            .await
+            .unwrap();
+        assert!(!state.get().group_voice_opus);
+        assert_eq!(state.snapshot(lease.owner()).unwrap().0, policy_revision);
         let chat_file = state.account_path(lease.owner()).unwrap();
+        let stored: AccountSettings = config_store::read_account(&chat_file).unwrap();
+        assert!(!stored.group_voice_opus);
         let saved_chat_file = root.path().join("saved-account.json");
         std::fs::rename(&chat_file, &saved_chat_file).unwrap();
         std::fs::create_dir(&chat_file).unwrap();
         // Replaying the same edit needs no write; a failed replacement keeps the accepted value.
-        chat_patch(Some(account.clone()), "left").await.unwrap();
+        local_patch(Some(account.clone()), left()).await.unwrap();
         assert!(matches!(
-            chat_patch(Some(account.clone()), "right").await,
+            local_patch(
+                Some(account.clone()),
+                serde_json::json!({"chat_message_side": "right"})
+            )
+            .await,
             Err(CommandError::Io(_))
         ));
         assert_eq!(state.get().chat_message_side, ChatMessageSide::Left);
+        local_patch(Some(account.clone()), opus(false))
+            .await
+            .unwrap();
+        assert!(matches!(
+            local_patch(Some(account.clone()), opus(true)).await,
+            Err(CommandError::Io(_))
+        ));
+        assert!(!state.get().group_voice_opus);
         std::fs::remove_dir(&chat_file).unwrap();
         std::fs::rename(saved_chat_file, &chat_file).unwrap();
 

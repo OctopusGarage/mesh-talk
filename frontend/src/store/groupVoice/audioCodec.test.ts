@@ -93,6 +93,40 @@ describe("group voice codec", () => {
     }
   });
 
+  it("starts PCMU when an Opus probe stalls and ignores late support", async () => {
+    vi.useFakeTimers();
+    Object.assign(context, { sampleRate: 48000 });
+    let resolve!: () => void;
+    const pending = new Promise<void>((done) => {
+      resolve = done;
+    });
+    const support = vi.fn(async (config) => {
+      await pending;
+      return { supported: true, config };
+    });
+    vi.stubGlobal("AudioEncoder", { isConfigSupported: support });
+    vi.stubGlobal("AudioDecoder", { isConfigSupported: support });
+    vi.stubGlobal("AudioData", class {});
+    vi.stubGlobal("EncodedAudioChunk", class {});
+    try {
+      const opening = openGroupAudio(stream, vi.fn());
+      await vi.advanceTimersByTimeAsync(300);
+      const audio = await opening;
+      expect(support).toHaveBeenCalledTimes(2);
+      expect(audio.opus).toBe(false);
+      resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      audio.setRawCapture(true);
+      expect(capture.port.postMessage).not.toHaveBeenCalledWith("raw");
+      audio.close();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      resolve();
+      Reflect.deleteProperty(context, "sampleRate");
+      vi.useRealTimers();
+    }
+  });
+
   it("switches raw capture only on whole frame boundaries while preserving PCMU", async () => {
     const messages: unknown[] = [];
     const port = {
