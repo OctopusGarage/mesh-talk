@@ -417,6 +417,7 @@
             >Linked · Review connections</strong
           >
           <span id="welcome-counts"></span>
+          <small data-zh="在家用局域网，外出用已授权的公网邮局。">Use Wi-Fi at home and an authorized public office away.</small>
         </button>
         <button id="skip-network" data-zh="稍后">Later</button>
       </aside>
@@ -942,12 +943,12 @@
       <div role="status" id="copy-result"></div>
     </dialog>
     <dialog id="camera" aria-labelledby="camera-title">
-      <strong id="camera-title" data-zh="将电脑二维码放入取景框"
-        >Center the computer code in the frame</strong
+      <strong id="camera-title" data-zh="将二维码放入取景框"
+        >Center the QR code in the frame</strong
       >
       <div class="viewfinder"><video muted playsinline></video></div>
-      <small data-zh="仅扫描这台电脑上的 Mesh Talk 二维码"
-        >Scan only a Mesh Talk code from your computer</small
+      <small data-zh="仅扫描自己电脑上的配对码或可信的邮局码"
+        >Scan only your own computer’s pairing code or a trusted office code</small
       >
       <p id="camera-help" role="status" hidden></p>
       <button id="retry-scan" class="primary" data-zh="重新打开相机" hidden>
@@ -1058,8 +1059,29 @@
           <strong></strong><span></span>
         </div>
         <p id="connection-issue"></p>
+        <section id="away" aria-labelledby="away-title">
+          <h2 id="away-title" data-zh="离开 Wi-Fi 后怎么聊？">Chat away from home</h2>
+          <p id="away-summary"></p>
+          <div id="away-test" hidden>
+            <label><span data-zh="检测地址">Address to check</span><select id="away-address"></select></label>
+            <button id="away-check" data-zh="检测外网连接">Check access</button>
+            <p role="status" id="away-result"></p>
+          </div>
+          <details>
+            <summary data-zh="外出使用指南">Set up remote access</summary>
+            <p data-zh="双方在同一公网邮局获准互投后，即使电脑关机也可收发文字。使用不同邮局时，管理员需先互联，双方再分别开启自动转运。">With direct access for both accounts at one public office, you can text with both computers off. For different offices, ask the operators to link them and enable forwarding on each side.</p>
+            <p data-zh="先向管理员申请授权，再扫描邮局码或填写地址。添加后点「管理 → 验证权限并接入」。关闭 Wi-Fi，用移动数据测试收发。">Ask the operator for access. Scan their office code or enter the address. After saving, choose Manage → Verify access and connect. Turn off Wi-Fi and test a round trip on mobile data.</p>
+            <a href="../self-host/" rel="noopener noreferrer" target="_blank" data-zh="搭建自己的邮局 ↗">Host your own office ↗</a>
+          </details>
+        </section>
         <details id="manual-office">
           <summary data-zh="添加邮局">Add post office</summary>
+          <button id="prefill-shared" hidden data-zh="填入共享公网邮局">Fill in shared public office</button>
+          <div id="office-import">
+            <button id="scan-office" data-zh="扫描邮局码">Scan office code</button>
+            <button id="choose-office-image" data-zh="选择二维码图片">Choose QR image</button>
+            <input id="office-image" type="file" accept="image/png,image/jpeg" hidden />
+          </div>
           <form id="office-form">
             <label
               ><span data-zh="邮局 HTTPS 地址">HTTPS origin</span>
@@ -1096,6 +1118,7 @@
             </button>
           </form>
           <p role="status" id="office-save-status"></p>
+          <button id="manage-saved" hidden data-zh="管理这家邮局并验证权限">Manage this office and verify access</button>
           <aside class="connection-guide" hidden id="office-guide"></aside>
         </details>
         <section id="nodes" hidden>
@@ -1437,6 +1460,13 @@
       <bdi id="managed-host"></bdi>
       <p id="managed-kind"></p>
       <p id="managed-scope"></p>
+      <details id="managed-label">
+        <summary data-zh="设置本机备注名">Name on this device</summary>
+        <form id="label-form">
+          <label><span data-zh="备注名（留空恢复默认）">Name (leave blank to reset)</span><input id="office-label" maxlength="40" autocomplete="off" /></label>
+          <button type="submit" data-zh="保存备注名">Save name</button>
+        </form>
+      </details>
       <details id="managed-alternate" hidden>
         <summary data-zh="添加备用地址">Add alternate address</summary>
         <form id="alternate-form">

@@ -78,6 +78,16 @@ export async function buildPublicSite({
   const require = createRequire(import.meta.url);
   const resolveTool = (name) =>
     require.resolve(name, { paths: [import.meta.dirname, join(root, "frontend")] });
+  // The invitation generator runs locally on the operator page only.
+  await cp(resolveTool("qrcode-generator"), join(destination, "self-host", "qrcode.js"));
+  // The development Worker publishes only the phone app and setup wizard.
+  if (developmentPwa) {
+    const guide = join(destination, "self-host", "index.html");
+    const docs = "https://github.com/OctopusGarage/mesh-talk/blob/main/docs/";
+    await writeFile(guide, (await readFile(guide, "utf8"))
+      .replaceAll("../reference/post-office-federation.html", docs + "network/post-office-federation.md")
+      .replaceAll("../reference/post-office-release.html", docs + "post-office-release.md"));
+  }
   const compiler = resolveTool("typescript/bin/tsc");
   const { transform } = require(resolveTool("esbuild"));
   // Service workers run without DOM globals. Compile each environment
@@ -164,7 +174,8 @@ export async function buildPublicSite({
     // Keep import URLs, exported names and serialized property names intact.
     if ([
       "app.js", "install.js", "share-card.js", "notifications.js", "notification-preview.js", "routes.js",
-      "office.js", "office-access.js", "connection.js", "directory.js", "outbox.js",
+      "office-setup.js", "recipient.js", "chat-tools.js", "privacy.js", "message-storage.js",
+      "contact-notes.js", "availability.js", "office.js", "office-access.js", "connection.js", "directory.js", "outbox.js",
     ].includes(name)) {
       const { code } = await transform(output, {
         minifyWhitespace: true, minifyIdentifiers: true,

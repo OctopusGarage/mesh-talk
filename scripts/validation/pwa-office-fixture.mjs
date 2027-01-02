@@ -981,7 +981,7 @@ async function verifyOfficeControls(page, office) {
 // Use dedicated keys and intercept both synthetic origins before any network
 // access. Exercise installation settings before selecting a conversation.
 export async function verifyOfficeEntry(page) {
-  const local = "https://entry.local:8878", remote = "https://entry.workers.dev";
+  const local = "https://entry.local:8878", remote = "https://entry.example.org";
   // WebKit can dispatch preflights outside Playwright's route interceptor.
   // Stub only the two fixture identities and verify real signed challenges.
   const key = await page.evaluate(async ({local, remote}) => {
@@ -992,11 +992,28 @@ export async function verifyOfficeEntry(page) {
       window.fetch = send;
       delete window.restoreOfficeFetch;
       delete window.acceptAlternate;
+      delete window.officeProbes;
+      delete window.officeProbeCancelled;
     };
     let mismatch = true;
+    window.officeProbes = 0;
     window.acceptAlternate = () => { mismatch = false; };
     window.fetch = async (input, init) => {
       const url = String(input);
+      if (url === remote + "/v1/challenge") {
+        window.officeProbes++;
+        if (window.officeProbes === 1) return new Response(null, {status: 403});
+        if (window.officeProbes === 2) return Response.json({nonce:"ab".repeat(32), accountAccess:true});
+        return new Promise((_, reject) => init.signal.addEventListener("abort", () => {
+          window.officeProbeCancelled = true;
+          reject(init.signal.reason);
+        }, {once:true}));
+      }
+      if (url === remote + "/v1/read") {
+        const {signature} = JSON.parse(init.body);
+        if (!/^[a-f0-9]{128}$/.test(signature)) throw Error("Unsigned read");
+        return Response.json({items:[], more:false});
+      }
       if (url !== local + "/v1/identity" && url !== remote + "/v1/identity")
         return send(input, init);
       const {client} = JSON.parse(init.body);
@@ -1021,10 +1038,22 @@ export async function verifyOfficeEntry(page) {
     await add.click();
     for (const id of ["grant-info","history-grant","deposit","pull-mail","sync-access"])
       assert.ok(await page.locator("#"+id).isHidden());
-    await page.locator("#office-url").fill(local);
-    await page.locator("#office-key").fill(key);
+    const draft = await page.evaluate(async ({local, key}) => {
+      const {officeInvitation} = await import("./office-setup.js");
+      const invite = address => ["mesh-talk-office-v1", address, key].join("\n");
+      for (const address of ["http://example.org", "https://a:b@example.org", local + "/path", local + "?secret", local + "#token"])
+        if (officeInvitation(invite(address))) throw Error("Accepted non-origin invite");
+      if (officeInvitation(invite(local) + "\nextra")) throw Error("Unexpected invite data");
+      return officeInvitation(invite(local));
+    }, {local, key});
+    assert.deepEqual(draft, {url: local, key});
+    await page.locator("#office-url").fill(draft.url);
+    await page.locator("#office-key").fill(draft.key);
     await page.locator("#office-form button").click();
     await row.waitFor();
+    await page.locator("#manage-saved").click();
+    await page.locator("#managed-join").waitFor();
+    await page.locator("#managed-cancel").click();
     await add.click();
     await manage();
     await page.locator("#managed-alternate summary").click();
@@ -1037,9 +1066,29 @@ export async function verifyOfficeEntry(page) {
     await save.click();
     await settled();
     assert.deepEqual(await entries(), [{url: local, key, alternate: remote}]);
+    assert.equal(await page.evaluate(() => window.officeProbes), 0);
+    await page.locator("#away-address").selectOption({label:"entry.example.org"});
+    await page.locator("#away-check").click();
+    await page.locator("#away-result").filter({hasText:"Ask the operator"}).waitFor();
+    assert.equal(await page.evaluate(() => window.officeProbes), 1);
+    await page.locator("#away-check").click();
+    await page.locator("#away-result").filter({hasText:"Identity and account read verified"}).waitFor();
+    await page.locator("#away-check").click();
+    await page.waitForFunction(() => window.officeProbes === 3);
+    await page.locator("#away-address").dispatchEvent("change");
+    await page.waitForFunction(() => window.officeProbeCancelled);
+    assert.equal(await page.locator("#away-result").textContent(), "");
+    assert.deepEqual(await entries(), [{url: local, key, alternate: remote}]);
+    await manage();
+    await page.locator("#managed-label > summary").click();
+    await page.locator("#office-label").fill("Home office");
+    await page.locator("#label-form button").click();
+    await settled();
+    assert.equal((await entries())[0].label, "Home office");
+    await row.getByText(/Home office/).waitFor();
     assert.equal(await row.count(), 1);
     await manage();
-    assert.match(await page.locator("#managed-host").innerText(), /entry\.workers\.dev/);
+    assert.match(await page.locator("#managed-host").innerText(), /entry\.example\.org/);
     await page.locator("#managed-toggle").click();
     await settled();
     await row.locator('[data-state="disabled"]').waitFor();
@@ -1048,7 +1097,7 @@ export async function verifyOfficeEntry(page) {
     await page.locator("#managed-toggle").click();
     await settled();
     await manage();
-    assert.match(await page.locator("#managed-host").innerText(), /entry\.workers\.dev/);
+    assert.match(await page.locator("#managed-host").innerText(), /entry\.example\.org/);
     await page.locator("#managed-delete").click();
     await page.locator("#managed-delete[data-confirm]").click();
     await settled();

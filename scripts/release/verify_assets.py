@@ -398,6 +398,8 @@ def verify_post_office_archive(path, platform, check_binaries):
     expected = {binary_name, "README.md"}
     if platform.startswith("windows_"):
         expected.add("install-post-office-windows.ps1")
+    elif platform.startswith("macos_"):
+        expected.add("install-post-office-macos.sh")
     with zipfile.ZipFile(path) as archive:
         members = archive.infolist()
         names = [entry.filename for entry in members]

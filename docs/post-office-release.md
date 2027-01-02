@@ -2,8 +2,8 @@
 
 Mesh-Talk release tags produce a separate `mesh-talk-post-office_<tag>_<os>_<arch>.zip`
 for each desktop release platform. These archives contain the headless
-`mesh-talk-node` binary, this guide, SHA-256 checksums, and on Windows the
-Scheduled Task installer script. They are signed and source-attested by the
+`mesh-talk-node` binary, this guide, SHA-256 checksums, and the platform service
+installer on macOS or Windows. They are signed and source-attested by the
 same release workflow as the desktop app. The app installer does not install
 the relay.
 
@@ -32,6 +32,33 @@ data during updates, and checks the TCP listener. On macOS, copy the verified
 binary to a persistent path, prepare the boot-service configuration, and activate
 the root-owned LaunchDaemon interactively as described in the macOS runbook.
 A LaunchAgent starts only after login and does not provide unattended boot. The release ZIP is a native binary package, not a desktop app.
+
+## Set up phones and remote access
+
+The [setup guide](https://octopusgarage.github.io/mesh-talk/self-host/)
+prepares a new native LAN profile and office QR code locally. Use the same PWA
+origin you paired with. Check the keystore location, keep the profile private
+and merge existing grants instead of overwriting them. A headless relay cannot
+pair a new phone. Pair with a signed-in computer first.
+
+For macOS, after verifying the archive, run these commands inside its
+`release` directory as the service user. Activation prompts for administrator
+access. Inspect the [service guide](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/operations/post-office-macos-service.md)
+before updating an existing installation with federation settings.
+
+```sh
+shasum -a 256 -c SHA256SUMS
+bash install-post-office-macos.sh prepare --binary "$PWD/mesh-talk-node" --name home-office
+bash install-post-office-macos.sh activate
+```
+
+For remote access, use an approved public office or follow the
+[restricted proxy guide](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network/post-office-federation.md#offer-a-second-address-through-a-proxy)
+for `proxy.json`. The proxy needs a publicly reachable HTTPS and WSS edge.
+Keep the native listener, admin interface and LAN certificate keys private.
+The two addresses share storage. Stop the host and both addresses go offline.
+For an independent public Worker, follow the separate
+[deployment and grant instructions](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network/post-office-federation.md#provision-an-office).
 
 ## Linux container image
 

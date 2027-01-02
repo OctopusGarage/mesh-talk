@@ -247,6 +247,30 @@ checks that it can read the chat through the computer before switching back.
 If a computer may already have accepted a message, the phone retries
 through that same computer. It can use another computer for new requests.
 
+### Chat away from home
+
+Pair on Wi-Fi first. At home a reachable computer can serve the phone
+without a post office. An authorized LAN office can keep working when the
+paired computer is off. Outside that network, choose an approved public
+office or [host your own](https://octopusgarage.github.io/mesh-talk/self-host/).
+
+Two paired phones can exchange text through one public office with both
+computers offline. Each person needs the other’s verified contact and
+the operator must enable direct delivery and approve both accounts.
+For separate offices, see **Choose a forwarding network** below.
+
+Open **Settings → Connection settings → Add post office**. Scan the
+operator’s office code or choose a PNG or JPEG. Compare the address and
+signing key independently before saving. This code cannot pair your device
+or authorize an account. Choose **Manage → Verify access and connect** to
+enable the route. Use **Name on this device** to label a saved office.
+
+Turn off Wi-Fi, choose the intended public or custom address and tap
+**Check access**. This checks identity and an authorized read over the
+current network. It cannot tell whether you are on cellular data or
+prove delivery. Send a test message and ask for a reply. Check the
+**Delivered** receipt, then reconnect to Wi-Fi.
+
 ### Manage a post office on this device
 
 Open **Settings → Connection settings → Add post office**. Enter the HTTPS

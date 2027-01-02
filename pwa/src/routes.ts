@@ -81,7 +81,7 @@ export function routePanel(t: Translate, locale = navigator.language) {
       local: t("Loopback", "本机"),
       lan: t("LAN", "内网"),
       public: t("Public", "外网"),
-      unknown: t("Scope unknown", "范围未知"),
+      unknown: t("Custom address", "自定义地址"),
     };
     labels = {
       unknown: t("Not checked", "未检测"),
@@ -195,6 +195,7 @@ export function routePanel(t: Translate, locale = navigator.language) {
     }[] = [],
     paused: readonly Office[] = [],
     manage?: (office: Office, anchor: HTMLButtonElement) => void,
+    names?: ReadonlyMap<string, string>,
   ) {
     bar.hidden = !peer;
     list.hidden = !binding;
@@ -242,7 +243,8 @@ export function routePanel(t: Translate, locale = navigator.language) {
         row.time = undefined;
         row.state = "unknown";
       }
-      const heading = element("strong", name + " · " + row.scope);
+      const label = office && names?.get(office.key);
+      const heading = element("strong", (label ? label + " · " : "") + name + " · " + row.scope);
       const host = element("bdi", new URL(url).host);
       const info = element("div", "");
       info.append(heading, host, row.status);

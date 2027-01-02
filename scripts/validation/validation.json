@@ -863,6 +863,8 @@
         "docs/evals/prompts/blog-review.md",
         "tools/help/",
         "docs/help/",
+        "site/self-host/",
+        "site/downloads.js",
         "site/architecture/",
         "site/blog-art/",
         "site/blog.css",

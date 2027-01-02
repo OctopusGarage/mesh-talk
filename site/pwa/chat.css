@@ -1890,3 +1890,32 @@ main[data-view="chat"] #subtitle {
 #message-times:empty {
   display: none;
 }
+
+#away {
+  background: var(--paper);
+  padding: 16px;
+  border-radius: 18px;
+  margin-block: 10px;
+}
+#away h2 { margin: 0; font-size: 1.06rem; }
+#away p, #review-network small {
+  display: block;
+  margin: 6px 0;
+  color: var(--muted);
+  font-size: .9rem;
+  line-height: 1.45;
+}
+#away-result:empty { display: none; }
+#away-test { padding-block: 6px; border-bottom: 1px solid var(--line); }
+#away select, #label-form input { width: 100%; min-width: 0; padding: 10px; font: inherit; }
+#away a { color: var(--accent); display: inline-block; padding-block: 12px; }
+#office-import { display: flex; gap: 6px; flex-wrap: wrap; }
+#details #office-import button, #details #away-check {
+  background: var(--soft);
+  color: var(--accent);
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding: 10px;
+  border-radius: 12px;
+}
+#details #away-check { width: 100%; margin-block: 8px; }

@@ -36,6 +36,26 @@ test("post-office packaging replaces obsolete contents and returns only the arch
   }
 });
 
+test("macOS relay archive includes the checksummed service installer", { skip: process.platform === "win32" }, (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "mesh-release-macos-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const target = "aarch64-apple-darwin";
+  const installer = "install-post-office-macos.sh";
+  mkdirSync(join(root, "target", target, "release"), { recursive: true });
+  writeFileSync(join(root, "target", target, "release/mesh-talk-node"), "relay fixture");
+  for (const file of ["docs/post-office-release.md", "services/native-post-office/" + installer]) {
+    mkdirSync(join(root, file, ".."), { recursive: true });
+    copyFileSync(new URL("../../" + file, import.meta.url), join(root, file));
+  }
+  const zip = execFileSync("bash", [fileURLToPath(new URL("../release/package-post-office.sh", import.meta.url)), target, "v0.4.0"],
+    { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+  const member = name => execFileSync("unzip", ["-p", zip, "release/" + name]);
+  const script = member(installer);
+  assert.deepEqual(script, readFileSync(join(root, "services/native-post-office", installer)));
+  const digest = createHash("sha256").update(script).digest("hex");
+  assert.ok(member("SHA256SUMS").toString().split("\n").includes(digest + "  " + installer));
+});
+
 test("DMG conversion stops on the first Apple Silicon ULMO failure without publishing", { skip: process.platform === "win32" }, (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mesh-dmg-failure-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));

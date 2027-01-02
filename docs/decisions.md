@@ -2604,6 +2604,13 @@ outbox stores untouched. A retired hosted fixture
 requires an exact origin and key match. See
 [office management](help/topics/link-devices.md#manage-a-post-office-on-this-device).
 
+Office invitations carry only a canonical HTTPS origin and an office
+signing key. Scanning fills an editable form. Identity verification, account
+admission and recipient delivery each need separate evidence. A remote
+access check addresses one selected endpoint on the current network. It
+does not opt into routing. A local display name never changes the verified
+identity or leaves the encrypted office list.
+
 ## Separate account admission from encrypted mailbox addressing
 
 A phone pairs once with its computer. Offices can admit an account signing key
@@ -3625,8 +3632,8 @@ copy of the signed event to another office. See the [phone recovery rules](ai-co
 
 Run `make pwa-dev-deploy` from the implementation checkout with the project
 Cloudflare account authenticated in Wrangler. The command publishes and
-checks each served asset against the local build. It deploys the Pages build's
-`pwa/` directory at `/mesh-talk/pwa/` on a stable
+checks each served asset against the local build. It publishes `/mesh-talk/pwa/` with its sibling
+`self-host/` guide and Stable download adapter on a stable
 Cloudflare development origin. Keep that origin across revisions so physical
 devices can exercise updates, cached shells and persisted device keys. Use
 test accounts and configure each test gateway for the development origin.

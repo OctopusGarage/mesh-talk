@@ -18,6 +18,8 @@
       "id": "browser-device-enrollment",
       "paths": [
         "site/pwa/",
+        "site/self-host/",
+        "scripts/validation/pwa-setup.mjs",
         "tools/help/build-site.mjs",
         "tools/help/pwa-startup.mjs",
         "tools/help/pwa-startup.svg",
@@ -71,7 +73,7 @@
             "reference": "docs/help/topics/link-devices.md#connect-a-phone"
           },
           {
-            "name": "Adding an office needs no selected chat. An alternate address must verify the existing key. Keep grants and manual transfer in chat. Office pause and removal apply across both addresses, local chat routes and desktop suggestions. Deletion preserves pending messages and requires individual verification to rejoin. Retire only the exact hosted test identity.",
+            "name": "Adding an office needs no selected chat. Scanning prefills only an origin and key. Check one selected address without enabling routing. Keep labels local. An alternate address must verify the existing key. Keep grants and manual transfer in chat. Office pause and removal apply across both addresses, local chat routes and desktop suggestions. Deletion preserves pending messages and requires individual verification to rejoin. Retire only the exact hosted test identity.",
             "reference": "docs/decisions.md#keep-office-choices-local-to-each-browser-installation"
           },
           {

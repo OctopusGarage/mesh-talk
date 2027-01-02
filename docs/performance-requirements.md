@@ -2805,6 +2805,15 @@ for offline readiness. Recheck these budgets against measured startup and
 repair cost when adding capabilities. Do not count all screen variants as
 one installation or use an in-page mark to claim icon-to-frame latency.
 
+Office setup must add no idle checks. A manual access check permits one
+selected address with a six-second request budget. Discard results when the
+view or account changes. Build QR codes only on the separate operator page,
+outside the offline shell. With real bindings the setup flow measured
+1,031,616 bytes for Stable and 1,043,755 for development. Chromium fixture
+launches measured 293 ms cold and 41 ms controlled, with no warm transfer.
+WebKit development launches measured 350 ms cold and 85 ms controlled.
+These figures exclude camera and physical mobile network latency.
+
 After verification the host can wait for one WebView preparation reply
 for at most two minutes. Hold no session, runtime or resource-table lock
 across that wait. A failed preparation creates no invitation. Once prepared,

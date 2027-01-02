@@ -21,6 +21,7 @@ import {
   type OfficeAction, type OfficeChoice,
 } from "./office-access.js";
 import { addressScope, routePanel, orderedOffices as rankOffices } from "./routes.js";
+import { connectionSetup, type SavedOffice } from "./office-setup.js";
 import { readCodeImage, scanCode } from "./scanner.js";
 import { readRoot, rootSetup } from "./root-setup.js";
 import {
@@ -449,7 +450,6 @@ const dialog = $("details"),
 const retry = $("deliver"),
   refresh = $("refresh");
 const panel = routePanel(t, locale);
-type SavedOffice = Office & { alternate?: string };
 let savedOffices: SavedOffice[] = [];
 const endpoints = officeEndpoints(checkOffice, key => {
   if (officeRoute?.key === key) officeRoute = endpoints.resolve(officeRoute);
@@ -465,7 +465,7 @@ function configureEndpoints() {
     if (!o.alternate || !allowedOffice(o)) continue;
     const lan = addressScope(o.url) === "lan" ? o.url : o.alternate;
     const remote = lan === o.url ? o.alternate : o.url;
-    if (addressScope(lan) === "lan" && addressScope(remote) === "public")
+    if (addressScope(lan) === "lan" && remoteAddress(remote))
       pairs.set(o.key, {lan, remote});
   }
   endpoints.configure(pairs);
@@ -518,7 +518,9 @@ function updateNodes(report = true) {
     listener.desktopStates(),
     restrictions.flatMap(r => r.url ? [{ key: r.key, url: r.url }] : []),
     manageOffice,
+    new Map(savedOffices.flatMap(o => o.label ? [[o.key, o.label] as const] : [])),
   );
+  if (dialog.open && !$("connections").hidden) refreshSetup();
   if (report) listener.report();
 }
 // One foreground timer owns both reads and recovery. A null step means
@@ -1537,6 +1539,8 @@ function detailPage(page: string) {
   $("notifications").hidden = page !== "notifications";
   notices?.show(page);
   $("connections").hidden = !network;
+  officeSetup.reset();
+  if (network) refreshSetup();
   $("app-updates").hidden = !linking && page !== "app-updates";
   $("desktop-download").hidden = page !== "desktop-download";
   $("desktop-return").hidden = screen !== "link" || !!linked;
@@ -1632,6 +1636,7 @@ $("chat-connection").onclick = () => {
 $("settings").disabled = false;
 $("close").onclick = () => dialog.close();
 dialog.onclose = () => {
+  officeSetup.reset();
   if (!$("network-welcome").hidden) dismissWelcome();
   clearTrust();
   $("setup-result").hidden = true;
@@ -5483,6 +5488,7 @@ refresh.onclick = () => {
 document.addEventListener("visibilitychange", () => {
   historyCheck = undefined;
   if (document.hidden) {
+    officeSetup.reset();
     endpoints.reset();
     resetEdge();
     tools.cancelInteraction();
@@ -5512,6 +5518,7 @@ document.addEventListener("visibilitychange", () => {
   discoverAccountOffices();
 });
 window.addEventListener("offline", () => {
+  officeSetup.reset();
   notices?.resume();
   discovery = undefined;
   suspendListener();
@@ -5522,6 +5529,7 @@ window.addEventListener("offline", () => {
   clearTimeout(timer);
 });
 window.addEventListener("online", () => {
+  officeSetup.reset();
   notices?.resume();
   void resumeSentHistory(linked).catch(() => {});
   panel.reset();
@@ -5769,6 +5777,32 @@ function revealOfficeStatus() {
 }
 const urlField = $("office-url"),
   keyField = $("office-key");
+const officeSetup = connectionSetup(t, {
+  scan: $("camera"),
+  review(office) {
+    if (urlField.readOnly) return;
+    urlField.value = office.url;
+    keyField.value = office.key;
+    $("office-guide").hidden = true;
+  },
+  async test(office, active) {
+    const target = accountEndpoint ?? recipient;
+    const binding = linked;
+    const current = () => active() && binding === linked &&
+      target === (accountEndpoint ?? recipient) && allowedOffice(office);
+    if (!binding || !target || !current()) throw Error(t("Open a chat to check access.", "请打开聊天后检测权限。"));
+    const request = await officeRequest(target, { ...office, probe: true, accountOnly: true }, current, true);
+    if (!current() || !await request("read")) throw new ConnectionProblem(office.url, 403);
+  },
+  failure: error => httpStatus(error) === 403
+    ? t("Ask the operator for account access, then check again.", "请向管理员申请账号权限后重试。")
+    : describe(error, true),
+});
+function refreshSetup() {
+  const shared = hostedOffice(new URL("./", location.href).href);
+  officeSetup.show(savedOffices.filter(allowedOffice), accountOffices.filter(allowedOffice),
+    shared && allowedOffice(shared) ? shared : undefined);
+}
 const officePicker = $("offices");
 const manager = $("office-manager") as HTMLDialogElement;
 const officeChanges = window.BroadcastChannel
@@ -5834,9 +5868,14 @@ if (officeChanges) officeChanges.onmessage = () => {
   });
 };
 
+// Custom domains can use split DNS. Only an explicit verified pairing
+// with a LAN address makes one an alternate path for that office.
+function remoteAddress(url: string) {
+  return ["unknown", "public"].includes(addressScope(url));
+}
 function alternateScope(url: string) {
   const scope = addressScope(url);
-  return scope === "lan" ? "public" : scope === "public" ? "lan" : undefined;
+  return scope === "lan" ? "public" : remoteAddress(url) ? "lan" : undefined;
 }
 
 function manageOffice(office: Office, anchor: HTMLButtonElement) {
@@ -5854,6 +5893,45 @@ function manageOffice(office: Office, anchor: HTMLButtonElement) {
   error.hidden = result.hidden = true;
   heading.textContent = t("Manage post office", "管理邮局");
   const saved = savedOffices.find(o => o.key === office.key);
+  const naming = $("managed-label") as HTMLDetailsElement;
+  const nameForm = $("label-form") as HTMLFormElement;
+  const label = $("office-label") as HTMLInputElement;
+  naming.hidden = !enabled || !saved;
+  naming.open = false;
+  label.value = saved?.label ?? "";
+  nameForm.onsubmit = async function rename(event) {
+    event.preventDefault();
+    if (naming.hidden || cancel.disabled || !manager.open) return;
+    const value = label.value.trim();
+    if (value.length > 40 || /[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/u.test(value)) {
+      error.textContent = t("Choose a shorter name without control characters.", "请使用不含控制字符的简短名称。");
+      error.hidden = false;
+      return;
+    }
+    cancel.disabled = toggle.disabled = join.disabled = remove.disabled = true;
+    try {
+      await officeWrite(async () => {
+        const list = (await localPreference<SavedOffice[]>("office-list")) ?? [];
+        const entry = list.find(o => o.key === office.key);
+        if (!entry || entry.label !== saved?.label || nameForm.onsubmit !== rename ||
+            !manager.open || linked !== binding || document.hidden || $("privacy-gate").open)
+          throw Error();
+        if (value) entry.label = value;
+        else delete entry.label;
+        await localPreference("office-list", list);
+        if (binding !== linked) return;
+        savedOffices = savedOffices.map(o => o.key === office.key ? { ...o, label: entry.label } : o);
+        updateNodes(false);
+        officeChanges?.postMessage("changed");
+      });
+      if (nameForm.onsubmit === rename) manager.close();
+    } catch {
+      error.textContent = t("Reopen Manage and try again.", "请重新打开管理后重试。");
+      error.hidden = false;
+    } finally {
+      cancel.disabled = toggle.disabled = join.disabled = remove.disabled = false;
+    }
+  };
   const other = saved?.alternate && (saved.url === office.url ? saved.alternate : saved.url);
   $("managed-host").textContent = other
     ? host + " · " + t("Alternate address", "备用地址") + " " + new URL(other).host
@@ -5887,7 +5965,7 @@ function manageOffice(office: Office, anchor: HTMLButtonElement) {
     const address = new URL(input.value.trim());
     error.hidden = true;
     if (address.protocol !== "https:" || address.href !== address.origin + "/" ||
-        addressScope(address.origin) !== expected || retiredOffice({key: office.key, url: address.origin})) {
+        (expected === "public" ? !remoteAddress(address.origin) : addressScope(address.origin) !== expected) || retiredOffice({key: office.key, url: address.origin})) {
       error.textContent = expected === "public"
         ? t("Enter a public HTTPS origin without a path.", "请输入不带路径的公网 HTTPS 地址。")
         : t("Enter a LAN HTTPS origin without a path.", "请输入不带路径的内网 HTTPS 地址。");
@@ -6026,7 +6104,7 @@ function manageOffice(office: Office, anchor: HTMLButtonElement) {
   remove.onclick = () => {
     if (remove.hasAttribute("data-confirm")) return void commit("delete");
     heading.textContent = t("Delete this post office?", "删除这个邮局？");
-    kind.hidden = toggle.hidden = join.hidden = alternate.hidden = true;
+    naming.hidden = kind.hidden = toggle.hidden = join.hidden = alternate.hidden = true;
     error.hidden = true;
     scope.textContent = t(
       "This removes the connection from all chats on this device. Chats and queued messages stay. Messages without another approved route will wait. Account access and push subscriptions are separate.",
@@ -6039,8 +6117,8 @@ function manageOffice(office: Office, anchor: HTMLButtonElement) {
   cancel.onclick = () => manager.close();
   manager.oncancel = event => { if (cancel.disabled) event.preventDefault(); };
   manager.onclose = () => {
-    form.onsubmit = null;
-    input.value = "";
+    nameForm.onsubmit = form.onsubmit = null;
+    label.value = input.value = "";
     if (anchor.isConnected) anchor.focus({ preventScroll: true });
     else $("close").focus({ preventScroll: true });
   };
@@ -6057,10 +6135,11 @@ async function selectOffice(office: Office, verified = false) {
     const previous = list.find(o => o.key === office.key);
     const candidates = [previous?.url, previous?.alternate,
       ...accountOffices.filter(o => o.key === office.key && o.presence).map(o => o.url)];
-    const alternate = candidates.find(url => url && addressScope(url) === alternateScope(office.url));
+    const alternate = candidates.find(url => url && (alternateScope(office.url) === "public"
+      ? remoteAddress(url) : addressScope(url) === alternateScope(office.url)));
     const entry = alternate && (verified || previous?.url === office.url || previous?.alternate === office.url)
       ? { ...office, alternate } : office;
-    const next = [entry, ...list.filter((o) => o.key !== office.key)];
+    const next = [previous?.label ? { ...entry, label: previous.label } : entry, ...list.filter((o) => o.key !== office.key)];
     await localPreference("office-list", next);
     await localPreference("post-office", office);
     if (prior) {
@@ -6383,6 +6462,7 @@ $("office-form").addEventListener("submit", async (event) => {
     $("manual-office").open && !$("privacy-gate").open;
   guide.hidden = true;
   const submit = required($("office-form").querySelector("button"));
+  officeSetup.cancelImport();
   status.textContent = t("Verifying office…", "正在验证邮局…");
   officePicker.disabled =
     submit.disabled =
@@ -6399,6 +6479,13 @@ $("office-form").addEventListener("submit", async (event) => {
     urlField.value = keyField.value = "";
     status.textContent =
       t("Verified post office at ", "已验证邮局 ") + office.url;
+    const manage = $("manage-saved") as HTMLButtonElement;
+    manage.hidden = false;
+    manage.onclick = () => {
+      const saved = savedOffices.find(o => o.key === office.key && o.url === office.url);
+      if (!saved || !current()) return;
+      manageOffice(accountOffices.find(o => o.key === saved.key && o.url === saved.url) ?? saved, manage);
+    };
   } catch (error) {
     if (!current()) return;
     if (error instanceof ConnectionProblem) {
@@ -6440,6 +6527,7 @@ for (const id of [
   "device-settings",
 ] as const) {
   $(id).ontoggle = () => {
+    if (id === "manual-office" && !$(id).open) officeSetup.cancelImport();
     if (id === "office-settings") {
       if (!$(id).open) stopHintRefresh();
       else if (officeRoute) void refreshSuggestions();
