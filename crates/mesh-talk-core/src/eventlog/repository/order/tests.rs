@@ -165,9 +165,12 @@ fn exact_causal_generations_match_kahn_with_inverted_clocks_and_safe_tail() {
 }
 #[test]
 fn published_generation_observes_committed_source_and_retirement() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use rusqlite::StatementStatus::Run;
     use std::sync::atomic::Ordering;
     let dir = tempfile::tempdir().unwrap();
     let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    repo.initialize_selections().unwrap();
     let signer = DeviceIdentity::generate();
     let first = event(&signer, 1, vec![], 1, EventKind::Message);
     let conv = first.conversation_id;
@@ -189,19 +192,214 @@ fn published_generation_observes_committed_source_and_retirement() {
         1,
         "unchanged order repeatedly queried scope"
     );
+    let view = repo.open_view(&conv).unwrap();
+    let validate = |generation| {
+        repo.network_authority_revisions_with(
+            network::AuthorityRead::View(&view, Some(generation)),
+            |_, _, _| Ok(()),
+        )
+    };
+    let read_metadata_runs = || {
+        repo.database
+            .read(|c| {
+                let sql = format!(
+                    "SELECT {} FROM event_conversations WHERE domain=?1 AND conversation=?2",
+                    metadata::METADATA_COLUMNS
+                );
+                Ok(c.prepare_cached(&sql)?.reset_status(Run))
+            })
+            .unwrap()
+    };
     let second = event(&signer, 2, vec![first.id], 2, EventKind::Message);
     repo.append(&second).unwrap();
+    // An append makes both the view and order cold. The finite view keeps
+    // its cutoff but order validation must see the new count and revision.
+    repo.metadata(&conv).unwrap();
+    assert!(read_metadata_runs() > 0);
+    repo.scope_queries.store(0, Ordering::Relaxed);
+    for _ in 0..16 {
+        validate(first_order).unwrap();
+    }
+    assert_eq!(
+        (
+            repo.scope_queries.load(Ordering::Relaxed),
+            read_metadata_runs()
+        ),
+        (1, 0),
+        "a cold order must share the freshly validated view metadata"
+    );
     let appended = repo
         .order_generation(&conv, CausalOrder::Logical)
         .unwrap()
         .unwrap();
     assert_eq!(appended.job, first_order.job);
     assert_eq!(appended.count, 2);
+    assert!(matches!(
+        validate(OrderGeneration {
+            count: 3,
+            ..appended
+        }),
+        Err(LogError::StaleCursor)
+    ));
+    // A warm view contributes no current metadata if the order cache is cold.
+    *repo.published_order.lock().unwrap() = None;
+    repo.scope_queries.store(0, Ordering::Relaxed);
+    validate(first_order).unwrap();
+    assert_eq!(
+        (
+            repo.scope_queries.load(Ordering::Relaxed),
+            read_metadata_runs()
+        ),
+        (1, 1),
+        "a missing order without fresh metadata needs the ordinary lookup"
+    );
+    // Directory and access checks share raw inputs, with one real metadata
+    // query on a cold observation and none on the next fifteen checks.
+    let selected = || repo.ordered_selection_source(conv);
+    for _ in 0..16 {
+        let (revision, current) = selected().unwrap();
+        assert_eq!(revision, appended.source_revision);
+        assert_eq!(current.unwrap().generation, appended);
+    }
+    assert_eq!(read_metadata_runs(), 1);
+
+    // DDL invalidates MAIN without a row write. A missing index must be
+    // reported even if the same order is still published.
+    let schema = |sql: &str| {
+        repo.database
+            .transaction(|c| {
+                c.execute_batch(sql)?;
+                Ok(())
+            })
+            .unwrap()
+    };
+    schema("ALTER TABLE participant_kind_revisions RENAME TO missing_kinds");
+    assert!(selected().is_err());
+    schema("ALTER TABLE missing_kinds RENAME TO participant_kind_revisions");
+    assert_eq!(selected().unwrap().1.unwrap().generation, appended);
+
+    // An earlier independent event withdraws the published order. Even
+    // after rebuilding it, the old job no longer authorizes this view.
+    let late = event(&signer, 3, vec![], 0, EventKind::Message);
+    repo.append(&late).unwrap();
+    assert!(matches!(validate(appended), Err(LogError::StaleCursor)));
+    assert!(selected().unwrap().1.is_none());
+    finish(&repo, &conv, CausalOrder::Logical);
+    assert!(matches!(validate(appended), Err(LogError::StaleCursor)));
+    let rebuilt = repo
+        .order_generation(&conv, CausalOrder::Logical)
+        .unwrap()
+        .unwrap();
+    assert_ne!(rebuilt.job, appended.job);
+    assert_eq!(selected().unwrap().1.unwrap().generation, rebuilt);
+    validate(rebuilt).unwrap();
     repo.begin_retirement(&conv).unwrap();
+    assert!(matches!(selected(), Err(LogError::ConversationRetiring)));
+    assert!(matches!(validate(rebuilt), Err(LogError::StaleCursor)));
     assert!(matches!(
         repo.order_generation(&conv, CausalOrder::Logical),
         Err(LogError::ConversationRetiring)
     ));
+}
+
+#[test]
+fn group_selection_reuses_one_publication_page_without_hiding_source_changes() {
+    use rusqlite::StatementStatus::Run;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    repo.initialize_selections().unwrap();
+    let signer = DeviceIdentity::generate();
+    let groups: Vec<_> = (1..=17).map(|n| ConversationId::new([n; 32])).collect();
+    for &group in &groups {
+        let control = Event::new(
+            &signer,
+            group,
+            1,
+            vec![],
+            1,
+            1,
+            EventKind::ChannelLeave,
+            vec![],
+        );
+        repo.append(&control).unwrap();
+        finish(&repo, &group, CausalOrder::Logical);
+    }
+    let runs = || {
+        repo.database
+            .read(|c| {
+                let sql = format!(
+                    "SELECT {} FROM event_conversations WHERE domain=?1 AND conversation=?2",
+                    metadata::METADATA_COLUMNS
+                );
+                Ok(c.prepare_cached(&sql)?.reset_status(Run))
+            })
+            .unwrap()
+    };
+    let selected = |group| {
+        let (revision, selection) = repo.ordered_selection_source(group).unwrap();
+        let selection = selection.expect("complete logical order");
+        assert_eq!(selection.generation.source_revision, revision);
+        selection.generation
+    };
+    let before = repo.body_read_counts();
+    // Local maintenance walks the same sorted slice first for group control,
+    // then for directory publication. A one-entry cache misses every group.
+    let page = &groups[..16];
+    runs();
+    let expected: Vec<_> = page.iter().copied().map(selected).collect();
+    let cold = runs();
+    for (&group, generation) in page.iter().zip(&expected) {
+        assert_eq!(selected(group), *generation);
+    }
+    let warm = runs();
+    selected(groups[16]);
+    for (&group, generation) in page[1..].iter().zip(&expected[1..]) {
+        assert_eq!(selected(group), *generation);
+    }
+    let displaced = runs();
+    assert_eq!(selected(groups[0]), expected[0]);
+    let evicted = runs();
+    assert_eq!(repo.body_read_counts(), before);
+    assert_eq!((cold, warm, displaced, evicted), (16, 0, 1, 1));
+    {
+        let slot = repo.selection_page.lock().unwrap();
+        let page = slot.as_ref().unwrap();
+        assert_eq!(page.entries.len(), 16);
+        let bytes = std::mem::size_of_val(page)
+            + page.entries.capacity() * std::mem::size_of::<(ConversationId, OrderedSelection)>();
+        assert!(bytes <= 8192, "selection page uses {bytes} bytes");
+    }
+
+    // A derived table may have a separate owner. Read the source on the
+    // repository connection and the row on its own connection, in that order.
+    let other_dir = tempfile::tempdir().unwrap();
+    let other = database(&other_dir);
+    other
+        .transaction(|c| {
+            c.execute_batch(
+                "CREATE TABLE local_receipt(value INTEGER); INSERT INTO local_receipt VALUES(7)",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let value: i64 = repo
+        .read_with_ordered_selection(&other, groups[0], |c, revision, selection| {
+            assert_eq!(revision, expected[0].source_revision);
+            assert_eq!(selection.unwrap().generation, expected[0]);
+            Ok(c.query_row("SELECT value FROM local_receipt", [], |row| row.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(value, 7);
+
+    // A source write invalidates all old observations. Relearning one group
+    // must not accidentally advance the other fifteen to the new source.
+    repo.begin_retirement(&groups[7]).unwrap();
+    assert_eq!(selected(groups[1]), expected[1]);
+    assert!(matches!(
+        repo.ordered_selection_source(groups[7]),
+        Err(LogError::ConversationRetiring)
+    ));
+    assert_eq!(selected(groups[2]), expected[2]);
 }
 
 #[test]
@@ -238,7 +436,9 @@ fn rank_header_and_first_parent_page_share_one_guard_with_live_selection() {
     assert!(!old.closed);
     let before = READ_GUARDS.get();
     let (header, parents) = repo
-        .selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_| false)
+        .selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_, _| {
+            Ok(false)
+        })
         .unwrap()
         .pop()
         .unwrap();
@@ -267,21 +467,23 @@ fn rank_header_and_first_parent_page_share_one_guard_with_live_selection() {
             (1, true, 1),
             &selection,
             (&[accepted], 1),
-            |_| false,
+            |_, _| Ok(false),
         )
         .unwrap()
         .pop()
         .unwrap();
     assert!(page.unwrap().closed);
     let (_, page) = repo
-        .selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_| true)
+        .selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_, _| {
+            Ok(true)
+        })
         .unwrap()
         .pop()
         .unwrap();
     assert!(page.is_none());
     let prefix = repo
-        .selection_rank_and_parents(&view, job, (0, true, 2), &selection, (&[], 2), |h| {
-            h.id == child.id
+        .selection_rank_and_parents(&view, job, (0, true, 2), &selection, (&[], 2), |h, _| {
+            Ok(h.id == child.id)
         })
         .unwrap();
     assert_eq!(prefix.len(), 1);
@@ -289,11 +491,15 @@ fn rank_header_and_first_parent_page_share_one_guard_with_live_selection() {
     assert!(prefix[0].1.as_ref().unwrap().closed);
     repo.begin_retirement(&conv).unwrap();
     assert!(matches!(
-        repo.selection_rank_and_parents(&view, job, (0, true, 2), &selection, (&[], 2), |_| false),
+        repo.selection_rank_and_parents(&view, job, (0, true, 2), &selection, (&[], 2), |_, _| Ok(
+            false
+        )),
         Err(LogError::StaleCursor | LogError::ConversationRetiring)
     ));
     assert!(matches!(
-        repo.selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_| false),
+        repo.selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_, _| Ok(
+            false
+        )),
         Err(LogError::StaleCursor | LogError::ConversationRetiring)
     ));
 }
@@ -332,15 +538,24 @@ fn rank_header_run_charges_one_guard_and_stops_before_control_work() {
         .job;
     let view = repo.open_view(&conv).unwrap();
     let run = |start, limit| {
-        repo.selection_rank_run(&view, job, start, limit, true, |header| {
-            header.kind == EventKind::Message
+        repo.selection_rank_run(&view, job, start, limit, true, |header, _| {
+            Ok(header.kind == EventKind::Message)
         })
     };
     let reads = || repo.rank_header_reads.swap(0, Ordering::Relaxed);
     reads();
+    // A later page may be warm when a peer resumes at an earlier rank.
+    assert_eq!(run(1, 31).unwrap(), (31, None));
+    assert_eq!(reads(), 1);
+    let warm = repo.network_header_fetches.load(Ordering::Relaxed);
     assert_eq!(run(0, 32).unwrap(), (32, None));
     assert_eq!(reads(), 1);
     let fetched = repo.network_header_fetches.load(Ordering::Relaxed);
+    assert_eq!(
+        fetched - warm,
+        1,
+        "reloaded a warm suffix after a cold rank"
+    );
     for rank in 0..32 {
         assert_eq!(
             repo.selection_rank_header(&view, job, rank, true)
@@ -378,6 +593,8 @@ fn rank_header_run_charges_one_guard_and_stops_before_control_work() {
             Ok(())
         })
         .unwrap();
+    // The missing row is the last cold rank before a known suffix.
+    assert_eq!(run(5, 3).unwrap(), (3, None));
     assert!(matches!(run(0, 8), Err(LogError::StaleCursor)));
     repo.begin_retirement(&conv).unwrap();
     assert!(run(0, 32).is_err());
@@ -449,7 +666,7 @@ fn rank_header_reuse_rechecks_finite_cutoff_and_current_order() {
     // A safe append can share the job but cannot expand the earlier finite view.
     for _ in 0..2 {
         assert!(matches!(
-            repo.selection_rank_run(&old_view, job, 0, 2, true, |_| true),
+            repo.selection_rank_run(&old_view, job, 0, 2, true, |_, _| Ok(true)),
             Err(LogError::StaleCursor)
         ));
     }

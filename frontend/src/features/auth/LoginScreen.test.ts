@@ -86,7 +86,7 @@ afterEach(async () => {
   trayListen.handlers = [];
   trayListen.pending = null;
   trayListen.unlisten.mockClear();
-  useAppBrand.setState({ text: null, png: null, imageWait: null });
+  useAppBrand.setState({ text: null, brandSrc: null, imageWait: null });
   vi.clearAllMocks();
   await i18n.changeLanguage("en");
 });

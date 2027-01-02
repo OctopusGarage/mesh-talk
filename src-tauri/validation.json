@@ -184,7 +184,9 @@
         {
           "package": "mesh-talk",
           "filters": [
-            "drive::tests::remote_commands_cannot_dispatch_local_mutations"
+            "drive::tests::remote_commands_cannot_dispatch_local_mutations",
+            "runtime_admission::integration_lease_tests::drive_commands_preserve_local_bytes_across_rejected_transfers",
+            "runtime_admission::integration_lease_tests::optional_features_retire_drive_commits_across_reactivation"
           ]
         }
       ],
@@ -371,7 +373,7 @@
         "invariants": [
           {
             "name": "The installed session must be unlocked and the device must resolve to an accepted account in the exact group.",
-            "reference": "GLOSSARY.md"
+            "reference": "docs/glossary.md"
           }
         ]
       },
@@ -414,7 +416,7 @@
           },
           {
             "name": "Publication cards and private dismissal never fabricate message unread counts, recipient delivery or public read receipts.",
-            "reference": "GLOSSARY.md"
+            "reference": "docs/glossary.md"
           }
         ]
       },
@@ -492,7 +494,7 @@
       ],
       "capability": {
         "summary": "Read pending sticker demand and register selected snapshots with owner and cryptographic account admission.",
-        "guide": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery",
+        "guide": "docs/features/customization-packs.md#sticker-message-delivery",
         "invariants": [
           {
             "name": "Account mismatch and session retirement reject projection and registration; core owns read-only pending continuation, image validation and bounded candidate storage.",
@@ -500,7 +502,7 @@
           },
           {
             "name": "History exposes only core-authenticated file-message aliases as opaque IDs; protection redaction, exact file availability and owner-scoped source registration retain their authority.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "reference": "docs/features/customization-packs.md#sticker-message-delivery"
           }
         ]
       },
@@ -512,6 +514,7 @@
     {
       "id": "desktop-group-file-network-cost",
       "paths": [
+        "src-tauri/src/tray.rs",
         "src-tauri/src/network_cost/",
         "src-tauri/src/runtime_bootstrap/publication.rs",
         "src-tauri/src/runtime_bootstrap.rs",
@@ -540,6 +543,10 @@
           {
             "name": "Unknown startup protection precedes participant producers; observers cannot retain a retired Node, and lock/replacement or mismatched cost rejects override mutations.",
             "reference": "docs/architecture/module-boundaries.md#network-cost-protection"
+          },
+          {
+            "name": "The tray pauses only outgoing assistance for one hour in the installed runtime. The unlocked local snapshot separates helper uploads and mailbox confirmations from recipient delivery.",
+            "reference": "docs/features/settings.md#network-preferences-and-effective-behavior"
           },
           {
             "name": "Network cost never leaves this device in signed group controls or remote-member projections.",
@@ -599,6 +606,7 @@
     {
       "id": "desktop-private-device-hostnames",
       "paths": [
+        "src-tauri/src/runtime_bootstrap/device_info.rs",
         "src-tauri/src/runtime_bootstrap/publication.rs",
         "src-tauri/src/runtime_bootstrap.rs",
         "src-tauri/src/chat_commands/sync.rs",
@@ -610,6 +618,7 @@
         {
           "package": "mesh-talk",
           "filters": [
+            "runtime_bootstrap::device_info::tests::",
             "chat_commands::sync::tests::sync_commands_read_and_update_the_managed_node",
             "owner_commands::tests::registered_commands_queued_behind_lifecycle_lock_reject_same_owner_new_generation",
             "owner_commands::tests::registered_account_controls_reject_generic_writes_and_removals"
@@ -618,7 +627,7 @@
       ],
       "consumers": ["frontend-private-device-hostnames"],
       "capability": {
-        "summary": "Display OS hostnames only within the same account through encrypted certified-sibling device synchronization.",
+        "summary": "Show device names, systems and client builds from the private account directory. Keep presence, phone access and remote control independent of display metadata.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
           {
@@ -818,11 +827,11 @@
       ],
       "capability": {
         "summary": "Expose IDs-only startup appearance observation under exact desktop session, startup ticket and app-lock authority.",
-        "guide": "docs/features/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance",
+        "guide": "docs/features/customization-packs.md#account-scoped-startup-appearance",
         "invariants": [
           {
             "name": "The account-owned pack database preserves exact ZIP bytes and pinned personal images across edits, failed commits and reopening. Only the last reference releases shared artwork.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#personal-stickers"
+            "reference": "docs/features/customization-packs.md#personal-stickers"
           },
           {
             "name": "Pending, failed, canceled and replaced startups cannot disclose retired identity; observing early identity does not admit runtime commands.",
@@ -934,11 +943,15 @@
     },
     {
       "id": "desktop-search",
-      "paths": ["src-tauri/src/owner_commands/search.rs"],
+      "paths": [
+        "src-tauri/src/owner_commands/search.rs",
+        "src-tauri/src/owner_commands/search/follow_ups.rs"
+      ],
       "rust": [
         {
           "package": "mesh-talk",
           "filters": [
+            "follow_ups",
             "owner_commands::tests::registered_search_recent_and_exact_context_shapes",
             "owner_commands::tests::registered_search_validates_inputs_and_explicit_owner",
             "owner_commands::tests::registered_search_caps_hits_and_context_serialized_bytes",
@@ -948,11 +961,15 @@
         }
       ],
       "frontend": ["src/lib/api.test.ts"],
-      "consumers": ["desktop-session", "frontend-chat", "frontend-owner"],
+      "consumers": ["desktop-session", "frontend-chat", "frontend-owner", "frontend-follow-ups"],
       "capability": {
         "summary": "Serve exact owner-scoped recent search and bounded read-only message context with validated reference namespaces and explicit coverage.",
         "guide": "docs/ARCHITECTURE.md#recent-search-references",
         "invariants": [
+          {
+            "name": "Local follow-ups persist only distinct exact references and check source access before preview or capture.",
+            "reference": "docs/ARCHITECTURE.md#recent-search-references"
+          },
           {
             "name": "Queued or replaced owners and locked apps cannot publish search or context; malformed references never select an approximate message",
             "reference": "docs/ARCHITECTURE.md#recent-search-references"
@@ -1128,7 +1145,7 @@
             "reference": "docs/help/topics/first-run.md#keep-access-to-your-account"
           },
           {
-            "name": "Signed account nicknames project into persisted desktop and frontend state only for the current installed session; old completed markers without a signed card repair the already-bound profile, while a pending adoption never publishes its unrelated previous local nickname across restart",
+            "name": "Signed account nicknames project into persisted desktop and frontend state only for the current installed session. Only a periodic repair with aligned runtime and session names may skip the unchanged profile body. A racing commit remains pending for full verification. Old completed markers without a signed card repair the already-bound profile, while a pending adoption never publishes its unrelated previous local nickname across restart",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
@@ -1527,6 +1544,7 @@
             "tray::",
             "window_geometry::",
             "window_visibility::tests::",
+            "runtime_bootstrap::tests::roster_watch_",
             "desktop_exit::tests::",
             "exit_waits_for_profile_work_and_fences_subsequent_installation",
             "app_lock::tests::locked_commands_allow_only_unlock_and_preferences"
@@ -1615,7 +1633,10 @@
     {
       "id": "desktop-updates",
       "consumers": ["frontend-updates"],
+      "node": ["scripts/diagnostics/permission-signing.test.mjs"],
       "paths": [
+        "src-tauri/macos/PermissionSigning.m",
+        "scripts/diagnostics/permission-signing.test.mjs",
         "src-tauri/src/updates.rs",
         ".github/release-notes.md",
         "src-tauri/src/updates/",
@@ -1640,6 +1661,10 @@
         "summary": "Discover explicit update channels and verify device-matching downloads, with version-bound signed native installation and restart when supported.",
         "guide": "docs/updates.md",
         "invariants": [
+          {
+            "name": "Local signing pins the running Mac certificate. Verify original signed bytes and full version, allow only expected code, preserve entitlements and mutual designated requirements, and atomically swap only after validation. A missing identity never triggers an ad hoc fallback. A cached original executable still requires the signed base digest.",
+            "reference": "docs/updates.md#local-macos-signing"
+          },
           {
             "name": "Stable is the default and rejects drafts and all prereleases. Nightly accepts only published canonical Nightly identities or Stable; use standard SemVer ordering for BASE-dev, BASE-nightly.RUN.ATTEMPT and tagged BASE, preserving OS/architecture and never silently downgrading.",
             "reference": "docs/updates.md"
@@ -1814,7 +1839,7 @@
         "src-tauri/src/chat_commands/platform.rs",
         "src-tauri/src/chat_commands/linux_screenshot.rs",
         "src-tauri/src/window_visibility.rs",
-        "specifications/platform_permissions.md"
+        "docs/operations/platform-permissions.md"
       ],
       "rust": [
         {
@@ -1833,15 +1858,15 @@
         "invariants": [
           {
             "name": "Only an explicit permission request arms the Mac guide. A drop never resets access. Only the explicit replacement control or menu can reset this bundle. Continue its upward drag only on success while held in the same Settings visit. Only standalone Screen Recording replacement re-requests access. Wait for stable bounds or a bounded fallback before presenting. Settings tries Screen Recording once per visit before explicit recovery. Advertise bundle dragging only for packaged Mac apps on Screen Recording and Accessibility, including remote input only while Accessibility is untrusted. Media and notification guides never drag. Recheck the selected OS capability before publishing success.",
-            "reference": "specifications/platform_permissions.md#device-permissions"
+            "reference": "docs/operations/platform-permissions.md#device-permissions"
           },
           {
             "name": "Portal capture takes precedence; only native X11 windows without portal screen capability can use the helper; portal cancellation and errors never trigger fallback",
-            "reference": "specifications/platform_permissions.md#screenshots"
+            "reference": "docs/operations/platform-permissions.md#screenshots"
           },
           {
             "name": "X11 helper output is a bounded PNG in a private temporary directory, with bounded execution and cleanup on every result",
-            "reference": "specifications/platform_permissions.md#screenshots"
+            "reference": "docs/operations/platform-permissions.md#screenshots"
           },
           {
             "name": "Capture owns restoration through IPC cancellation; bounded pixel acquisition attempts restoration on timeout while stale sessions cannot restore or obtain pixels.",
@@ -2002,6 +2027,10 @@
           {
             "name": "Native reception observation parks on the existing change signal when idle. Incomplete eight-receipt pages continue from their own cursor at the one-second limit without requiring new traffic.",
             "reference": "docs/performance-requirements.md#design-and-review-rules"
+          },
+          {
+            "name": "Scoped roster hints stay in the host while the main window is hidden, including an in-flight batch. Activation reads current state and durable wakes remain independent.",
+            "reference": "docs/architecture/scheduled-work.md#desktop-identity-recovery"
           },
           {
             "name": "ACK-qualified fixed invalidation domains preserve newer pending changes; committed receipt-only wakes do not create global state, roster-only hints avoid unrelated payload reloads and legacy consumers retain full repair.",

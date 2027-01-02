@@ -3,6 +3,7 @@ import { revokePreparedView } from "@/store/preparedView";
 import { DesktopWorkspaces, type Destination } from "./DesktopWorkspaces";
 import { PreparedViewBanner } from "./settings/PreparedViewSettings";
 import { DirectTransfers } from "./DirectTransfer";
+import { FollowUpProvider } from "./FollowUps";
 import { startConcealment } from "@/store/messageConcealment";
 import { errorMessage } from "@/lib/error";
 import { rosterProjection } from "@/lib/rosterProjection";
@@ -41,9 +42,9 @@ import { useAuth } from "@/store/auth";
 import { useContactPolicy } from "@/store/contactPolicy";
 import { usePrivacy } from "@/store/privacy";
 import { ease, useMotionOK } from "@/lib/motion";
-import { startLinkedContacts } from "@/lib/linkedContacts";
+import { startLinkedContacts } from "@/lib/linkedDevices/contacts";
 import { useDrafts } from "@/store/drafts";
-import { startLinkedReadReceipts } from "@/lib/linkedReadReceipts";
+import { startLinkedReadReceipts } from "@/lib/linkedDevices/readReceipts";
 import { subscribeDocumentInvalidation } from "@/lib/syncInvalidation";
 
 import { PairingFeedbackProvider } from "./LinkDeviceDialog";
@@ -336,38 +337,39 @@ export function ChatApp() {
           >
             {/* Hidden Activity suspends sidebar effects. Keep tray dialogs available on single-pane pages. */}
             <SidebarUtilities key={scope + ":tray"} host={utilitiesHost} />
-            <DesktopWorkspaces
-              key={scope}
-              owner={owner}
-              ready={ready}
-              active={active}
-              go={go}
-              split={split}
-              wide={wide}
-              focused={focused}
-              toggleFocus={() => setFocusScope(focused ? undefined : scope)}
-              toggle={() => setPlace({ scope, active, split: !split })}
-              forum={
-                <ForumPage
-                  embedded
-                  parked={forumDraft?.draft ?? null}
-                  setParked={parkDraft}
-                  onClose={() => {
-                    restoreForum.current = true;
-                    go("chat");
-                  }}
-                />
-              }
-            >
-              <SidebarContactDialogs scope={scope}>
-                <Sidebar
-                  utilitiesHost={setUtilitiesHost}
-                  rail
-                  onForum={() => go("forum")}
-                />
-              </SidebarContactDialogs>
-              <ConversationView />
-            </DesktopWorkspaces>
+            <FollowUpProvider key={scope} owner={ready ? owner : undefined}>
+              <DesktopWorkspaces
+                owner={owner}
+                ready={ready}
+                active={active}
+                go={go}
+                split={split}
+                wide={wide}
+                focused={focused}
+                toggleFocus={() => setFocusScope(focused ? undefined : scope)}
+                toggle={() => setPlace({ scope, active, split: !split })}
+                forum={
+                  <ForumPage
+                    embedded
+                    parked={forumDraft?.draft ?? null}
+                    setParked={parkDraft}
+                    onClose={() => {
+                      restoreForum.current = true;
+                      go("chat");
+                    }}
+                  />
+                }
+              >
+                <SidebarContactDialogs scope={scope}>
+                  <Sidebar
+                    utilitiesHost={setUtilitiesHost}
+                    rail
+                    onForum={() => go("forum")}
+                  />
+                </SidebarContactDialogs>
+                <ConversationView />
+              </DesktopWorkspaces>
+            </FollowUpProvider>
             {owner && ready && (
               <DirectTransfers
                 key={`${owner}:${generation}:${presenceRun}:${presenceIdentity}`}

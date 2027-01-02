@@ -262,11 +262,14 @@
       "name": "Review and filter unread activity",
       "subject_file": "frontend/src/features/chat/UnreadMessages.tsx",
       "min_score": 0.85,
-      "scenario": "Review the desktop flow to review and filter unread activity.",
+      "scenario": "Filter unread activity, flag a message for follow-up, then return to the conversation from the follow-up list.",
       "rubric": [
-        "Expose the active filter and preserve the distinction between opening and marking as read."
+        "Expose the active filter and preserve the distinction between opening and marking as read.",
+        "Check that marking a message as read leaves its follow-up intact and that removing a flag updates the list."
       ],
       "context_files": [
+        "frontend/src/features/chat/FollowUpList.tsx",
+        "frontend/src/features/chat/FollowUps.tsx",
         "frontend/src/locales/en.json"
       ],
       "context_json_sections": {
@@ -516,20 +519,20 @@
     {
       "id": "MT-UX-020",
       "name": "Find, tag and send stickers",
-      "subject_file": "frontend/src/features/chat/StickerPicker.tsx",
+      "subject_file": "frontend/src/features/chat/stickers/StickerPicker.tsx",
       "min_score": 0.85,
       "scenario": "Review the desktop flow to find, tag and send stickers.",
       "rubric": [
         "Keep filtered and unavailable states distinct and preserve composition and keyboard return while editing tags."
       ],
       "context_files": [
-        "frontend/src/features/chat/PersonalStickerGrid.tsx",
-        "frontend/src/features/chat/StickerTagEditor.tsx",
-        "frontend/src/features/chat/PersonalStickerActions.tsx",
-        "frontend/src/features/chat/StickerThumb.tsx",
-        "frontend/src/features/chat/MediaSticker.tsx",
+        "frontend/src/features/chat/stickers/PersonalStickerGrid.tsx",
+        "frontend/src/features/chat/stickers/StickerTagEditor.tsx",
+        "frontend/src/features/chat/stickers/PersonalStickerActions.tsx",
+        "frontend/src/features/chat/stickers/StickerThumb.tsx",
+        "frontend/src/features/chat/stickers/MediaSticker.tsx",
         "frontend/src/locales/en.json",
-        "frontend/src/features/chat/PersonalStickerGrid.test.ts"
+        "frontend/src/features/chat/stickers/PersonalStickerGrid.test.ts"
       ],
       "context_json_sections": {
         "frontend/src/locales/en.json": [
@@ -850,13 +853,20 @@
         "Check the peer ID and distinguish viewing from keyboard and mouse control. Verify that a canceled picker cannot resume sharing and that downgrading to viewing stops input across visits."
       ],
       "context_files": [
+        "frontend/src/features/chat/PersonalDeviceRow.tsx",
         "frontend/src/features/chat/PersonalDevices.tsx",
         "frontend/src/features/chat/LinkedClipboard.tsx",
         "frontend/src/features/chat/LinkedViewDialog.tsx",
         "frontend/src/features/chat/LinkDeviceDialog.test.ts",
         "frontend/src/locales/en.json",
         "docs/help/topics/link-devices.md",
+        "frontend/src/store/preparedView.ts",
+        "frontend/src/features/chat/settings/PreparedViewSettings.tsx",
+        "docs/requirements/remote-control-requirements.md",
         "frontend/src/store/linkedView.ts",
+        "frontend/src/store/linkedControl.ts",
+        "frontend/src/store/linkedView.test.ts",
+        "frontend/src/features/chat/settings/NotificationSettings.test.ts",
         "frontend/src/features/chat/linkedInputEvents.ts",
         "frontend/src/features/chat/ChatApp.tsx",
         "frontend/src/features/chat/PersonalDevices.test.ts"
@@ -1301,8 +1311,8 @@
         "frontend/src/lib/api/settings.ts",
         "frontend/src/lib/appearancePersistence.ts",
         "frontend/src/lib/usePack.test.ts",
-        "frontend/src/lib/linkedAppearance.test.ts",
-        "frontend/src/lib/linkedAppearance.ts",
+        "frontend/src/lib/linkedDevices/appearance.test.ts",
+        "frontend/src/lib/linkedDevices/appearance.ts",
         "frontend/src/features/chat/settings/primitives.tsx",
         "frontend/src/features/chat/settings/useSettingsController.test.ts",
         "frontend/src/store/packs.test.ts",
@@ -1379,10 +1389,13 @@
       "scenario": "Review the desktop flow to configure notifications, calls and media tests.",
       "rubric": [
         "Distinguish OS permission from app preference and allow stopping a test independently.",
+        "On macOS, check that signing status refreshes on visit and focus without overlapping reads or background polling after leaving settings. Require confirmation for changes and protect pending work before restarting.",
         "Check that experimental remote control is labeled before authorization. Require an explicit device, display and separate input grant. Verify the host can see the expiry and stop access after leaving settings."
       ],
       "context_files": [
         "frontend/src/features/chat/DevicePermissions.tsx",
+        "frontend/src/features/chat/PermissionSigning.tsx",
+        "frontend/src/features/chat/PermissionSigning.test.ts",
         "frontend/src/features/chat/NotificationPermissionHelp.tsx",
         "frontend/src/features/chat/settings/PreparedViewSettings.tsx",
         "frontend/src/features/chat/settings/MediaDeviceCheck.tsx",
@@ -1396,7 +1409,8 @@
       ],
       "context_json_sections": {
         "frontend/src/locales/en.json": [
-          "mediaCheck"
+          "mediaCheck",
+          "permissions"
         ]
       }
     },
@@ -1788,6 +1802,7 @@
         "Avoid redundant ready text. Keep transient and failure labels localized and single-line, with full context available. Preserve the distinction between connection, presence and online count."
       ],
       "context_files": [
+        "frontend/src/features/chat/sidebar/ConversationLayout.tsx",
         "frontend/src/features/chat/WorkspaceNavigation.tsx",
         "frontend/e2e/message-favorites.spec.ts",
         "frontend/src/index.css",
@@ -1849,6 +1864,7 @@
         "Exclude protected, expiring and concealed content. Never display another peer's pending result. Keep missing-language recovery actionable."
       ],
       "context_files": [
+        "frontend/src/features/chat/MessageTranslationActions.tsx",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/App.tsx",
         "frontend/src/features/chat/TranslationSessionProvider.tsx",
@@ -2196,7 +2212,7 @@
     {
       "id": "MT-UX-076",
       "name": "Install a shared sticker pack from chat",
-      "subject_file": "frontend/src/features/chat/StickerPackDialog.tsx",
+      "subject_file": "frontend/src/features/chat/stickers/StickerPackDialog.tsx",
       "min_score": 0.85,
       "scenario": "Follow a sticker from the picker to a recipient who has never subscribed to its marketplace. Open the pack with pointer or keyboard, recover from a failed install, handle a conflicting local pack and return to the conversation or picker.",
       "rubric": [
@@ -2206,8 +2222,8 @@
       ],
       "context_files": [
         "frontend/src/features/chat/MessageBubble.tsx",
-        "frontend/src/features/chat/PersonalStickerActions.tsx",
-        "frontend/src/features/chat/StickerPicker.tsx",
+        "frontend/src/features/chat/stickers/PersonalStickerActions.tsx",
+        "frontend/src/features/chat/stickers/StickerPicker.tsx",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/components/ui/dialog.tsx",
         "frontend/src/lib/stickerOrigin.ts",
@@ -2215,14 +2231,36 @@
         "frontend/src/lib/marketplaceInstall.ts",
         "frontend/src/store/chat.ts",
         "frontend/src/store/packs.ts",
-        "frontend/src/features/chat/useStickerActions.ts",
-        "frontend/src/features/chat/MediaSticker.tsx",
+        "frontend/src/features/chat/stickers/useStickerActions.ts",
+        "frontend/src/features/chat/stickers/MediaSticker.tsx",
         "frontend/src/index.css",
         "frontend/e2e/stickers.spec.ts",
-        "frontend/src/features/chat/StickerPackDialog.test.ts",
+        "frontend/src/features/chat/stickers/StickerPackDialog.test.ts",
         "frontend/src/store/packs.test.ts",
         "frontend/src/features/chat/favorites/selection.ts",
         "frontend/src/features/chat/favorites/selection.test.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-077",
+      "name": "Offer a computer link to phones, tablets and browsers",
+      "subject_file": "frontend/src/features/chat/LinkDeviceDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "From the desktop offer a link to an iPhone, iPad or browser on this same computer. Check what to do if the gateway is unavailable, a code expires or cancellation fails. Contrast the steps for adopting another desktop account. Separate source judgments from measurements that require a rendered window or real device.",
+      "rubric": [
+        "The primary action, account, destination and prerequisites are clear. The phone and web path is distinct from the computer account and sync controls.",
+        "The QR code and essential instructions fit the minimum desktop window. Smaller views retain access to all actions. Same-screen and camera users have a usable path without exposing codes to a third party.",
+        "Cancellation, expiration, retry, keyboard focus and recovery are coherent. Neither a stale response nor a hidden code should be presented as a successful cancellation or link.",
+        "Choosing another source cannot reuse previous consent. Sensitive links and identity changes remain deliberate."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/LinkDeviceDialog.test.ts",
+        "frontend/src/features/chat/PersonalDevices.tsx",
+        "frontend/src/index.css",
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json",
+        "frontend/e2e/audit-fixes.spec.ts",
+        "docs/help/topics/link-devices.md"
       ]
     }
   ]

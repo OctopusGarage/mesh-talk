@@ -107,11 +107,14 @@ impl ChannelCheckpointStore {
     ) -> Result<bool, LogError> {
         // Preserve source/account errors even for absent work. Read-only no-ops
         // must not install an authorizer and expire cached statement plans.
+        // check_source_on includes the account check. Repeat the complete
+        // validation in the write transaction if the queue was nonempty.
+        let validate = |c: &Connection| match source {
+            Some(source) => self.check_source_on(c, source),
+            None => self.check_account_on(c),
+        };
         let queued = self.profile.database().read(|c| {
-            self.check_account_on(c)?;
-            if let Some(source) = source {
-                self.check_source_on(c, source)?;
-            }
+            validate(c)?;
             Ok(c.query_row(
                 "SELECT EXISTS(SELECT 1 FROM channel_runtime_work WHERE channel=?1)",
                 [channel.as_bytes().as_slice()],
@@ -122,10 +125,7 @@ impl ChannelCheckpointStore {
             return Ok(false);
         }
         self.profile.database().channel_scheduling_transaction(|c| {
-            self.check_account_on(c)?;
-            if let Some(source) = source {
-                self.check_source_on(c, source)?;
-            }
+            validate(c)?;
             let removed = c.execute(
                 "DELETE FROM channel_runtime_work WHERE channel=?1",
                 [channel.as_bytes().as_slice()],

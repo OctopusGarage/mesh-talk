@@ -124,18 +124,49 @@ pub struct RequestedExport {
     pub work: PreparationStep,
 }
 
+/// A request-local result. Only an empty window can bypass outgoing selection.
+/// A view here still needs live validation before the reply and after the send.
+pub enum FileAvailability<V> {
+    Unsupported,
+    Select,
+    Empty(V),
+}
+
 /// A source cutoff freezes membership, never authorization. Every selector and
 /// `validate_view` must check current destructive/authority bindings. Views own
 /// leases and scalar context, never a borrowed lock/transaction or all history.
 /// Local failures propagate with their original source. `StaleCursor` identifies
 /// invalid view/cursor context; allocation/frame failures use typed budget errors.
 pub trait NetworkSyncStore {
+    fn export_meter(
+        &self,
+        _view: &Self::View,
+        _events: &[Event],
+    ) -> mesh_talk_protocol::legacy_round::ExportMeter {
+        Default::default()
+    }
     type View;
     type HaveCursor;
     type ExportCursor;
     /// Cheap scope qualification before allocating a signed-chunk export view.
     fn supports_file_chunk_scope(&self, _file: &ConversationId) -> Result<bool, LogError> {
         Ok(false)
+    }
+
+    /// Select normally unless the store can prove there are no candidate
+    /// records at all in the requested window of its current finite cut.
+    fn file_availability(
+        &self,
+        file: &ConversationId,
+        _author: crate::eventlog::Author,
+        _start: u32,
+        _count: u32,
+    ) -> Result<FileAvailability<Self::View>, LogError> {
+        Ok(if self.supports_file_chunk_scope(file)? {
+            FileAvailability::Select
+        } else {
+            FileAvailability::Unsupported
+        })
     }
 
     fn available_file_chunks(
@@ -228,6 +259,24 @@ pub trait NetworkSyncStore {
             Some(view) if self.reusable_view(&view)? => Ok(Some(view)),
             _ => Ok(None),
         }
+    }
+    /// Check out an independent file view and qualify its empty-Have export
+    /// before releasing the store. A false result still needs preparation.
+    fn take_ready_file_export(
+        &mut self,
+        conversation: &ConversationId,
+    ) -> Result<Option<(Self::View, bool)>, LogError> {
+        let Some(view) = self.take_ready_custody_view(conversation)? else {
+            return Ok(None);
+        };
+        let ready = self.reusable_export(&view, &HashSet::new())?;
+        Ok(Some((view, ready)))
+    }
+    /// Return an independent export after sending its signed file response.
+    /// Only preparation can survive. The next checkout must qualify the
+    /// current source and permissions before using the selection.
+    fn retain_file_export(&mut self, view: Self::View) -> Result<Option<Self::View>, LogError> {
+        self.retain_custody_view(view)
     }
     /// Only the legacy preparation owner may resume this partial selection.
     fn take_legacy_view(
@@ -372,10 +421,13 @@ pub trait NetworkSyncStore {
     ) -> Result<RecentPage, LogError> {
         Ok(RecentPage::status(RecentStatus::Unsupported))
     }
+    /// Validate the live view at entry before accessing any range state.
+    /// The session separately rechecks the encoded reply before sending it.
     fn range_prepare(
         &self,
-        _view: &Self::View,
+        view: &Self::View,
     ) -> Result<crate::eventlog::sync::range::RangeProgress, LogError> {
+        self.validate_view(view)?;
         Ok(crate::eventlog::sync::range::RangeProgress::Unsupported)
     }
     fn range_receiver_prepare(
@@ -395,6 +447,16 @@ pub trait NetworkSyncStore {
     }
     fn retain_range_view(&mut self, view: Self::View) -> Result<Option<Self::View>, LogError> {
         self.retain_custody_view(view)
+    }
+    /// Finish the forward turn and report whether ordered repair is active.
+    /// Checkpoint errors must reach the caller. Parking is best effort and
+    /// grants no authority to a subsequent checkout.
+    fn finish_forward_range(&mut self, view: Self::View) -> Result<bool, LogError> {
+        let ordered = self
+            .range_checkpoint(&view)?
+            .is_some_and(|checkpoint| checkpoint.ordered_cursor().is_some());
+        drop(self.retain_range_view(view));
+        Ok(ordered)
     }
     fn retain_range_checkpoint(
         &self,
@@ -615,7 +677,7 @@ mod tests {
 
     #[test]
     fn minimal_adapter_opts_out_of_extensions_without_collecting_or_acknowledging_history() {
-        use crate::eventlog::sync::range::{RangeProgress, RangeReceiverProgress};
+        use crate::eventlog::sync::range::RangeReceiverProgress;
         let mut adapter = MinimalAdapter::default();
         let scope = ConversationId::new([1; 32]);
         let view = adapter.open_view(&scope).unwrap();
@@ -635,10 +697,6 @@ mod tests {
         assert!(!adapter.reusable_export(&view, &have).unwrap());
         assert!(adapter.export_preparation_needs_have(&view).unwrap());
         assert!(adapter.take_custody_view(&scope).unwrap().is_none());
-        assert!(matches!(
-            adapter.range_prepare(&view).unwrap(),
-            RangeProgress::Unsupported
-        ));
         assert!(matches!(
             adapter.range_receiver_prepare(&view).unwrap(),
             RangeReceiverProgress::Unsupported
@@ -710,6 +768,28 @@ mod tests {
         assert_eq!(adapter.drops.load(std::sync::atomic::Ordering::SeqCst), 0);
         drop(returned);
         assert_eq!(adapter.drops.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn default_range_preparation_validates_once_even_without_range_support() {
+        use crate::eventlog::sync::range::RangeProgress;
+
+        let adapter = MinimalAdapter::default();
+        let view = adapter.open_view(&ConversationId::new([1; 32])).unwrap();
+        assert_eq!(adapter.validations.get(), 0);
+        assert!(matches!(
+            adapter.range_prepare(&view).unwrap(),
+            RangeProgress::Unsupported
+        ));
+        assert_eq!(adapter.validations.get(), 1);
+
+        adapter.revoked.set(true);
+        assert!(matches!(
+            adapter.range_prepare(&view),
+            Err(LogError::StaleCursor)
+        ));
+        assert_eq!(adapter.validations.get(), 2);
+        assert_eq!(adapter.probes.get(), 0);
     }
 
     #[test]

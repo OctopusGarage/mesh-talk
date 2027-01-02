@@ -1,3 +1,4 @@
+import type { PeerInfo } from "@/lib/types";
 import { useMemo, useState, useRef, type RefObject } from "react";
 import { motion } from "framer-motion";
 import { Hourglass, Check, Plus, Loader2, Users } from "lucide-react";
@@ -42,6 +43,8 @@ import {
 } from "./temporaryLifetime";
 import { TemporaryOptions } from "./TemporaryChat";
 
+const NO_PEERS: PeerInfo[] = [];
+
 export function TemporaryLauncher({ account }: { account?: string }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -82,7 +85,8 @@ export function CreateChannelDialog({
 }) {
   const { t, i18n } = useTranslation();
   const motionOK = useMotionOK();
-  const rawPeers = useChat((s) => s.peers);
+  const [open, setOpen] = useState(!!closeTemporary);
+  const rawPeers = useChat((s) => (open ? s.peers : NO_PEERS));
   const compatibilityByAccount = useChat((s) => s.compatibilityByAccount ?? {});
   const myAccountId = useChat((s) => s.myAccountId);
   const accounts = useChat((s) => s.accounts);
@@ -112,7 +116,6 @@ export function CreateChannelDialog({
     closeTemporary ? { ...defaultLifetime, mode: "idle" } : defaultLifetime,
   );
   const temporary = toTemporaryChat(lifetime);
-  const [open, setOpen] = useState(!!closeTemporary);
   // Freeze the suggestion for this form, including retries. Never publish
   // local aliases or a message excerpt as a default shared title.
   const suggestTitle = () =>

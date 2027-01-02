@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.4.10
+
+### Before you update
+
+- Update both computers before linking them. The computer where you enter
+  the code switches to the other computer's account.
+
+### What's new
+
+- Open More → Link a device → Mobile & web to pair a phone, tablet or
+  browser on the same Wi-Fi. Keep the QR code window open until you
+  confirm the connection.
+- Flag messages in direct and group chats. Open Follow-ups beside search
+  to return to a flagged message.
+- Use Automatic file size limit to require approval for larger files and
+  folders, even in chats where you receive files automatically.
+
+### Improvements
+
+- Eligible desktop installations now download updates in the background
+  by default. Change this in More → About → Background updates.
+- When you switch networks, the web app can retry through another post
+  office if it was approved for the chat at send time and still is.
+  Choose Retry on the original message to avoid sending a second copy.
+
+### Known issues
+
+- A full post office can discard its oldest copies before they expire.
+  Devices that stay offline may miss those messages.
+
 ## 0.4.9.1
 
 ### Before you update

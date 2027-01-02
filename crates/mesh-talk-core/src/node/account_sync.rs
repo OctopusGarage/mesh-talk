@@ -52,10 +52,11 @@ struct AccountFileRecallContext {
 
 mod archive;
 mod document_comparisons;
-use document_comparisons::{ControlInputs, ControlPairCredit, DocumentComparisons};
+use document_comparisons::{ControlInputs, DocumentComparisons};
 mod attachment_selection;
 mod availability;
 mod fanout;
+pub(in crate::node) use fanout::AccountRelayTurn;
 mod favorite_attachment;
 mod favorites;
 pub(in crate::node) mod forum;
@@ -312,7 +313,7 @@ impl ControlComparisonStart {
 
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-struct DocumentCheckpoint {
+pub(in crate::node) struct DocumentCheckpoint {
     cursor: super::account_documents::sync::DocumentSyncCursor,
     control_start: Option<ControlComparisonStart>,
     exchange_failures: u8,
@@ -338,6 +339,30 @@ impl std::ops::DerefMut for DocumentCheckpoint {
     }
 }
 impl DocumentCheckpoint {
+    pub(in crate::node) async fn pull_page(
+        &mut self,
+        node: &Arc<Node>,
+        peer: &PeerRecord,
+    ) -> Result<(), NodeError> {
+        let close_retry_spent = self.cursor.close_retry_spent();
+        let result = node
+            .pull_account_documents_page(peer, &mut self.cursor)
+            .await;
+        if result.is_ok() {
+            self.exchange_failures = 0;
+        } else if !result.as_ref().is_err_and(local_sync_capacity_busy) {
+            let delay = Duration::from_secs((5u64 << self.exchange_failures.min(6)).min(300));
+            self.exchange_failures = self.exchange_failures.saturating_add(1);
+            // Count every failed exchange, but preserve the cursor's one short
+            // retry when this attempt closed before the first document header.
+            let first_close = !close_retry_spent && self.cursor.close_retry_spent();
+            if !first_close && let Some(at) = self.retry_at {
+                self.retry_at = Some(at.max(std::time::Instant::now() + delay));
+            }
+        }
+        result
+    }
+
     fn begin_refresh(&mut self) -> bool {
         if !self.cursor.begin_refresh() {
             return false;
@@ -938,6 +963,27 @@ impl Node {
         result.unwrap_or(false)
     }
 
+    async fn send_account_preferences(
+        &self,
+        channel: &mut SecureChannel<TcpStream>,
+        version: AccountSyncVersion,
+        revision: u64,
+        controls: (u64, [u8; 32]),
+        preferences: impl IntoIterator<Item = AccountPreference>,
+    ) -> Result<(), NodeError> {
+        for record in preferences {
+            self.send_account_history_frame(
+                channel,
+                version,
+                revision,
+                controls,
+                &AccountHistoryFrame::Preference { record },
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     async fn serve_account_history_inner(
         self: &Arc<Self>,
         channel: &mut SecureChannel<TcpStream>,
@@ -990,50 +1036,72 @@ impl Node {
             (matches!(a.category, SyncCategory::Contacts), a.key.as_str())
                 .cmp(&(matches!(b.category, SyncCategory::Contacts), b.key.as_str()))
         });
-        let ((records, next_cursor, digest, controls), preferences) =
-            if (offered.history && wanted.history) || (offered.attachments && wanted.attachments) {
-                let result = self
-                    .account_blocking(move |node| {
-                        let page = node.prepare_account_page(
-                            &peer,
-                            cursor,
-                            offered.history && wanted.history,
-                            version.includes_file_cards(
-                                offered.history && wanted.history,
-                                offered.attachments && wanted.attachments,
-                            ),
-                            version,
-                            Some((&preferences, known_digest)),
-                        )?;
-                        Ok((page, preferences))
-                    })
-                    .await;
-                let Ok(page) = result else {
-                    #[cfg(test)]
-                    self.trace_account_client(channel.peer_identity(), || {
-                        format!(
-                            "history_serve_export_failed outcome={} stale_cursor={}",
-                            super::account_session::client_trace_outcome(&result),
-                            matches!(
-                                &result,
-                                Err(NodeError::Log(crate::eventlog::LogError::StaleCursor))
-                            )
-                        )
-                    });
-                    return false;
-                };
-                page
-            } else {
-                (
-                    (
-                        Vec::new(),
-                        None,
-                        account_history_digest(archive::empty_history_digest(), &preferences),
-                        self.private_dm_control_revision(),
-                    ),
-                    preferences,
+        let export_archive =
+            (offered.history && wanted.history) || (offered.attachments && wanted.attachments);
+        // A fresh pull has no digest to compare. Deliver independently committed
+        // preferences before a concurrent erase can invalidate archive selection.
+        // Keep this exact snapshot for the combined digest.
+        let preferences_first = export_archive
+            && cursor.is_none()
+            && known_digest == [0; 32]
+            && !preferences.is_empty();
+        if preferences_first
+            && self
+                .send_account_preferences(
+                    channel,
+                    version,
+                    revision,
+                    self.private_dm_control_revision(),
+                    preferences.iter().cloned(),
                 )
+                .await
+                .is_err()
+        {
+            return false;
+        }
+        let ((records, next_cursor, digest, controls), preferences) = if export_archive {
+            let result = self
+                .account_blocking(move |node| {
+                    let page = node.prepare_account_page(
+                        &peer,
+                        cursor,
+                        offered.history && wanted.history,
+                        version.includes_file_cards(
+                            offered.history && wanted.history,
+                            offered.attachments && wanted.attachments,
+                        ),
+                        version,
+                        Some((&preferences, known_digest)),
+                    )?;
+                    Ok((page, preferences))
+                })
+                .await;
+            let Ok(page) = result else {
+                #[cfg(test)]
+                self.trace_account_client(channel.peer_identity(), || {
+                    format!(
+                        "history_serve_export_failed outcome={} stale_cursor={}",
+                        super::account_session::client_trace_outcome(&result),
+                        matches!(
+                            &result,
+                            Err(NodeError::Log(crate::eventlog::LogError::StaleCursor))
+                        )
+                    )
+                });
+                return false;
             };
+            page
+        } else {
+            (
+                (
+                    Vec::new(),
+                    None,
+                    account_history_digest(archive::empty_history_digest(), &preferences),
+                    self.private_dm_control_revision(),
+                ),
+                preferences,
+            )
+        };
         if cursor.is_none() && known_digest == digest {
             return self
                 .send_account_history_frame(
@@ -1049,22 +1117,14 @@ impl Node {
                 .await
                 .is_ok();
         }
-        if cursor.is_none() {
-            for record in preferences {
-                if self
-                    .send_account_history_frame(
-                        channel,
-                        version,
-                        revision,
-                        controls,
-                        &AccountHistoryFrame::Preference { record },
-                    )
-                    .await
-                    .is_err()
-                {
-                    return false;
-                }
-            }
+        if cursor.is_none()
+            && !preferences_first
+            && self
+                .send_account_preferences(channel, version, revision, controls, preferences)
+                .await
+                .is_err()
+        {
+            return false;
         }
         let channel_hosts: HashSet<_> = records
             .iter()
@@ -2962,33 +3022,10 @@ impl Node {
         let mut fanout_routes = fanout::FanoutRoutes::default();
         // Subscribe before snapshotting so a concurrent semantic change remains
         // observable, but an unchanged first heartbeat grants no retry credit.
-        let observe_fanout_routes = |tracker: &mut fanout::FanoutRoutes| {
-            let peers = self.roster.lock().expect("roster lock").peers();
-            let now = std::time::Instant::now();
-            tracker.observe(
-                peers.into_iter().map(|peer| {
-                    let deadline = peer.scheduling_deadline(now);
-                    let routes = peer
-                        .routes
-                        .iter()
-                        .map(|route| route.addr)
-                        .chain([peer.addr]);
-                    (
-                        wake::wake_identity(&peer.public),
-                        (
-                            (routes.collect(), peer.account_id, peer.post_office),
-                            deadline,
-                        ),
-                    )
-                }),
-                now,
-            )
-        };
-        observe_fanout_routes(&mut fanout_routes);
-        // Hash only roster-owned semantic inputs. Local publication can change
-        // document/source revisions and must not make the next heartbeat dirty.
-        // This is work admission, never an authorization or delivery proof.
-        let observe_roster_work = || {
+        // Capture both decisions under one roster observation. Fanout ranks
+        // introducing offices. Local work needs signed metadata, reachability
+        // and actual endpoints, never a retry for a different introducer alone.
+        let observe_roster_work = |tracker: &mut fanout::FanoutRoutes| {
             let (mut proofs, mut live, peers) = {
                 let roster = self.roster.lock().expect("roster lock");
                 (
@@ -3000,6 +3037,23 @@ impl Node {
             proofs.sort_by_key(|proof| proof.user_id.clone());
             live.sort_by_key(|proof| proof.user_id.clone());
             let now = std::time::Instant::now();
+            let changes = tracker.observe(
+                peers.iter().map(|peer| {
+                    let routes = peer
+                        .routes
+                        .iter()
+                        .map(|route| route.addr)
+                        .chain([peer.addr]);
+                    (
+                        wake::wake_identity(&peer.public),
+                        (
+                            (routes.collect(), peer.account_id.clone(), peer.post_office),
+                            peer.scheduling_deadline(now),
+                        ),
+                    )
+                }),
+                now,
+            );
             let mut peers: Vec<_> = peers
                 .into_iter()
                 .map(|peer| {
@@ -3007,7 +3061,13 @@ impl Node {
                     // its shorter public sync lease has expired.
                     let online = peer.scheduling_deadline(now).is_some_and(|at| at > now);
                     let fresh = peer.presence_deadline(now).is_some();
-                    let routes = peer.scheduling_endpoints();
+                    let mut routes = peer.scheduling_endpoints();
+                    if !peer.post_office {
+                        // Preserve source provenance for direct attachment paths.
+                        routes.0.retain(|&(_, source)| {
+                            source != crate::discovery::roster::RouteSource::PostOffice as u8
+                        });
+                    }
                     (
                         peer.public,
                         peer.account_id,
@@ -3020,11 +3080,12 @@ impl Node {
                 })
                 .collect();
             peers.sort_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
-            bincode::serialize(&(proofs, live, peers))
+            let projection = bincode::serialize(&(proofs, live, peers))
                 .ok()
-                .map(|bytes| <[u8; 32]>::from(Sha256::digest(bytes)))
+                .map(|bytes| <[u8; 32]>::from(Sha256::digest(bytes)));
+            (changes, projection)
         };
-        let mut roster_projection = observe_roster_work();
+        let (_, mut roster_projection) = observe_roster_work(&mut fanout_routes);
         let mut online_routes: HashMap<
             wake::WakeIdentity,
             (
@@ -3051,12 +3112,10 @@ impl Node {
             HashMap::new();
         let mut document_preemptions = HashSet::new();
         let mut document_protected = HashSet::new();
-        let mut document_resumes = HashSet::new();
         let mut comparisons = DocumentComparisons::default();
         let mut document_selected_at_dispatch: HashMap<tokio::task::Id, ControlDemand> =
             HashMap::new();
         let mut same_source_preemptions = HashSet::new();
-        let mut foreground_next = None;
         let mut document_queues: [VecDeque<(DocumentPeer, PeerRecord)>; DOCUMENT_WORKERS] =
             std::array::from_fn(|_| VecDeque::new());
         let mut document_active: HashSet<DocumentPeer> = HashSet::new();
@@ -3086,7 +3145,7 @@ impl Node {
             HashMap::new();
         let mut attachment_unsupported: HashMap<String, tokio::time::Instant> = HashMap::new();
         let mut revision = self.device_sync_policy_snapshot().1;
-        let mut fanout = fanout::FanoutQueue::default();
+        let mut fanout = fanout::FanoutQueue::new();
         let mut fanout_cursor = 0u64;
         let mut fanout_tasks = tokio::task::JoinSet::new();
         let mut fanout_owners = HashMap::new();
@@ -3278,7 +3337,9 @@ impl Node {
                     attachment_owners.insert(task.id(), owner);
                 }
             }
-            if maintenance_requested && let Some(state) = local_maintenance.take() {
+            if (maintenance_requested || fanout.needs_refill())
+                && let Some(state) = local_maintenance.take()
+            {
                 maintenance_requested = false;
                 let node = self.clone();
                 let Some(permit) = self.runtime_work.admit() else {
@@ -3337,7 +3398,7 @@ impl Node {
             let control_queue = &mut document_queues[DocumentLane::Control.index()];
             let ready = |key: &DocumentPeer| {
                 comparisons
-                    .deadline(key)
+                    .dispatch_deadline(key, &selected)
                     .is_none_or(|at| at <= std::time::Instant::now())
             };
             #[cfg(test)]
@@ -3393,8 +3454,8 @@ impl Node {
                 {
                     if fresh_same_source {
                         same_source_preemptions.insert(*task);
-                    } else if !selected_waiting {
-                        foreground_next = wake_waiting;
+                    } else if !selected_waiting && let Some(sender) = wake_waiting {
+                        comparisons.replace_for_wake(sender, key);
                     }
                     #[cfg(test)]
                     self.trace_account_client(&key.public(), || {
@@ -3426,12 +3487,9 @@ impl Node {
                 }
             }
             control_queue.make_contiguous().sort_by_key(|(key, _)| {
-                control_queue_priority(
+                comparisons.control_priority(
+                    key,
                     selected.contains(&key.identity()),
-                    foreground_next == Some(key.identity())
-                        || comparisons.credit(key) == Some(ControlPairCredit::Prefix),
-                    document_resumes.contains(key)
-                        || comparisons.credit(key) == Some(ControlPairCredit::Resume),
                     hints.iter().position(|hint| hint.public == key.public()),
                 )
             });
@@ -3446,7 +3504,7 @@ impl Node {
                 }
                 let Some((key, peer)) = take_ready_mandatory_peer(
                     &mut document_queues[lane.index()],
-                    |key| comparisons.deadline(key),
+                    |key| comparisons.dispatch_deadline(key, &selected),
                     std::time::Instant::now(),
                 ) else {
                     continue;
@@ -3468,24 +3526,20 @@ impl Node {
                     return;
                 };
                 let owner = key.clone();
+                let replacement = comparisons.replacement_pending(&key);
                 #[cfg(test)]
                 let control_origin = (
-                    document_resumes.contains(&key) || comparisons.resuming_background(&key),
-                    foreground_next == Some(key.identity()),
+                    comparisons.resume_pending(&key) || comparisons.resuming_background(&key),
+                    replacement,
                 );
                 let protected = key.lane == DocumentLane::Control
-                    && (control_turn_protected(
-                        document_resumes.remove(&key),
-                        foreground_next == Some(key.identity()),
-                    ) || comparisons.credit(&key).is_some()
+                    && (control_turn_protected(comparisons.resume_pending(&key), replacement)
+                        || comparisons.credit(&key).is_some()
                         || selected.contains(&key.identity()));
-                if key.lane == DocumentLane::Control {
-                    if foreground_next == Some(key.identity()) {
-                        foreground_next = None;
-                    }
-                    if let Some(hint) = hints.iter().find(|hint| hint.public == key.public()) {
-                        self.consume_control_wake(hint);
-                    }
+                if key.lane == DocumentLane::Control
+                    && let Some(hint) = hints.iter().find(|hint| hint.public == key.public())
+                {
+                    self.consume_control_wake(hint);
                 }
                 #[cfg(test)]
                 if key.lane == DocumentLane::Control {
@@ -3545,19 +3599,9 @@ impl Node {
                             hook(peer.public.clone(), paid_resume).await;
                         }
                     }
-                    let result = node.pull_account_documents_page(&peer, &mut state).await;
-                    if result.is_ok() {
-                        state.exchange_failures = 0;
-                        if state.control_page_completed() {
-                            node.renew_sibling_availability(&peer.public, availability_scope);
-                        }
-                    } else if !result.as_ref().is_err_and(local_sync_capacity_busy) {
-                        let delay =
-                            Duration::from_secs((5u64 << state.exchange_failures.min(6)).min(300));
-                        state.exchange_failures = state.exchange_failures.saturating_add(1);
-                        if let Some(at) = state.retry_at {
-                            state.retry_at = Some(at.max(std::time::Instant::now() + delay));
-                        }
+                    if state.pull_page(&node, &peer).await.is_ok() && state.control_page_completed()
+                    {
+                        node.renew_sibling_availability(&peer.public, availability_scope);
                     }
                     (key, peer, state)
                 }));
@@ -3572,6 +3616,7 @@ impl Node {
                 document_owners.insert(task.id(), owner);
             }
             while let Some(group) = fanout.start_next() {
+                let recovery = fanout.recovery_targets(group);
                 let node = self.clone();
                 let Some(permit) = self.runtime_work.admit() else {
                     return;
@@ -3599,7 +3644,9 @@ impl Node {
                         return (group, super::channels::FanoutProgress::Deferred);
                     }
                     let members = node.channel_members(group);
-                    let deferred = node.distribute_account_group_effects(group, &members).await;
+                    let deferred = node
+                        .distribute_account_group_effects_with_recovery(group, &members, &recovery)
+                        .await;
                     (group, deferred)
                 }));
                 fanout_owners.insert(task.id(), group);
@@ -3628,9 +3675,21 @@ impl Node {
                 let availability_scope = node.sibling_availability_scope();
                 let task = history.spawn(permit.track(async move {
                     #[cfg(test)]
-                    node.trace_account_client(&peer.public, || {
-                        format!("history_begin after={}", state.next.is_some())
-                    });
+                    {
+                        // Park only this peer's first automatic pull. The child owns
+                        // the wait before opening a socket or starting the I/O clock.
+                        let gate = node
+                            .account_history_start_gate
+                            .lock()
+                            .unwrap()
+                            .take_if(|(expected, _)| *expected == peer.public);
+                        if let Some((_, start)) = gate {
+                            let _ = start.await;
+                        }
+                        node.trace_account_client(&peer.public, || {
+                            format!("history_begin after={}", state.next.is_some())
+                        });
+                    }
                     let result = tokio::time::timeout(
                         Duration::from_secs(20),
                         node.pull_account_history_page(&peer, state.next, state.known_digest),
@@ -3740,6 +3799,12 @@ impl Node {
                 }));
                 history_owners.insert(task.id(), owner);
             }
+            // Starting the last ready worker can release one fairness slot.
+            // Admit that refill before waiting on a potentially slow peer.
+            // The next pass takes local_maintenance before reaching this point.
+            if local_maintenance.is_some() && fanout.needs_refill() {
+                continue;
+            }
             let mut enqueue_all = initial_refresh;
             let mut reconcile_all = initial_refresh;
             initial_refresh = false;
@@ -3751,7 +3816,7 @@ impl Node {
                 .filter(|lane| !document_active.iter().any(|key| key.lane == *lane))
                 .filter_map(|lane| {
                     mandatory_retry_deadline(&document_queues[lane.index()], |key| {
-                        comparisons.deadline(key)
+                        comparisons.dispatch_deadline(key, &selected)
                     })
                 })
                 .min();
@@ -3809,7 +3874,10 @@ impl Node {
             self.trace_account_client(&self.identity.public(), || {
                 format!(
                     "account_owner_local_state idle={}",
-                    !maintenance_requested && local_tasks.is_empty() && local_maintenance.is_some(),
+                    !maintenance_requested
+                        && !fanout.needs_refill()
+                        && local_tasks.is_empty()
+                        && local_maintenance.is_some(),
                 )
             });
             tokio::select! {
@@ -3821,9 +3889,9 @@ impl Node {
                             #[cfg(test)]
                             self.trace_account_client(&self.identity.public(), ||
                                 "operation_owner phase=local_turn_completed".into());
-                            local_maintenance::observe_fanout_turn(
-                                &mut fanout, &mut fanout_cursor,
-                                turn.fanout_after, turn.fanout, turn.affected,
+                            fanout.observe_page(
+                                &mut fanout_cursor,
+                                turn.fanout_after, turn.fanout, turn.fanout_more, turn.affected,
                             );
                             if let Some(turn) = turn.data {
                                 // Selection is read-only. Reserve against current
@@ -3917,17 +3985,16 @@ impl Node {
                     reconcile_all = true;
                 }
                 _ = roster_changes.changed() => {
-                    let changed = observe_fanout_routes(&mut fanout_routes);
+                    let (changes, projection) = observe_roster_work(&mut fanout_routes);
                     #[cfg(test)]
                     self.trace_account_client(&self.identity.public(), ||
                         "account_owner_roster_observed".into());
-                    if !changed.is_empty() {
+                    if !changes.affected.is_empty() {
                         fanout.wake_pending_for(|group| self.channel_members(group).iter().any(
-                            |member| changed.contains(&wake::wake_identity(member)),
+                            |member| changes.affected.contains(&wake::wake_identity(member)),
                         ));
                     }
-                    let projection = observe_roster_work();
-                    let semantic_change = !changed.is_empty()
+                    let semantic_change = changes.recovered
                         || projection.is_none()
                         || projection != roster_projection;
                     if !semantic_change {
@@ -3962,7 +4029,9 @@ impl Node {
                     self.trace_account_client(&self.identity.public(), || "account_local_work_dirty".into());
                 }
                 result = fanout_tasks.join_next_with_id(), if !fanout_tasks.is_empty() => {
-                    maintenance_requested = true;
+                    // Retirement releases capacity. The queue knows whether
+                    // the journal has more work. Other local lanes own their
+                    // own dirty notifications and repair deadlines.
                     let completion = match result {
                         Some(Ok((task, completion))) => {
                             fanout_owners.remove(&task);
@@ -3970,7 +4039,10 @@ impl Node {
                         },
                         Some(Err(error)) => {
                             log::debug!("account control fanout worker terminated: {error}");
-                            fanout_owners.remove(&error.id()).map(|group| (group, super::channels::FanoutProgress::Deferred))
+                            fanout_owners.remove(&error.id()).map(|group| {
+                                fanout.recovery_targets(group).invalidate_account_suffix();
+                                (group, super::channels::FanoutProgress::Deferred)
+                            })
                         }
                         None => None,
                     };
@@ -4014,7 +4086,6 @@ impl Node {
                                         status.document_requires_upgrade = upgrade;
                                         self.set_account_sync_status(id.clone(), status);
                                     }
-                                    document_resumes.insert(key.clone());
                                     document_queues[key.lane.index()].push_back((key, peer));
                                 }
                             } else {
@@ -4047,6 +4118,12 @@ impl Node {
                         let (policy, current_revision) = self.device_sync_policy_snapshot();
                         if current_revision != revision { enqueue_all = true; }
                         else if self.certified_sibling(&peer.public) {
+                            // A capability-only reply can make a withheld request publishable
+                            // without importing a document. Coalesce one local turn for that
+                            // selected executor, without refreshing other peers or polling.
+                            maintenance_requested |= key.lane == DocumentLane::Control
+                                && state.operation_support_gained
+                                && selected.contains(&key.identity());
                             let outcome = comparisons.finish(&key, state, same_source.then_some(&control_inputs), policy);
                             #[cfg(test)]
                             if outcome.retired_pair { self.trace_account_client(&key.public(), || "control_pair_retired".into()); }
@@ -4373,11 +4450,9 @@ impl Node {
                 document_aborts.clear();
                 document_preemptions.clear();
                 document_protected.clear();
-                document_resumes.clear();
                 comparisons = DocumentComparisons::default();
                 document_selected_at_dispatch.clear();
                 same_source_preemptions.clear();
-                foreground_next = None;
                 self.clear_control_wakes();
                 document_active.clear();
                 for queue in &mut document_queues {
@@ -4417,11 +4492,6 @@ impl Node {
                     .collect();
                 comparisons.retain(&document_identities);
                 document_statuses.retain(|key, _| document_identities.contains(&key.identity()));
-                document_resumes.retain(|key| document_identities.contains(&key.identity()));
-                if foreground_next.is_some_and(|identity| !document_identities.contains(&identity))
-                {
-                    foreground_next = None;
-                }
                 sibling_attachments.retain(|id, _| certified.contains(id));
                 queue.retain(|(id, _)| certified.contains(id));
                 for queue in &mut document_queues {
@@ -4429,7 +4499,9 @@ impl Node {
                 }
                 pending_refresh.retain(|id| certified.contains(id));
                 let directed = self.take_sibling_pull_requests();
-                let selected_sources = self.pending_account_operation_source_requests();
+                // Workers may have committed while we waited. Take one fresh
+                // snapshot only if a peer needs the mandatory control lane.
+                let mut selected_sources = None;
                 let mut current_routes = HashMap::new();
                 for device in devices {
                     let id = device.public.user_id();
@@ -4456,14 +4528,8 @@ impl Node {
                     let identity = wake::wake_identity(&device.public);
                     let routes = self
                         .routing_peer(&id)
-                        .map(|peer| {
-                            let mut routes: Vec<_> =
-                                peer.routes.iter().map(|route| route.addr).collect();
-                            routes.push(peer.addr);
-                            routes.sort_unstable();
-                            routes.dedup();
-                            routes
-                        })
+                        .as_ref()
+                        .map(wake::wake_routes)
                         .unwrap_or_default();
                     let changed = online_routes.get(&identity).is_none_or(
                         |(known_routes, previous, scope)| {
@@ -4489,9 +4555,13 @@ impl Node {
                             self.sibling_availability_scope(),
                         ),
                     );
-                    let mandatory_only =
-                        !reconcile_all && !changed && !directed.contains(&identity);
-                    if mandatory_only && !selected_sources.contains_key(&identity) {
+                    let requested = directed.contains(&identity);
+                    let mandatory_only = !reconcile_all && !changed && !requested;
+                    if mandatory_only
+                        && !selected_sources
+                            .get_or_insert_with(|| self.pending_account_operation_source_requests())
+                            .contains_key(&identity)
+                    {
                         continue;
                     }
                     if id == self.user_id() {
@@ -4516,15 +4586,13 @@ impl Node {
                                 )
                             });
                         }
-                        if document_active.contains(&key) {
-                            comparisons.request_refresh(&key, true);
-                        } else if !queue.iter().any(|(queued, _)| queued == &key)
-                            && let Some(peer) = self.routing_peer(&id)
-                            && peer.public == device.public
-                        {
-                            comparisons.request_refresh(&key, false);
-                            queue.push_back((key, peer));
-                        }
+                        comparisons.enqueue_refresh(
+                            key,
+                            &document_active,
+                            queue,
+                            requested,
+                            || self.routing_peer(&id),
+                        );
                     }
                     if mandatory_only {
                         continue;

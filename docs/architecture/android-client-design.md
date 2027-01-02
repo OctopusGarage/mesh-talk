@@ -210,7 +210,7 @@ Apply capability checks at three boundaries.
 
 ## Identity, storage and device loss
 
-Use the desktop distinction between [local user, account and device](../../GLOSSARY.md#identity-and-access).
+Use the desktop distinction between [local user, account and device](../glossary.md#identity-and-access).
 **Create account** creates all three on explicit request. **Sign in** opens
 a local user's existing profile using the account login and applicable second
 factor. To use an existing account on a fresh installation, obtain approval
@@ -704,7 +704,7 @@ search. Pinning changes the Chats order only. Neither choice can add a
 recipient, authorize delivery, advertise a nickname or grant presence.
 
 Use the [native contact record](../../crates/mesh-talk-app/src/contact.rs)
-and the [desktop linked preference](../../frontend/src/lib/linkedContacts.ts)
+and the [desktop linked preference](../../frontend/src/lib/linkedDevices/contacts.ts)
 `favorite:<account_id>` in the Contacts category. Store changes in the
 existing encrypted account preference journal even when disconnected.
 Both devices must enable contact sync for exchange. Turning it on later
@@ -1449,7 +1449,7 @@ never imply current presence or recipient confirmation.
    expires, reconcile against durable evidence first. If the outcome is
    unknown, require user review before sending again.
 4. Core owns fan-out, retry and verification. Show [acceptance, custody,
-   recipient confirmation and read state](../../GLOSSARY.md#acceptance-and-delivery)
+   recipient confirmation and read state](../glossary.md#acceptance-and-delivery)
    separately. Closing a screen cancels its wait. Accepted work survives.
 
 ### Receive while the screen changes

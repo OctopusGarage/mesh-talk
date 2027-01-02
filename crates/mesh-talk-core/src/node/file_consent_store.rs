@@ -7,7 +7,9 @@ use super::file_consent::Decision;
 use crate::eventlog::{Event, EventId};
 use serde::{Deserialize, Serialize};
 mod indexed;
-pub(super) use indexed::IndexedFileConsentStore as FileConsentStore;
+pub(super) use indexed::{
+    DecisionSnapshot, IndexedFileConsentStore as FileConsentStore, SignedControl,
+};
 const MAGIC: &[u8; 6] = b"MTFCT1";
 #[derive(Serialize, Deserialize)]
 enum Record {

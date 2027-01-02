@@ -62,3 +62,19 @@ condition = "AND"
 paths = ['''^docs/network-design-reference\.md$''']
 regexTarget = "secret"
 regexes = ['''^unknown/unreachable$''']
+
+[[allowlists]]
+description = "Retired public office verification key in the migration and its exact identity fixture"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^pwa/src/install\.ts$''', '''^scripts/validation/pwa-office-fixture\.mjs$''']
+regexTarget = "secret"
+regexes = ['''^90c0c348b985bf89fc6a4162814631b0d108b410243b6513756dfcaae855c48e$''']
+
+[[allowlists]]
+description = "Synthetic invitation marker for the desktop pairing form redaction test"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^frontend/src/features/chat/LinkDeviceDialog\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^synthetic-invitation-991$''']

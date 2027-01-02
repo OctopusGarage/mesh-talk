@@ -4,6 +4,13 @@ This directory contains maintained evaluation inputs, not generated reports or
 historical implementation reviews. Keep output under ignored `target/ai-eval/`
 or `tmp/`; put current guidance in its owning document.
 
+Use [automated product evaluation](#automated-product-evaluation) for a full
+local run or a recurring review. Use [product regressions](#product-regressions) for executable checks,
+failure triage, judge controls and release comparisons.
+Run `node scripts/ai-eval.mjs --list-suites` offline to list source suite paths,
+the default selection and case IDs. Choose a specialist suite explicitly with
+`--suite`. Add `--list` to preview its cases without contacting a model.
+
 Use the [recurring optimization goals](prompts/recurring-optimization-goals.md) to investigate desktop app and post-office performance, review ownership and API boundaries between Mesh Talk and Mesh Foundation, audit documentation accuracy and usability, review [test strategy and coverage](prompts/recurring-optimization-goals.md#test-strategy-and-coverage), or run a [desktop UI and UX polish cycle](prompts/recurring-optimization-goals.md#desktop-ui-and-ux-polish). The [installer download size goal](prompts/recurring-optimization-goals.md#installer-download-size) covers all six desktop targets and their release artifacts.
 
 Use the [idle load and spikes goal](prompts/recurring-optimization-goals.md#idle-load-and-spikes) to check whether a passing average hides recurring bursts, trace their causes and verify recovery after a send or reconnect.
@@ -54,8 +61,8 @@ the real model-backed AI eval. The canonical executable suite is
 | MT-AI-004 | `AGENTS.md`                            | Project guidance preserves module boundaries, validation commands, and security expectations.                                                                                                                                       |
 | MT-AI-005 | `docs/evals/README.md`                 | Delivery guidance distinguishes deterministic and model-backed evaluation, trigger rules, and human review.                                                                                                                         |
 | MT-AI-006 | `docs/network/post-office-metadata-privacy.md` | Relay privacy claims match visible routing metadata, custody limits, key compromise, and V1 migration behavior.                                                                                                                     |
-| MT-AI-007 | `docs/network/post-office-macos-service.md`    | Intel Mac service setup, credential handling, health checks, lifecycle limits, and separate cross-machine offer and file-byte relay verification.                                                                                   |
-| MT-AI-008 | `docs/network/post-office-windows-service.md`  | Windows Scheduled Task setup, credential and lock handling, health checks, and separate cross-machine delivery layers.                                                                                                              |
+| MT-AI-007 | `docs/operations/post-office-macos-service.md`    | Intel Mac service setup, credential handling, health checks, lifecycle limits, and separate cross-machine offer and file-byte relay verification.                                                                                   |
+| MT-AI-008 | `docs/operations/post-office-windows-service.md`  | Windows Scheduled Task setup, credential and lock handling, health checks, and separate cross-machine delivery layers.                                                                                                              |
 | MT-AI-009 | `docs/network/routed-network-discovery.md`     | Tailscale candidate identity boundary, opt-in A/B/C/E bridge flow, opaque message delivery, and explicit network limits.                                                                                                            |
 | MT-AI-010 | `docs/network/routed-network-discovery.md`     | Equal enrolled post offices exchange eligible signed presence and recipient-encrypted mail with signed consent/completion; direct relay selection, onward routes, bounded reconciliation and custody/evidence limits stay explicit. |
 | MT-PERF-IDLE-001 | `docs/performance-requirements.md` | Review idle work after synchronization, interpret syscall and storage counters, and identify missing desktop or relay evidence. |
@@ -80,6 +87,11 @@ runner includes each supporting source in the model prompt and records its path
 in the report. This lets the model assess delegated production validation without
 requiring duplicated guards in an orchestration module. Unprovided dependencies
 remain unverified; minimum passing scores and security requirements still apply.
+For large Rust support files, `context_skip_test_modules` lists paths where
+the runner can omit trailing, conventionally indented `#[cfg(test)]` modules
+named `tests` or ending in `_tests`. The report records that selection.
+The subject always stays intact. Measure the full rendered prompt, including
+the rubric and framing, against the federation case's 1 MiB input limit.
 When ownership moves behind a helper, update the affected case contexts with the
 implementation that proves its rubric guarantees. A facade or re-export alone
 does not establish the delegated behavior; report missing context separately
@@ -98,6 +110,53 @@ cases. It separates source review, browser runtime, backend runtime, screenshot
 review, human review and native-device evidence. A source-model score never
 upgrades a runtime or native status. Keep it aligned with the suite by running
 `node scripts/evals/validate-pwa-coverage.mjs`.
+
+In the registry, `available` identifies a review input or runner. A `planned`
+runtime check names a candidate script. A `mapped` check also describes a
+specific assertion to inspect. `unmapped` means the link is still unknown,
+and `not_applicable` records why that layer is outside the case. Human review
+remains `required` and physical device evidence remains `missing` in this
+inventory. The validator checks metadata and script paths only. Record
+execution, assertion outcomes and skipped conditions in the run artifacts.
+
+For example, MT-PWA-018 checks reconnect and MT-PWA-027 checks cache repair.
+For MT-PWA-021 and MT-PWA-022, enable both `PWA_TEST_OFFICE=1` and
+`PWA_TEST_NATIVE_OFFICE=1` in the enrollment scenario. Check the recipient
+observation separately from the custody confirmation.
+
+To collect assertion results, set `PWA_RUNTIME_REPORT` to a new file in
+an existing directory for each enrollment run. For example, after building
+the enrollment prerequisites, run
+
+```bash
+mkdir -p target/ai-eval
+PWA_RUNTIME_REPORT=target/ai-eval/enrollment.json \
+  PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e/pwa-enrollment.mjs
+```
+
+The JSON records the Git revision and dirty flag, engine, effective office
+flags, settings digest and one state per case and runtime layer. Backend
+observations include synthetic gateway request counts, office responses
+and recipient process output. See each registry assertion for the scope.
+MT-PWA-030 and MT-PWA-031 use a separate Chromium context with simulated
+provider APIs and a virtual authenticator. WebKit skips those two checks. Only a wrapped assertion can produce `passed` or `failed`.
+A disabled fixture yields `skipped`. An enabled assertion never reached
+yields `not_run`. Other layers retain their registry states. The run outcome
+`completed` covers only enabled mapped checks. A normal return with a missed
+check yields `incomplete`. An enrollment or cleanup error yields `failed`
+even if all recorded assertions passed. Inspect both the process exit and
+the report. Discard empty or malformed files after interruption. Existing
+files are never reused. Keep screenshots, model verdicts and device reviews
+separate.
+
+The enrollment report records `foregroundPaintMs` as four elapsed times
+in milliseconds from one simulated foreground event. They mark the return from dispatch, two
+successive animation callbacks and the visible composer layout check. Refresh
+must start during dispatch. The final offset must be below 300 ms. A slower
+sample is retained with its failure. Missing offsets in older reports or
+earlier failures give no timing evidence. Keep the actual native reply and
+duplicate checks independent of these browser timings.
+
 Use a fresh `PWA_EVAL_DIR` per browser, synthetic accounts, and both office
 fixtures. The capture helper checks horizontal overflow and 44 CSS pixel
 control targets and masks sensitive fields. Run the configured model on the
@@ -144,6 +203,163 @@ and source judgments do not prove native OS menu interaction or focus behavior.
 ```bash
 node scripts/ai-eval.mjs --suite docs/evals/tray-menu-ai-eval-suite.json --report target/ai-eval/tray-menu-report.json
 ```
+
+## Automated product evaluation
+
+Use the [Mesh Talk skill](../../.agents/skills/mesh-talk-evals/SKILL.md) with
+`$mesh-talk-evals` in a checkout containing the skill. For a weekly review or
+pre-release triage, paste the [recurring product evaluation goal](prompts/recurring-optimization-goals.md#product-evaluation-and-regressions).
+The agent can read a previous report without starting another run.
+
+### Local product run
+
+Use the repository root and a fresh output directory. Install the prerequisites
+once and refresh them when dependencies change. The setup command installs the
+Wasm target and matching binding generator. Keep test-only nodes away from
+real profiles.
+
+```bash
+npm ci --prefix frontend
+npm ci --prefix tools/help
+npm ci --prefix services/public-post-office
+npm run setup:wasm --prefix packages/web-protocol
+frontend/node_modules/.bin/playwright install chromium webkit
+```
+
+Build the current checkout before each comparison. The office build includes
+the protocol bindings. The separate Rust build keeps cold compilation outside
+the probe deadline.
+
+```bash
+npm run build --prefix services/public-post-office
+cargo build --locked -p mesh-talk-core --bin mesh-talk-node --features fast-test-kdf
+cargo test --locked -p mesh-talk-core --lib --no-run
+PWA_TEST_OFFICE_BUNDLE=1 node scripts/evals/run.mjs --out tmp/evals/base --capture
+```
+
+After rebuilding on the candidate, point the following command at the previous
+directory. Use an absolute baseline path across worktrees.
+
+```bash
+PWA_TEST_OFFICE_BUNDLE=1 node scripts/evals/run.mjs --out tmp/evals/candidate --capture --baseline tmp/evals/base
+```
+
+Read `summary.md` first. `summary.json` contains each engine's review and
+comparison, plus the native result. The raw `chromium.json` and `webkit.json`
+files feed the next comparison. Only `--capture` requests screenshots and
+accessibility audits. Incomplete accessibility rules still need human review.
+The runner uses both offices and runs each engine and the native probes once,
+sequentially. Each has a 20-minute deadline. A failed browser check preserves
+independent results. Cancellation or uncertain cleanup stops later probes.
+
+The process exits nonzero for failed or missing product evidence, source drift
+or an invalid supplied baseline. `missing` means no baseline was requested.
+`incompatible` identifies a changed registry or run profile. Both allow a new
+baseline but provide no comparison. `diagnostic` marks a repeat or dirty run.
+Only `compared` identifies distinct clean revisions. Differences cover PWA
+checks. Inspect the native and model results separately. Keep local results
+under ignored `tmp/` and remove them after review.
+
+### Automated runs
+
+- Full PR validation runs the deterministic contracts in Health. The Linux
+  ignored-test job reuses its Chromium enrollment and publishes a separate
+  `pwa-chromium-*` report. It does not need model credentials.
+- [AI Eval](../../.github/workflows/ai-eval.yml) schedules the product run at
+  18:17 UTC daily. Manual dispatch can omit the product matrix. The job uses
+  the newest successful scheduled main run from this repository in the last
+  12 days, checks the baseline revision, and keeps the `product-eval` artifact
+  for 14 days. The upload excludes screenshots and raw fixture logs.
+- On scheduled and manual main runs, an available `AI_EVAL_COMMAND` enables
+  the default source suite and separate blind controls. A missing provider
+  skips the model job. The product run remains independent. See
+  [judge calibration](#check-the-judge) for independent review.
+- Before release, verify matching source and build provenance, unresolved
+  failures, manual accessibility findings and physical-device evidence.
+  The evaluation does not publish, approve or change required checks.
+
+## Product regressions
+
+The [failure library](product-regression-suite.json) links each known failure
+mode to one PWA assertion or an exact Rust test. Its contrasting observations
+are synthetic controls. They do not estimate how often users experience a bug.
+
+### Run and compare
+
+Use the enrollment setup above with a freshly built node, protocol bindings,
+the frontend Playwright installation, help and public office dependencies.
+Run from the repository root. Use only synthetic accounts. Keep each run in
+its own ignored directory. The example uses test-only KDF parameters.
+
+```bash
+cargo build --locked -p mesh-talk-core --bin mesh-talk-node --features fast-test-kdf
+npm run build:protocol --prefix services/public-post-office
+mkdir -p tmp/evals
+PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 PWA_RUNTIME_REPORT=tmp/evals/base.json node scripts/e2e/pwa-enrollment.mjs
+node scripts/evals/product.mjs review tmp/evals/base.json
+cargo test --locked -p mesh-talk-core --lib --no-run
+node scripts/evals/product.mjs native
+```
+
+Rebuild on the candidate and repeat with a fresh `tmp/evals/candidate.json`.
+Run `node scripts/evals/product.mjs compare tmp/evals/base.json tmp/evals/candidate.json`.
+Repeat separately with `PWA_TEST_BROWSER_CHANNEL=webkit`. Set `PWA_TEST_DEV=1`
+to exercise the installed development build, including its offline icon budget.
+Compare only runs
+with matching engines, platforms, enrollment settings, capture options and
+registry. Re-run both sides under one harness if the contract changes.
+Use clean, distinct source commits and matching toolchains for release
+comparisons. Dirty runs and same-revision repeats are diagnostic only.
+The source stamp identifies the checkout, not the identity of an externally
+supplied node executable. Record that provenance separately.
+
+A regression moves from passed to failed. A recovery moves from failed to
+passed. Lost evidence and newly observed checks are reported separately.
+Review the candidate outcome as well. An early failure may leave every
+later check unexecuted. A failed cleanup can invalidate an otherwise green
+run. Review and comparison exit 1 for an unsuccessful candidate and 2 for
+invalid input. The native command checks linked profiles, history retention
+and resumed file bytes through Cargo. It requires every selected test to
+pass by name and validates the libtest summary. The separate `--no-run`
+step keeps a cold build outside the backend runner's 20-minute deadline.
+Only the subsequent `native` command records regression results.
+
+### Add a failure
+
+1. Reduce a confirmed observation to a synthetic reproduction. Record the
+   triggering state, action and observable failure. Keep raw messages, device
+   secrets and execution logs out of version control.
+2. Reproduce it in the owning fixture and add an assertion that fails before
+   the fix. Link the probe in the coverage registry or name its exact Rust test.
+3. Add a stable failure ID, the acceptance criterion and contrasting controls
+   with unique opaque IDs. Run `node --test scripts/test-ai-eval.mjs scripts/evals/product.test.mjs`
+   and replay the owning scenario. A missing regression ID in a failed
+   review identifies a check that still needs triage.
+
+### Check the judge
+
+```bash
+node scripts/evals/product.mjs blind > tmp/evals/review-input.json
+node scripts/evals/product.mjs calibrate tmp/evals/controls.json
+node scripts/evals/product.mjs score tmp/evals/controls.json tmp/evals/labels.json
+```
+
+The first command exports criteria and observations without the expected
+answers. For the optional third command, have a reviewer label this blind set
+independently. Save an object containing the same `digest` and a `verdicts`
+array with one `{"id":"R01","pass":true}`-shaped entry per observation. Both
+classes must be present. The tool checks the digest and label completeness.
+It cannot verify who supplied the labels. The `score` command reuses the
+saved decisions offline, so a model rerun cannot change the comparison.
+
+Calibration invokes the configured evaluator once from a temporary directory.
+Use absolute paths in a custom `AI_EVAL_COMMAND`. Only blind observations and
+criteria enter the prompt. False accepts are divided by reference failures,
+false rejects by reference passes. A mismatch exits 1. Incomplete responses
+and provider failures exit 2. Use a new output path per run. Synthetic
+agreement checks this narrow decision task only. Assess source-review accuracy
+separately on independently labeled, held-out examples before relying on it
+for release decisions.
 
 ## English blog review
 
@@ -371,9 +587,8 @@ node scripts/ai-eval.mjs --suite docs/evals/desktop-ux-ai-eval-suite.json --repo
   invoke it explicitly; a chat instruction alone is not execution evidence.
   Claude Code's configured change hook invokes `scripts/ai-eval-smoke.sh --changed`
   for relevant paths; use `make eval-smoke` to check the complete contract.
-- CI and PR: the AI workflow runs deterministic contracts and harness tests;
-  real-model evaluation depends on an available configured provider. Inspect the
-  job report instead of treating a skipped provider as success.
+- [Automated runs](#automated-runs) separate PR checks, scheduled product
+  evidence and trusted model evaluation. Inspect the actual job results.
 - Full backend smoke: `make test && make e2e`. Full frontend smoke:
   `cd frontend && npm test && npm run e2e`. Use these only at the required gate
   or on explicit request; ordinary development uses affected selections.
@@ -550,11 +765,11 @@ outside the repository. A source review cannot certify an OS gesture.
 | Upstream document | Checks and evidence |
 | --- | --- |
 | README.md | Track the full topic index. Exercise both a normal browser and a separately installed client. |
-| CONTRIBUTING.md | Reproduce failures, report versions and limitations, use synthetic accounts and redact QR, keys, camera and device details. |
+| .github/CONTRIBUTING.md | Reproduce failures, report versions and limitations, use synthetic accounts and redact QR, keys, camera and device details. |
 | LICENSE | MIT reference. Keep attribution with any redistributed material. |
 | docs/app-like-experience.md §§1–3 | Check the scoped start URL and standalone state. Use the interaction matrix below on every view, including sheets, errors and empty states. |
 | docs/app-like-experience.md §§4–7 and desktop | Rotate with a keyboard open, scroll each panel, check safe areas and persistent controls. Back closes camera, actions, details or find before leaving the chat. Check focus, previous list position, unsent drafts within a tab, queued sends after relaunch, sharing and offline fallback. |
-| docs/distribution-and-installation.md §§1–5 | Share only the stable HTTPS directory. Test cancellation and denied clipboard. Decode the desktop's private single-use QR locally. Never distribute it as an install QR. Decode both static installation cards independently, match the public URL and verify four modules of white margin. Inspect scope, icons, maskable crop and installed launch. Check Safari, Android, desktop and embedded-browser instructions, prompt dismissal and suppression once installed. |
+| docs/distribution-and-installation.md §§1–5 | Share only the public directory of the current site. Check the stable and preview PNGs at full size and after JPEG compression, plus the link-only path on other hosts. Exercise cancellation, retry, denied clipboard access, language changes and panel reopening during a pending export. Decode the desktop's private single-use QR locally. Never distribute it as an install QR. Decode both static installation cards independently, match the public URL and verify four modules of white margin. Inspect scope, icons, maskable crop and installed launch. Check Safari, Android, desktop and embedded-browser instructions, prompt dismissal and suppression once installed. |
 | docs/local-data-and-sync.md §§1–2 | Inspect IndexedDB device ownership, same-origin reload, separate storage containers, multi-tab exclusion, replay and retry deduplication. Keep presentation preferences local. Check encrypted text and quote restoration, quota errors, draft limit, other-window refresh, stale-window writes, reading anchors, saved sends, custody and delivery. No file import or cloud backup in this preview. |
 | docs/localization.md §§1–4 | Test English, Chinese and unsupported locales. Chinese locales share Simplified Chinese. Other locales fall back to English. Check date formatting, mixed-direction content, wrapping, install and recovery text, and offline strings. Switch languages in place and return to the system setting. No RTL interface or notification catalog. |
 | docs/offline-updates-and-recovery.md §§1–3 | Start online, reload offline, reject a bad revision, keep live drafts during an update, block activation with a second window or active edit, then apply and reopen. Corrupt a present public asset, evict another one, check readiness and repair online without deleting the binding. Corrupt a cached startup module, reconnect and use the independent recovery page. Return offline with the same device and unsent draft. |
@@ -563,6 +778,14 @@ outside the repository. A source review cannot certify an OS gesture.
 | docs/passkeys-and-face-id.md §§1–7 | Verify cancellation, denied user verification, local PRF rotation, unlock and removal, plus office registration and assertion. Verify separate phone and tablet identities, a simulated synced office credential, replay rejection, credential loss and locked storage after reload. The request fixture signs for the original authorized device. The tablet contributes only a WebAuthn assertion. Build the development site into `tmp/site` and run `PWA_TEST_AUTHENTICATOR=1 node --test services/public-post-office/custody.test.mjs`. Virtual authentication cannot certify Face ID. |
 | docs/push-notifications.md §§1–2 | Verify opt-in, per-chat mute, private alerts, tap after lock, provider switch, expiry and revocation. The custody suite tests encrypted dispatch with a simulated push service. The Chromium standalone shell injects push and click events into the installed service worker and intercepts notification display and window opening. Verify malformed inputs are ignored and only an opaque token reaches the alert link. Require physical background delivery evidence separately. |
 | docs/ai-integration.md §§1–3 | Evaluation is external to the product. No assistant handoff, client entry or model call. Keep private user messages and pairing data out of evaluations. |
+
+For MT-PWA-026, inspect `share-image-en` and `share-image-zh` alongside
+`public-sharing`. Check that people can distinguish opening the web app,
+downloading the desktop app and privately pairing their own computer.
+The hosted pages are served from the local candidate under intercepted
+origins. Chromium also checks downloaded bytes against the preview. File
+sharing is simulated. Verify the system share sheet, photo-library actions
+and scanning a forwarded image with a physical camera separately.
 
 ### Interaction matrix
 
@@ -591,9 +814,11 @@ latency measurements.
 Each denial requires an actual challenge 403 and a fresh visible warning.
 Use the local Worker for repetition. Keep live grants separate.
 
-- In standalone mode try double tap, pinch, trackpad zoom, Ctrl/Cmd plus,
-  minus and reset. Expect scale 1 where the browser allows cancellation.
-  Confirm a regular tab still zooms. Check that legacy text preferences have no effect after reload. Test enlarged default text and rotation.
+- In standalone mode, pinch, double-tap and focus small inputs. Check the
+  page stays at its initial scale. Repeat in a regular tab and the repair
+  page, where pinch zoom remains available. Keep Ctrl/Cmd plus, minus and
+  reset available. Test enlarged default text and rotation, and confirm
+  legacy text preferences have no effect after reload.
 - Long-press headings, icons, buttons, contact rows and bubbles. Expect no
   selection handles or drag preview. Open a message and select its text,
   copy a diagnostic, open a link menu and replace part of an input.

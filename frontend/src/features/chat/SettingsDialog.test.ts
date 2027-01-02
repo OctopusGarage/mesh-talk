@@ -150,6 +150,11 @@ vi.mock("./settings/FileSettings", () => {
           disabled: true,
           "aria-busy": "true",
         }),
+        createElement("button", {
+          id: "setting-attachment-limit",
+          disabled: true,
+          "aria-busy": "true",
+        }),
         createElement("button", { id: "setting-download-folder" }),
         createElement("button", {
           id: "limit-saving",
@@ -492,26 +497,31 @@ it("resumes focus on the requested receipt setting only if the loading fallback 
       ),
     );
   try {
-    for (const moved of [false, true]) {
-      await render(false, "setting-attachment-receive");
-      await render(true, "setting-attachment-receive");
-      const target = document.querySelector<HTMLButtonElement>(
-        "#setting-attachment-receive",
-      )!;
-      const other = document.querySelector<HTMLButtonElement>(
-        "#setting-download-folder",
-      )!;
-      expect(target.disabled).toBe(true);
-      if (moved) other.focus();
-      await act(async () => {
-        target.disabled = false;
-      });
-      expect(document.activeElement).not.toBe(target);
-      await act(async () => {
-        target.disabled = false;
-        target.setAttribute("aria-busy", "false");
-      });
-      expect(document.activeElement).toBe(moved ? other : target);
+    for (const control of [
+      "setting-attachment-receive",
+      "setting-attachment-limit",
+    ]) {
+      for (const moved of [false, true]) {
+        await render(false, control);
+        await render(true, control);
+        const target = document.querySelector<HTMLButtonElement>(
+          "#" + control,
+        )!;
+        const other = document.querySelector<HTMLButtonElement>(
+          "#setting-download-folder",
+        )!;
+        expect(target.disabled).toBe(true);
+        if (moved) other.focus();
+        await act(async () => {
+          target.disabled = false;
+        });
+        expect(document.activeElement).not.toBe(target);
+        await act(async () => {
+          target.disabled = false;
+          target.setAttribute("aria-busy", "false");
+        });
+        expect(document.activeElement).toBe(moved ? other : target);
+      }
     }
     await render(true, "setting-download-folder");
     await render(true, "setting-ringtone");

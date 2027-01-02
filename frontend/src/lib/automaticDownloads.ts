@@ -18,7 +18,7 @@ import {
 import { captureChatOwnership, useChat, type IncomingFile } from "@/store/chat";
 import {
   useFileAvailability,
-  watchFileAvailability,
+  watchDownloadAvailability,
   refreshFileAvailability,
   markUnavailableFileError,
 } from "@/store/fileAvailability";
@@ -128,6 +128,14 @@ export function startAutomaticDownloads() {
     persistenceError: null,
   });
 
+  // The native journal may recover a published receipt after reclamation.
+  // Native code rechecks positive consent before any new publication.
+  const eligible = (fileConv: string) => {
+    const status = useFileAvailability.getState().statuses[fileConv];
+    if (resumable.has(fileConv))
+      return status?.consent !== "pending" && status?.consent !== "declined";
+    return status?.ready && status.consent === "accepted";
+  };
   const candidates = () => {
     for (const file of useChat.getState().incomingFiles) {
       if (!file.protection && !file.media) pending.set(file.fileConv, file);
@@ -179,19 +187,15 @@ export function startAutomaticDownloads() {
       if (!watches.has(key)) {
         // Register first: watching may synchronously publish availability.
         watches.set(key, () => {});
-        watches.set(key, watchFileAvailability(key));
+        watches.set(key, watchDownloadAvailability(key));
       }
     }
     if (busy || ownerOperations.has(lease.owner!)) return;
-    const file = files.find(({ fileConv }) => {
-      const status = useFileAvailability.getState().statuses[fileConv];
-      return (
-        (resumable.has(fileConv) || status?.ready) &&
-        status?.consent !== "pending" &&
-        status?.consent !== "declined" &&
-        !useAutomaticDownloads.getState().failures[fileConv]
-      );
-    });
+    const file = files.find(
+      ({ fileConv }) =>
+        eligible(fileConv) &&
+        !useAutomaticDownloads.getState().failures[fileConv],
+    );
     if (!file) {
       if (useAutomaticDownloads.getState().saving !== null)
         useAutomaticDownloads.setState({ saving: null });
@@ -209,13 +213,7 @@ export function startAutomaticDownloads() {
         );
       await refreshFileAvailability([file.fileConv]);
       if (!current() || completed.has(file.fileConv)) return;
-      const status = useFileAvailability.getState().statuses[file.fileConv];
-      if (
-        (!resumable.has(file.fileConv) && !status?.ready) ||
-        status?.consent === "pending" ||
-        status?.consent === "declined"
-      )
-        return;
+      if (!eligible(file.fileConv)) return;
       // A lost IPC reply can follow publication and chunk reclamation.
       if (scope) resumable.add(file.fileConv);
       const path = await chat.saveFileToDir(

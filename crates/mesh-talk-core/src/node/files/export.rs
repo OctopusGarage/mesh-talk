@@ -40,14 +40,26 @@ pub(super) fn has_export_table(c: &rusqlite::Connection) -> Result<bool, LogErro
 }
 impl Node {
     pub(super) fn check_attachment_export(&self, file: ConversationId) -> Result<(), NodeError> {
+        self.check_export_permission(file, false)
+    }
+
+    fn check_export_permission(
+        &self,
+        file: ConversationId,
+        automatic: bool,
+    ) -> Result<(), NodeError> {
         self.reject_protected_file(file)?;
         if self.hidden_received_file(file)? {
             return Err(NodeError::File("file expired".into()));
         }
-        if matches!(
-            self.attachment_consent_status(file)?,
-            Some(ReceiveDecision::Pending | ReceiveDecision::Declined)
-        ) {
+        // A manual export can be the sender's own copy. A fresh automatic
+        // publication always requires positive incoming consent, even on retry.
+        let allowed = match self.attachment_consent_status(file)? {
+            Some(ReceiveDecision::Accepted) => true,
+            Some(ReceiveDecision::Pending | ReceiveDecision::Declined) => false,
+            None => !automatic,
+        };
+        if !allowed {
             return Err(NodeError::Authorization("download requires consent".into()));
         }
         Ok(())
@@ -144,7 +156,15 @@ impl Node {
             }
             return Ok(intent.destination.clone());
         }
-        self.check_attachment_export(file)?;
+        // Already published objects can restore a receipt by identity and
+        // digest alone. A prepared payload still on disk must pass the gate
+        // at rename, even if the renderer calls it resumable.
+        if prior
+            .as_ref()
+            .is_none_or(|intent| matches!(intent.phase, Phase::Planned))
+        {
+            self.check_export_permission(file, true)?;
+        }
         let manifest = self
             .files
             .lock()
@@ -271,7 +291,7 @@ impl Node {
                         intent.verify(&payload, digest)?;
                     }
                     authorize(&mut || {
-                        self.check_attachment_export(file)?;
+                        self.check_export_permission(file, true)?;
                         publish(&payload, &intent.destination).map_err(io_error)
                     })?;
                     #[cfg(test)]

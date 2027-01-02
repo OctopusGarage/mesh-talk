@@ -224,7 +224,16 @@ fn byte_equality_impossible_candidate_and_limit_overflow_are_distinct() {
     assert!(state.set_limits_for_test(1, 0, u64::MAX, 1).is_err());
 }
 #[test]
-fn pending_retirement_is_serialized_and_drain_resumes_to_both_base_targets() {
+fn pending_retirement_resumes_only_until_the_refused_deposit_fits() {
+    resume_pending_retirement(false);
+}
+
+#[test]
+fn legacy_drain_without_a_deposit_target_resumes_to_both_base_targets() {
+    resume_pending_retirement(true);
+}
+
+fn resume_pending_retirement(legacy: bool) {
     let root = tempfile::tempdir().unwrap();
     let identity = DeviceIdentity::generate();
     let profile = open(&root, &identity);
@@ -253,6 +262,17 @@ fn pending_retirement_is_serialized_and_drain_resumes_to_both_base_targets() {
         );
     }
     drop(state);
+    if legacy {
+        // Older deployments persisted the drain bit but no size for the
+        // refused envelope. Reopening must also resume their pending job.
+        profile
+            .database()
+            .transaction(|c| {
+                c.execute_batch("DROP TABLE relay_pressure_target")?;
+                Ok(())
+            })
+            .unwrap();
+    }
     drop(profile);
     let profile = open(&root, &identity);
     let mut state = relay(profile.clone());
@@ -278,25 +298,31 @@ fn pending_retirement_is_serialized_and_drain_resumes_to_both_base_targets() {
             })
             .unwrap();
         if state.physical_charge().unwrap().event_count == 2 && !added_during_drain {
-            assert!(
+            assert_eq!(
                 state.next_work_at(100).unwrap().drain_requested,
-                "below-envelope pressure still drains to both bases"
+                legacy,
+                "one eviction now leaves room for the refused envelope"
             );
             state.record(&scoped(&identity, 4), 100, None).unwrap();
-            assert!(
+            assert_eq!(
                 state.next_work_at(100).unwrap().drain_requested,
-                "new arrivals cannot cancel persisted drain"
+                legacy,
+                "a new admission must preserve the outstanding work"
             );
             added_during_drain = true;
         }
-        if !state.next_work_at(100).unwrap().drain_requested {
+        if !state.next_work_at(100).unwrap().has_work() {
             break;
         }
     }
     assert!(added_during_drain);
-    assert!(!state.next_work_at(100).unwrap().drain_requested);
-    assert_eq!(state.physical_charge().unwrap().event_count, 1);
-    assert_eq!(state.physical_charge().unwrap().estimated_bytes, 384);
+    assert!(!state.next_work_at(100).unwrap().has_work());
+    let retained = if legacy { 1 } else { 3 };
+    assert_eq!(state.physical_charge().unwrap().event_count, retained);
+    assert_eq!(
+        state.physical_charge().unwrap().estimated_bytes,
+        retained * 384
+    );
 }
 fn state_physical_on(c: &Connection) -> Result<i64, LogError> {
     Ok(c.query_row(

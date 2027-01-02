@@ -1,6 +1,6 @@
 // Federated RelayMailbox v3. Only the two endpoint devices derive this key set.
 import { hex, join, unhex, utf8 } from "./wire.js";
-import { buckets, signEvent, u64, verifyEnvelope } from "./envelope.js";
+import { buckets, quietHeader, signEvent, u64, verifyEnvelope } from "./envelope.js";
 
 async function expand(secret, salt, info, length) {
   const key = await crypto.subtle.importKey("raw", secret, "HKDF", false, [
@@ -97,6 +97,35 @@ export async function federatedMailbox(device, peer) {
     material.fill(0);
   }
 }
+// MTDE1 logical ids are private, application-level random ids. New authors
+// request silent delivery control without changing the old MTDE1 decoder.
+const request = utf8("MTQuiet1");
+// A native unlimited-recall agreement owns bytes 0..16. Its request
+// follows the entire grant, leaving 12 independent random bytes.
+const grantedRequest = hex(utf8("MTG1"));
+export function newMessageId() {
+  return join(request, crypto.getRandomValues(new Uint8Array(24)));
+}
+export const deliveryFrame = (quiet) =>
+  join(utf8("mesh-talk-dm-delivery-v1"), Uint8Array.of(1, +quiet), new Uint8Array(14));
+export const requestsQuiet = (id) =>
+  id.length === 64 && (id.startsWith(hex(request)) || id.startsWith(grantedRequest, 32));
+const quietFrame = deliveryFrame(true);
+
+// Read the signed inner event's fixed-int parent count, then its control
+// frame. Retried or relayed receipts need no separately persisted hint.
+function quietControl(event) {
+  if (event.length < 140 + 40 + 72) return false;
+  const view = new DataView(event.buffer, event.byteOffset, event.length);
+  const parents = view.getBigUint64(104, true);
+  if (parents > 1024n) return false;
+  const start = 140 + 32 * Number(parents);
+  return start + 40 + 72 <= event.length &&
+    view.getUint32(start - 12, true) === 0 &&
+    view.getBigUint64(start - 8, true) === BigInt(event.length - start - 72) &&
+    quietFrame.every((b, i) => event[start + i] === b);
+}
+
 export async function wrapMail(box, event) {
   const bucket = buckets.find((size) => size >= event.length + 4);
   if (!bucket) throw Error("Message too large for post-office custody");
@@ -119,7 +148,9 @@ export async function wrapMail(box, event) {
     box.id,
     box.author,
     iv.subarray(0, 8),
-    new Uint8Array(28),
+    u64(0),
+    quietControl(event) ? quietHeader : u64(0),
+    new Uint8Array(12),
     u64(body.length),
     body,
   );
@@ -155,5 +186,7 @@ export async function openMail(box, event) {
     ) !== hex(iv)
   )
     throw Error("Invalid mailbox nonce");
+  if (quietControl(inner) !== (event[112] !== 0))
+    throw Error("Invalid mailbox disposition");
   return inner;
 }

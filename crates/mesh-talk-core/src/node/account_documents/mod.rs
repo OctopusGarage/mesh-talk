@@ -7,6 +7,8 @@ use std::fmt;
 mod controls;
 mod custody;
 mod device_hostname;
+mod device_info;
+pub use device_info::{DeviceDirectory, DeviceInfo};
 mod group_activity;
 mod group_control;
 mod group_legacy_operations;
@@ -69,8 +71,9 @@ pub enum AccountDocumentDomain {
     CallHistory,
     RecallAgreement,
     PrivateNote,
+    DeviceInfo,
 }
-const DOMAIN_COUNT: usize = AccountDocumentDomain::PrivateNote as usize + 1;
+const DOMAIN_COUNT: usize = AccountDocumentDomain::DeviceInfo as usize + 1;
 impl AccountDocumentDomain {
     /// Hostname and group-control domains independently shipped digest byte8.
     /// Preserve those opaque, explicitly domain-scoped hints independently of
@@ -171,6 +174,9 @@ pub enum AccountDocumentKey {
     PhoneGateway {
         device_id: String,
     },
+    DeviceInfo {
+        device_id: String,
+    },
 }
 impl DocumentConversation {
     fn valid(&self) -> bool {
@@ -189,6 +195,7 @@ fn hex(value: &str, len: usize) -> bool {
 impl AccountDocumentKey {
     pub fn domain(&self) -> AccountDocumentDomain {
         match self {
+            Self::DeviceInfo { .. } => AccountDocumentDomain::DeviceInfo,
             Self::PrivateNote { .. } => AccountDocumentDomain::PrivateNote,
             Self::CallHistory { .. } => AccountDocumentDomain::CallHistory,
             Self::RecallAgreement { .. } => AccountDocumentDomain::RecallAgreement,
@@ -246,7 +253,8 @@ impl AccountDocumentKey {
                 channel,
                 source_device,
             } => hex(channel, 64) && hex(source_device, 32),
-            Self::PhoneGrant { device_id }
+            Self::DeviceInfo { device_id }
+            | Self::PhoneGrant { device_id }
             | Self::PhoneGateway { device_id }
             | Self::DeviceHostname { device_id } => hex(device_id, 32),
             Self::GroupInventory {
@@ -319,6 +327,7 @@ impl AccountDocumentKey {
             Self::ConversationPersonal { .. } => 64 * 1024,
             Self::PublicProfile { .. } => 1024 * 1024,
             Self::GroupActivity { .. } => 8 * 1024,
+            Self::DeviceInfo { .. } => 512,
             Self::PhoneGrant { .. } => 2048,
             Self::PhoneGateway { .. } => 16 * 1024,
             Self::DeviceHostname { .. } => 255,
@@ -347,6 +356,7 @@ impl AccountDocumentKey {
                 | Self::GroupControl { .. }
                 | Self::GroupOperation { .. }
                 | Self::GroupLegacyOperation { .. }
+                | Self::DeviceInfo { .. }
                 | Self::DeviceHostname { .. }
                 | Self::PhoneGrant { .. }
                 | Self::PhoneGateway { .. }
@@ -354,6 +364,7 @@ impl AccountDocumentKey {
     }
     fn protocol_version(&self) -> u8 {
         match self {
+            Self::DeviceInfo { .. } => 10,
             Self::PrivateNote { .. } => 9,
             Self::RecallAgreement { .. } => 8,
             Self::ConversationPersonal { .. } => 7,
@@ -500,9 +511,13 @@ impl fmt::Debug for AccountDocument {
             .finish()
     }
 }
-pub(in crate::node) fn content_hash(payload: &[u8]) -> [u8; 32] {
+fn content_hasher() -> Sha256 {
     let mut h = Sha256::new();
     h.update(b"mesh-talk-account-document-content-v1");
+    h
+}
+pub(in crate::node) fn content_hash(payload: &[u8]) -> [u8; 32] {
+    let mut h = content_hasher();
     h.update(payload);
     h.finalize().into()
 }
@@ -598,11 +613,11 @@ impl Node {
             return Err(invalid());
         }
         let store = self.account_documents.lock().expect("documents mutex");
-        let mut items = store.list(domain, after, 64);
+        let mut items = store.list(domain, after, (limit + 1).min(64));
         let next = if items.len() > limit {
             items.truncate(limit);
             items.last().map(|m| m.key.clone())
-        } else if items.len() == limit {
+        } else if items.len() == 64 {
             let key = &items.last().unwrap().key;
             (!store.list(domain, Some(key), 1).is_empty()).then(|| key.clone())
         } else {
@@ -643,8 +658,13 @@ impl Node {
             self.public_profile_document_revision
                 .fetch_add(1, std::sync::atomic::Ordering::Release);
         }
-        // Both custody owners depend on membership and unknown documents.
-        // Only message custody consumes holder reports.
+        // A holder report changes live custody and display, but cannot change
+        // group membership, the directory we publish or its access controls.
+        // Keep unknown changes broad, including when repairing damaged storage.
+        let holder_report = domain == Some(AccountDocumentDomain::ChannelCustody);
+        // Private device and personal edits still notify sync and UI readers
+        // below. The group directory and access records use the same document
+        // inputs as membership. Public profile and policy changes stay live.
         if !matches!(
             domain,
             Some(
@@ -655,14 +675,14 @@ impl Node {
                     | AccountDocumentDomain::ReadReceipt
                     | AccountDocumentDomain::CustomizationPack
                     | AccountDocumentDomain::AvatarOverride
+                    | AccountDocumentDomain::DeviceInfo
                     | AccountDocumentDomain::DeviceHostname
             )
         ) {
             self.channel_custody_document_revision
                 .fetch_add(1, std::sync::atomic::Ordering::Release);
-            if domain != Some(AccountDocumentDomain::ChannelCustody) {
-                self.group_file_delivery
-                    .document_revision
+            if !holder_report {
+                self.group_authority_document_revision
                     .fetch_add(1, std::sync::atomic::Ordering::Release);
             }
         }

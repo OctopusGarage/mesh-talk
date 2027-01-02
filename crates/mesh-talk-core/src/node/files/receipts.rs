@@ -206,7 +206,7 @@ impl Node {
                 .lock()
                 .expect("files lock")
                 .request_download(file)?;
-            self.note_file_download_demand();
+            self.note_file_download_demand(file);
         }
         Ok(self.storage.database().transaction(|db| {
             self.storage.check_participant_account_on(db)?;

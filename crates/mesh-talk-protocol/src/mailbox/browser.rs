@@ -1,4 +1,6 @@
 //! Portable mailbox signing inputs and device certificate checks. No storage or host keys.
+pub mod availability;
+pub mod notes;
 use crate::{
     legacy_event::Event,
     mailbox::{
@@ -563,15 +565,36 @@ pub fn browser_mail_page_allows(rows: u32, bytes: u32, incoming_bytes: u32) -> b
         .is_ok_and(|decision| decision == Admission::Accept)
 }
 
+/// Verified envelope classification. A quiet envelope has exactly the same
+/// storage, authorization, replication and cursor semantics as normal mail.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnvelopeClass {
+    Invalid,
+    Normal,
+    Quiet,
+}
+
 /// Validate the untrusted outer event only. Admission still requires a grant.
 #[cfg_attr(
     all(target_arch = "wasm32", target_os = "unknown"),
     wasm_bindgen::prelude::wasm_bindgen
 )]
 pub fn verify_envelope(wire: &[u8], mailbox: &[u8]) -> bool {
+    classify_envelope(wire, mailbox) != EnvelopeClass::Invalid
+}
+
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn classify_envelope(wire: &[u8], mailbox: &[u8]) -> EnvelopeClass {
     const LIMIT: usize = 65_519;
     if wire.len() > LIMIT || mailbox.len() != 32 {
-        return false;
+        return EnvelopeClass::Invalid;
     }
     let Ok(event) = bincode::DefaultOptions::new()
         .with_fixint_encoding()
@@ -579,12 +602,21 @@ pub fn verify_envelope(wire: &[u8], mailbox: &[u8]) -> bool {
         .reject_trailing_bytes()
         .deserialize::<Event>(wire)
     else {
-        return false;
+        return EnvelopeClass::Invalid;
     };
-    event.conversation_id.as_bytes() == mailbox
+    if event.conversation_id.as_bytes() == mailbox
         && RelayMailbox::is_federated_id(&event.conversation_id)
         && envelope_shape(&event)
         && event.verify_signed_event()
+    {
+        if event.lamport == super::QUIET {
+            EnvelopeClass::Quiet
+        } else {
+            EnvelopeClass::Normal
+        }
+    } else {
+        EnvelopeClass::Invalid
+    }
 }
 
 /// Verify account ownership only. The host still checks the authenticated

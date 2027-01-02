@@ -7,6 +7,7 @@ import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
+TARGET_PLATFORM = "x86_64-unknown-linux-gnu"
 
 
 def expected_targets(manifest):
@@ -28,6 +29,15 @@ def validate_inputs(manifest, seconds):
     return expected_targets(manifest)
 
 
+def check_lock(manifest, cargo=("cargo",)):
+    subprocess.run(
+        [*cargo, "metadata", "--locked", "--format-version", "1",
+         "--manifest-path", str(manifest), "--filter-platform", TARGET_PLATFORM],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+
+
 def run_fuzz(manifest, seconds, cargo=("cargo",)):
     expected = validate_inputs(manifest, seconds)
     discovered = subprocess.run([*cargo, "+nightly", "fuzz", "list"], check=True, capture_output=True, text=True)
@@ -37,17 +47,11 @@ def run_fuzz(manifest, seconds, cargo=("cargo",)):
     actual = discovered.stdout.splitlines()
     if len(actual) != len(set(actual)) or set(actual) != set(expected):
         raise ValueError(f"Fuzz inventory mismatch: expected={expected!r}, discovered={actual!r}")
-    target_platform = "x86_64-unknown-linux-gnu"
-    subprocess.run(
-        [*cargo, "+nightly", "metadata", "--locked", "--format-version", "1",
-         "--manifest-path", str(manifest), "--filter-platform", target_platform],
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
+    check_lock(manifest, (*cargo, "+nightly"))
     for target in expected:
         print(f"::group::fuzz {target} ({seconds}s)", flush=True)
         try:
-            subprocess.run([*cargo, "+nightly", "fuzz", "run", "--target", target_platform, target, "--", f"-max_total_time={seconds}", "-rss_limit_mb=4096"], check=True)
+            subprocess.run([*cargo, "+nightly", "fuzz", "run", "--target", TARGET_PLATFORM, target, "--", f"-max_total_time={seconds}", "-rss_limit_mb=4096"], check=True)
         finally:
             print("::endgroup::", flush=True)
 
@@ -59,8 +63,10 @@ if __name__ == "__main__":
         if sys.argv[1:] == ["--validate"]:
             targets = validate_inputs(manifest, seconds)
             print(f"Validated {len(targets)} fuzz targets and {seconds}s per target; no tool installation or execution")
+        elif sys.argv[1:] == ["--check-lock"]:
+            check_lock(manifest)
         elif sys.argv[1:]:
-            raise ValueError("Usage: fuzz-targets.py [--validate]")
+            raise ValueError("Usage: fuzz-targets.py [--validate | --check-lock]")
         else:
             run_fuzz(manifest, seconds)
     except subprocess.CalledProcessError as error:

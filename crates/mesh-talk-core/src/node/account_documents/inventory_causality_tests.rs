@@ -475,9 +475,23 @@ fn group_inventory_directory_wide_frontier_receipt_is_atomic_and_recovers_after_
         .lock()
         .unwrap()
         .publication_budget_for_test(0);
+    let mut pending_turns = 0;
+    let mut pending_reads = 0;
+    let publication = try_group_inventory_source_document(&source, group, |reads| {
+        pending_turns += 1;
+        pending_reads += reads;
+    });
+    assert!(
+        pending_turns > 0,
+        "wide directory must yield during preparation"
+    );
+    assert_eq!(
+        pending_reads, 0,
+        "old bodies opened over {pending_turns} pending turns"
+    );
     assert!(
         matches!(
-            try_group_inventory_source_document(&source, group),
+            publication,
             Err(NodeError::Log(crate::eventlog::LogError::CorruptFile(_)))
         ),
         "the injected receipt-budget failure must remain observable"

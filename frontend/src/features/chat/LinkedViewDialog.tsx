@@ -13,6 +13,8 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { useChat } from "@/store/chat";
 import { linkedDeadline } from "@/store/linkedControl";
 import { LinkedView, type ViewState } from "@/store/linkedView";
 
@@ -23,6 +25,7 @@ export function LinkedViewDialog({
   host,
   requestInput = false,
   allowed,
+  unavailable,
   dismiss,
 }: {
   owner: string;
@@ -31,14 +34,20 @@ export function LinkedViewDialog({
   host: boolean;
   requestInput?: boolean;
   allowed: boolean;
+  unavailable?:
+    | "linkedView.callsOff"
+    | "linkedView.devicesFailed"
+    | "linkDevice.deviceUnavailable";
   dismiss: () => void;
 }) {
   const { t } = useTranslation();
+  const localDevice = useChat((state) => state.myId);
   const session = useRef<LinkedView | null>(null);
   const cancelPending = useRef<() => void>(() => {});
   const [recovering, setRecovering] = useState(false);
   const revoked = useRef(false);
   const video = useRef<HTMLVideoElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
   // Replacement visits can only reuse the permission actually active on the previous screen.
   const lastControl = useRef<boolean | undefined>(undefined);
   const [changing, setChanging] = useState(false);
@@ -53,6 +62,8 @@ export function LinkedViewDialog({
       stream,
       route,
       control,
+      controlPending,
+      choosingDisplay,
       requested,
       canChangeDisplay,
       endReason,
@@ -96,6 +107,7 @@ export function LinkedViewDialog({
         (next) => {
           if (disposed || session.current !== view) return;
           setState(next);
+          if (next.phase !== "sharing") setUnchanged(false);
           if (next.phase === "viewing") {
             watching = true;
             controlling = !!next.control;
@@ -195,6 +207,14 @@ export function LinkedViewDialog({
     session.current?.close();
     dismiss();
   };
+  const approve = (button: HTMLButtonElement, input?: boolean) => {
+    const focused = document.activeElement === button;
+    // Open the system picker in the original gesture. The approval buttons
+    // disappear while it is open, so keep keyboard focus on Cancel.
+    if (input) void session.current?.approve(true);
+    else void session.current?.approve();
+    if (focused) stopButton.current?.focus();
+  };
   return (
     <Dialog
       open
@@ -206,7 +226,9 @@ export function LinkedViewDialog({
         <DialogTitle className="flex flex-wrap items-center gap-2">
           {t(
             requestInput &&
-              (phase === "viewing" ? control : lastControl.current !== false)
+              (phase === "viewing"
+                ? control || controlPending
+                : lastControl.current !== false)
               ? "linkedView.control"
               : host
                 ? "linkedView.host"
@@ -217,22 +239,46 @@ export function LinkedViewDialog({
         <DialogDescription className="break-all font-mono">
           {name && <span className="block font-sans">{name}</span>}
           {peer}
+          {host && phase === "approve" && (
+            <span className="block break-normal font-sans">
+              {t("linkedView.checkRequester")}
+            </span>
+          )}
         </DialogDescription>
-        <p role="status">
-          {t(
-            recovering
-              ? "linkedView.reconnectingVisit"
-              : control
-                ? "linkedView.controlActive"
-                : requested && supportsLinkedInputHost()
-                  ? "linkedView.request"
-                  : phase === "viewing" && requestInput
-                    ? "linkedView.readOnly"
-                    : phase === "waiting" && supportsLinkedInputHost()
-                      ? "linkedView.waitingControl"
-                      : phase === "connecting"
-                        ? "call.connecting"
-                        : `linkedView.${videoFailure ?? endReason ?? phase}`,
+        {!host && localDevice && (
+          <details className="text-sm">
+            <DisclosureSummary className="cursor-pointer">
+              {t("personal.thisDevice")}
+            </DisclosureSummary>
+            <code data-requester-id="" className="block select-text break-all">
+              {localDevice}
+            </code>
+          </details>
+        )}
+        <p role="status" className="[overflow-wrap:anywhere]">
+          {choosingDisplay && (
+            <span className="block">{t("linkedView.choose")}</span>
+          )}
+          {controlPending && !recovering
+            ? t("linkedView.control") + " · " + t("call.connecting")
+            : t(
+                recovering
+                  ? "linkedView.reconnectingVisit"
+                  : control
+                    ? "linkedView.controlActive"
+                    : requested && supportsLinkedInputHost()
+                      ? "linkedView.request"
+                      : phase === "viewing" && requestInput
+                        ? "linkedView.readOnly"
+                        : phase === "waiting" && supportsLinkedInputHost()
+                          ? "linkedView.waitingControl"
+                          : phase === "connecting"
+                            ? "call.connecting"
+                            : `linkedView.${videoFailure ?? endReason ?? phase}`,
+                { peer: name ? name + " (" + peer + ")" : peer },
+              )}
+          {!allowed && unavailable && (
+            <span className="block">{t(unavailable)}</span>
           )}
           {route && (
             <>
@@ -255,6 +301,7 @@ export function LinkedViewDialog({
         {((requested && supportsLinkedInputHost()) ||
           phase === "verify" ||
           (requestInput &&
+            lastControl.current !== false &&
             phase === "failed" &&
             !endReason &&
             !videoFailure)) && <p>{t("linkedView.inputDetail")}</p>}
@@ -296,21 +343,28 @@ export function LinkedViewDialog({
               {t(actualSize ? "call.fitView" : "call.actualSize")}
             </Button>
           )}
-          <Button variant="outline" onClick={stop}>
+          <Button ref={stopButton} variant="outline" onClick={stop}>
             {t(
-              phase === "sharing"
-                ? "call.stopWindowShare"
-                : phase === "approve"
-                  ? "call.decline"
-                  : "common.close",
+              choosingDisplay
+                ? "common.cancel"
+                : phase === "sharing"
+                  ? "call.stopWindowShare"
+                  : phase === "approve"
+                    ? "call.decline"
+                    : "common.close",
             )}
           </Button>
           {phase === "failed" &&
             videoFailure !== "playerUnsupported" &&
             allowed &&
             !revoked.current && (
-              <Button onClick={() => setAttempt((previous) => previous + 1)}>
-                {t("common.retry")}
+              <Button
+                onClick={() => {
+                  cancelPending.current();
+                  setAttempt((previous) => previous + 1);
+                }}
+              >
+                {t(recovering ? "linkedView.retryNow" : "common.retry")}
               </Button>
             )}
           {phase === "verify" && (
@@ -359,21 +413,25 @@ export function LinkedViewDialog({
           {unchanged && host && phase === "sharing" && (
             <p role="status">{t("linkedView.unchanged")}</p>
           )}
-          {control && host && (
+          {(control || controlPending) && host && (
             <Button
               variant="outline"
-              onClick={() => session.current?.pauseInput()}
+              onClick={(event) => {
+                const focused = document.activeElement === event.currentTarget;
+                session.current?.pauseInput();
+                if (focused) stopButton.current?.focus();
+              }}
             >
               {t("linkedView.pauseInput")}
             </Button>
           )}
           {requested && supportsLinkedInputHost() && (
-            <Button onClick={() => void session.current?.approve(true)}>
+            <Button onClick={(event) => approve(event.currentTarget, true)}>
               {t("linkedView.allowInput")}
             </Button>
           )}
           {phase === "approve" && (
-            <Button onClick={() => void session.current?.approve()}>
+            <Button onClick={(event) => approve(event.currentTarget)}>
               {t(
                 requested && supportsLinkedInputHost()
                   ? "linkedView.onlyView"

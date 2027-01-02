@@ -172,7 +172,120 @@ export async function phoneProfiles(browser, origin) {
       await step(low);
       await step(high);
       await step(low, "after recovery");
-      const received = await step(high);
+      // The list can commit the last item and lose connectivity before its
+      // receipt leaves the phone. Reconnect with the very same mailbox head.
+      const receiver = pages[high];
+      const scope = { office, peer: contacts[low] };
+      // First project the sender's actual logical ID as a paired desktop
+      // would. The later verified envelope must still commit its receipt.
+      const projection = await pages[low].evaluate(async peer => {
+        const { replies } = await import("./outbox.js");
+        const row = (await replies(peer, false)).find(m => m.text === "after recovery");
+        return { native: row.id, clock: row.clock, text: row.text, own: false, delivered: false };
+      }, contacts[high]);
+      assert.match(projection.native, /^[a-f0-9]{64}$/);
+      await receiver.evaluate(async ({ peer, projection }) => {
+        const { openDatabase, savedBinding } = await import("./device.js");
+        const { checkpoint, committed, restore, result, storageKey } = await import("./message-storage.js");
+        const { fingerprint } = await import("./wire.js");
+        const { certificate } = await savedBinding();
+        const name = await fingerprint("mesh-talk-account-v1",
+          new Uint8Array(certificate.account_ed25519_pub)) + "/" + peer.device;
+        const db = await openDatabase();
+        try {
+          const key = await storageKey(db);
+          const saved = await result(db.transaction("sessions").objectStore("sessions").get(name));
+          const { state, next, inbox } = await restore(key, name, saved);
+          inbox.messages.push(projection);
+          const updated = await checkpoint(key, name, state, next, inbox);
+          const tx = db.transaction("sessions", "readwrite");
+          const done = committed(tx);
+          tx.objectStore("sessions").put(updated, name);
+          await done;
+        } finally {
+          db.close();
+        }
+      }, { peer: contacts[low], projection });
+      const tail = await receiver.evaluate(async ({ peer, office }) => {
+        const { replies, hasOfficeWork } = await import("./outbox.js");
+        const send = window.fetch;
+        let head, blocked = 0;
+        window.fetch = async (url, init) => {
+          const path = new URL(url, location.href).pathname;
+          if (path === "/v1/deposit") {
+            blocked++;
+            throw new TypeError("offline");
+          }
+          const response = await send(url, init);
+          if (path === "/v1/read")
+            head = (await response.clone().json()).items.at(-1)?.cursor;
+          return response;
+        };
+        try {
+          await replies(peer, true, office, false, false, undefined, undefined, true);
+        } catch (error) {
+          if (!blocked || !/Cannot verify HTTPS/.test(error.message)) throw error;
+        } finally {
+          window.fetch = send;
+        }
+        if (!head || !blocked || blocked > 2 || !(await hasOfficeWork(peer, office)))
+          throw Error("Missing pending receipt at the committed head");
+        return head;
+      }, scope);
+      await receiver.reload();
+      const recovery = await receiver.evaluate(async ({ peer, office, tail }) => {
+        const { replies, hasOfficeWork } = await import("./outbox.js");
+        const send = window.fetch;
+        const requests = [], receipts = [];
+        let denied = true, attempts = 0;
+        window.fetch = async (url, init) => {
+          const path = new URL(url, location.href).pathname;
+          requests.push(path);
+          if (path === "/v1/deposit" && denied) {
+            attempts++;
+            return new Response("{}", { status: 403 });
+          }
+          const response = await send(url, init);
+          if (path === "/v1/deposit" && response.ok) {
+            receipts.push(JSON.parse(init.body).event);
+            if (receipts.length === 1) throw new TypeError("response lost");
+          }
+          return response;
+        };
+        try {
+          const resume = () =>
+            replies(peer, true, office, false, false, undefined, undefined, true, tail);
+          try {
+            await resume();
+            throw Error("A denial cannot establish custody");
+          } catch (error) {
+            if (error.status !== 403) throw error;
+          }
+          if (attempts !== 1 || !(await hasOfficeWork(peer, office)))
+            throw Error("A denial must retain the receipt without immediate retry");
+          denied = false;
+          const rows = await resume();
+          const count = requests.length;
+          const duplicate = await resume();
+          if (count !== requests.length || duplicate.length)
+            throw Error("Duplicate hint repeated mailbox work");
+          return {
+            pending: await hasOfficeWork(peer, office),
+            reads: requests.filter(path => path === "/v1/read").length,
+            reused: receipts.length === 2 && receipts[0] === receipts[1],
+            rows,
+          };
+        } finally {
+          window.fetch = send;
+        }
+      }, { ...scope, tail });
+      assert.equal(recovery.pending, false, "Same-head reconnect must flush the receipt");
+      assert.equal(recovery.reads, 0);
+      assert.ok(recovery.reused, "Lost custody response must reuse the receipt envelope");
+      const received = recovery.rows;
+      const copies = received.filter(m => m.id === projection.native);
+      assert.equal(copies.length, 1);
+      assert.ok(copies[0].receivedAt, "Keep the verified delivery time after reload");
       assert.equal(
         received.filter((m) => m.text === "after recovery").length,
         1,
@@ -186,6 +299,7 @@ export async function phoneProfiles(browser, origin) {
         received.filter((m) => m.own).every((m) => m.state === "delivered"),
       );
       const sent = await step(low);
+      assert.equal(sent.find(m => m.text === "after recovery")?.state, "delivered");
       // The lower device authored its text before collecting two older
       // messages. Both timelines must agree despite different arrival order.
       const timeline = [
@@ -351,6 +465,43 @@ export async function phoneProfiles(browser, origin) {
           throw Error("Gateway-only recovery or revision check failed");
         const snapshot = { revision: Date.now(), contacts: [peer] };
         await directoryExchange([office], peer, snapshot, () => {});
+        // Publishing an unchanged desktop roster is separate from recovery.
+        // The second call must never reach an identity/nonce or data request.
+        const fetchOffice = window.fetch;
+        let repeated = 0;
+        window.fetch = (...args) => {
+          if (new URL(args[0], location.href).origin === new URL(office.url).origin)
+            repeated++;
+          return fetchOffice(...args);
+        };
+        try {
+          await directoryExchange([office], peer, snapshot, () => {}, true);
+          if (repeated) throw Error("Unchanged directory was published again");
+        } finally {
+          window.fetch = fetchOffice;
+        }
+        // Take the phone offline after a real challenge, before the signed
+        // directory request. A missing reply alone cannot prove no HTTP send.
+        const original = window.fetch;
+        let dropped = false, late = false;
+        window.fetch = async (input, ...args) => {
+          const url = new URL(input.url ?? input, location.href);
+          if (url.origin !== new URL(office.url).origin) return original(input, ...args);
+          if (dropped && url.pathname === "/v1/directory") late = true;
+          const response = await original(input, ...args);
+          if (url.pathname === "/v1/challenge" && response.ok) {
+            dropped = true;
+            Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+          }
+          return response;
+        };
+        try {
+          const offline = await directoryExchange([office], undefined, undefined, () => {});
+          if (!dropped || late || offline) throw Error("Directory request escaped after disconnect");
+        } finally {
+          window.fetch = original;
+          delete navigator.onLine;
+        }
         const restored = await directoryExchange([office], undefined, undefined, () => {});
         if (restored?.contacts[0]?.device !== peer.device ||
             restored.revision !== snapshot.revision)
@@ -461,7 +612,7 @@ export async function phoneProfiles(browser, origin) {
       await first.reload();
       await first.locator("#message-text").fill("Waiting for the other phone");
       await first.locator("#send").click();
-      await first.getByText(/Held by post office/).waitFor();
+      await first.locator('#reply-list [data-delivery="held"]').filter({hasText: "Held by post office"}).first().waitFor();
       await second.context().setOffline(false);
       await second.reload();
       const incoming = second.getByText("Waiting for the other phone", {
@@ -507,4 +658,213 @@ export async function phoneProfiles(browser, origin) {
       await Promise.all(pages.map((p) => p.context().close()));
     },
   };
+}
+
+// Keep the native recipient proof. A disposable paired computer supplies the
+// private projection without changing the CLI gateway's host policy.
+export async function verifyPhoneRemarks(page, capture) {
+  await page.evaluate(async () => {
+    const { listContacts, desktopSelector } = await import("./recipient.js");
+    const { openCommand, sealCommand } = await import("./receipt.js");
+    const { createExchangePair, utf8, hex, unhex, join } =
+      await import("./wire.js");
+    const original = window.fetch;
+    let records;
+    window.fetch = async (url, init) => {
+      const response = await original(url, init);
+      if (new URL(url).pathname === "/v1/contacts")
+        records = (await response.clone().json()).records;
+      return response;
+    };
+    await listContacts();
+    const signing = await crypto.subtle.generateKey("Ed25519", false, [
+      "sign",
+      "verify",
+    ]);
+    const exchange = await createExchangePair();
+    const raw = async (pair) => [
+      ...new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)),
+    ];
+    const source = {
+      ed25519_pub: await raw(signing),
+      x25519_pub: await raw(exchange),
+    };
+    const gateway = "https://remarks.invalid";
+    desktopSelector(() => ({ gateway, source }));
+    const sign = async (data) =>
+      hex(
+        new Uint8Array(
+          await crypto.subtle.sign("Ed25519", signing.privateKey, data),
+        ),
+      );
+    const proof = (data) => sign(utf8(JSON.stringify(data)));
+    let value = "Desktop friend";
+    window.simulateRemoval = () => { records = []; };
+    window.simulateDesktopRename = (next) => {
+      value = next;
+    };
+    window.fetch = async (url, init) => {
+      if (new URL(url).origin !== gateway) return original(url, init);
+      const body = JSON.parse(init.body);
+      const path = new URL(url).pathname;
+      if (path === "/v1/challenge") {
+        const nonce = crypto.getRandomValues(new Uint8Array(32));
+        const signature = await sign(
+          join(
+            utf8("mesh-talk-browser-challenge-v1"),
+            Uint8Array.from(body),
+            nonce,
+          ),
+        );
+        return Response.json({ nonce: [...nonce], signature });
+      }
+      const nonce = hex(body.nonce);
+      const seal = async (data) =>
+        hex(await sealCommand({ exchange }, body.device, data));
+      if (path === "/v1/contacts") {
+        const ids = records.map((row) => row.user_id);
+        const signed = await Promise.all(
+          records.map(async (row) => ({
+            ...row,
+            profileProof: await proof([
+              "mesh-talk-phone-profile-v1",
+              nonce,
+              row.user_id,
+              row.online,
+              row.avatarRevision,
+              row.avatar,
+            ]),
+          })),
+        );
+        const remarks = await seal(
+          utf8(
+            JSON.stringify([
+              "mesh-talk-phone-remarks-v1",
+              nonce,
+              ids,
+              records.map(() => value || null),
+            ]),
+          ),
+        );
+        return Response.json({
+          records: signed,
+          remarks,
+          gateways: [],
+          offices: [],
+          next: null,
+          gatewayProof: await proof([
+            "mesh-talk-phone-gateways-v2",
+            nonce,
+            [],
+            [],
+          ]),
+          pageProof: await proof([
+            "mesh-talk-phone-page-v1",
+            nonce,
+            null,
+            null,
+            ids,
+          ]),
+        });
+      }
+      if (path !== "/v1/account-chat")
+        return new Response(null, { status: 404 });
+      const prefix = utf8("mesh-talk-phone-account-v1");
+      const bytes = await openCommand(
+        { exchange },
+        body.device,
+        unhex(body.sealed, body.sealed.length / 2),
+      );
+      const request = JSON.parse(
+        new TextDecoder().decode(bytes.slice(prefix.length)),
+      );
+      const answer = {
+        nonce,
+        account: request.account,
+        online: true,
+        delivered: false,
+        messages: [],
+      };
+      if (request.remark) {
+        if (request.send || request.copies || request.remark.previous !== value)
+          return new Response(null, { status: 409 });
+        value = request.remark.value;
+        answer.remarkSaved = true;
+      }
+      return Response.json(
+        await seal(join(prefix, utf8(JSON.stringify(answer)))),
+      );
+    };
+  });
+  await page.locator("#return").click();
+  // The disposable gateway above only implements fetch. It cannot signal a
+  // directory change over the original desktop's live subscription.
+  await page.locator("#people-tab").click();
+  await page.locator("#reload-contacts").click();
+  await page
+    .locator("#recent strong")
+    .filter({ hasText: "Desktop friend" })
+    .waitFor();
+  await page.locator("#recent").click();
+  const edit = async (name) => {
+    await page.locator("#settings").click();
+    assert.equal(
+      await page.locator("#profile-name").textContent(),
+      "Recipient",
+    );
+    await page.locator("#nickname").fill(name);
+    await page.locator("#save-nickname").click();
+    await page.waitForFunction(() => history.state?.view === "chat");
+  };
+  await page.locator("#settings").click();
+  await page.locator("#nickname").fill("Stale phone edit");
+  await page.evaluate(() => window.simulateDesktopRename("Updated elsewhere"));
+  await page.locator("#save-nickname").click();
+  await page
+    .locator("#nickname-result")
+    .filter({ hasText: "changed on another device" })
+    .waitFor();
+  assert.equal(
+    await page.locator("#nickname").inputValue(),
+    "Stale phone edit",
+  );
+  await page.locator("#close").click();
+  await page
+    .locator("#title")
+    .filter({ hasText: "Updated elsewhere" })
+    .waitFor();
+  await edit("Phone friend");
+  await page.locator("#return").click();
+  await page.locator("#people-tab").click();
+  for (const name of ["Phone friend", "Recipient"]) {
+    await page.locator("#chat-search").fill(name);
+    await page
+      .locator("#recent strong")
+      .filter({ hasText: "Phone friend" })
+      .waitFor();
+  }
+  await page.locator("#recent").click();
+  await edit("");
+  assert.equal(await page.locator("#title").textContent(), "Recipient");
+  await page.locator("#return").click();
+  await page.locator("#people-tab").click();
+  await page.evaluate(() => window.simulateRemoval());
+  await page.locator("#reload-contacts").click();
+  await page.getByText(/No contacts available/).waitFor();
+  await capture("no-contacts");
+  await page.locator("#chats-tab").click();
+  await page.locator("#recent").waitFor();
+  await page.locator("#people-tab").click();
+  assert.ok(await page.locator("#recent").isHidden(), "A removed contact remained in Contacts");
+  await page.locator("#chats-tab").click();
+  await page.locator("#recent").waitFor();
+  await page.locator("#chat-search").fill("other name");
+  assert.ok(await page.locator("#no-results").isHidden());
+  await page.locator("#clear-search").click();
+  await page.locator("#recent").click();
+  await page.reload();
+  await page.locator("#compose:visible").waitFor();
+  console.log(
+    "Passed sealed desktop nickname, conflict recovery, phone edit, verified name search and removal.",
+  );
 }

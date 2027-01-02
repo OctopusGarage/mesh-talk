@@ -1,4 +1,5 @@
-import { capturePhone } from "./pwa-capture.mjs";
+import { checkRuntime } from "../evals/pwa-runtime.mjs";
+import { capturePhone, openChatConnections, openManualTransfer } from "./pwa-capture.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -9,9 +10,19 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 
+import { checks } from "../../services/public-post-office/node-office-verifier.mjs";
 import { phoneProfiles, waitForCommit } from "./pwa-phone-pair.mjs";
 const run = promisify(execFile);
+
+export function remainingSetupWindow(setupEnd, now) {
+  const window = checks.challengeWindowMs;
+  return Math.floor(setupEnd / window) === Math.floor(now / window)
+    ? window - (now % window)
+    : 0;
+}
+
 async function checkRepliesUntil(page, matches, advance) {
   const deadline = Date.now() + 90000;
   while (!(await matches())) {
@@ -20,6 +31,7 @@ async function checkRepliesUntil(page, matches, advance) {
       "Expected mail through the selected office",
     );
     if (advance) await advance();
+    await openManualTransfer(page);
     await page.getByText("Check post-office replies", { exact: true }).click();
     await page.waitForFunction(
       () => !document.getElementById("pull-mail").disabled,
@@ -30,6 +42,26 @@ async function checkRepliesUntil(page, matches, advance) {
     );
     if (!(await matches())) await new Promise((done) => setTimeout(done, 1000));
   }
+}
+
+export function forwardNativeOfficeRequest(base, req, body) {
+  // The native hop owns its Host and body framing. Forward the JSON and
+  // browser policy headers without duplicating fetch's Content-Length.
+  const headers = new Headers();
+  for (const name of [
+    "content-type",
+    "origin",
+    "access-control-request-method",
+    "access-control-request-headers",
+    "access-control-request-private-network",
+  ]) {
+    if (req.headers[name] !== undefined) headers.set(name, req.headers[name]);
+  }
+  return fetch(base + req.url, {
+    method: req.method,
+    headers,
+    ...(body.length ? { body } : {}),
+  });
 }
 
 export async function verifyNativeOffice({
@@ -109,6 +141,30 @@ export async function verifyNativeOffice({
     { stdio: ["ignore", "pipe", "inherit"] },
   );
   const exit = once(relay, "exit");
+  // A healthy socket can carry every renewal. Match the same phone and
+  // conversation on both transports and require the browser to show it live.
+  let peerUntil = 0;
+  const observePresence = (scope, entry) => {
+    if (
+      scope.device === grant.device &&
+      scope.mailbox === grant.mailbox &&
+      entry?.announce?.name === "Recipient" &&
+      Number.isSafeInteger(entry.expires_at_secs) &&
+      entry.expires_at_secs > Date.now() / 1000
+    )
+      peerUntil = entry.expires_at_secs * 1000;
+  };
+  const observeHTTP = async (response) => {
+    if (
+      response.url() !== office + "/v1/presence" ||
+      response.request().method() !== "POST" ||
+      response.status() !== 200
+    )
+      return;
+    const value = await response.json().catch(() => null);
+    if (value?.peer)
+      observePresence(response.request().postDataJSON(), value.peer);
+  };
   try {
     const lines = createInterface({ input: relay.stdout })[
       Symbol.asyncIterator
@@ -138,15 +194,20 @@ export async function verifyNativeOffice({
     let phoneWatch = false,
       localSocketUnavailable = false;
     let rejectPresence = true,
-      loseDeposit = false;
+      loseDeposit = false,
+      spentDeposit = false,
+      lostRequest;
+    let stallAfterCommit = false, stalledAt, fallbackMs;
+    let lostReplays = 0;
     const localServer = tlsServer(tls, async (req, res) => {
       const chunks = [];
       try {
         for await (const b of req) chunks.push(b);
+        const body = Buffer.concat(chunks);
         if (
           req.url === "/v1/watch" &&
           req.method === "POST" &&
-          JSON.parse(Buffer.concat(chunks)).device === grant.device
+          JSON.parse(body).device === grant.device
         )
           phoneWatch = true;
         if (rejectPresence && req.url === "/v1/presence") {
@@ -154,20 +215,40 @@ export async function verifyNativeOffice({
           res.writeHead(503).end();
           return;
         }
-        const reply = await fetch(url + req.url, {
-          method: req.method,
-          headers: req.headers,
-          ...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
-        });
+        // Chromium can repeat a POST on a stale pooled connection, even
+        // though fetch was called once. Keep that exact request disconnected
+        // so the browser sees the simulated outage, not a spent proof (403).
+        if (req.url === "/v1/deposit" && lostRequest?.equals(body)) {
+          lostReplays++;
+          res.destroy();
+          return;
+        }
+        const reply = await forwardNativeOfficeRequest(url, req, body);
         if (
-          loseDeposit &&
+          (loseDeposit || spentDeposit) &&
           req.method === "POST" &&
           req.url === "/v1/deposit" &&
-          JSON.parse(Buffer.concat(chunks)).mailbox === grant.mailbox &&
+          JSON.parse(body).mailbox === grant.mailbox &&
           reply.ok
         ) {
+          if (spentDeposit) {
+            spentDeposit = false;
+            await reply.arrayBuffer();
+            res.writeHead(403, {
+              "Access-Control-Allow-Origin": origin,
+              "Content-Type": "application/json",
+            }).end("{}");
+            return;
+          }
           loseDeposit = false;
+          lostRequest = body;
           await reply.arrayBuffer();
+          // A network switch can leave the old TCP connection half open.
+          // The old office has custody but the browser gets no response.
+          if (stallAfterCommit) {
+            stalledAt = performance.now();
+            return;
+          }
           res.destroy();
           return;
         }
@@ -220,27 +301,15 @@ export async function verifyNativeOffice({
     while (!endpoint.subscribed && Date.now() < until)
       await new Promise((r) => setTimeout(r, 100));
     assert.ok(endpoint.subscribed, "authenticated phone WebSocket");
-    await page.locator("#settings").click();
+    await openChatConnections(page);
     const phoneId = (await page.locator("#device-id").textContent()).trim();
     assert.match(phoneId, /^[a-f0-9]{32}$/);
-    let sawPeer = false;
-    page.on("response", async (r) => {
-      if (
-        r.url() !== office + "/v1/presence" ||
-        r.request().method() !== "POST" ||
-        r.status() !== 200
-      )
-        return;
-      const value = await r.json().catch(() => null);
-      if (
-        value?.peer?.announce?.name === "Recipient" &&
-        value.peer.expires_at_secs > Date.now() / 1000
-      )
-        sawPeer = true;
-    });
+    endpoint.trackPhonePresence = observePresence;
+    page.on("response", observeHTTP);
     // Renew immediately before the first bridge round. The local office
     // rejects presence once, but the inbound mail cursor must still advance.
     const renew = async () => {
+      await openManualTransfer(page);
       await page
         .getByText("Check post-office replies", { exact: true })
         .click();
@@ -260,6 +329,7 @@ export async function verifyNativeOffice({
       JSON.parse(await readFile(join(dir, "cursor.json"), "utf8")).inbound > 0,
     );
     await renew();
+    const setupEnd = Date.now();
     // The first inbound transfer now exists on the LAN. A newly opted-in
     // bridge must start beyond that history and pin the approved phone.
     const existing = JSON.parse(await readFile(configFile, "utf8"));
@@ -345,45 +415,49 @@ export async function verifyNativeOffice({
     );
     // Observe the DOM at the exact point the browser starts the receipt
     // upload. A successful final render alone would hide a slow receipt.
-    await page.evaluate((office) => {
-      const original = window.fetch;
-      const send = WebSocket.prototype.send;
-      window.replyProbe = { original, send, read: false, visible: false };
-      function observe(action, body) {
-        if (
-          action === "read" &&
-          Number.isSafeInteger(body.after) &&
-          !Object.hasOwn(body, "batch")
-        )
-          window.replyProbe.read = true;
-        if (
-          action === "deposit" &&
-          document
-            .querySelector("#reply-list")
-            .textContent.includes("Reply through native post office")
-        )
-          window.replyProbe.visible = true;
-      }
-      WebSocket.prototype.send = function (message) {
-        if (
-          this.url === office.replace(/^https:/, "wss:") + "/v1/events" &&
-          this.protocol === "mt-mail-v2" &&
-          typeof message === "string" &&
-          message.startsWith("{")
-        ) {
-          const { action, body } = JSON.parse(message);
-          observe(action, body);
+    const observeReply = (origins, selector, text) =>
+      page.evaluate(({ origins, selector, text, mailbox }) => {
+        const original = window.fetch;
+        const send = WebSocket.prototype.send;
+        window.replyProbe = { original, send, read: false, visible: false };
+        function observe(action, body) {
+          if (
+            action === "read" &&
+            Number.isSafeInteger(body.after) &&
+            !Object.hasOwn(body, "batch")
+          )
+            window.replyProbe.read = true;
+          if (action === "deposit" && body.mailbox === mailbox)
+            window.replyProbe.visible ||= document.querySelector(selector).textContent.includes(text);
         }
-        return send.call(this, message);
-      };
-      window.fetch = (...args) => {
-        for (const action of ["read", "deposit"]) {
-          if (String(args[0]) === office + "/v1/" + action)
-            observe(action, JSON.parse(args[1].body));
-        }
-        return original(...args);
-      };
-    }, office);
+        WebSocket.prototype.send = function (message) {
+          if (
+            origins.some(url => this.url === url.replace(/^https:/, "wss:") + "/v1/events") &&
+            this.protocol === "mt-mail-v2" &&
+            typeof message === "string" &&
+            message.startsWith("{")
+          ) {
+            const { action, body } = JSON.parse(message);
+            observe(action, body);
+          }
+          return send.call(this, message);
+        };
+        window.fetch = (...args) => {
+          for (const action of ["read", "deposit"]) {
+            if (origins.some(url => String(args[0]) === url + "/v1/" + action))
+              observe(action, JSON.parse(args[1].body));
+          }
+          return original(...args);
+        };
+      }, { origins, selector, text, mailbox: grant.mailbox });
+    const finishProbe = () => page.evaluate(() => {
+      const { original, read, visible } = window.replyProbe;
+      window.fetch = original;
+      WebSocket.prototype.send = window.replyProbe.send;
+      delete window.replyProbe;
+      return { read, visible };
+    });
+    await observeReply([office], "#reply-list", "Reply through native post office");
     peer.stdin.write(
       "/account-msg " + account + " Reply through native post office\n",
     );
@@ -395,20 +469,12 @@ export async function verifyNativeOffice({
       exact: true,
     });
     await checkRepliesUntil(page, () => federatedReply.isVisible(), bridge);
-    const observed = await page.evaluate(() => {
-      const { original, read, visible } = window.replyProbe;
-      window.fetch = original;
-      WebSocket.prototype.send = window.replyProbe.send;
-      delete window.replyProbe;
-      return { read, visible };
-    });
+    const observed = await finishProbe();
     assert.deepEqual(observed, { read: true, visible: true });
     console.log(
       "Passed signed mailbox page and reply visible before receipt upload.",
     );
     assert.equal(await federatedReply.count(), 1);
-    await checkRepliesUntil(page, () => sawPeer, bridge);
-    console.log("Passed native contact presence through the public office.");
     // Pull the destination receipt through the same two offices. The browser
     // retains the queued event until the receipt's immutable binding verifies.
     const received = page
@@ -437,6 +503,27 @@ export async function verifyNativeOffice({
         "Passed receipt-triggered recovery of a lost computer upload.",
       );
     }
+    // The chat paints presence only while the details dialog is closed.
+    // Keep the same relay cadence while waiting for a verified live peer.
+    await page.locator("#close").click();
+    const online = page.locator("#subtitle").filter({ hasText: /^Online$/ });
+    const presenceDeadline = Date.now() + 90000;
+    while (peerUntil <= Date.now() || !(await online.isVisible())) {
+      assert.ok(
+        Date.now() < presenceDeadline,
+        "Expected current recipient presence over HTTPS or WSS and an online chat subtitle",
+      );
+      await bridge();
+    }
+    console.log("Passed native contact presence through the public office.");
+    await openChatConnections(page);
+    // Check the failed desktop on the network that produced the failure.
+    // The later synthetic online event clears observations for a fresh probe.
+    await page
+      .locator("#nodes li")
+      .filter({ hasText: "Same-account PC" })
+      .locator('[data-state="failed"], [data-state="error"]')
+      .waitFor();
     // Exercise HTTPS during a WebSocket outage using the current office.
     localSocketUnavailable = true;
     for (const socket of localSockets) socket.destroy();
@@ -474,6 +561,19 @@ export async function verifyNativeOffice({
       if (body.mailbox === grant.mailbox) envelopes.push([office, body.event]);
     };
     page.on("request", track);
+    // Reproduce one persisted pre-upgrade submission. A later route choice
+    // alone must never expand its original authorization.
+    await page.evaluate(() => {
+      const add = IDBObjectStore.prototype.add;
+      IDBObjectStore.prototype.add = function (row, ...args) {
+        if (this.name === "outbox" && row.route === "office") {
+          IDBObjectStore.prototype.add = add;
+          row = { ...row };
+          delete row.officeSet;
+        }
+        return add.call(this, row, ...args);
+      };
+    });
     loseDeposit = true;
     await page.locator("#message-text").fill("Direct native office delivery");
     await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -495,7 +595,7 @@ export async function verifyNativeOffice({
         throw error;
       });
     assert.equal(loseDeposit, false);
-    await page.locator("#settings").click();
+    await openChatConnections(page);
     await page.locator("#offices").selectOption(key);
     await page.waitForFunction(
       (key) => document.querySelector("#office-key").value === key,
@@ -522,6 +622,7 @@ export async function verifyNativeOffice({
       envelopes.map(([url]) => url),
       [local],
     );
+    await openManualTransfer(page);
     await page.locator("#deposit").click();
     await page
       .locator("#office-status")
@@ -573,6 +674,7 @@ export async function verifyNativeOffice({
       await page.locator("#close").click();
       await page.locator("#return").click();
       await page.locator("#recent").waitFor();
+      await observeReply([local, office], "#preview", "Direct native office reply");
     }
     peer.stdin.write(
       "/account-msg " + account + " Direct native office reply\n",
@@ -590,11 +692,13 @@ export async function verifyNativeOffice({
         .filter({ hasText: /^Direct native office reply$/ })
         .waitFor({ timeout: 30000 });
       await page.locator("#recent .unread-count").waitFor();
+      await page.waitForFunction(() => window.replyProbe.visible, undefined, { timeout: 5000 });
+      assert.ok((await finishProbe()).visible, "List preview must precede receipt upload");
       await capturePhone(page, "inbox-reply");
       await page.locator("#recent").click();
       await sent.filter({ hasText: "Delivered" }).waitFor({ timeout: 30000 });
-      await page.locator("#settings").click();
-      if (!(await page.locator("#pull-mail").isVisible()))
+      await openChatConnections(page);
+      if (!(await page.locator("#office-settings").evaluate((el) => el.open)))
         await page.locator("#office-settings > summary").click();
       console.log(
         "Passed foreground inbox preview and unread badge without opening a chat.",
@@ -619,7 +723,6 @@ export async function verifyNativeOffice({
     assert.equal(await reply.count(), 1);
     await page.locator("#close").click();
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    const online = page.locator("#subtitle").filter({ hasText: /^Online$/ });
     await online.waitFor({ timeout: 25000 });
     // Presence paints before the separate signed subscription handshake.
     const watchDeadline = Date.now() + 10000;
@@ -633,20 +736,57 @@ export async function verifyNativeOffice({
       "authenticated native subscription",
     );
     console.log("Passed public WSS and native", sockets ? "WSS" : "long poll");
-    await page.locator("#settings").click();
+    await openChatConnections(page);
     await page
       .locator("#history-sync")
       .filter({ hasText: /History sync pending|Couldn’t verify PC history/ })
       .waitFor();
-    const renewed = page.waitForResponse(
-      (r) =>
-        r.url() === local + "/v1/presence" &&
-        r.request().method() === "POST" &&
-        r.status() === 200,
-      { timeout: 18000 },
-    );
-    await online.waitFor({ state: "detached", timeout: 19000 });
-    await renewed;
+    // Require an acknowledged renewal on the native session. The
+    // long-poll cohort deliberately rejects every upgrade and keeps HTTPS.
+    const renewed = process.env.PWA_TEST_WATCH
+      ? page.waitForResponse(
+          (r) =>
+            r.url() === local + "/v1/presence" &&
+            r.request().method() === "POST" &&
+            r.status() === 200,
+          { timeout: 18000 },
+        )
+      : page.evaluate(async ({ local, device }) => {
+          const url = local.replace(/^https:/, "wss:") + "/v1/events";
+          const send = WebSocket.prototype.send;
+          const controller = new AbortController();
+          let timeout;
+          try {
+            await new Promise((resolve, reject) => {
+              timeout = setTimeout(() => reject(Error("Missing native signed presence renewal")), 18000);
+              WebSocket.prototype.send = function (message) {
+                if (this.url === url && this.protocol === "mt-mail-v2" &&
+                    typeof message === "string" && message.startsWith("{")) {
+                  const { action, id, body } = JSON.parse(message);
+                  if (action === "presence" && body.device === device) {
+                    this.addEventListener("message", ({ data }) => {
+                      if (typeof data !== "string" || !data.startsWith("{")) return;
+                      const answer = JSON.parse(data);
+                      if (answer.id === id && answer.status === 200 && answer.value?.expires > 0)
+                        resolve();
+                    }, { signal: controller.signal });
+                  }
+                }
+                return send.call(this, message);
+              };
+            });
+          } finally {
+            clearTimeout(timeout);
+            controller.abort();
+            WebSocket.prototype.send = send;
+          }
+        }, { local, device: grant.device });
+    await Promise.all([online.waitFor({ state: "detached", timeout: 19000 }), renewed]);
+    // HTTPS and socket proofs share a device budget across Worker restarts.
+    // Let setup charges expire before the independent replica and transfer
+    // burst. Keep the timed presence check above and denial checks intact.
+    const remaining = remainingSetupWindow(setupEnd, Date.now());
+    if (remaining) await delay(remaining);
     const replicas = await page.evaluate(
       async (offices) => {
         const { localPreference, directoryExchange } =
@@ -700,11 +840,99 @@ export async function verifyNativeOffice({
       .getByText("Post office · Loopback")
       .waitFor();
 
-    await page
-      .locator("#nodes li")
-      .filter({ hasText: "Same-account PC" })
-      .locator('[data-state="failed"], [data-state="error"]')
-      .waitFor();
+    // A single-use confirmation applies only to the selected legacy ids,
+    // the saved source and an already approved destination including its URL.
+    assert.deepEqual(await page.evaluate(async ({ local, office }) => {
+      const { localPreference, queueText, deliverPending } = await import("./outbox.js");
+      const peer = await localPreference("last-recipient");
+      const id = await queueText(peer, "Confirmed legacy change", local);
+      const permit = {
+        current: () => true,
+        explicitRetry: true,
+        confirmedMove: { from: local.key, to: office.key },
+        eventIds: [id],
+      };
+      const { changeAccess } = await import("./office-access.js");
+      await changeAccess(office, "disable");
+      const paused = await deliverPending(office, peer, permit);
+      await changeAccess(office, "enable");
+      return [
+        paused,
+        await deliverPending(office, peer, { eventIds: [id] }),
+        await deliverPending(office, peer, { ...permit, eventIds: [] }),
+        await deliverPending(office, peer, { ...permit, current: () => false }),
+        await deliverPending({ ...office, url: local.url }, peer, permit),
+        await deliverPending(office, peer, permit),
+        await deliverPending(office, peer, permit),
+      ];
+    }, { local: { url: local, key: identity.publicKey }, office: { url: office, key } }),
+    [0, 0, 0, 0, 0, 1, 0]);
+    await bridge();
+    await readMatch(peerLines, /Confirmed legacy change/);
+    await page.locator("#close").click();
+    // The selected LAN office still accepts the signed HTTPS deposit, but
+    // its response is lost. A newly queued message already has both grants.
+    localSocketUnavailable = true;
+    for (const socket of localSockets) socket.destroy();
+    // A browser transport can repeat a POST on its own after a lost
+    // response. The one-use proof has already been consumed. The signed
+    // recipient receipt should clear the stale denial without any resend.
+    spentDeposit = true;
+    await page.locator("#message-text").fill("Committed before refusal");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    const committed = page.locator("#reply-list li.own").filter({ hasText: "Committed before refusal" });
+    await readMatch(peerLines, /Committed before refusal/);
+    await bridge();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await committed.filter({ hasText: "Delivered" }).waitFor({timeout: 30000});
+    await page.locator("#deliver").waitFor({state:"hidden"});
+    assert.equal(spentDeposit, false);
+    assert.doesNotMatch(await page.locator("#send-status").textContent(), /denied/i);
+    console.log("Passed verified receipt after a spent challenge with no stale retry.");
+    envelopes.length = 0;
+    page.on("request", track);
+    endpoint.trackDeposit = (body) => {
+      if (body.mailbox !== grant.mailbox) return;
+      if (stalledAt !== undefined) fallbackMs ??= performance.now() - stalledAt;
+      envelopes.push([office, body.event]);
+    };
+    stallAfterCommit = true;
+    loseDeposit = true;
+    await page.locator("#message-text").fill("Automatic office retry");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    const automatic = page.locator("#reply-list li.own").filter({ hasText: "Automatic office retry" });
+    await automatic.waitFor();
+    await waitForCommit(
+      () => !loseDeposit && envelopes.some(([url]) => url === office),
+      "Missing same-envelope fallback after a lost authenticated LAN response",
+      100,
+      25000,
+    ).catch(async (error) => {
+      console.log("Failover fixture", {
+        lost: !loseDeposit,
+        lostReplays,
+        via: envelopes.map(([url]) => url === local ? "LAN" : "public"),
+        state: await page.locator("#send-status").textContent(),
+        target: await automatic.textContent(),
+        selected: await page.locator("#nodes li.current bdi").textContent(),
+      });
+      throw error;
+    });
+    localSocketUnavailable = false;
+    stallAfterCommit = false;
+    delete endpoint.trackDeposit;
+    page.off("request", track);
+    assert.ok(fallbackMs < 12000, `Stalled office blocked the backup for ${fallbackMs} ms`);
+    const copies = envelopes.filter(([, event]) => event.slice(0, 64) === envelopes[0][1].slice(0, 64));
+    assert.deepEqual(copies.map(([url]) => url), [local, office]);
+    assert.equal(copies[0][1].slice(0, -128), copies[1][1].slice(0, -128));
+    await readMatch(peerLines, /Automatic office retry/);
+    await bridge();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await automatic.filter({ hasText: "Delivered" }).waitFor({ timeout: 30000 });
+    assert.equal(await automatic.count(), 1);
+    await openChatConnections(page);
+    console.log("Passed confirmed legacy retry and automatic failover with one sealed event and receipt.", { lostReplays, fallbackMs });
     await phones.exchange({ url: local, key: identity.publicKey });
     await crossing.crossed({ url: local, key: identity.publicKey });
     if (live)
@@ -941,7 +1169,7 @@ export async function verifyNativeOffice({
     await page.waitForFunction(
       () => !document.querySelector("#refresh").disabled,
     );
-    await page.locator("#settings").click();
+    await openChatConnections(page);
     await page
       .locator("#history-sync")
       .filter({ hasText: "My PC has the last delivered post office message." })
@@ -957,7 +1185,7 @@ export async function verifyNativeOffice({
     };
     page.on("request", observeRead);
     try {
-      await page.locator("#settings").click();
+      await openChatConnections(page);
       await page
         .locator("#history-sync")
         .filter({
@@ -985,7 +1213,7 @@ export async function verifyNativeOffice({
     await page.waitForFunction(() => history.state?.view === "chat");
     await page.reload();
     await page.locator("#compose:visible").waitFor();
-    await page.locator("#settings").click();
+    await openChatConnections(page);
     await page.locator("#office-settings > summary").click();
     assert.equal(
       await page.locator("#route-status").innerText(),
@@ -1130,11 +1358,13 @@ export async function verifyNativeOffice({
         deliveredP95Ms: p95(1),
       });
     }
-    await page.locator("#settings").click();
-    await page
-      .locator("#nodes li.current")
-      .getByText("Same-account PC · Loopback")
-      .waitFor();
+    await openChatConnections(page);
+    await checkRuntime("MT-PWA-021", "browser_runtime", async () => {
+      await page
+        .locator("#nodes li.current")
+        .getByText("Same-account PC · Loopback")
+        .waitFor();
+    });
     console.log(
       "Passed automatic second-office failover after reload and authenticated PC return.",
     );
@@ -1239,9 +1469,22 @@ export async function verifyNativeOffice({
       if (window !== top || !sessionStorage.removeDesktopOnce) return;
       sessionStorage.removeItem("removeDesktopOnce");
       const original = window.fetch;
+      // The same signed list can arrive from a contacts response or a
+      // replicated gateway snapshot over HTTPS or WSS. Keep the latter
+      // unavailable until the explicit desktop refresh has completed.
+      const request = navigator.locks.request;
+      navigator.locks.request = function (name, ...args) {
+        if (name.startsWith("gateway-hints-v1/"))
+          return Promise.reject(new DOMException("Replica offline", "AbortError"));
+        return request.call(this, name, ...args);
+      };
+      window.restoreHintReplica = () => {
+        navigator.locks.request = request;
+        delete window.restoreHintReplica;
+      };
       window.fetch = (input, ...args) => {
         if (
-          ["/v1/account-chat", "/v1/gateways"].includes(
+          ["/v1/account-chat", "/v1/gateways", "/v1/contacts"].includes(
             new URL(input.url ?? input, location.href).pathname,
           )
         )
@@ -1271,34 +1514,43 @@ export async function verifyNativeOffice({
     });
     await page.reload();
     await page.locator("#compose:visible").waitFor();
-    await page.locator("#forwarding").click();
+    await openChatConnections(page);
     await page
       .locator("#nodes li.current")
       .getByText("Post office · Loopback")
       .waitFor();
-    await page.evaluate(() => window.restoreDesktopRead());
     await capturePhone(page, "use-office");
     const choices = page.locator("#office-options > button");
     assert.equal(await choices.count(), 1);
+    await page.evaluate(() => window.restoreDesktopRead());
     await page.locator("#office-settings > summary").click();
     await page.getByText("Office list updated.", { exact: true }).waitFor();
     assert.equal(await choices.count(), 2);
+    await page.evaluate(() => window.restoreHintReplica());
     assert.equal(
       await choices.first().innerText(),
       "Connect · " + new URL(office).host,
     );
     await page.evaluate(() => {
+      // A background directory refresh can use the same endpoint. Keep the
+      // simulated outage in force for the full failed interaction.
       const original = window.fetch;
-      window.fetch = (...args) => {
+      let rejected = 0;
+      window.restoreOfficeRefresh = () => {
+        window.fetch = original;
+        delete window.restoreOfficeRefresh;
+        return rejected;
+      };
+      window.fetch = (input, ...args) => {
         if (
           ["/v1/gateways", "/v1/account-chat"].includes(
-            new URL(args[0]).pathname,
+            new URL(input.url ?? input, location.href).pathname,
           )
         ) {
-          window.fetch = original;
+          rejected++;
           return Promise.reject(new TypeError("PC unavailable"));
         }
-        return original(...args);
+        return original.call(window, input, ...args);
       };
     });
     await page.locator("#refresh-offices").click();
@@ -1307,6 +1559,7 @@ export async function verifyNativeOffice({
       .filter({ hasText: "Couldn’t update" })
       .waitFor();
     assert.equal(await choices.count(), 2);
+    assert.ok(await page.evaluate(() => window.restoreOfficeRefresh()) > 0);
     await page.locator("#refresh-offices").click();
     await page.getByText("Office list updated.", { exact: true }).waitFor();
     console.log(
@@ -1324,7 +1577,7 @@ export async function verifyNativeOffice({
         .querySelector("#nodes li.current strong")
         ?.textContent.includes("Same-account PC"),
     );
-    await page.locator("#forwarding").click();
+    await openChatConnections(page);
     await capturePhone(page, "use-desktop");
     if (!process.env.PWA_TEST_WATCH) {
       await page.waitForFunction(
@@ -1346,6 +1599,8 @@ export async function verifyNativeOffice({
       "Passed desktop recovery after office delivery with fallback retained across reload.",
     );
   } finally {
+    page.off("response", observeHTTP);
+    endpoint.trackPhonePresence = undefined;
     await Promise.all([phones.close(), crossing.close()]);
     if (relay.exitCode === null && relay.signalCode === null)
       relay.kill("SIGTERM");

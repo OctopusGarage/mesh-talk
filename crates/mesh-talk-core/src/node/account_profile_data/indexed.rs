@@ -10,6 +10,27 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, sync::Arc};
 
 pub(crate) mod status;
+pub(in crate::node) const PROFILE_REPAIR_PAGE: usize = 16;
+pub(in crate::node) const NAME_PAGE: usize = 64;
+
+// Share only SQL text. Rebind every slot, including padding, on each execution.
+fn name_page_sql(count: usize) -> &'static str {
+    static SQL: std::sync::LazyLock<[String; NAME_PAGE.ilog2() as usize + 1]> =
+        std::sync::LazyLock::new(|| {
+            std::array::from_fn(|power| {
+                let keys = vec!["?"; 1 << power].join(",");
+                format!(
+                    "SELECT account,name FROM current_account_profile_headers WHERE account IN ({keys})"
+                )
+            })
+        });
+    &SQL[count.next_power_of_two().trailing_zeros() as usize]
+}
+
+const PUBLICATION_REVISIONS: &str =
+    "SELECT account,change_revision FROM current_account_profile_headers
+    WHERE account>?1 ORDER BY account LIMIT ?2";
+
 const SCHEMA: &str = "
 CREATE TABLE current_account_profile_state(singleton INTEGER PRIMARY KEY CHECK(singleton=1),revision INTEGER NOT NULL DEFAULT 0 CHECK(typeof(revision)='integer' AND revision>=0),records INTEGER NOT NULL DEFAULT 0 CHECK(records>=0),wire_bytes INTEGER NOT NULL DEFAULT 0 CHECK(wire_bytes>=0));
 CREATE TABLE current_account_profile_headers(account TEXT PRIMARY KEY CHECK(length(account)=32),version BLOB NOT NULL CHECK(length(version)=8),created BLOB CHECK(created IS NULL OR length(created)=8),encoded_bytes INTEGER NOT NULL CHECK(encoded_bytes>=0),change_revision INTEGER NOT NULL CHECK(change_revision>0),projection_pending INTEGER NOT NULL CHECK(projection_pending IN (0,1)),name TEXT NOT NULL CHECK(length(CAST(name AS BLOB))<=256)) WITHOUT ROWID;
@@ -180,6 +201,26 @@ impl IndexedAccountProfileStore {
         c.execute("UPDATE current_account_profile_state SET revision=revision+1,records=records+?1,wire_bytes=wire_bytes+?2 WHERE singleton=1",params![i64::from(previous.is_none()),bytes+4-previous.map_or(0,|n|n+4)])?;
         Ok(true)
     }
+    /// Seek by the header primary key. Every stored account is nonempty.
+    /// One extra revision distinguishes an exact final page from a continuation.
+    pub(in crate::node) fn publication_revisions_page(
+        &self,
+        after: Option<&str>,
+    ) -> Result<Vec<(String, u64)>, LogError> {
+        self.source.profile().database().read(|c| {
+            let mut statement = c.prepare_cached(PUBLICATION_REVISIONS)?;
+            let mut rows =
+                statement.query(params![after.unwrap_or(""), PROFILE_REPAIR_PAGE as i64 + 1])?;
+            let mut revisions = Vec::with_capacity(PROFILE_REPAIR_PAGE + 1);
+            while let Some(row) = rows.next()? {
+                let revision = u64::try_from(row.get::<_, i64>(1)?)
+                    .map_err(|_| invalid("invalid profile change revision"))?;
+                revisions.push((row.get(0)?, revision));
+            }
+            Ok(revisions)
+        })
+    }
+
     /// Authenticated descriptive names without reading any avatar payload.
     pub(crate) fn names_page(
         &self,
@@ -194,12 +235,65 @@ impl IndexedAccountProfileStore {
     }
     /// Read only the descriptive header installed by signed profile admission.
     pub(crate) fn display_name(&self, account: &str) -> Result<Option<String>, LogError> {
+        self.source
+            .profile()
+            .database()
+            .read(|c| Self::display_name_on(c, account))
+    }
+
+    /// Descriptive headers only. A missing account has no entry in the result.
+    pub(in crate::node) fn display_names_page(
+        &self,
+        accounts: &[&str],
+    ) -> Result<Vec<(String, String)>, LogError> {
+        if accounts.is_empty() {
+            return Ok(Vec::new());
+        }
+        if accounts.len() > NAME_PAGE {
+            return Err(LogError::InvalidPageBudget);
+        }
+        let sql = name_page_sql(accounts.len());
         self.source.profile().database().read(|c| {
-            Ok(c.prepare_cached(
-                "SELECT name FROM current_account_profile_headers WHERE account=?1",
-            )?
-            .query_row([account], |row| row.get(0))
-            .optional()?)
+            let mut statement = c.prepare_cached(sql)?;
+            let padding = statement.parameter_count() - accounts.len();
+            let keys = accounts
+                .iter()
+                .copied()
+                .map(Some)
+                .chain(std::iter::repeat_n(None, padding));
+            let mut rows = statement.query(rusqlite::params_from_iter(keys))?;
+            let mut names = Vec::with_capacity(accounts.len());
+            while let Some(row) = rows.next()? {
+                names.push((row.get(0)?, row.get(1)?));
+            }
+            Ok(names)
+        })
+    }
+
+    fn display_name_on(c: &Connection, account: &str) -> Result<Option<String>, LogError> {
+        Ok(
+            c.prepare_cached("SELECT name FROM current_account_profile_headers WHERE account=?1")?
+                .query_row([account], |row| row.get(0))
+                .optional()?,
+        )
+    }
+
+    /// The descriptive header can only suppress a no-op. Never return it
+    /// as a new credential value, even if it differs from the local name.
+    pub(crate) fn name_for_projection(
+        &self,
+        account: &str,
+        projected: Option<&str>,
+    ) -> Result<Option<String>, LogError> {
+        self.source.profile().database().read(|c| {
+            if let Some(current) = projected
+                && Self::display_name_on(c, account)?
+                    .as_deref()
+                    .is_none_or(|name| name == current)
+            {
+                return Ok(None);
+            }
+            Ok(Self::read_on(c, account)?.map(|profile| profile.display_name))
         })
     }
     /// Current revision metadata; no avatar or signed body is fetched.

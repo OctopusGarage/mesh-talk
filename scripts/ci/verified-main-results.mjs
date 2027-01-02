@@ -3,10 +3,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { archiveProfile } from "./windows-coverage.mjs";
 
 const sha = /^[a-f0-9]{40}$/;
-const macShards = archiveProfile("macos-remaining").partitions;
 const calledWorkflows = {
   "ci.yml": ["dependency-acceptance.yml", "linux-workspace-consumer.yml", "windows-workspace.yml"],
   "e2e-backend.yml": ["ci-scope.yml", "hidden-contacts-native.yml", "verified-platform-results.yml"],
@@ -26,7 +24,8 @@ export async function candidateEvidence({ repo, before, after, read, now = Date.
   assert.ok(Array.isArray(comparison.files) && comparison.files.length < 300, "incomplete changed-file list");
   const owned = [file, ...calledWorkflows[file]].map(name => `.github/workflows/${name}`);
   const policyChanged = path =>
-    owned.includes(path) || path.startsWith(".github/actions/") || path.startsWith("scripts/ci/");
+    owned.includes(path) || (file === "e2e-backend.yml" && path === "scripts/validation/native-build.mjs") ||
+    path.startsWith(".github/actions/") || path.startsWith("scripts/ci/");
   for (const file of comparison.files) {
     assert.ok(typeof file.filename === "string" &&
       (file.status !== "renamed" || typeof file.previous_filename === "string"), "invalid changed path");
@@ -172,12 +171,11 @@ const profiles = {
   ci: {
     file: "ci.yml", gate: "Full Rust CI candidate", label: "ci",
     jobs: [
-      ["macOS remaining archive", "Produce sealed remaining workspace archive"],
-      ...macShards.map((shard) => [
-        `macOS remaining tests (${shard}/${macShards.length})`,
-        "Execute validated macOS partition",
-      ]),
-      ["checks (macos-latest)", "Collect exact execution union for the verified producer"],
+      ["macOS native Host", "Restore the Linux inventory for native tests"],
+      ["macOS native Host", "Run native remaining cases alongside Host"],
+      ["macOS native Host", "Preserve native inventory and events"],
+      ["checks (ubuntu-latest)", "Collect exact Linux default and ignored execution"],
+      ["checks (macos-latest)", "Accept native-only macOS validation when remaining archive is unnecessary"],
     ],
   },
   backend: {
@@ -198,7 +196,7 @@ export async function findMainResults(profile, options) {
   const { run, candidate } = evidence;
   const names = profile === "backend"
     ? ["backend-core-windows-2022-1", "backend-core-macos-26-intel-1"]
-    : macShards.map((shard) => `macos-remaining-results-${shard}-${candidate}-${run.id}-1`);
+    : [`macos-native-results-${candidate}-${run.id}-1`];
   for (const name of names) {
     const page = await options.read(`actions/runs/${run.id}/artifacts?name=${name}`);
     assert.ok(page.total_count === 1 && page.artifacts.length === 1 &&

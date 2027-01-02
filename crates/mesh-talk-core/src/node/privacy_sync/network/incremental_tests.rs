@@ -173,6 +173,88 @@ fn range_preparation_reuses_entry_check_and_revalidates_after_work() {
 }
 
 #[test]
+fn history_preparation_checks_authority_twice_after_control_backfill() {
+    let directory = tempfile::tempdir().unwrap();
+    let peer = DeviceIdentity::generate();
+    let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+    let (node, _, _) = super::super::super::test_support::node_with_files(
+        directory.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof,
+    );
+    let conversation = ConversationId::new([236; 32]);
+    for sequence in 1..=40 {
+        let event = Event::new(
+            &node.identity,
+            conversation,
+            sequence,
+            vec![],
+            sequence,
+            0,
+            EventKind::Message,
+            vec![1; 32],
+        );
+        node.log.lock().unwrap().append_durable(event).unwrap();
+    }
+    // Start with a genuinely incomplete index, then open a fresh, warm upload.
+    node.storage
+        .database()
+        .transaction(|c| {
+            c.execute("UPDATE participant_kind_scan SET ordinal=-1", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let owner = node.sync_store(&peer.public());
+    let store = owner.lock().unwrap();
+    {
+        let cold = store.open_history_upload(&conversation).unwrap();
+        assert!(cold.view.observed.lock().unwrap().controls.is_none());
+        prepare_upload(&store, &cold);
+        assert!(cold.view.observed.lock().unwrap().controls.is_some());
+        assert!(cold.view.metadata_stamp.is_none());
+    }
+    let upload = store.open_history_upload(&conversation).unwrap();
+    assert!(upload.view.observed.lock().unwrap().controls.is_some());
+    let budget = PreparationBudget {
+        rows: 8,
+        edges: 16,
+        bytes: 65536,
+    };
+    let mut steps = 0;
+    while !upload.view.preparation.lock().unwrap().ready() {
+        let before = (VIEW_CHECKS.get(), AUTHORITY_OBSERVATIONS.get());
+        let step = store.prepare_history_upload_step(&upload, budget).unwrap();
+        assert!(!step.ready, "the outgoing export is still pending");
+        assert_eq!(VIEW_CHECKS.get() - before.0, 2, "keep both view checks");
+        assert_eq!(
+            AUTHORITY_OBSERVATIONS.get() - before.1,
+            2,
+            "each check already observes live authority"
+        );
+        steps += 1;
+        assert!(steps < 128);
+    }
+    assert!(steps > 1);
+    prepare_upload(&store, &upload);
+    assert_eq!(
+        store
+            .history_upload_id_page(
+                &upload,
+                -1,
+                IdPageBudget {
+                    ids: 64,
+                    examined: 64
+                }
+            )
+            .unwrap()
+            .ids
+            .len(),
+        40
+    );
+}
+
+#[test]
 fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
     let directory = tempfile::tempdir().unwrap();
     let peer = DeviceIdentity::generate();
@@ -201,7 +283,7 @@ fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
     }
     let owner = node.sync_store(&peer.public());
     let store = owner.lock().unwrap();
-    let upload = store.open_history_upload(&conversation).unwrap();
+    let mut upload = store.open_history_upload(&conversation).unwrap();
     assert!(!upload.view.preparation.lock().unwrap().ready());
     let before = super::VIEW_CHECKS.get();
     let first = store
@@ -249,6 +331,19 @@ fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
         .repository()
         .unwrap()
         .body_read_counts();
+    // A changed delivery stamp can request a resume even when this
+    // conversation has no new rows. Keep the live check on every call.
+    let reads = READ_GUARDS.get();
+    let checks = super::VIEW_CHECKS.get();
+    for _ in 0..32 {
+        assert!(store.resume_history_upload(&mut upload).unwrap());
+    }
+    assert_eq!(super::VIEW_CHECKS.get() - checks, 32);
+    assert_eq!(
+        READ_GUARDS.get() - reads,
+        64,
+        "one live validation and one binding check per unchanged resume"
+    );
     let mut rank = -1;
     let mut actual = Vec::new();
     for _ in 0..8 {
@@ -257,6 +352,8 @@ fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
             .unwrap();
         assert!(step.ready);
         assert_eq!((step.rows, step.edges, step.bytes), (0, 0, 0));
+        let reads = READ_GUARDS.get();
+        let checks = super::VIEW_CHECKS.get();
         let page = store
             .history_upload_id_page(
                 &upload,
@@ -267,6 +364,12 @@ fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
                 },
             )
             .unwrap();
+        assert_eq!(super::VIEW_CHECKS.get() - checks, 2);
+        assert_eq!(
+            READ_GUARDS.get() - reads,
+            3,
+            "one read for the live cursor and ranks between the two authority checks"
+        );
         actual.extend(page.ids);
         rank = page.next_rank;
         assert_eq!(
@@ -349,6 +452,33 @@ fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
         0,
         "direct terminal preparation must preserve cached read plans too"
     );
+    // The in-memory flag cannot vouch for incomplete or missing SQL work.
+    let key = upload.ready_selection_id().unwrap();
+    let first_page = || {
+        store.history_upload_id_page(
+            &upload,
+            -1,
+            IdPageBudget {
+                ids: 16,
+                examined: 64,
+            },
+        )
+    };
+    for sql in [
+        "UPDATE participant_work.participant_sync_export_work SET rank=-1 WHERE view=?1",
+        "DELETE FROM participant_work.participant_sync_export_work WHERE view=?1",
+    ] {
+        database
+            .selection_work_transaction(|c| {
+                assert_eq!(c.execute(sql, [key.as_slice()])?, 1);
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            first_page().is_err(),
+            "a damaged export must not publish IDs"
+        );
+    }
     // Ready is a work fact, never permission to bypass current authority.
     node.privacy.generation.fetch_add(1, Ordering::SeqCst);
     assert!(matches!(
@@ -555,7 +685,14 @@ fn participant_history_upload_id_pages_are_bodyless_and_exact_fetch_is_budgeted(
         Some(event)
     );
     assert_eq!(counts().0 - before.0, 1);
-    node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+    let prepared = store.prepare_history_upload_event(&upload, page.ids[0], 65536, |selected| {
+        assert!(node.log.try_lock().is_ok());
+        assert!(upload.view.preparation.try_lock().is_ok());
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        selected.id
+    });
+    assert!(matches!(prepared, Err(LogError::StaleCursor)));
+    assert_eq!(counts().0 - before.0, 2);
     let before_stale = counts();
     assert!(matches!(
         store.history_upload_event(&upload, page.ids[0], 65536),
@@ -1499,7 +1636,15 @@ async fn ready_history_upload_owner_retirement_reuses_exact_principal_selection(
         Some(captured),
         "fresh adapter must observe the exact same full-principal source"
     );
+    use crate::storage::database::observations::READ_GUARDS;
+    let checks = VIEW_CHECKS.get();
+    let reads = READ_GUARDS.get();
     let upload = store.open_history_upload(&conversation).unwrap();
+    assert_eq!(
+        (VIEW_CHECKS.get() - checks, READ_GUARDS.get() - reads),
+        (1, 6),
+        "validate the retained participant and logical order together after checkout"
+    );
     let prepared_rows = prepare_upload(&store, &upload);
     assert_eq!(collect_ids(&store, &upload), expected);
     let written = database
@@ -1707,6 +1852,136 @@ async fn history_retention_fixture() -> (
 }
 
 #[tokio::test]
+async fn history_publication_extension_rejects_a_stamp_from_a_racing_append() {
+    use crate::storage::database::observations::READ_GUARDS;
+
+    let (_directory, node, peer, conversation) = history_retention_fixture().await;
+    let owner = node.sync_store(&peer.public());
+    let store = owner.lock().unwrap();
+    let mut upload = store.open_history_upload(&conversation).unwrap();
+    prepare_upload(&store, &upload);
+    let id = upload.ready_selection_id().unwrap();
+    for racing in [false, true] {
+        node.append_event(conversation, EventKind::Message, vec![1])
+            .unwrap();
+        let before = store
+            .publication_observation(&conversation, None)
+            .unwrap()
+            .unwrap();
+        let stamp = before.stamp.clone();
+        if racing {
+            // The order can still extend, but the earlier observation
+            // no longer names the cut that resume is about to open.
+            node.append_event(conversation, EventKind::Message, vec![2])
+                .unwrap();
+        }
+        assert!(store.resume_history_upload(&mut upload).unwrap());
+        let reads = READ_GUARDS.get();
+        upload.bind_extended_publication(before);
+        assert_eq!(READ_GUARDS.get(), reads);
+        assert!(upload.reusable_history_selection(&stamp).is_none());
+        prepare_upload(&store, &upload);
+        assert_eq!(upload.ready_selection_id(), Some(id));
+        assert_eq!(
+            upload.reusable_history_selection(&stamp),
+            (!racing).then_some(id)
+        );
+    }
+    store.retain_history_upload(upload).unwrap();
+    let fresh = store.open_history_upload(&conversation).unwrap();
+    assert!(!fresh.preparation_progress().2);
+}
+
+#[tokio::test]
+async fn ready_history_retention_rechecks_only_unrelated_device_refreshes() {
+    use crate::storage::database::observations::READ_GUARDS;
+
+    let (directory, node, peer, conversation) = history_retention_fixture().await;
+    node.configure_privacy(
+        directory.path(),
+        "pw",
+        &node.own_group_proof(),
+        std::sync::Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
+    )
+    .unwrap();
+    let other = DeviceIdentity::generate();
+    let account = Account::generate();
+    let refresh = |i| {
+        let proof = Announce::new_with_account(&other, &account, format!("Device {i}"), 7);
+        node.remember_peer(&proof.public(), Some(&proof), "127.0.0.2".parse().unwrap())
+            .unwrap();
+    };
+    refresh(0);
+    let owner = node.sync_store(&peer.public());
+    let store = owner.lock().unwrap();
+    let ids = |upload: &HistoryUpload| {
+        store
+            .history_upload_id_page(
+                upload,
+                -1,
+                IdPageBudget {
+                    ids: 64,
+                    examined: 64,
+                },
+            )
+            .unwrap()
+            .ids
+    };
+    let mut upload = store.open_history_upload(&conversation).unwrap();
+    prepare_upload(&store, &upload);
+    let expected = ids(&upload);
+    assert!(expected.len() >= 5);
+    let database = node.storage.database();
+    let selection = upload.ready_selection_id().unwrap();
+    let mut last = store.history_sync_stamp(&conversation).unwrap().unwrap();
+    let mut costs = Vec::new();
+    for turn in 0..=8 {
+        // The directory can change while an upload is still owned or after
+        // the last reader has retired it to the shared selection cache.
+        if turn % 2 == 1 {
+            refresh(turn);
+        }
+        store.retain_history_upload(upload).unwrap();
+        if turn > 0 && turn % 2 == 0 {
+            refresh(turn);
+        }
+        let current = store.history_sync_stamp(&conversation).unwrap().unwrap();
+        assert_eq!(last != current, turn > 0, "observe every signed update");
+        let (checks, reads, writes) = (
+            VIEW_CHECKS.get(),
+            READ_GUARDS.get(),
+            database.successful_write_commits(),
+        );
+        upload = store.open_history_upload(&conversation).unwrap();
+        let checkout = (VIEW_CHECKS.get() - checks, READ_GUARDS.get() - reads);
+        let rows = prepare_upload(&store, &upload);
+        costs.push((
+            checkout,
+            rows,
+            READ_GUARDS.get() - reads,
+            database.successful_write_commits() - writes,
+        ));
+        assert_eq!(ids(&upload), expected);
+        assert_eq!(upload.reusable_history_selection(&current), Some(selection));
+        if turn > 0 {
+            assert!(upload.reusable_history_selection(&last).is_none());
+        }
+        last = current;
+    }
+    assert_eq!(
+        costs,
+        vec![((1, 6), 0, 9, 0); 9],
+        "keep both checkout stamps and live validation without rebuilding rows"
+    );
+    store.retain_history_upload(upload).unwrap();
+    for i in 9..=41 {
+        refresh(i);
+    }
+    let missing = store.open_history_upload(&conversation).unwrap();
+    assert!(!missing.preparation_progress().2, "a journal gap must miss");
+}
+
+#[tokio::test]
 async fn ready_history_retention_scopes_modes_purpose_and_cancelled_checkout() {
     let (_directory, node, peer, conversation) = history_retention_fixture().await;
     let owner = node.sync_store(&peer.public());
@@ -1775,12 +2050,20 @@ async fn ready_history_retention_revalidates_append_leave_and_physical_erase() {
     for mutation in ["append", "leave", "erase"] {
         let (_directory, node, peer, conversation) = history_retention_fixture().await;
         let owner = node.sync_store(&peer.public());
-        {
+        let parked = {
             let store = owner.lock().unwrap();
             let upload = store.open_history_upload(&conversation).unwrap();
+            let interrupted = store.open_history_upload(&conversation).unwrap();
             prepare_upload(&store, &upload);
+            prepare_upload(&store, &interrupted);
+            let id = interrupted.ready_selection_id().unwrap();
             store.retain_history_upload(upload).unwrap();
-        }
+            store
+                .retain_history_upload_for(interrupted, Some(id))
+                .unwrap();
+            assert_eq!(node.prepared_sync_views.lock().unwrap().len(), 2);
+            id
+        };
         let new_message = match mutation {
             "append" => Some(
                 node.enqueue_channel_message_reply_expiring_if(
@@ -1835,6 +2118,14 @@ async fn ready_history_retention_revalidates_append_leave_and_physical_erase() {
         };
         let store = owner.lock().unwrap();
         let fresh = store.open_history_upload(&conversation).unwrap();
+        let resumed = store
+            .open_history_upload_for(&conversation, Some(parked))
+            .unwrap();
+        assert!(
+            !resumed.preparation_progress().2,
+            "mutation={mutation}: an interrupted view cannot inherit a changed cut"
+        );
+        drop(resumed);
         assert!(
             !fresh.preparation_progress().2,
             "mutation={mutation}: stale plan must not be reused"

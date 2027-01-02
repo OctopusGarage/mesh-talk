@@ -130,26 +130,18 @@ fn archived_channel_summaries(
     checkpoints: &super::channel::checkpoint::ChannelCheckpointStore,
 ) -> Result<Vec<ChannelSummary>, LogError> {
     let mut summaries = Vec::new();
-    let mut after = None;
-    loop {
-        let page = checkpoints.metadata_page(after, false)?;
-        if page.is_empty() {
-            break;
-        }
-        for state in page {
-            after = Some(state.id());
-            summaries.push(ChannelSummary {
-                id: state.id(),
-                name: state.name().to_string(),
-                member_count: state.members().len(),
-                owner: state.owner().to_string(),
-                archived: true,
-                dissolved: state.is_dissolved(),
-                left: false,
-                pending_invite: false,
-            });
-        }
-    }
+    checkpoints.visit_archived_metadata(|state| {
+        summaries.push(ChannelSummary {
+            id: state.id(),
+            name: state.name().to_string(),
+            member_count: state.members().len(),
+            owner: state.owner().to_string(),
+            archived: true,
+            dissolved: state.is_dissolved(),
+            left: false,
+            pending_invite: false,
+        });
+    })?;
     Ok(summaries)
 }
 
@@ -353,6 +345,9 @@ pub struct Node {
     pub(in crate::node) account_control_dispatch_test_hook:
         Mutex<Option<Arc<super::account_session::AccountControlDispatchTestHook>>>,
     #[cfg(test)]
+    pub(in crate::node) account_history_start_gate:
+        Mutex<Option<(PublicIdentity, tokio::sync::oneshot::Receiver<()>)>>,
+    #[cfg(test)]
     pub(in crate::node) account_client_test_hook:
         Mutex<Option<Arc<super::account_session::AccountClientTestHook>>>,
     #[cfg(test)]
@@ -476,6 +471,8 @@ pub struct Node {
     pub(in crate::node) channel_checkpoints: super::channel::checkpoint::ChannelCheckpointStore,
     /// Last confirmed durable holders of our own channel events.
     pub(in crate::node) public_profile_document_revision: std::sync::atomic::AtomicU64,
+    // Scheduling revisions only. Live readers still verify the selected documents.
+    pub(in crate::node) group_authority_document_revision: std::sync::atomic::AtomicU64,
     pub(in crate::node) channel_custody_document_revision: std::sync::atomic::AtomicU64,
     pub(super) live_mailbox_turns: super::channels::LiveMailboxTurns,
     pub(in crate::node) channel_custody: Mutex<ChannelCustodyStore>,
@@ -484,6 +481,7 @@ pub struct Node {
     pub(in crate::node) file_incoming: super::runtime_delivery::HostPayload<ReceivedFile>,
     pub(in crate::node) files: Mutex<IndexedFileBook>,
     pub(in crate::node) manifest_scopes: super::filebook::scopes::IndexedManifestScopes,
+    pub(super) assistance_activity: super::network_cost::Activity,
     pub(super) group_file_sharing: super::network_cost::GroupFileSharingPolicy,
     /// Coalesced hint for the durable download work owned by `files`.
     pub(in crate::node) file_pull_notify: tokio::sync::Notify,
@@ -491,16 +489,21 @@ pub struct Node {
     pub(in crate::node) group_file_notify: tokio::sync::Notify,
     pub(in crate::node) file_pull_cursor: std::sync::atomic::AtomicUsize,
     pub(in crate::node) file_pull_gate: tokio::sync::Mutex<()>,
+    pub(in crate::node) file_source_retries: Mutex<super::serving::FileSourceRetries>,
     pub(in crate::node) file_download_slots: tokio::sync::Semaphore,
-    pub(in crate::node) file_download_demand: tokio::sync::watch::Sender<u64>,
+    pub(in crate::node) file_download_demand:
+        tokio::sync::watch::Sender<super::serving::FileDownloadDemand>,
     pub(super) group_file_delivery: super::group_file_delivery::GroupFileDelivery,
     /// Hint from actual relay replies. Kept only for this installed runtime.
     pub(super) attachment_relay_notices: Mutex<super::files::AttachmentRelayNotices>,
     pub(in crate::node) relay_retry_after: Mutex<HashMap<String, std::time::Instant>>,
+    pub(in crate::node) covered_mailbox_groups:
+        Mutex<Option<super::group_file_delivery::CoveredMailboxGroups>>,
     pub(in crate::node) relay_drain_cursor: Mutex<HashMap<String, usize>>,
     pub(in crate::node) ui_changes: super::ui_state::UiChanges,
     pub(in crate::node) file_changes: tokio::sync::watch::Sender<u64>,
-    pub(in crate::node) group_file_changes: tokio::sync::watch::Sender<u64>,
+    pub(in crate::node) group_file_changes:
+        tokio::sync::watch::Sender<super::ui_state::GroupFileChanges>,
     /// Encrypted, account-local attachment receive preferences and exact offer decisions.
     pub(in crate::node) attachment_consent:
         Mutex<super::attachment_consent::IndexedAttachmentConsent>,
@@ -1465,6 +1468,8 @@ impl Node {
             #[cfg(test)]
             account_control_dispatch_test_hook: Mutex::new(None),
             #[cfg(test)]
+            account_history_start_gate: Mutex::new(None),
+            #[cfg(test)]
             account_client_test_hook: Mutex::new(None),
             #[cfg(test)]
             account_document_read_test_hook: Mutex::new(None),
@@ -1546,6 +1551,7 @@ impl Node {
             channel_senders: Mutex::new(channel_senders),
             channel_checkpoints,
             public_profile_document_revision: Default::default(),
+            group_authority_document_revision: Default::default(),
             channel_custody_document_revision: Default::default(),
             live_mailbox_turns: Default::default(),
             channel_custody: Mutex::new(channel_custody),
@@ -1560,20 +1566,29 @@ impl Node {
             file_incoming,
             files: Mutex::new(files),
             manifest_scopes,
+            assistance_activity: Default::default(),
             group_file_sharing: Default::default(),
             file_pull_notify: tokio::sync::Notify::new(),
             group_file_notify: tokio::sync::Notify::new(),
             file_pull_cursor: std::sync::atomic::AtomicUsize::new(0),
             file_pull_gate: tokio::sync::Mutex::new(()),
+            file_source_retries: Mutex::new(
+                super::serving::FileSourceRetries::with_failure_ceiling(
+                    std::time::Duration::from_secs(
+                        super::participant_runtime::FILE_REPAIR_INTERVAL_SECS,
+                    ),
+                ),
+            ),
             file_download_slots: tokio::sync::Semaphore::new(super::serving::DOWNLOAD_SLOTS),
-            file_download_demand: tokio::sync::watch::channel(0).0,
+            file_download_demand: tokio::sync::watch::channel(Default::default()).0,
             group_file_delivery: Default::default(),
             attachment_relay_notices: Default::default(),
             relay_retry_after: Mutex::new(HashMap::new()),
+            covered_mailbox_groups: Mutex::new(None),
             relay_drain_cursor: Mutex::new(HashMap::new()),
             ui_changes,
             file_changes: tokio::sync::watch::channel(0).0,
-            group_file_changes: tokio::sync::watch::channel(0).0,
+            group_file_changes: tokio::sync::watch::channel(Default::default()).0,
             attachment_consent: Mutex::new(attachment_consent),
             export_lock: Mutex::new(()),
             file_consent: Mutex::new(file_consent),
@@ -1590,7 +1605,10 @@ impl Node {
             delivery_observations: Mutex::new(Default::default()),
             outgoing_file_acks: Mutex::new(HashMap::new()),
             outgoing_file_consents: Mutex::new(HashMap::new()),
-            channel_changes: tokio::sync::broadcast::channel(256).0,
+            channel_changes: tokio::sync::broadcast::channel(
+                super::channels::CHANNEL_CHANGE_CAPACITY,
+            )
+            .0,
             channel_recovery_retries: Mutex::new(super::channels::recovery_retries()),
             channel_recovery_pending: Mutex::default(),
             join_history_work: Mutex::new(Default::default()),
@@ -1818,6 +1836,57 @@ impl Node {
         self.account_profiles.avatar(account_id)
     }
 
+    fn additional_channel_inventory(
+        &self,
+        covered: &HashSet<ConversationId>,
+    ) -> impl Iterator<Item = (ConversationId, super::GroupInventoryReference)> {
+        self.group_inventory_references_excluding_local(covered)
+            .into_values()
+            .filter_map(move |reference| {
+                let mut bytes = [0; 32];
+                hex::decode_to_slice(&reference.channel_id, &mut bytes).ok()?;
+                let id = ConversationId::new(bytes);
+                (!covered.contains(&id)).then_some((id, reference))
+            })
+    }
+
+    /// Same visible order as list_channels, without projecting member counts
+    /// or looking up names. An ID is only a candidate for live maintenance.
+    pub(super) fn listed_channel_ids(&self) -> Result<Vec<ConversationId>, NodeError> {
+        let book = self.channels.lock().expect("channels mutex not poisoned");
+        let local: Vec<_> = book
+            .channel_ids()
+            .into_iter()
+            .filter_map(|id| book.state(&id).map(|s| (id, s.is_dissolved())))
+            .collect();
+        drop(book);
+        let mut covered = HashSet::with_capacity(local.len());
+        let mut by_id = std::collections::BTreeMap::new();
+        for (id, dissolved) in local {
+            covered.insert(id);
+            by_id.insert(*id.as_bytes(), dissolved);
+        }
+        // A verified archive already supplies an ordinary ID even when a
+        // sibling's display document is missing. For a temporary archive that
+        // document may change dissolution, so retain its live visibility check.
+        self.channel_checkpoints.visit_archived_metadata(|state| {
+            let id = state.id();
+            by_id.entry(*id.as_bytes()).or_insert(state.is_dissolved());
+            if !super::temporary::marked(id) {
+                covered.insert(id);
+            }
+        })?;
+        for (id, reference) in self.additional_channel_inventory(&covered) {
+            by_id.insert(*id.as_bytes(), reference.dissolved);
+        }
+        Ok(
+            self.visible_channel_rows(by_id.into_iter().map(|(bytes, dissolved)| {
+                let id = ConversationId::new(bytes);
+                (id, dissolved, id)
+            }))?,
+        )
+    }
+
     /// Summaries of all channels this node is a member of.
     pub fn list_channels(&self) -> Result<Vec<ChannelSummary>, NodeError> {
         let book = self.channels.lock().expect("channels mutex not poisoned");
@@ -1856,42 +1925,22 @@ impl Node {
             .into_iter()
             .map(|channel| (*channel.id.as_bytes(), channel))
             .collect();
-        for reference in self
-            .group_inventory_references_excluding_local(&local_ids)
-            .into_values()
-        {
-            let Ok(bytes) = hex::decode(&reference.channel_id) else {
-                continue;
-            };
-            let Ok(bytes) = <[u8; 32]>::try_from(bytes) else {
-                continue;
-            };
-            let id = ConversationId::new(bytes);
-            if !local_ids.contains(&id) {
-                by_id.insert(
-                    bytes,
-                    ChannelSummary {
-                        id,
-                        name: reference.name,
-                        member_count: reference.member_count,
-                        owner: reference.owner,
-                        archived: true,
-                        dissolved: reference.dissolved,
-                        left: reference.left,
-                        pending_invite: reference.pending_invite,
-                    },
-                );
-            }
+        for (id, reference) in self.additional_channel_inventory(&local_ids) {
+            by_id.insert(
+                *id.as_bytes(),
+                ChannelSummary {
+                    id,
+                    name: reference.name,
+                    member_count: reference.member_count,
+                    owner: reference.owner,
+                    archived: true,
+                    dissolved: reference.dissolved,
+                    left: reference.left,
+                    pending_invite: reference.pending_invite,
+                },
+            );
         }
-        let mut visible = Vec::with_capacity(by_id.len());
-        for channel in by_id.into_values() {
-            if !super::temporary::marked(channel.id)
-                || (!channel.dissolved && !self.temporary_hidden(channel.id)?)
-            {
-                visible.push(channel);
-            }
-        }
-        Ok(visible)
+        Ok(self.visible_channel_rows(by_id.into_values().map(|row| (row.id, row.dissolved, row)))?)
     }
 
     /// Owner account authority from the validated group projection.

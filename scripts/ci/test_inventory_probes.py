@@ -39,7 +39,7 @@ with (root / "calls.jsonl").open("a") as output:
 if args == ["+nightly", "fuzz", "list"]:
     print(state["inventory"])
     sys.exit(state.get("list_status", 0))
-if args[:2] == ["+nightly", "metadata"]:
+if args[:2] == ["+nightly", "metadata"] or args[:1] == ["metadata"]:
     sys.exit(state.get("metadata_status", 0))
 if state.get("fail_target") == args[5]:
     sys.exit(77)
@@ -56,6 +56,21 @@ if state.get("fail_target") == args[5]:
         self.assertEqual(calls[0], ["+nightly", "fuzz", "list"])
         self.assertEqual(calls[1], ["+nightly", "metadata", "--locked", "--format-version", "1", "--manifest-path", str(self.manifest), "--filter-platform", "x86_64-unknown-linux-gnu"])
         self.assertEqual(calls[2:], [["+nightly", "fuzz", "run", "--target", "x86_64-unknown-linux-gnu", name, "--", "-max_total_time=120", "-rss_limit_mb=4096"] for name in self.expected])
+
+    def test_health_only_resolves_the_linux_lock_and_propagates_staleness(self):
+        for status in (0, 101):
+            self.state.write_text(json.dumps({"metadata_status": status}), encoding="utf-8")
+            cargo = (sys.executable, str(self.fake))
+            if status:
+                with self.assertRaises(subprocess.CalledProcessError) as caught:
+                    self.owner.check_lock(self.manifest, cargo)
+                self.assertEqual(caught.exception.returncode, status)
+            else:
+                self.owner.check_lock(self.manifest, cargo)
+        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        self.assertEqual(calls, [["metadata", "--locked", "--format-version", "1",
+                                  "--manifest-path", str(self.manifest), "--filter-platform",
+                                  "x86_64-unknown-linux-gnu"]] * 2)
 
     def test_failed_discovery_cannot_succeed_even_with_complete_stdout(self):
         with self.assertRaises(subprocess.CalledProcessError):

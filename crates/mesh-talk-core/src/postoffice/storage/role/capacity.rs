@@ -135,6 +135,32 @@ impl IndexedRelayState {
         )?;
         Ok(())
     }
+    // A refused deposit only needs enough room for that admission. Preserve
+    // the established low watermark for independent file-reserve pressure.
+    pub(super) fn drain_satisfied_on(
+        &self,
+        c: &Connection,
+        reserved: u64,
+    ) -> Result<bool, LogError> {
+        let charge = self.repository.domain_charge_on(c)?;
+        let target: Option<u64> = c
+            .query_row(
+                "SELECT cost FROM relay_pressure_target WHERE singleton=1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(cost) = target {
+            return Ok(!self.limits.needs_drain(charge, reserved)
+                && self
+                    .limits
+                    .admission
+                    .admit(charge.event_count, charge.estimated_bytes, cost)
+                    .map_err(|_| LogError::RepositoryCounterExhausted)?
+                    == Admission::Accept);
+        }
+        Ok(self.limits.at_base(charge, reserved))
+    }
     pub(super) fn capacity_gate_on(
         &self,
         c: &Connection,
@@ -179,6 +205,8 @@ impl IndexedRelayState {
             Admission::Accept => Ok(AppendGate::Accept),
             Admission::Backpressure => {
                 self.request_drain_on(c)?;
+                c.execute("INSERT INTO relay_pressure_target(singleton,cost) VALUES(1,?1)
+                    ON CONFLICT(singleton) DO UPDATE SET cost=excluded.cost WHERE excluded.cost>cost",[cost])?;
                 fault_cut(c, "drain")?;
                 Ok(AppendGate::Block(RelayBlock::Backpressure))
             }

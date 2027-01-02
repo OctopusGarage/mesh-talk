@@ -159,8 +159,8 @@ manifest means **no trusted federation peers**.
 
 ## Boot services
 
-The [macOS installer](post-office-macos-service.md) accepts
-`--federation-config PATH`; the [Windows installer](post-office-windows-service.md)
+The [macOS installer](../operations/post-office-macos-service.md) accepts
+`--federation-config PATH`; the [Windows installer](../operations/post-office-windows-service.md)
 accepts `-FederationConfig PATH`. Both validate the file with the supplied current
 binary before installation changes, copy it into persistent service data as
 `federation.conf`, and pass its absolute path to the boot service. This permits
@@ -324,6 +324,51 @@ transaction, expiry and shutdown semantics. Functional fast-KDF tests and Unix
 joined-stop tests do not establish production unlock performance, native Windows
 hard-stop recovery or physical-network discovery acceptance.
 
+### Verify the indexed office budget
+
+Check the staged `mesh-talk-node --help` for `indexed_mib=512` or
+`indexed_mib=1024` before replacing a managed office. Compare it with the
+intended [capacity](../performance-requirements.md#headless-post-office-nodes)
+and with the last deployment. An unset build variable selects 512 even
+on a previously expanded office. Confirm the same value in the managed
+`operation=relay_budget` line after the new listening record. The service
+reader reports `indexedMiB` per run. A missing value leaves the budget
+unknown. File size includes indexes, free pages and other data.
+
+Before stopping a managed office, check the exact staged executable on its
+target platform. This includes direct replacements outside the installers.
+Match the live process, listener and service start. Supply the previous and
+active log text in order for that host and the successful staged `--help`
+output as two strings on standard input. For example, given private captures
+in `$service` and `$help` on the deployment machine, run from the repository
+root with pipeline error checking enabled.
+
+```bash
+node -e 'const read = p => require("node:fs").readFileSync(p, "utf8")
+  console.log(JSON.stringify({service: read(process.argv[1]), help: read(process.argv[2])}))' \
+  "$service" "$help" | node scripts/diagnostics/relay-review.mjs upgrade
+```
+
+The command exits unsuccessfully on a mismatch or ambiguous evidence.
+Compare its `start` with the running service. If a record rotated away or
+the office predates budget reporting, check the installed executable and
+deployment configuration directly. Preserve the existing budget on routine
+updates. For an intentional capacity change, supply the intended value
+(`upgrade 512` or `upgrade 1024`). The selected budget must still match the
+staged build. Verify its digest at replacement, then confirm a fresh
+listening record and the new process's budget before continuing to another
+office. Remove temporary captures after verification.
+
+The next inventory can still find a mismatch when another office holds
+an [evicted envelope](#ciphertext-eviction). A completed mailbox exchange
+counts a comparison. While the local eviction marker is live, that ID
+cannot regain custody here, even after capacity recovers. Other IDs
+can transfer after any pending mailbox cleanup. Expect zero mismatches
+only when the retained sets agree. Compare pressure selections, actual
+appends and client epoch changes.
+Check the count limit and plaintext reservations as well as ciphertext
+headroom. Preserve delivery and expiry checks during recovery.
+
 ### Opt-in ingestion observation
 
 `MESH_TALK_TRACE_WORK=1` enables five fixed per-office cumulative counters:
@@ -351,6 +396,12 @@ legacy sessions (`fresh`, `reused`, `legacy`). Checkout or a failed round
 does not count. Committed TTL and pressure selections (`expired`, `pressure`)
 count scopes entering cleanup. Completed retirements (`retired`) can include
 work resumed after restart. These counts do not measure physical disk I/O.
+
+The `service` reader reports `activity.first`, `activity.last` and
+`activity.delta` separately for each process. Require the observed
+`delta.seconds` to cover the intended interval. An unknown start, a single
+snapshot, regressing counters or malformed samples leave the delta unknown.
+Use the first sample to examine startup separately.
 
 Enabled counters remain process-local until exit. The existing synchronous
 sink receives only scalar totals outside storage guards. The bounded mode
@@ -412,6 +463,34 @@ view still checks the commit and cached digests transactionally. Neither side
 may replace the offered stamps for the final equality check. A later round
 must confirm convergence.
 
+For a full inventory, a mailbox can receive an append after the view opens
+and before its page is selected. Keep the original commit boundary. In the
+selecting transaction, verify a contiguous append sequence of at most 16
+commits, including new and nonfederated mailboxes. Require the same change
+in source revision, unchanged visibility and unchanged expiry cutoff. Each
+append advances its mailbox revision once. Count repeated IDs separately
+and use only a prepared digest with the exact earlier revision and the
+current destructive epoch. Exclude mailboxes created after the boundary.
+An overwritten or missing digest, a larger gap or a failed check requires a
+fresh comparison. Neither endpoint may certify equality from an earlier
+digest. A scheduled V6 requester keeps a paced follow-up after the ACK.
+
+For short attachments the legacy first-seen field encodes the fixed expiry
+minus the ordinary retention period. Validate it on receipt and when reading
+the staged page. Preserve the real local admission time during both ingest
+and origin correction. Equal inventories must preserve their visibility
+epoch. Earlier genuine origins on ordinary mailboxes still invalidate the
+sent view.
+
+Maintenance finishes one retirement at a time. The local inventory omits
+that mailbox while a peer can still advertise it. Keep the ID observed
+during origin correction for this exchange only. Count it as a mismatch,
+omit the local request that would fail during reclamation and continue
+with other mailboxes. Preserve a full batch's continuation and withhold
+equality. A lone retiring mailbox waits for the next ordinary refresh.
+Every new exchange checks current eligibility again. A retirement that
+starts after selection still invalidates the view or the network operation.
+
 Negotiated V6 federation permits sequential inventory rounds on a bounded set
 of authenticated connections. Active and retained outbound federation work share
 eight slots. A socket expires after 60 idle seconds, five minutes of total life,
@@ -449,6 +528,172 @@ retention and eligibility in the owning transaction.
 Resource regressions measure actual SQLite row/page mutations and unchanged
 expiry/media selection work, separately from native release CPU, RSS, disk and
 network measurements. Functional delivery alone does not certify idle efficiency.
+
+### Directed live handoff
+
+Each participant keeps its own observations per verified device. Direct
+multicast, routed discovery and office introductions have different
+lifetimes. Prefer an authenticated LAN endpoint when reachable. Keep the
+observing office, origin distance where known, recent dial cost and retry
+state separate. A nearby office is useful only for the destination it can
+reach. Presence neither authenticates a new next hop nor authorizes mail.
+Never publish LAN addresses or a global account-to-mailbox map.
+
+Each participant has its own view of a route.
+
+| Observer | Evidence available locally | Limit |
+| --- | --- | --- |
+| Sending device | The [roster](../../crates/mesh-talk-core/src/discovery/roster.rs) retains independent endpoint sources and deadlines. [Relay selection](../../crates/mesh-talk-core/src/node/postbox.rs) can use an introducing office, its reported distance, recent cost, retry state and user preference. | These observations say nothing about another device's current path. |
+| Forwarding office | The [federation scheduler](../../crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs) can use an active local export or probe a bounded path through authenticated neighbours for one opaque mailbox. | A bidirectional mailbox can carry replies in either direction. An accepted transfer cannot identify the destination device, prove it is online or establish the shortest path. |
+| Public office | A currently authenticated subscription identifies an eligible receiving session for a mailbox. | A successful socket write establishes neither a durable receipt nor a route back through a particular LAN office. |
+
+The [live handoff](#directed-live-handoff) validates a path to an active
+exporter or to a relay with evidence of local participation. A destination device may have several routes and an authorized
+exporter may serve either direction of a conversation. Per-device path
+selection needs separate expiring, withdrawable destination evidence.
+Test a cold route, a failed preferred outlet, a cyclic topology and devices
+on different networks. Verify each live handoff independently of inventory
+repair and the final recipient copy.
+
+A certified sibling is a candidate to carry the account's own traffic.
+The phone already evaluates the paired gateway and other authorized
+signed-in desktops independently. Use the available gateway after its
+device proof, subject to withdrawal, local access and the device's sync
+settings. An asleep or unreachable sibling must not block office delivery.
+A desktop offering custody to other accounts has a second, optional role.
+The existing [client mailbox](../network-design-reference.md#client-mailboxes)
+accepts LAN deposits for a named sender, helper and recipient under a
+time-limited grant. Its relay-specific ciphertext and grant cannot be
+republished to the federation. Full service currently uses a dedicated
+office with a separate identity, storage and service grants. Embedding
+that service in the desktop would require explicit opt-in, separate
+limits, advertised availability, withdrawal on stop and a way to drain
+existing custody. Signing in alone never advertises that service.
+
+A regular MTF3 locator is opaque and bidirectional. A new local append
+publishes a volatile locator and event ID after commit. A connected
+account or transit writer advertises its armed scopes locally only after
+inventory and export activation. Disconnection clears this hint. On
+restart, restore existing ungated export checkpoints in the signed
+inventory transaction, scoped to this upstream and principal. A phone
+activation cannot stand in for an ungated checkpoint. New scopes still
+capture the original exclusion boundary before advertising an outlet. A
+local exporter takes precedence for participant deposits. An authenticated
+upstream import starts a separate search for a participating LAN after
+its custody, echo exclusions and import cursor commit together. This
+includes encrypted replies and delivery proofs without inspecting their
+contents. A local exporter cannot terminate the return path.
+
+A participating relay has a current authenticated mailbox watch for that
+locator or a local deposit within 120 seconds. Retain only 256 recent
+locators in memory. Replace watched scopes on the next valid request and
+release them on disconnect. These observations authorize no new read,
+export or federation peer. Trusted peers learn that an office is a candidate
+for the opaque locator. They receive no device identity or address.
+After committing an export, each hop can prefer the authenticated
+neighbour that handed it the envelope when returning mail on the same
+locator. An intermediate office waits for the downstream acceptance
+of that exact ID. A terminal office can also learn on the one-time
+promotion of a recently repaired row. Replaying an ordinary duplicate
+cannot refresh the preference. Never learn from a claimed path prefix,
+an inbound connection's source port or an uncommitted probe.
+
+The preference expires after 120 seconds. Resolve it against eligible
+outgoing routes, exclude visited or busy peers and respect address and
+directional backoff. A miss can retire the observed preference without
+discarding a newer handoff. Recheck trust and terminal participation on
+each probe. Independent offices can serve the same locator, so this is
+a local ranking hint, never a recipient binding.
+
+For either direction the scheduler has two attempts to reach a recently
+observed or successful neighbour. Prefer a free
+neighbour and the last successful handoff for the exact locator. Recent
+discovery permits a handshake before inventory succeeds. It grants no
+access to a locator. Two outbound slots serve distinct neighbours and
+mailboxes. Recheck local availability before a retry.
+
+When no usable route exists, retain the offer for at most 120 seconds
+from admission. The federation loop wakes on discovery, link completion
+or the first applicable route deadline. Waiting uses neither a connection
+nor an attempt. A different eligible neighbour can serve immediately on
+a transport failure. Reconsider the failed neighbour in that direction
+after one second, subject to the existing address backoff. Share this
+recovery opportunity across all mailboxes. A further transport failure
+within 120 seconds without a successful exchange in that direction
+defers that neighbour for 30 seconds. A definite answer, including a
+miss, clears its transport penalty. An explicit negative reply still
+excludes that neighbour for the rest of this offer. No offer gains a
+third attempt.
+
+When offers are queued, alternate the oldest and newest eligible IDs.
+Keep retries in original admission order. A failed recent offer cannot
+claim the next oldest turn by retrying. Recheck the destination, busy
+mailbox, neighbour and deadlines in either order. This only changes
+expedited transfer order. With all 64 positions occupied, evict the
+oldest parked hint first. If a transfer is running and no hint is parked,
+a fresh hint can replace the newest waiting first attempt. Preserve
+in-flight work. If neither option is available, stop consuming arrivals
+until the next dispatch opportunity.
+Discarding an offer never removes custody or changes a repair cursor.
+An inventory cursor retry does not block this operation. A cold cache
+cannot determine a global shortest path.
+
+On a fresh authenticated Noise channel require the existing mutual
+membership proof or peer pin. Negotiate `MTFL1Q` for an exporter or
+`MTFL1D` for a participant. Wait for `MTFL1S` before sending the 32-byte
+scope. Keep the destination class through every probe, learned route
+and transport cooldown. A legacy peer can decline a return probe before
+scope disclosure. Authorized inventory repair remains available.
+A peer with the requested evidence answers `MTFL1R`.
+A miss returns `MTFL1N`. With no local outlet, a capable office can
+instead send `MTFL2Q` to request a path prefix. A legacy caller closes
+on an unexpected answer. A legacy responder can still terminate a path.
+
+The caller returns one byte of remaining probe credit (1 to 7) followed
+by the ordered 32-byte office signing keys up to itself. Authenticate the
+last key on this connection, exclude self and repeated keys and limit the
+complete path to six offices. Each intermediary tries at most two recent
+authenticated neighbours. Reserve a second attempt when possible and
+charge delegated credits even if a peer stalls. A successful probe returns
+`MTFL2R` and the complete path. Check the exact prefix including the
+queried neighbour. Only the adjacent peer is authenticated by this link.
+The suffix is a routing hint and cannot authorize a new peer. Federation
+members on the path see office identifiers and the opaque mailbox. They
+do not receive a device directory or LAN endpoints.
+
+Only after the probe succeeds, send the earliest eight-byte big-endian
+origin in seconds and one signed opaque envelope. Verify the scope and
+use ordinary storage admission at each hop. Preserve the earliest known
+origin when forwarding. Recheck the requested terminal evidence before accepting the envelope. Return `MTFL1A`
+and the exact ID only after downstream acceptance. A missed reply can
+leave an authorized duplicate. Bulk history commits wake eligible local
+exporters through the coalesced change watch, leaving the exact-ID ring
+available to live senders. If repair wins the race to store an ID,
+the terminal exporter may spend one recent repair hint after verifying
+the directed offer and current custody. The hint grants no access and
+cannot trigger a second search. Keep at most 64 IDs for use within
+120 seconds. Eviction leaves ordinary cursor recovery in charge.
+Mailbox-specific WebSocket reads and exact
+uploads get the first expedited turn. Alternate these with ordinary
+cursor work. One failed exact upload can retry after the mailbox backoff.
+Permission denial still requires a fresh inventory. Authorized inventory
+repair still covers old peers, congestion, misses and short-lived attachments.
+
+The public office may push contiguous ciphertext on an authenticated
+subscription immediately after commit. Its optional `ingress` field
+classifies the local write as `local`, `bridge`, `direct` or `transit`.
+This only describes the final write. The PWA verifies the envelope and
+checkpoint as usual and can run an urgent inbox read alongside a slow
+unrelated history read. One conversation has one background reader.
+A missing frame or a gap still uses cursor recovery.
+
+Only the existing upstream writer can publish to the public service.
+It rechecks its own permission, activation floor, exclusions, expiry and
+remote signature. An ahead-of-cursor success records a skip marker for
+that upstream and event only. Ordinary history visits every older row and
+consumes the marker, which is also reclaimed with the underlying event.
+A missed hint or failed push retains the ordinary scan. A custody reply
+never completes the recipient's delivery or read state.
 
 ## Failure behavior and verification
 
@@ -501,14 +746,28 @@ mailbox. An empty array enables no access. Use a `config.json` like this:
 {
   "port": 8878,
   "host": "office.local",
-  "origin": "https://chat.example",
+  "origin": "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev,https://octopusgarage.github.io",
   "request_account": "0123456789abcdef0123456789abcdef"
 }
 ```
 
 Set `host` to the machine’s lowercase mDNS name, such as `mac-mini.local`.
 Confirm the phone can resolve it on the intended Wi-Fi network. Specify the
-installed PWA’s exact HTTPS origin. Omit `ip`. The listener follows IPv4
+exact HTTPS origins of the installations that the office serves. For the
+Mesh Talk fleet keep both hosted origins above on every LAN office and on
+the shared public office. Retain existing authorized custom origins. Use
+comma separators without spaces, paths or wildcards. A self-hosted service
+should explicitly select its own trusted origins. An origin never grants
+account access. Each installed device still needs a valid enrollment.
+
+During a rolling update check each listener directly. Send a fresh challenge
+to `POST /v1/identity` with each hosted Origin. Require the same signed
+office identity and the matching single CORS origin for both. A lookalike
+origin must return 403 without an allow-origin header. Confirm the same TLS
+identity and the native service listeners before updating another node.
+Automatic fallback can otherwise hide an outdated listener.
+
+Omit `ip`. The listener follows IPv4
 address changes without a DNS lookup at startup, a service restart or new
 certificates. The OS advertises the hostname. A host rename needs a matching
 certificate and a new trust check.
@@ -740,7 +999,7 @@ They exclude the LAN bridge, recipient processing and display time.
 
 To also exercise the real bridge, supply `PWA_LIVE_OFFICE_URL` and
 `PWA_LIVE_OFFICE_OPERATOR` (file path) to the existing
-`PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e-pwa-enrollment.mjs`
+`PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e/pwa-enrollment.mjs`
 fixture. Its isolated native office grants one extra random mailbox. Only
 synthetic envelopes for this mailbox cross the public boundary. Browser chat
 and enrollment credentials remain inside the local test topology.
@@ -817,7 +1076,41 @@ An offline office can continue to accept an old credential until the notice
 arrives. Desktop gateway access and independent offices require separate
 revocation. Removing an account rule does not revoke individual credentials.
 
+### Address mail within one public office
+
+On the Worker or Node host, `DIRECT_ACCOUNTS` is an optional comma-separated
+list of two to eight distinct lowercase account signing keys. Keep it separate
+from transit principals. Each entry admits an account partition. Grant account
+access separately to both sides. Removing a direct entry also removes admission
+if the account has no independent entry in `ACCOUNT_KEYS`. Keep the direct
+list in the operator's deployment configuration across upgrades.
+
+A certified sender checks the challenge for `direct: 1` and signs
+`direct-v1:<account fingerprint><device signing key>:<envelope digest>`
+using 32, 64 and 64 lowercase hex characters respectively. This exposes
+destination routing metadata to the office. Use the original proof on older
+hosts. Preserve legacy clients, explicit mailbox grants and relay permissions.
+An authorized deposit keeps the sender's original custody record. The office
+can place the same ciphertext in the destination partition under its own
+current permission, revocation, quota and expiry checks. Copies cannot
+delegate account access or recursively forward. Repeated deposits reuse the
+event ID and the earlier deadline. Wake local readers and start the committed transit
+notification immediately, even if the destination partition is slow or
+returns a retryable error. A source receipt alone cannot establish
+that the second copy exists. Only a recipient confirmation proves delivery.
+
 ### Connect a signed-in desktop to a public mailbox
+
+For persistent per-installation settings use a regular `desktop-offices.json`
+file beside the desktop's `accounts` directory. Restrict writes to the owner.
+The environment setting below takes precedence. The file is optional and
+invalid files leave the desktop usable. Restart to apply a change.
+An optional `peer_accounts` array names up to twelve verified account
+fingerprints. At startup the profile's signed device bindings can fill
+remaining peer slots after explicit pins. An optional `prefer_direct: true`
+allows an approved public transfer alongside a LAN candidate in the existing
+custody race. Use the same account grants and device pins for either desktop
+or phone correspondents.
 
 Before starting the desktop, set `MESH_TALK_DESKTOP_OFFICES` to a JSON array
 of one to four routes, at most 64 KiB in total. Each route is an object.
@@ -875,6 +1168,32 @@ subscription. Notifications use the remaining proofs in wire order. HTTPS
 remains usable without a socket. The native office connector below owns
 its own checkpoints and bridge permissions.
 
+### Check public office usage
+
+Run `node scripts/diagnostics/public-office-usage.mjs` with
+`CLOUDFLARE_ACCOUNT_ID` and an analytics-readable `CLOUDFLARE_API_TOKEN`
+in the private process environment. This makes one read-only GraphQL request.
+The report covers all Workers and Durable Objects on the provider account.
+Keep credentials out of arguments and reports. No office grant is needed.
+
+Compare completed UTC minutes with the [Workers Free limits](https://developers.cloudflare.com/workers/platform/limits/)
+and [Durable Objects Free allowances](https://developers.cloudflare.com/durable-objects/platform/pricing/).
+Project only the remainder of the UTC day at the latest hour's rate, using
+at least ten completed minutes. The estimate counts each hibernation event
+as one twentieth of a request. Lifecycle events, other socket modes and
+[sampling](https://developers.cloudflare.com/durable-objects/observability/metrics-and-analytics/)
+can change the billable total. Use provider billing for actual charges.
+Exit 2 flags actual or projected use of at least 80 percent, recent 429 or
+503 responses, runtime limits or internal failures. Exit 1 means the
+measurement was unavailable. Do not substitute zero for missing analytics.
+
+To distinguish new mail, reads, challenges and presence traffic, compare
+these totals with the [bounded operation samples](../ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+The Worker counts completed handler calls, including internal calls.
+Socket counts and response classes overlap the action counts. Native retries
+are measured at the initiating relay. A second deposit alone cannot identify
+a retry or distinguish a receipt from another encrypted event.
+
 ### Connect a native office to an approved public mailbox
 
 A dedicated LAN office can own public mailbox import in its native process.
@@ -900,8 +1219,14 @@ WSS use CONNECT through 127.0.0.1 with the original office TLS identity
 and signing pin. There is no direct fallback on proxy failure. Other
 routes keep their own transport settings.
 
-Repeat `--office-upstream` with separate files for up to four public offices.
-Each requires a distinct pinned key and HTTPS origin. Fixed routes may
+Repeat `--office-upstream` with separate files for up to four routes.
+Distinct offices require distinct pins and HTTPS origins. Different accounts
+using discovery may share the same canonical origin and pinned key with
+identical CA and proxy settings. Give each its own grants, settings and
+inventory. Enable `federate_presence` on at most one of these routes.
+A live directory stream cannot transport a different account's mail.
+See the [proposed federation policy](../architecture/shared-client-office-architecture.md#proposed-authorization-for-federated-delivery)
+for the longer-term alternative to account bridges. Fixed routes may
 publish the same local mailbox to several offices for one account. An import
 from any office is excluded from every enabled export of that mailbox in
 the custody transaction. Later activations exclude existing mail. Each
@@ -954,6 +1279,125 @@ and revocation against an empty native profile. Set
 `PWA_TEST_UPSTREAM_PHONE=1` to verify the signed phone gate against the
 same two hosts.
 
+### Forward new mail through a trusted network
+
+An operator can enable transit at a public Worker or the single-process HTTPS
+office. Set `TRANSIT_NETWORK` to an independent network ID followed by one to
+four member office verification keys, separated by commas. The ID is
+`4d544e31` followed by 28 random bytes in lowercase hex. Keep it stable for the
+life of that trust authority. Provision a new ID when the authority changes.
+All IDs must be distinct from each other and the admitted account keys.
+A malformed binding disables transit. A self-hosted process rejects an invalid
+binding at startup. Membership grants neither directory publishing nor account
+access. Replace the member list to withdraw a key. Reload affected connectors
+after changing membership. Offices already holding ciphertext can retain it
+until their own expiry.
+
+The office combines `ACCOUNT_KEYS` and valid `DIRECT_ACCOUNTS` entries,
+counting a shared key once. Keep the union at eight or fewer. If the direct
+extension would exceed eight, the legacy partitions retain forwarding and
+direct-only accounts retain direct delivery but cannot configure forwarding.
+The office never advertises a forwarding policy for a partition the member
+cannot query. Admission alone grants no device or member access. A valid
+account grant, device proof and current forwarding consent are still required.
+
+On each member, add one upstream with `network` instead of `account`, the
+same pinned `url`, `key`, CA and optional loopback proxy as the service, and
+both `discover` and `publish` set to true. Omit `mailbox`, `start_on_phone`
+and `federate_presence`. This consumes one of the four connector slots. Keep
+the existing account connectors while older clients depend on them. A
+network connector rejects account inventories and device denials. It has no
+local account grant, private directory, presence or revocation authority.
+
+On a certified PWA device, open **Connection settings → Automatic forwarding**.
+The default starts off. A certified device with current account access can
+sign an account default at this office for the named network. Existing and
+future certified devices inherit it unless they have an explicit choice.
+Earlier device settings remain explicit, including off. A device can keep
+its current choice independently without switching it first. Choose **Follow
+account** to resume inheritance. The action shows the resulting state before
+you confirm. A scoped grant or bridge cannot set the
+default. Independent office authorities keep independent choices.
+
+The account partition resolves the effective scope at admission. Opening
+the panel and confirming a change each read it with a fresh device proof.
+No local preference cache or background poll participates. The signed
+directory packet uses `transit: 1` for reads and legacy device edits.
+Version 2 binds the network, desired boolean, scope (`account`, `device` or
+`follow`) and both account and device revisions. A stale change returns 409.
+An account change invalidates inherited routes and outstanding device proofs.
+Resuming inheritance with the same audience preserves only the current
+eligible generation. Revoking the default's signer suspends that default.
+Withdrawing account access closes all routes. A connected subscriber
+confirms a current inventory connection only.
+
+The public office retains a single copy of the envelope. A fresh certified
+deposit commits its eligibility and a coalesced notification ticket in the
+same SQLite transaction. A signed foreground lease can activate a return
+route. Retries reuse the existing ID and expiry without creating eligibility.
+The network object authenticates a member's challenge for the exact
+operation. It projects opaque mailbox IDs across at most eight admitted
+partitions. Both endpoints of a conversation can authorize the same ID.
+Advertise it once. For reads, each partition returns just its current eligible
+prefix, at most eight envelopes or 64 KiB. The network writer orders the
+prefixes round-robin and returns at most one such page. It keeps only
+(mailbox, source, local cursor, original deadline) at an increasing SQLite
+position. An indexed position never grants access. Recheck live eligibility
+for every read. A concurrent change to the same mailbox retries once before
+a temporary failure. Reclaim positions through the existing expiry alarm.
+
+Network cursors begin above 2^42. A legacy account cursor below that boundary
+replays retained eligible events once on upgrade. Native ingress deduplicates
+by event ID. No account identifier leaves the network writer. A fresh reverse
+write needs one current owner. With multiple owners only an exact echo of
+one eligible envelope may return its existing receipt, without extending
+its lifetime or writing another copy. Reject unaddressed new writes in that
+case. Each partition gets an equal integer share of 256 routes. Exhaustion
+rejects a new scoped deposit with 507. Reads join the current policy
+generation, unexpired lease and original custody row.
+Reverse submissions use the same envelope verifier, quotas, device hints and
+custody receipt as other deposits. Only a verified recipient proof advances
+delivery. A withdrawal fences new reads even if a client misses the wake.
+
+Use the established WebSocket, local commit watch and HTTPS recovery loop.
+An immediate hint targets one route. A lost hint has one durable retry ticket
+per account, armed before commit and reconciled after 30 seconds. If
+another deposit commits while a ticket is outstanding, send one
+`changed/<mailbox>` to directional transit readers. The writer refreshes
+membership, reconciles the inventory and prioritizes that mailbox if still
+authorized. Older readers and older network partitions retain `changed`.
+A single unambiguous deposit still sends `mail/<mailbox>` to directional
+readers. A reconnect
+reconciles the retained projection. No second custody queue or idle client
+poll is needed. Test with `PWA_TEST_UPSTREAM_DISCOVER=1 PWA_TEST_TRANSIT=1
+node scripts/validation/pwa-office-upstream.mjs` and the public custody suite.
+Keep the original v1 snapshot format. Network consent and projections are
+local to the authority and require a new opt-in after a v1 migration. This
+does not replace the legacy account bridges.
+
+#### Retain the earliest custody deadline
+
+Upgrade the public service before its connectors. Existing callers can
+keep the original read and deposit formats. An upgraded connector signs
+`page-v2:<cursor>` with `lifetime: 1` on reads. Each returned row includes the
+office's existing custody signature over principal, mailbox, event ID,
+cursor and absolute Unix milliseconds of expiry. Check the pinned signature,
+expiry and envelope before advancing the matching ingress checkpoint. A
+missing proof or unsupported server stops this exchange. Do not retry as
+an unqualified read. An upgraded bridge signs
+`until-v1:<expires>:<wire SHA-256>` on deposits and supplies `expires` in
+milliseconds. Verify that the returned receipt does not extend it.
+
+The receiver applies the earlier of its own limit and the signed deadline.
+A live duplicate keeps its cursor and can only shorten retention. The public
+limit remains seven days per event. Native v3 retains one origin per mailbox.
+Round down to seconds and subtract the existing native horizon to encode
+that deadline. An earlier origin shortens the whole mailbox, including later
+arrivals in that generation. A round trip drops at most the original
+subsecond fraction when no shorter local limit applies. Expired requests
+cannot start a fresh lease. This does not rewrite pre-upgrade copies or
+recall data already exported to a disconnected office.
+
 ### Discover account mailboxes from a native office
 
 Set `"discover": true` instead of `mailbox` in the upstream settings.
@@ -976,10 +1420,16 @@ sender and the connector reconciles on reconnect. Signed HTTPS requests
 remain available while the socket is unavailable. One request occupies the
 session at a time. On a lost reply, the connector retires the socket and
 retries the original envelope ID over HTTPS with a fresh proof.
-LAN commits wake the existing scoped mailbox watch and schedule one page
-per direction in turn. Phone lease hints schedule presence renewal for that
-mailbox when the LAN bridge directory is enabled. A failed WSS upgrade uses HTTPS inventory and catch-up under a
-30-second reconciliation deadline. The connector paces account challenges
+LAN commits wake the existing scoped mailbox watch. Between each presence,
+import or export turn the writer handles new work and rechecks authority.
+Pushed reads and directed arrivals share expedited turns. A separate scan
+cursor guarantees progress for reconciliation. Phone lease hints schedule presence renewal for that
+mailbox when the LAN bridge directory is enabled. A failed WSS upgrade uses
+HTTPS inventory and catch-up under a 30-second reconciliation deadline.
+While disconnected, failed inventory waits five, ten, twenty and then at
+most thirty seconds between attempts. A link transition or discovery hint
+wakes the writer immediately. A successful inventory resets the backoff.
+This does not change the per-mailbox retry deadline. The connector paces account challenges
 at least 1.1 seconds apart and parks between work, notices and deadlines.
 
 The public inventory bounds active membership at 256 mailboxes. An absent
@@ -1036,10 +1486,145 @@ subsequent mail, including after restarts. This is a one-time activation.
 Hiding the phone app stops renewals and leaves the bridge active. Stop the bridge and revoke its grants to end forwarding.
 Without this option the operator requests the entire retained backlog.
 
+### Authorized foreground availability
+
+An account office can advertise `availability: 1` on a phone challenge.
+Use the signed directory transport with an explicit availability packet.
+A legacy mailbox grant is insufficient. An account office advertising
+`participant: 1` supports version 2. When directory participation is enabled
+on an approved account office, a certified device signs its own interests
+using verified roster account IDs. Its certificate and device signature
+bind a rotating reference and the public participation rights (`dps`).
+The phone can rotate the references with the desktop disconnected.
+This does not authorize contact writes, disclose a nickname or change the
+account's private grants. For two participating phones the publisher must
+also include the viewer. Denied requests and network timeouts never trigger
+a downgrade.
+
+On a legacy host without this capability the paired desktop seals a separate
+account-signed permit to the phone for each eligible contact. Only verified
+history or explicit permission qualifies. Exclusions, personal restrictions
+and invisible mode take precedence at issuance. The grant binds the device,
+phone grant revision, rotating audience reference, expiry and rights
+(`p` to publish and `s` to subscribe). References rotate in twelve-hour
+buckets. Permissions end after 12 to 24 hours. A fresh desktop projection
+is needed to extend that interval. The office can correlate references with
+admitted accounts. Never include names, remarks, avatars or LAN endpoints.
+
+The phone signs one session and sequence per turn with a deadline at most
+15 seconds away. Both hosts check the current account and device admission.
+Only return a proof with a reciprocal publishing permit for the authenticated
+viewer. Return at most one live device per account with the original expiry.
+Neither this exchange nor its fallback may change the selected chat or a
+delivery route. Stop renewals on suspension. A missing result leaves
+coverage unknown. Drop the in-memory registrations on restart and reclaim
+expired entries on the next read or publication. A device revocation
+invalidates that publisher independently of its siblings.
+
+The current pilot sends up to 64 interests with the active chat and visible
+rows first. A public office with a pinned directory can advertise
+`participantStream: 1` to a certified account viewer. The PWA uses the
+existing authenticated mailbox socket. Its signed presence packet carries
+a version 2 participant lease and the full signed audience on first use or
+replacement. Only the same device, session, generation, deadline and ordered
+watch tags may reuse live grants. Strip the extension before exposing the
+original lease to a LAN bridge. Other clients retain the separate exchange.
+
+The carrier installs the subscription and takes its first snapshot in one
+turn. Keep at most 64 volatile viewers, each with up to 64 interests and no
+mailbox or credential. A new signed device announcement wakes matching
+viewers through their account writer with at most four concurrent calls per
+change. Recheck the socket, device, role and deadline before dispatch.
+Renewals carry a version and send only changed entries or updated original
+deadlines. A deadline needs the corresponding signed announcement on the
+phone. The phone verifies every received announcement, including a reused
+one, before presentation. A missed version, new socket, lost volatile state
+or changed audience requires a fresh snapshot. If the office cannot resume
+the verified audience, repair it with the independent signed exchange.
+Suspension stops renewal. Never promote a missing match to an offline fact.
+
+A version 2 viewer that verifies public announcements can sign
+`preferAnnouncements: true` in its availability packet. The JS office
+consults the existing directory populated by signed registration and
+federation changes. Skip a reciprocal lookup only for an exact account in
+the returned, verified public page whose original deadline extends beyond
+the next seven-second turn. No negative result is cached. Recheck viewer
+authority after the directory call and before returning. Missing, truncated
+or expiring observations and unavailable carriers still use the independent
+account lookup. Other viewers retain the parallel proof path. For reciprocal
+phone proofs the Worker can contact at
+most 64 admitted account owners per turn, four at a time. The native host
+bounds retained registrations to 64 per account and 4,096 per process.
+Existing bridge introductions remain available for native desktops. Verify
+both paths with the [three-device fixture](../../scripts/validation/pwa-availability.mjs)
+and the [office integration](../../scripts/validation/pwa-native-office-fixture.mjs).
+
+#### Public discovery through a LAN office
+
+A LAN office can match a signed watch against its existing live public
+federation directory. Keep the legacy signed announcement and primary
+target response intact. The phone verifies each returned signature,
+certificate, membership and original lifetime before showing a match.
+
+For independent public discovery, set the Worker's `DIRECTORY_BRIDGES`
+to the inventory account public key followed by one to four pinned LAN
+office public keys, comma-separated in lowercase hex. Each participating
+office needs the existing inventory bridge and revocation source for that
+account. Leave the binding unset to disable cross-account forwarding.
+
+Enable `"federate_presence": true` in each participating native upstream
+file alongside `"discover": true` and `"publish": true`. This requires an
+ungated connector and the federation directory. Roll out the Worker first,
+then each native binary and its setting together. Older native binaries
+reject unknown settings. Remove the field before starting one. This opt-in
+shares the public device name, keys, certificate, advertised port and signed
+announcement of each publicly discoverable participant with the selected
+operator and its participating offices. It never exports a LAN scan,
+origin route, local address, conversation, nickname or private roster.
+
+The authenticated inventory socket negotiates directory version 3. A
+connection or change in the existing federation directory triggers a
+bounded exchange of public announcements. Only the signed control request
+from a pinned online office can publish or pull pages. The public office
+checks device and certificate signatures and merges by device while
+preserving source attribution and the original expiry. Other pinned offices
+receive a change hint and merge the public page through the same native
+directory. An imported record cannot renew itself by circulating. Removal
+of a source invalidates its copies at the public office. Already delivered
+observations expire at the original deadline.
+
+The public office also originates announcements. An account-authorized
+device can send its ordinary signed registration and signed public watch.
+The account owner verifies the lease, watch and writer, and forwards only
+the certified announcement and original deadline to the shared directory.
+An ordinary private lease, reciprocal availability proof or mailbox grant
+alone cannot publish a public announcement. Public registration and
+subscription are independent. Revoking a device retires its registration.
+An unavailable carrier cannot invalidate a committed mailbox operation.
+
+A certified, admitted phone uses its existing signed version 2 interests
+to read matching devices directly from the public office. No individual
+phone grant or authorized mailbox on any LAN office is required. Both the
+public office and phone check expiry. A missing match leaves the contact
+unknown. The optional `coverage` reports `federated` for a confirmed
+exchange or a matching live record and `syncing` during initial connection.
+A deployment without active version 3 publishers or matching records can
+still answer via the version 2 request path. That path forwards signed
+interests to older pinned connectors, requires an admitted viewer there,
+and distinguishes pending, answered, disconnected, disabled and unavailable
+lookups. Neither protocol confers mail rights.
+
+Exercise independent carrier and viewer accounts with
+`PWA_TEST_UPSTREAM_DISCOVER=1 node scripts/validation/pwa-office-upstream.mjs`.
+Check the upload and second office download before any viewer lookup, a
+first-turn match, a public-only device visible at both LAN offices,
+denied local access, tamper and revocation. Repeat with
+`PWA_TEST_LEGACY_DIRECTORY=1` to exercise the old query path.
+
 ### Phone directory replicas
 
 An unlocked phone may renew a signed 15-second lease while viewing contacts,
-settings or the inbox. Renew approved routes together seven seconds after the preceding cycle completes. A foreground read reuses a recent introduction. Stop on hide. Keep the device proof separate from the
+settings or the inbox. Count network time toward the seven-second renewal interval and keep at least one second between turns. A foreground read reuses a recent introduction. Stop on hide. Keep the device proof separate from the
 optional account lookup hint and verify the returned device certificate.
 A relay may return a sibling of the contact for presence only.
 
@@ -1064,9 +1649,17 @@ Coalesce notifications during the existing refresh window and keep at most
 one pending follow-up per active chat. Preserve the recipient keys and draft.
 Only a changed snapshot triggers replica publication from an open chat.
 A directory notification alone must not trigger a message pull.
+Recheck connectivity before each replica request, including after a challenge
+and while a backup route is being saved. An offline transition stops new
+requests without discarding the saved route or the verified local directory.
 
 The paired computer supplies verified contact identities and its local
-projection of signed account avatars. Each desktop contact list row requires
+projection of signed account avatars. Select one certified device per account,
+preferring live devices. A retained signed identity and a positive history
+record can represent an offline contact even after its network route expires.
+The desktop applies its local hidden and deleted contact policy before
+pagination. A failed policy read rejects the lookup. A local recent chat
+alone does not place a person in Contacts. Each desktop contact list row requires
 a gateway signature over the challenge nonce, device, online state and
 avatar fields, including when no image is available. Reject a missing proof
 or a modified projection. Skip known revisions, cap the avatar
@@ -1100,6 +1693,52 @@ changes invalidate history and directory views. Authorization is rechecked
 before publication. LAN offices compare scoped indexed mailbox watch tokens
 after coalescing commits for 150 ms. Unrelated writes never wake the phone.
 
+A desktop subscription can opt in with `/v1/events?fresh=1`. On unchanged
+roster observations the gateway may send `fresh/<expiry>/<signature>`.
+Sign the UTF-8 lines `mesh-talk-phone-fresh-v1`, lowercase subscription
+nonce hex and Unix expiry in seconds, joined by LF without a trailing LF.
+Only the selected authenticated desktop can renew its previously verified
+online subset. Cap each observation at ten seconds. A directory change,
+subscription replacement or suspension invalidates the projection, including
+any verification still in flight. A pulse carries no contact data and grants
+no access. Older peers continue to exchange `directory` invalidations.
+
+The device owns a foreground session for each approved office identity and
+HTTPS origin. Selecting a contact with local history from a verified roster
+can open the editor and transcript without resolving that contact again.
+New live selections still check the desktop. Each submission and retrieval
+uses the selected recipient's certified keys and existing authorization checks.
+
+When the whole renewal batch has account presence grants, use the certified
+source mailbox on the list and in a desktop chat with a verified roster
+contact. The account subscription remains the viewer in both cases. Use
+signed participant observations to update contacts. A source device's
+lease cannot make the last contact appear online. Keep the private target
+for a chat using an office, a peer outside the roster, mixed grants or a
+missing certified source. The existing socket still has to cover the exact
+request mailbox. Keep one renewal deadline across list and chat transitions
+that keep the same binding, target and eligible offices. A short return to a
+verified desktop list reuses that subscription's directory. A warm chat
+paints stored history immediately and allows 500 ms before a speculative
+read. New hints, explicit refreshes and unfinished sends retain their own
+admission and retry rules.
+
+Keep the signed handshake scopes separate from the desired recent chats.
+Reuse a public account inbox across chats and a native inbox for mailboxes
+in its transmitted watch set. Rebuild for a changed native watch generation,
+an uncovered mailbox or a call needing an explicit scope. A delayed hint for
+a previous primary still identifies that mailbox after it leaves the recent
+set. Resolve the hint through the account index. A failed slot retains its
+deadline and signs the latest desired scopes on retry. Older offices retain
+their bounded explicit subscriptions.
+
+An HTTP challenge refused with 429 may return `Retry-After: 5`. The phone
+defers directory and presence challenges for the same device, account and
+office for the advertised 1–60 seconds, defaulting to five for socket replies
+and missing or invalid delays. Limit the in-memory deadlines to sixteen.
+Receipt and message requests remain eligible. LAN preflight results can be
+cached for 600 seconds. The origin and proof checks on each request still apply.
+
 An office advertises `events: 1` for a signed `/v1/events` upgrade. Check the
 configured PWA origin and a fresh proof for each mailbox. Keep the proof
 in the second WebSocket subprotocol and exclude it from logs. With `multi: 1`,
@@ -1114,8 +1753,26 @@ socket. The public JavaScript hosts advertise `inbox: 1`. The signed events
 packet `{"subscribe":true,"inbox":1}` requests hints across the account.
 After the greeting, resume from at most 256 retained mailbox heads, newest
 first. Compare each hinted cursor with the local checkpoint before fetching.
+The checkpoint also owns any outstanding delivery receipt for this office.
+Even at an unchanged head, submit that receipt and verify its signed custody
+before clearing it. Skip the page read. Show the first committed incoming
+message in the list or open chat before waiting for the upload.
 A committed deposit wakes other eligible devices. Exclude the primary scope
 which already has its own notifications. Recheck the writer role on publish.
+
+A certified account phone can also negotiate `inboxPush: 1` by signing
+`{"subscribe":true,"inbox":1,"push":1}`. On a new committed deposit the
+public owner rechecks the device's current role and excludes the sender.
+It sends a `push` object with mailbox, predecessor (`after`), cursor, ID,
+expiry and hex ciphertext for envelopes up to 16 KiB. Larger envelopes
+use the ordinary hint. Account-global cursor numbers can have gaps
+within a mailbox. Compare the actual preceding retained mailbox cursor
+to the local durable cursor. Use the pushed item only on an exact live
+session, office, account, device, scope and cursor match. Keep at most
+eight encrypted items in memory per session. Ordinary envelope and
+reply verification and the atomic inbox commit are unchanged. Resume
+with authenticated paging on mismatch, loss or reconnect. The legacy
+subscription remains hint-only.
 
 Native offices advertise `inbox: 2` for account grants. The signed packet
 contains `inbox-v1/` and the unpadded base64url concatenation of up to 63
@@ -1148,16 +1805,16 @@ checkpoint a pending receipt with its originating office before upload.
 
 Office endpoints use `mt-mail-v2`. The bridge subscribes to `/v1/wake`
 without a browser Origin and reuses the connection only for its exact
-remote mailbox. An account bridge on the control mailbox can issue only
-`presence-bridge` with the exact signed `{"discover":true}` packet.
+remote mailbox. An account bridge looks up inventory with the exact signed
+`{"discover":true}` packet on the control mailbox.
 Each lookup consumes a new nonce. HTTPS and WSS return the same signed
 revocation notices. Inventory hints grant no read or deposit access.
 Account-mode reads and deposits use the authenticated inventory socket
 with separate mailbox proofs. HTTPS handles recovery, local watches and
-bridge presence exchange.
+presence exchange without a negotiated connection.
 The desktop gateway still uses receive-only `mt-wake-v1` for its UI
 invalidation notifications. The reverse proxy forwards the subprotocol for
-the endpoint it fronts. Identity checks and fresh nonces use HTTPS. Each
+the endpoint it fronts. First contact uses HTTPS for identity and a fresh nonce. Each
 nonce is valid for the issuing account, device and mailbox for at most 30 seconds.
 Both public hosts allow 16 outstanding proofs per exact scope and 128 per
 account. Each account admits 256 distinct devices per UTC minute and charges
@@ -1167,16 +1824,85 @@ the proof slot without refunding an attempt. A different scope cannot spend
 the proof. The native process also bounds aggregate state across accounts
 at 256 live proofs and 4,096 rate entries. Expired entries are reclaimed on
 demand without a background sweep. Native counters are process-local while
-Worker counters live in the account object.
+Worker counters live in the account object's SQLite store. The JS office
+may charge up to four attempts at once for an authenticated socket, or
+eight on an inventory socket after successful consumption of an inventory
+proof in the same device window. All transports share the same remaining
+device allowance in the active writer. Unused reservations are discarded on
+eviction or invalidation, with at most seven attempts lost per affected
+device each time. If a durable charge exists but the live slot is missing,
+the first resumed inventory request charges just one attempt. A reservation grants no
+operation or reusable nonce. The next minute starts with a fresh allowance.
+The Worker and self-hosted JS service keep outstanding nonces only in
+the active writer.
+Recheck the current grant and consume a matching nonce synchronously in the
+custody turn. Revocation or a change to the effective forwarding audience
+invalidates the affected proofs. An interrupted exchange can require a fresh
+challenge after eviction. A missing proof never permits a commit. On a cold
+writer a recently active device with no new proof can receive a retryable
+503 for that interruption, including on socket setup.
+
+A signed identity response establishes the office key. Confirm mailbox
+availability with an authorized operation. When the Worker detects provider
+storage exhaustion it returns HTTP 503 with `Mesh-Talk-Unavailable: storage-quota`
+and a `Retry-After` delay in seconds, capped at five minutes or the next UTC
+day boundary, whichever comes first. Only approved origins can read the hint.
+The browser and native mailbox clients defer network attempts for that pinned
+endpoint. Reuse the existing retry and reconnect owners. A successful CORS
+preflight may be reused for ten minutes. Each POST still checks the origin.
+
+Choose alternatives only from the user's approved routes. A new phone
+submission records the approved office keys for that peer when it is queued.
+Until a custody receipt arrives, a temporary transport failure or HTTP 507
+can move the same signed event to an office still approved in that set.
+The foreground sender tries at most two alternatives per turn. If an office
+has no live watch and a later candidate is authorized for this exact envelope,
+share five seconds across its foreground HTTPS introduction and deposit.
+Recheck the durable grants under the submission lock. Keep the ordinary
+deadline for the final eligible route and for sibling history. Access denial,
+an identity change or an invalid receipt stops the turn. Preserve per-office
+progress and pending receipts. Two Workers under
+one provider account can share the same quota failure. Independent offices
+need their own identities, grants and storage. See
+[offline transfer](#transfer-a-public-account-offline) for an identity move.
+
 A mailbox socket can carry a JSON request with a positive integer
 `id`, an `action` of `read` or `deposit` and the same signed `body` as HTTPS.
 Correlate the reply by ID and pass its status and value through the same page
 and signed custody checks. Hints and heartbeats can interleave with replies.
-With `phoneSocket: 1` in the challenge, a public office also accepts signed
+With `phoneSocket: 1` in the challenge, a LAN or public office accepts signed
 `directory` and `presence` operations on an idle phone socket for that exact
 account, device and subscribed mailbox. A bridge has no such access. Use
-HTTPS when the socket is unavailable, busy or outside scope. Preserve the
-caller deadline and never resend an in-flight request on a lost reply.
+HTTPS when the socket is unavailable, busy or outside scope. On a negotiated
+connection a signed presence renewal and its companion availability query
+for the same mailbox may wait one frame for each other. Release that slot
+on reply or cancellation. Recheck the current session and caller guard
+before dispatch. Preserve the caller deadline and never resend an in-flight
+request on a lost reply.
+
+When the subscription challenge advertises `socketProof: 1`, the session
+can carry a `challenge` frame with the same account, device, mailbox and
+optional certificate, plus a fresh 32-byte hex `client`. Verify the returned
+`signature` using the existing office identity check on that client value
+before signing with the returned nonce. The frame spends the same rate
+budget and the protected operation still requires its own proof. Pin the
+capability to the connection that negotiated it. Initial contact, a legacy
+connection or an unmatched phone scope uses the HTTPS identity check before
+sending any scope to that endpoint.
+
+The phone must already have that mailbox on its session. An authenticated
+inventory connection can also request challenges in its authorized account
+partition. A negotiated `directory-v3` inventory session can transfer signed
+broadcast pages through `presence-bridge` on its control mailbox. Recheck
+the pinned publisher, account and current grant for every exchange. A stale
+signature, rejected scope or lost frame ends the attempt.
+
+An inventory challenge advertising `bridgePresence: 1` also allows signed
+`presence-bridge` reads and lease results on active account mailboxes.
+The bridge learns this capability separately on each connection. A missing
+advertisement permits HTTPS before submitting the protected request. The
+office checks the current bridge role, exact mailbox, live route and fresh
+proof. A network transit socket has no access to these leases.
 
 When the challenge advertises `live: 1`, the shared client adapter can use
 `liveRequest` on a phone socket. Both devices must already share an authorized
@@ -1256,10 +1982,13 @@ An idle matching session is optional. Use HTTPS for a busy or absent socket,
 a different scope or a caller with a separate cancellation signal. On timeout
 (15 seconds), loss or reset, reject the pending request and discard late
 replies. Never repeat a possibly committed deposit at the transport layer.
-The outbox retains the selected office and original event for reconciliation.
-An office submission requires its pinned office key. A missing key blocks
-submission, even when the user selects a new route. Only a custody receipt
-from the pinned office permits an explicit transfer to another office.
+The outbox owns retries. Preserve the original event ID, encrypted bytes and
+recipient. The same ID can have custodians on more than one route after a
+lost response. Recipient storage deduplicates that event. Legacy single-office
+rows remain pinned unless the user selects the exact pending IDs and confirms
+a currently approved backup of the original route. Desktop attempts, manual
+pauses and recovery rows cannot use that exception. After custody, an explicit
+transfer requires proof from the current owner.
 Once the transfer pins a new office, an earlier office's receipt remains
 historical evidence. It cannot suppress retries to the new office if the
 transfer response is lost.
@@ -1302,8 +2031,8 @@ The fixture also tests one-time transfers. Each round transfers up to
 32 envelopes in each direction, verifies the target custody receipt, and saves
 progress after each confirmed transfer. Lost responses retry the deterministic
 outer ID. The public office allows 256 envelopes or 4 MiB per account, with
-seven-day expiry. Its storage alarm reclaims expired rows. The native office
-applies its existing retention and capacity policies.
+seven-day expiry. Its storage alarm reclaims expired rows. All office types
+apply the [ciphertext eviction rule](#ciphertext-eviction).
 
 ## One-to-one call deployment
 
@@ -1569,7 +2298,7 @@ available. Retain the same key and origin when resuming.
 Both hosts retain only the endpoint and the two push keys from a browser
 subscription. Reject endpoints with a fragment, even an empty one.
 The encrypted profile holds up to 256 subscriptions per account. A new
-deposit from an exact mailbox bridge queues a hint in the custody transaction.
+alert-eligible deposit from an exact mailbox bridge queues a hint in the custody transaction.
 Only the random token enters the encrypted payload. New hints share the
 first 1.5-second deadline. The HTTP listener owns the sender and cancels it
 at shutdown. It reads at most four due rows at startup or wake and sleeps
@@ -1579,21 +2308,175 @@ revision before sending and fences each result by revision. Network requests
 have an eight-second deadline and cannot follow redirects. Revocation deletes
 the subscription together with the device credential and sealed contacts.
 
-From a chat on the public route, open connection details, Post-office access,
-then Public office alerts and passkeys. Enable alerts per chat. On iOS, open
-the installed Home Screen app first. Notifications reveal mailbox activity
-only. An opaque bridge deposit can include a receipt. The office cannot infer
-unread chat counts. A notification tap resolves a random token locally after
+On iOS, open the installed Home Screen app. Select **Settings → Notifications**
+and enable alerts explicitly on each installation. Use **Send test notification**
+to queue a private check. The queue result cannot confirm delivery to the OS.
+Use **Chat details → Mute notifications** to silence one account on this
+device. This does not mark messages as read, stop delivery or change other
+devices. When the OS blocks permission, restore it in system settings first.
+
+An account-authorized phone uses the paired source mailbox for signed
+`mobile` operations with `inbox: 1`. The Worker advertises support on the
+requested status only. A single subscription update binds the previous
+revision, random replacement token, push subscription and exact list of
+at most 96 mailbox/token pairs to the verified request and any office
+passkey. A control row supports tests even when every chat is muted. The
+Worker checks account access, origin, device, bridge roles, revision and
+capacity before replacing the set atomically. It retains pending work for
+unchanged chats. A user must confirm replacing legacy per-chat settings.
+Native providers without this extension keep their per-chat behavior.
+
+**Show sender** is a local display preference for the device subscription.
+It defaults to off, independently of OS permission. Only a random token
+travels in Web Push. Never accept a title, sender or message from that
+payload. The token is a routing hint that the provider can replay. Verify
+actual mail through the normal inbox before treating it as received.
+
+The unlocked PWA owns the encrypted preference. In the same IndexedDB
+transaction it replaces or removes a disposable presentation record. This
+contains a test token, language and, only by choice, a map from active
+tokens to bounded labels from the authorized directory. Prefer local remarks.
+Exclude muted and removed contacts. Suppress names during reconciliation.
+The worker can use that record's separate non-extractable key while locked.
+The record and key share an origin, so this is no protection from code
+running on that origin. Expose neither chat keys nor message plaintext.
+An unknown token, unavailable storage or a slow lookup yields a generic
+alert. The device test uses a distinct label and has no chat target.
+The worker shares the publication lock with the page when supported. It
+can reopen once after a transient storage failure within one 1.2-second
+budget. A late result can never produce a follow-up notification. Only
+the local OS notification may retain a fixed lookup outcome alongside
+the opaque token and time. Distinguish an absent presentation record,
+an absent backup, a missing subscription, an expired view, a timeout and
+an unavailable lookup. An ordinary generic view needs no outcome code.
+Keep outcomes out of wake hints, logs and network requests.
+
+[WebKit 283793](https://bugs.webkit.org/show_bug.cgi?id=283793) describes
+background workers with no IndexedDB API. For an opted-in Apple Home Screen
+installation with matching subscription credentials and at least one label,
+the page prepares one additional encrypted projection. It commits the bytes
+beside the ordinary presentation in IndexedDB, then mirrors the same bytes
+to Cache Storage for workers without IndexedDB.
+Use a fresh salt and scope-specific HKDF context with the subscription auth
+secret for this local AES-GCM record. The provider already knows the auth
+secret. Never transmit the salt, ciphertext or names, reuse a message key or
+put the subscription in the cache. An origin compromise can expose names.
+When the API is absent the worker can read the mirror directly. An empty
+result or a DataCloneError while reading the key-bearing presentation
+requires a getKey check in the same transaction. If the key exists, use
+only the committed encrypted bytes. A legacy 32-byte salt permits reading
+the mirror only when the salt matches. A deleted row, decryption failure, timeout or lock
+contention cannot revive labels. Reject a changed subscription or a view
+older than seven days. If an encrypted backup exists
+and the first subscription lookup returns null, read the same registration
+once more within the original budget. Never subscribe from a push handler.
+Retire the mirror before committing a new choice, directory denial or
+subscription transition. Withdraw both database records atomically.
+Failure to build or mirror the projection leaves the saved choice intact.
+Show the limitation and retry on the next visit to Notifications.
+Verify the actual title on a locked device.
+Neither a successful foreground lookup nor inbox delivery proves that a
+background worker can read the same local data.
+Without Web Locks in the worker, read one atomic snapshot. No new display
+follows a late read.
+
+On push the worker can also wake visible, controlled, top-level app
+windows. The app resolves the token against the confirmed subscription,
+current contact and approved provider. On return it considers at most
+two recent distinct targets. A hint expedites the normal signed mailbox
+read, even if a standby socket is reconnecting. It cannot switch the
+editor, authorize a new route, acknowledge mail or bypass the app lock.
+While the page is suspended, notification time can precede local inbox
+commit by the entire suspension. Measure foreground recovery separately.
+
+Only the chosen provider receives these targets. Changing the foreground
+route never moves them. After local unlock, an encrypted device preference
+maps tokens to the verified directory. It holds one active map and at most
+one pending replacement for reconciliation after a lost response. Removed
+contacts and unknown tokens do not create a chat. A click focuses one
+controlled app window and passes it the opaque token. A new document
+consumes the fragment when no window is available. The app resolves
+the target after unlock and preserves the previous editor's draft.
+An explicit tap takes priority over inferred activity.
+
+A [WebKit issue](https://bugs.webkit.org/show_bug.cgi?id=268797#c41)
+can bring a Home Screen app forward without a click event. On those
+installations, sample displayed notifications at launch and on return.
+The installed worker also remembers the two latest distinct random tags
+and local display times in one disposable, scope-specific cache entry.
+Use a Web Lock for updates and consumption. No chat content, identities
+or subscriptions belong in the cache. An absent entry is safe. Ignore
+events older than three minutes or predating the last departure, and
+reclaim hints on their next read or replacement.
+
+Only infer a target on the idle Chats list. Require exactly one fresh
+target, resolve it against the authorized directory after unlock and
+consume the observation once. This can open the same chat when launched
+from the icon. Avoid navigating from another chat, a draft, a search or
+an open sheet. No notification can authorize contact access or prove
+recipient delivery. Roster changes reuse the existing directory event.
+An office passkey requires user confirmation.
+The Worker queues only on fresh recipient custody, including scoped bridges,
+account bridges, authorized federation and direct copies addressed to this
+device. Pure LAN traffic with no copy at this provider cannot produce a
+remote notification. Reconnect to retrieve messages from durable cursors.
+
+#### Quiet delivery receipts
+
+New desktop and PWA account texts request quiet return mail inside the
+encrypted, signed MTDE1 logical ID. Normally this uses the eight ASCII
+bytes `MTQuiet1` followed by 24 random bytes. When a desktop has an active
+recall agreement, preserve its 16-byte grant, followed by `MTG1` at offset
+16 and 12 random bytes. Neither marker grants recall rights. Readers
+recognize the two reserved patterns without needing the local agreement.
+Preserve the full ID on retries and across devices.
+The ID is separate from the content-addressed event ID. An upgraded peer
+marks only the corresponding automatic message receipt by setting byte 25
+of the 40-byte delivery frame to 1. The receipt payload, conversation,
+proof checks and legacy sealed-box rejection remain unchanged.
+
+For ordinary federated MTF3 envelopes only, the wrapper maps this exact
+inner control frame to `MTQ1` followed by four zero bytes in the otherwise
+zero outer Lamport slot. The mailbox signature covers the slot. All other
+nonzero values are invalid. Segments and short attachments keep zero.
+This exposes a quiet disposition to relays and may let them infer receipt
+traffic. The conversation, logical ID, plaintext and proof stay encrypted.
+An endpoint checks the disposition against the opened control and verifies
+the original delivery binding before updating status.
+
+Classify once during signature verification. Retain, replicate and wake
+live readers normally. A quiet deposit leaves both device and legacy
+notification queues unchanged, including an earlier alert's deadline,
+attempts and revision. The same rule applies to direct copies, scoped
+bridges, account bridges and authorized federation. Never accept an HTTP
+hint as proof. Equal-size text and a real reply immediately after a receipt
+remain eligible for the usual alerts.
+
+Upgrade custody readers and forwarding offices before deploying producers.
+Old offices reject the new header. Old senders keep receiving ordinary
+receipts. An old peer can still return an unmarked receipt to a new PWA.
+Old and already queued envelopes retain their original notification
+behavior. Do not infer purpose from size, timing, author or cursor.
+An unmarked receipt that reaches the account through a bridge first can
+wake its own sender's installation. A local deposit first can mask the
+same issue through envelope reuse. Exercise both orders, including a
+second genuine text immediately after a receipt.
+
+For legacy alerts, open connection details in a chat, Post-office access,
+then Public office alerts and passkeys. A notification tap resolves a random token locally after
 unlock. To change providers, stop the previous subscription before enabling
 each chat with the new office. Mute each old mailbox first if reachable.
 Browser subscription loss requires enabling alerts again. If the selected
 chat or office changes during subscription lookup, retry from the intended
 chat. An unavailable PushManager cannot confirm a provider switch.
 
-The queue coalesces new bridge deposits by device and mailbox. A duplicate
+The queue coalesces eligible deposits by device and mailbox. A duplicate
 custody response creates no work. An authenticated read with a cursor
 already at the mailbox tail cancels that device's pending alert. Returning
-the last nonempty page does not acknowledge it. A test request leaves an
+the last nonempty page does not acknowledge it. A local checkpoint or a
+foreground WebSocket frame alone does not advance the provider's view of
+that cursor. A read behind a newer message preserves the pending alert.
+A read after dispatch cannot withdraw a provider request. A test request leaves an
 existing deadline and retry count intact. A newly queued test survives
 reads and snapshot transfer until its first send attempt. A retry after
 that attempt follows the ordinary cancellation rule.
@@ -1601,7 +2484,18 @@ The existing alarm drains four rows per
 turn with eight-second request deadlines, bounded retries and removal on
 404 or 410. Revocation drops queued subscriptions. Already submitted alerts
 can still arrive. Allow outbound HTTPS to the supported Apple, Mozilla and
-FCM hosts. A failed push never changes delivery state.
+FCM hosts. Submit only to the validated endpoint. The Worker uses manual
+redirect handling and treats a redirect as a failed attempt. A failed push
+never changes delivery state.
+
+Verify the packaged Worker with `PWA_TEST_OFFICE_BUNDLE=1` in the custody
+suite. The alarm test intercepts the provider after request construction.
+For device acceptance, check a visible self-test, then a fresh message
+while the installed app is backgrounded and the phone locked. Verify the
+notification opens the intended conversation after unlock, then check one
+stored message and the corresponding device receipt. Record launch and
+storage times separately. A queue acknowledgement cannot establish provider
+acceptance or display time.
 
 Adding a passkey protects subsequent notification enrollment, tests and
 passkey removal. Verification requires the configured PWA origin, its exact
@@ -1630,8 +2524,8 @@ The profile stores opaque mail by
 account and mailbox in the relay's encrypted database. Identical mailbox and
 event IDs in another account have independent custody and cursor order.
 Each account admits at most 256 retained envelopes and 4 MiB of ciphertext.
-New envelopes receive seven-day retention. A duplicate preserves the original
-deadline and cursor. The existing relay maintenance owner wakes on new
+New envelopes receive up to seven days of retention. A duplicate preserves
+its cursor and cannot extend the [custody deadline](#retain-the-earliest-custody-deadline). The existing relay maintenance owner wakes on new
 custody or the nearest expiry and deletes up to 64 expired rows per turn.
 Read authorization, duplicate custody and wake scope use the account key.
 [Offline native restore](#restore-a-public-account-into-a-stopped-native-relay)
@@ -1639,6 +2533,38 @@ supports custody, scoped access, sealed phone contact lists, account
 bridges and their route deadlines. For credentials and pending alerts,
 verify the original origin, authenticator and VAPID configuration during
 [restore](#restore-a-public-account-into-a-stopped-native-relay).
+
+### Ciphertext eviction
+
+Each office enforces its own configured limits. Clear expired mail first.
+When a valid new encrypted envelope still needs space, remove the shortest
+prefix in local admission order that makes it fit. A duplicate, read or
+earlier timestamp at another office cannot change that order. Never evict
+for unauthorized or impossible growth. Keep recipient history, device
+credentials, access grants and separate file leases outside this policy.
+A custody receipt records past acceptance. An offline device may miss mail
+evicted before its next read.
+
+Both public adapters use the account cursor across mailboxes and commit
+replacement in one transaction. The indexed LAN and desktop relay uses its
+local commit ordinal across opaque mail, with bounded maintenance turns.
+The compatibility file store preserves append order across compaction
+for independent opaque mail. It uses the available file order for imported
+legacy data. Historical dependency graphs still require whole-scope retirement.
+A direct indexed deposit can run one turn and retry once. If more work is required,
+HTTP 507 indicates temporary pressure. Other quotas, including route slots,
+remain independent. Each public account remembers up to 1,024 evicted IDs.
+The indexed relay remembers up to 4,096. Forget them by the old deadline
+or earlier on turnover. These local markers contain no message body and
+are outside the version-one offline transfer format.
+
+An authenticated deposit replay while a marker is live returns HTTP 410.
+The bridge can advance past this terminal refusal without claiming custody.
+A verified upstream copy matching a local marker advances the import cursor
+without publication. Challenges, denied access and temporary failures never
+provide that evidence.
+
+### Presence leases
 
 Both public hosts apply the same Rust presence lease and visit rules.
 A signed presence lease uses Unix seconds and may lead the office clock by
@@ -1658,6 +2584,9 @@ set `PWA_TEST_TURN=1` and run against each host. Use `PWA_TEST_OFFICE_BUNDLE=1`
 for the built Worker. Verify selected relay pairs on both sides, blocked
 TURN cleanup, mixed-mode direct fallback and zero custody deposits. This
 loopback exercise does not establish connectivity through two physical NATs.
+Require relay policy and a selected local relay at both ends. A remote
+peer-reflexive candidate is acceptable only when its address, port and
+protocol exactly match the other endpoint's selected relay allocation.
 
 For isolated PWA media, use the internal Docker networks and locally available
 images described in [remote control testing](../requirements/remote-control-requirements.md).
@@ -1902,8 +2831,9 @@ rule. Account bridges take precedence over scoped bridges and phones. Only
 a phone can publish a route. The host supplies a live route count only when
 `phone_route` requests one. A full table rejects a new route with HTTP 507.
 Within the same transaction, `public_deposit` selects receipt reuse, usage
-lookup, rejection or insertion. Only a new scoped bridge deposit can schedule
-an alert. The host checks subscription eligibility and commits notification
+lookup, rejection or insertion. Only a new alert-eligible scoped bridge deposit can schedule
+a legacy alert. The Worker also checks an explicitly enrolled inbox on a
+fresh alert-eligible account-bridge insert. The host checks subscription eligibility and commits notification
 work with the mail. A rejected deposit must not publish a pending route.
 
 Both public hosts and the local Node test adapter use the same Rust rules
@@ -1933,7 +2863,9 @@ local Workers runtime.
 
 ### PWA app lock
 
-The PWA app lock is independent. Enable it in Settings and keep the local
+The PWA app lock is independent. Slide right or tap to start verification.
+A short drag, cancellation or failed assertion keeps the gate closed. Only
+successful local key recovery opens the chats. Enable the lock in Settings and keep the local
 passkey available. A platform authenticator with PRF is required. Close other
 app windows before changing the lock. New installations encrypt local records
 with a random data key. The PRF-derived key or a local non-exportable key
@@ -1948,8 +2880,17 @@ remain in IndexedDB. This does not provide hardware isolation or protect
 against malicious code executing in the same origin. Losing the passkey
 can make local history unrecoverable. New pairing cannot decrypt it.
 
-IndexedDB v5 upgrades v4 in place, adding account and conversation indexes
-and an encrypted recent archive. Close older windows before upgrading.
+IndexedDB v5 upgrades v4 and compatible v1 through v3 installations in place.
+An older device can have a wrapped exchange identity or a readable native
+X25519 key pair with a non-exportable private key and deriveBits usage.
+Keep native key handling local to the device and its session checkpoints.
+New records still use the wrapped exchange format. Only a
+completely empty pre-v4 installation can start without an identity. Check
+the store layout in the version-change transaction, add any missing history
+store, account and conversation indexes and the encrypted recent archive,
+and leave existing records untouched. An incompatible layout or unreadable
+identity aborts the upgrade. Show only the schema version and a fixed failure
+category for support. Close older windows before upgrading.
 An old v4-only bundle cannot open a v5 database. Recover with a compatible
 bundle and keep site data intact. Application code never deletes a device
 identity after a transport denial. The desktop remains the authority for

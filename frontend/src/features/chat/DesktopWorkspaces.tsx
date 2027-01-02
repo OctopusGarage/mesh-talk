@@ -8,7 +8,10 @@ import {
   workspaceTools as tools,
   type WorkspaceTool,
 } from "@/lib/chatLayout";
-import { useConversationPane } from "./useConversationPane";
+import {
+  ConversationListVisible,
+  useConversationPane,
+} from "./useConversationPane";
 import { useSettings } from "@/store/settings";
 import { WorkspaceNavigation } from "./WorkspaceNavigation";
 import { ControlHint } from "@/components/ui/control-hint";
@@ -395,7 +398,9 @@ export function DesktopWorkspaces({
           }}
           className="relative flex min-w-0 flex-1 overflow-hidden"
         >
-          {children}
+          <ConversationListVisible.Provider value={!closed}>
+            {children}
+          </ConversationListVisible.Provider>
         </div>
       </Activity>
       {split && (

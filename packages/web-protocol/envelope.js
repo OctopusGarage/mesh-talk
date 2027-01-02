@@ -1,7 +1,7 @@
 // The federated RelayMailbox wire profile in mesh-talk-protocol/src/mailbox.
 // Only the fixed outer headers are inspected by a post office.
 export * from "./event.js";
-import { buckets, hex, join, text, verify, verifyEvent } from "./event.js";
+import { buckets, hex, join, quietHeader, text, verify, verifyEvent } from "./event.js";
 
 // These preimages must match mesh_talk_protocol::mailbox::browser.
 // Callers validate the fields and decide whether the request is authorized.
@@ -80,7 +80,11 @@ export async function verifyEnvelope(data, mailbox) {
   const view = new DataView(data.buffer, data.byteOffset, size);
   if (
     view.getBigUint64(96, true) !== view.getBigUint64(bodyStart, true) ||
-    data.subarray(104, 132).some((b) => b !== 0) ||
+    view.getBigUint64(104, true) !== 0n ||
+    (view.getBigUint64(112, true) !== 0n &&
+      (hex(data.subarray(112, 120)) !== hex(quietHeader) ||
+        (mailbox.startsWith("4d54463353687274") && mailbox.slice(16, 22) === "000000"))) ||
+    data.subarray(120, 132).some((b) => b !== 0) ||
     view.getBigUint64(132, true) !== BigInt(bodyBytes) ||
     view.getBigUint64(size - 72, true) !== 64n
   )

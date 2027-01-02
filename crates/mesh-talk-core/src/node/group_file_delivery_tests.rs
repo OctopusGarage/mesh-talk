@@ -191,6 +191,25 @@ impl GroupRelayFixture {
         }
     }
 
+    async fn connect_sender(&mut self) -> (SocketAddr, Announce) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let current = Announce::new_with_account(
+            &self.a.identity,
+            &self.a.account,
+            "Recovery source",
+            address.port(),
+        );
+        {
+            let mut roster = self.b.roster.lock().unwrap();
+            roster.forget(&self.a.identity.public());
+            roster.update(&current, address.ip(), &self.b.user_id());
+        }
+        self.tasks
+            .push(tokio::spawn(self.a.clone().run_accept_loop(listener)));
+        (address, current)
+    }
+
     async fn federate(&self) {
         self.federation
             .sync_with_relay(self.qaddr, &self.p, &self.q.public(), &self.ps)
@@ -337,6 +356,56 @@ async fn channel_file_record_post_office_confirmation_does_not_claim_byte_delive
 }
 
 #[tokio::test]
+async fn group_file_policy_is_independent_of_direct_auto_and_controls_both_routes() {
+    let mut f = GroupRelayFixture::new().await;
+    f.b.set_attachment_contact_auto(&f.a.account_id(), Some(true))
+        .unwrap();
+    let (offer, file, _) = f.offer().await;
+    let check = |expected| {
+        assert_eq!(f.b.attachment_consent_status(file).unwrap(), Some(expected));
+        assert_eq!(
+            f.b.attachment_consent_for_peer(file, offer, &f.ap.public())
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            f.b.attachment_chunk_author_allowed(file, &f.ap.ed25519_pub)
+                .unwrap(),
+            expected == ReceiveDecision::Accepted
+        );
+        let controls =
+            f.b.file_consent_controls(&f.ap.public(), &[(file, offer)], true)
+                .unwrap();
+        assert_eq!(
+            super::file_consent::Decision::open(&controls[0])
+                .unwrap()
+                .decision,
+            expected
+        );
+    };
+    check(ReceiveDecision::Pending);
+    f.return_controls().await;
+    f.transfer_tick().await;
+    assert_eq!(f.b.file_progress(file).unwrap().unwrap().done, 0);
+    f.b.set_attachment_group_auto(f.group, Some(true)).unwrap();
+    check(ReceiveDecision::Accepted);
+    f.b.set_attachment_contact_auto(&f.a.account_id(), Some(false))
+        .unwrap();
+    check(ReceiveDecision::Accepted);
+    f.b.set_attachment_group_auto(f.group, None).unwrap();
+    check(ReceiveDecision::Pending);
+    f.b.set_attachment_global_auto(true).unwrap();
+    check(ReceiveDecision::Accepted);
+    f.b.set_attachment_group_auto(f.group, Some(false)).unwrap();
+    check(ReceiveDecision::Pending);
+    f.b.decide_attachment(file, true).unwrap();
+    check(ReceiveDecision::Accepted);
+    f.b.decide_attachment(file, false).unwrap();
+    f.b.set_attachment_group_auto(f.group, Some(true)).unwrap();
+    check(ReceiveDecision::Declined);
+}
+
+#[tokio::test]
 async fn ordinary_group_file_crosses_federation_after_consent_and_client_restart() {
     tokio::time::timeout(Duration::from_secs(20), async {
         let mut f = GroupRelayFixture::new().await;
@@ -462,7 +531,7 @@ async fn plain_channel_file_uses_signed_history_and_a_consented_native_pull() {
 
 #[tokio::test]
 async fn group_attachments_in_both_modes_complete_without_a_post_office() {
-    tokio::time::timeout(Duration::from_secs(60), async {
+    Box::pin(tokio::time::timeout(Duration::from_secs(60), async {
         for plain in [false, true] {
             // The encrypted case replaces Bob's endpoint. Neither mode should
             // inherit the other's roster, pooled sessions or retained controls.
@@ -587,12 +656,26 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
                     .is_none()
             );
 
-            let download_deadline = tokio::time::Instant::now() + Duration::from_secs(12);
-            while tokio::time::Instant::now() < download_deadline {
+            // The outer deadline bounds both modes. Do not enter the export
+            // race with a partial file, or a download stall looks like a
+            // missing withdrawal callback. Only new chunks renew this wait.
+            let mut done = live.done;
+            let mut last_progress = tokio::time::Instant::now();
+            loop {
                 f.b.pull_pending_files_direct().await;
                 if f.b.file_ready_to_save(file).unwrap() {
                     break;
                 }
+                let progress = f.b.file_progress(file).unwrap().unwrap();
+                if progress.done > done {
+                    done = progress.done;
+                    last_progress = tokio::time::Instant::now();
+                }
+                assert!(
+                    last_progress.elapsed() < Duration::from_secs(12),
+                    "LAN download stalled before export for plain={plain} at {done}/{} chunks",
+                    progress.total
+                );
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             let denied = input.with_extension("denied");
@@ -620,7 +703,10 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
                 },
                 |publish| publish(),
             );
-            assert!(consent_withdrawn);
+            assert!(
+                consent_withdrawn,
+                "export returned before withdrawal for plain={plain} with {rejected:?}"
+            );
             assert!(matches!(rejected, Err(super::NodeError::Authorization(_))));
             assert!(!denied.exists());
             f.b.decide_attachment(file, true).unwrap();
@@ -674,7 +760,7 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
                 "missing verified completion for plain={plain}"
             );
         }
-    })
+    }))
     .await
     .expect("ordinary group attachments must transfer over LAN without relay custody");
 }
@@ -761,6 +847,406 @@ async fn plain_group_attachment_is_held_for_an_offline_member_without_private_dm
         fixture.b.save_file(file, &target).unwrap();
         assert_eq!(std::fs::read(target).unwrap(), payload);
     }).await.expect("eligible group members can recover a plain attachment from its post office");
+}
+
+#[tokio::test]
+async fn one_attachment_decision_does_not_rediscover_other_offers() {
+    let mut f = GroupRelayFixture::new().await;
+    let (_, first, _) = f.offer().await;
+    let (_, second, _) = f.offer().await;
+    assert_ne!(first, second);
+    let book = f.b.files.lock().unwrap().clone();
+    let turn = || {
+        f.b.attachment_consent
+            .lock()
+            .unwrap()
+            .begin_download_turn(&book)
+            .unwrap()
+            .jobs
+    };
+    let initial = turn();
+    assert_eq!(initial.len(), 2);
+    for work in initial {
+        book.finish_download(work).unwrap();
+    }
+    assert!(turn().is_empty());
+    let db = f.b.storage.database();
+    let generation = || f.b.attachment_consent.lock().unwrap().generation().unwrap();
+    let previous = generation();
+    let demand = f.b.file_download_demand.subscribe();
+    let outgoing = f.b.group_file_changes.subscribe();
+    let progress = f.b.subscribe_file_changes();
+    db.transaction(|c| {
+        c.execute_batch(
+            "CREATE TEMP TRIGGER reject_ticket BEFORE INSERT ON file_download_pending
+                         BEGIN SELECT RAISE(ABORT,'reject ticket'); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(f.b.decide_attachment(second, false).is_err());
+    assert_eq!(generation(), previous);
+    assert!(!demand.has_changed().unwrap());
+    assert_eq!(
+        f.b.attachment_consent_status(second).unwrap(),
+        Some(ReceiveDecision::Pending)
+    );
+    assert!(turn().is_empty());
+    db.transaction(|c| {
+        c.execute_batch("DROP TRIGGER reject_ticket")?;
+        Ok(())
+    })
+    .unwrap();
+    let commits = db.successful_write_commits();
+    f.b.decide_attachment(second, false).unwrap();
+    assert_eq!(db.successful_write_commits() - commits, 1);
+    assert!(demand.has_changed().unwrap());
+    assert!(progress.has_changed().unwrap());
+    assert!(
+        !outgoing.has_changed().unwrap(),
+        "inbound consent woke authored history"
+    );
+    assert_eq!(
+        generation(),
+        previous + 1,
+        "publication decisions still fence stale readers"
+    );
+    let reads = crate::storage::database::observations::READ_GUARDS.get();
+    let changed = turn();
+    assert_eq!(
+        crate::storage::database::observations::READ_GUARDS.get(),
+        reads,
+        "the download turn must not open a separate policy read"
+    );
+    assert_eq!(changed.len(), 1, "one decision reopened settled history");
+    assert_eq!(changed[0].file, second);
+    book.finish_download(changed[0]).unwrap();
+    // Simulate interruption between a broad policy write and its wake.
+    // A later decision must not acknowledge the missed scan.
+    f.b.attachment_consent
+        .lock()
+        .unwrap()
+        .set_global_auto(true)
+        .unwrap();
+    f.b.decide_attachment(second, true).unwrap();
+    let all = turn();
+    assert_eq!(all.len(), 2, "broad preferences must still revisit history");
+}
+
+#[tokio::test]
+async fn empty_signed_window_paces_large_source_without_parking_short_custody() {
+    use super::serving::FilePullCoverage;
+    use crate::file::{FileKind, FileManifestV2, FileManifestV3};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut f = GroupRelayFixture::new().await;
+    // A compact, signed offer whose author no longer holds any chunks.
+    // No need to stage 64 MiB just to exercise the size boundary.
+    let size = crate::postoffice::LARGE_ATTACHMENT_BYTES + 1;
+    let file = ConversationId::new([0x31; 32]);
+    let manifest = FileManifestV3 {
+        kind: FileKind::File,
+        image_dimensions: None,
+        v2: FileManifestV2 {
+            file_conv: file,
+            name: "unavailable.bin".into(),
+            mime: "application/octet-stream".into(),
+            size,
+            chunk_size: crate::file::CHUNK_SIZE as u32,
+            chunk_count: crate::file::chunk_count_for(size),
+            chunk_hashes: vec![],
+            checksum: [0x42; 32],
+            file_key: [0x53; 32],
+            file_nonce: [0x64; 8],
+        },
+    };
+    let card =
+        f.a.enqueue_channel_payload_if(
+            f.group,
+            crate::expiry::wrap(&super::files::outgoing_manifest_bytes(&manifest), None),
+            crate::eventlog::EventKind::FileManifest,
+            None,
+            &mut |commit| commit(),
+        )
+        .unwrap();
+    f.a.await_channel_metadata(f.group).await.unwrap();
+    f.a.flush_channel_file_record(f.group, file, card).await;
+    f.federate().await;
+    f.b.drain_from_post_office().await;
+    settle_group_files(&f.b, f.group).await;
+    assert_eq!(f.offers.try_recv().unwrap().event_id, card);
+    f.b.decide_attachment(file, true).unwrap();
+    f.connect_sender().await;
+
+    let direct = Arc::new(AtomicUsize::new(0));
+    let office = Arc::new(AtomicUsize::new(0));
+    let (requests, fallbacks) = (direct.clone(), office.clone());
+    let (sender, relay) = (f.a.identity.public(), f.q.public());
+    *f.b.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, stage| {
+        if peer == sender && stage == "signed_attachment_source" {
+            requests.fetch_add(1, Ordering::Relaxed);
+        }
+        if peer == relay && stage == "dial_privacy_gate_wait" {
+            fallbacks.fetch_add(1, Ordering::Relaxed);
+        }
+    }));
+    for _ in 0..2 {
+        let previous = office.load(Ordering::Relaxed);
+        assert_eq!(
+            f.b.pull_pending_files_in_runtime().await,
+            FilePullCoverage::Partial
+        );
+        assert!(
+            office.load(Ordering::Relaxed) > previous,
+            "short custody must remain eligible"
+        );
+        assert!(f.b.files.lock().unwrap().pending_for_test(file));
+    }
+    assert_eq!(
+        direct.load(Ordering::Relaxed),
+        1,
+        "an office retry redialed the same empty file source"
+    );
+    f.b.pull_pending_files_direct().await;
+    assert_eq!(
+        direct.load(Ordering::Relaxed),
+        2,
+        "explicit pull must bypass pacing"
+    );
+    f.b.decide_attachment(file, false).unwrap();
+    let before = office.load(Ordering::Relaxed);
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(direct.load(Ordering::Relaxed), 2);
+    assert_eq!(office.load(Ordering::Relaxed), before);
+}
+
+#[tokio::test]
+async fn empty_signed_window_paces_only_the_unchanged_background_source() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut f = GroupRelayFixture::new().await;
+    let (_, other, _) = f.offer().await;
+    let (_, file, payload) = f.offer().await;
+    assert_ne!(other, file);
+    f.b.decide_attachment(file, true).unwrap();
+    // Keep the real offer, but retire just the source's signed bodies.
+    let chunks = {
+        let mut log = f.a.log.lock().unwrap();
+        let chunks = log.events(&file).unwrap();
+        assert!(!chunks.is_empty());
+        assert_eq!(log.drop_conversation(&file).unwrap(), chunks.len());
+        chunks
+    };
+    let (address, current) = f.connect_sender().await;
+    let directory_proof = current.clone();
+    let original = f.a.identity.public();
+    let repairs = f.b.roster.lock().unwrap().subscribe_direct_repairs();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let observed = attempts.clone();
+    let source = original.clone();
+    let receiver = Arc::downgrade(&f.b);
+    *f.b.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, stage| {
+        if peer == source
+            && stage == "signed_attachment_source"
+            && observed.fetch_add(1, Ordering::Relaxed) == 0
+        {
+            // This SDK fixture has no public presence exchange. Deliver the
+            // signed announcement through the real handshake observer between
+            // source selection and the first loopback request.
+            receiver
+                .upgrade()
+                .unwrap()
+                .remember_peer(&peer, Some(&current), address.ip())
+                .unwrap();
+        }
+    }));
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(attempts.load(Ordering::Relaxed), 1);
+    assert!(
+        repairs.has_changed().unwrap(),
+        "the authenticated announcement recovered the route"
+    );
+    assert!(
+        f.b.file_source_retries
+            .lock()
+            .unwrap()
+            .status(&(file, original.ed25519_pub))
+            .is_some(),
+        "the empty bitmap and fallback must have completed"
+    );
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(
+        attempts.load(Ordering::Relaxed),
+        1,
+        "a queued notification for the route just used must not redial the empty source"
+    );
+    let mut channel = f.b.privacy_sync_dial(address, &original).await.unwrap();
+    let author = crate::eventlog::Author::from_ed25519(original.ed25519_pub);
+    assert_eq!(
+        super::session::request_signed_chunk_availability(&mut channel, file, author, 0, 3)
+            .await
+            .unwrap(),
+        Some(vec![false; 3]),
+    );
+    drop(channel);
+    tokio::time::sleep(Duration::from_millis(550)).await;
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(
+        attempts.load(Ordering::Relaxed),
+        2,
+        "first repair stays prompt"
+    );
+    f.b.decide_attachment(other, false).unwrap();
+    {
+        let _busy = f.b.file_pull_gate.lock().await;
+        assert_eq!(
+            f.b.pull_pending_files_in_runtime().await,
+            crate::node::serving::FilePullCoverage::Partial
+        );
+    }
+    for turn in 0..8 {
+        // The directory points at another office. The original sender
+        // is still reachable on exactly the same authenticated socket.
+        let relay = SocketAddr::new(address.ip(), 24000 + turn % 6);
+        {
+            let mut roster = f.b.roster.lock().unwrap();
+            assert!(
+                roster
+                    .update_relayed(&directory_proof, relay, &f.b.user_id())
+                    .accepted()
+            );
+            let peer = roster.get(&original.user_id()).unwrap();
+            assert_eq!(peer.addr, address);
+            assert!(peer.routes.iter().any(|route| route.addr == relay));
+        }
+        assert_eq!(
+            f.b.pull_pending_files_in_runtime().await,
+            crate::node::serving::FilePullCoverage::AllCandidates
+        );
+    }
+    assert_eq!(
+        attempts.load(Ordering::Relaxed),
+        2,
+        "unrelated wakes repeated an empty exchange"
+    );
+    assert!(f.b.files.lock().unwrap().pending_for_test(file));
+    f.b.pull_pending_files_direct().await;
+    assert_eq!(attempts.load(Ordering::Relaxed), 3);
+    for chunk in chunks {
+        f.a.log.lock().unwrap().append_durable(chunk).unwrap();
+    }
+    f.b.note_file_download_demand(file);
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(attempts.load(Ordering::Relaxed), 4);
+    assert_eq!(f.b.read_file(file).unwrap(), payload);
+    assert!(!f.b.files.lock().unwrap().pending_for_test(file));
+}
+
+#[tokio::test]
+async fn cached_group_media_without_completion_recovers_signed_chunks_and_retires_work() {
+    let mut f = GroupRelayFixture::new().await;
+    let mut payload = vec![0x7a; crate::file::CHUNK_SIZE * 2 + 71];
+    payload[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    let source = f.directory.path().join("recovery.png");
+    std::fs::write(&source, &payload).unwrap();
+    let (manifest, file) =
+        f.a.enqueue_file_channel_progress_expiring_if(
+            f.group,
+            &source,
+            crate::file::FileKind::Media,
+            |_| {},
+            None,
+            |commit| commit(),
+        )
+        .await
+        .unwrap();
+    f.a.await_channel_metadata(f.group).await.unwrap();
+    f.a.flush_channel_file_record(f.group, file, manifest).await;
+    f.federate().await;
+    f.b.drain_from_post_office().await;
+    settle_group_files(&f.b, f.group).await;
+    let stored = f.b.active_attachment_manifest(file).unwrap().unwrap();
+    assert_eq!(f.b.retained_attachment_progress(&stored).unwrap().done, 0);
+    assert_eq!(
+        f.b.attachment_consent_status(file).unwrap(),
+        Some(super::ReceiveDecision::Accepted)
+    );
+    // Reopening can find exportable bytes before a recipient completion exists.
+    f.b.media
+        .store_from_path(file, stored.name(), &source)
+        .unwrap();
+    let shown = f.b.file_progress(file).unwrap().unwrap();
+    assert_eq!(shown.done, shown.total);
+    assert!(!f.b.local_media_recovery_complete(file).unwrap());
+    assert!(!f.b.has_verified_file_completion(file));
+    f.b.files.lock().unwrap().request_download(file).unwrap();
+    assert!(f.b.files.lock().unwrap().pending_for_test(file));
+    // The existing source accepts TCP and closes without a handshake.
+    // Count admissions, including those rejected by transport pacing.
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed = Arc::clone(&attempts);
+    let original = f.a.identity.public();
+    *f.b.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, stage| {
+        if peer == original && stage == "signed_attachment_source" {
+            observed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }));
+    let attempts = || attempts.load(std::sync::atomic::Ordering::Relaxed);
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(attempts(), 1);
+    // Preserve the prompt first retry for a sender still publishing its chunks.
+    tokio::time::sleep(Duration::from_millis(550)).await;
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(attempts(), 2);
+    for id in 0..8 {
+        f.b.note_file_download_demand(ConversationId::new([id; 32]));
+        f.b.pull_pending_files_in_runtime().await;
+    }
+    assert_eq!(
+        attempts(),
+        2,
+        "unrelated wakes must leave the source parked"
+    );
+    assert!(!f.b.has_verified_file_completion(file));
+    assert!(f.b.files.lock().unwrap().pending_for_test(file));
+    f.b.pull_pending_files_direct().await;
+    assert_eq!(attempts(), 3, "explicit pulls bypass background pacing");
+    f.b.files.lock().unwrap().request_download(file).unwrap();
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(attempts(), 4, "a newer durable revision is new work");
+    f.b.note_file_download_demand(file);
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(attempts(), 5, "new demand must interrupt the wait");
+    *f.b.account_client_test_hook.lock().unwrap() = None;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let current = Announce::new_with_account(
+        &f.a.identity,
+        &f.a.account,
+        "Direct recovery source",
+        listener.local_addr().unwrap().port(),
+    );
+    f.b.roster
+        .lock()
+        .unwrap()
+        .update(&current, "127.0.0.1".parse().unwrap(), &f.b.user_id());
+    f.tasks
+        .push(tokio::spawn(f.a.clone().run_accept_loop(listener)));
+    for _ in 0..8 {
+        f.b.pull_pending_files_in_runtime().await;
+        if f.b.has_verified_file_completion(file) {
+            break;
+        }
+    }
+    assert!(
+        f.b.has_verified_file_completion(file),
+        "exportable bytes cannot replace recovery of signed chunks"
+    );
+    assert_eq!(f.b.read_media(file).as_deref(), Some(payload.as_slice()));
+    // Discovery also tracks unrelated event-log work. Run the next normal
+    // turn and verify this exact download has not been requeued.
+    f.b.retry_file_receives();
+    f.b.pull_pending_files_direct().await;
+    assert!(!f.b.files.lock().unwrap().pending_for_test(file));
 }
 
 #[tokio::test]
@@ -885,6 +1371,63 @@ async fn expired_group_file_cannot_export_chunks_after_prior_recipient_approval(
 }
 
 #[tokio::test]
+async fn consent_page_shares_only_the_current_group_projection() {
+    let mut f = GroupRelayFixture::new().await;
+    let (first, accepted, _) = f.offer().await;
+    let (second, declined, _) = f
+        .enqueue_offer_with_size(None, crate::file::CHUNK_SIZE + 17)
+        .await;
+    f.federate().await;
+    f.b.drain_from_post_office().await;
+    settle_group_files(&f.b, f.group).await;
+    assert_eq!(f.offers.try_recv().unwrap().event_id, second);
+    assert_ne!(first, second);
+    assert_ne!(accepted, declined);
+    f.b.decide_attachment(accepted, true).unwrap();
+    f.b.decide_attachment(declined, false).unwrap();
+
+    let sender = f.a.identity.public();
+    let offers = [(accepted, first), (declined, second)];
+    let single = |offer| {
+        f.b.file_consent_controls(&sender, &[offer], true)
+            .unwrap()
+            .pop()
+            .expect("each decision produces its own signed control")
+    };
+    let expected = offers.map(single);
+    assert_ne!(expected[0], expected[1]);
+    for _ in 0..2 {
+        let before = f.b.channel_checkpoints.projection_hydrations();
+        let controls = f.b.file_consent_controls(&sender, &offers, true).unwrap();
+        assert_eq!(controls, expected);
+        assert_eq!(
+            f.b.channel_checkpoints.projection_hydrations() - before,
+            1,
+            "hydrate once per page, including on the next publication"
+        );
+    }
+
+    let mismatched = [(accepted, first), (accepted, second)];
+    assert_eq!(
+        f.b.file_consent_controls(&sender, &mismatched, true)
+            .unwrap(),
+        &expected[..1],
+        "a shared group cannot authorize a different file for the second manifest"
+    );
+
+    // Model a publication changing between the visibility and projection reads.
+    let checkpoints = &f.b.channel_checkpoints;
+    let mut stale = checkpoints.source_binding(f.group).unwrap().unwrap();
+    stale.revision += 1;
+    let before = checkpoints.projection_hydrations();
+    assert!(matches!(
+        checkpoints.published_projection_at(f.group, Some(stale)),
+        Err(crate::eventlog::LogError::StaleCursor)
+    ));
+    assert_eq!(checkpoints.projection_hydrations(), before);
+}
+
+#[tokio::test]
 async fn mailbox_discovery_keeps_current_groups_when_another_projection_is_stale() {
     use crate::eventlog::{Event, EventKind};
     let f = GroupRelayFixture::new().await;
@@ -898,8 +1441,23 @@ async fn mailbox_discovery_keeps_current_groups_when_another_projection_is_stale
         f.a.create_channel("Changing", vec![proof.public()])
             .await
             .unwrap();
-    let proofs = [f.bp.clone(), proof];
-    assert_eq!(f.a.group_mailbox_peers(&proofs).0.len(), 2);
+    let proofs = [f.bp.clone(), proof, f.bp.clone()];
+    let reads = || f.a.channel_checkpoints.state_hydrations();
+    let before = reads();
+    assert!(f.a.group_mailbox_peers(&[], []).0.is_empty());
+    assert_eq!(reads(), before);
+    let mut substituted = f.bp.public();
+    substituted.x25519_pub = other.public().x25519_pub;
+    let (peers, pending) = f.a.group_mailbox_peers(&proofs, [&substituted]);
+    assert!(!pending);
+    assert_eq!(peers.len(), 2);
+    assert!(peers.iter().any(|p| p.public() == f.bp.public()));
+    assert!(peers.iter().any(|p| p.public() == other.public()));
+    assert_eq!(
+        reads() - before,
+        2,
+        "visit each current group once across all candidate devices"
+    );
     {
         let mut log = f.a.log.lock().unwrap();
         let (parents, lamport) = log.prepare(&group).unwrap();
@@ -915,12 +1473,12 @@ async fn mailbox_discovery_keeps_current_groups_when_another_projection_is_stale
         ))
         .unwrap();
     }
-    let (peers, pending) = f.a.group_mailbox_peers(&proofs);
+    let (peers, pending) = f.a.group_mailbox_peers(&proofs, []);
     assert!(pending);
     assert_eq!(peers.len(), 1);
     assert_eq!(peers[0].public(), f.bp.public());
     f.a.await_channel_metadata(group).await.unwrap();
-    let (peers, pending) = f.a.group_mailbox_peers(&proofs);
+    let (peers, pending) = f.a.group_mailbox_peers(&proofs, []);
     assert!(!pending);
     assert_eq!(peers.len(), 1);
     assert_eq!(peers[0].public(), f.bp.public());

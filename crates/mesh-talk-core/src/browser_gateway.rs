@@ -81,6 +81,10 @@ impl PwaOrigins {
         let cors = CorsLayer::new()
             .allow_origin(self.0.clone())
             .allow_methods([Method::POST])
+            // Cache the preflight only. select_origin still runs on every
+            // request, including after a policy change or a restart.
+            .max_age(std::time::Duration::from_secs(600))
+            .expose_headers([header::RETRY_AFTER])
             .allow_headers([header::CONTENT_TYPE]);
         router
             .layer(cors)
@@ -116,13 +120,15 @@ async fn challenge(
         .challenge(&client)
         .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
     Ok(Json(
-        serde_json::json!({ "nonce": nonce, "signature": hex::encode(signature), "events": 1 }),
+        serde_json::json!({ "nonce": nonce, "signature": hex::encode(signature), "events": 1, "availability": 1, "deviceInfo": 1 }),
     ))
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ContactLookup {
+    #[serde(default)]
+    availability: bool,
     after: Option<String>,
     #[serde(default)]
     avatars: std::collections::HashMap<String, String>,
@@ -134,6 +140,8 @@ struct ContactLookup {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GatewayLookup {
+    #[serde(rename = "deviceInfo")]
+    device_info: Option<String>,
     device: PublicIdentity,
     nonce: [u8; 32],
     signature: String,
@@ -152,7 +160,13 @@ async fn gateways(
     let mut signature = [0; 64];
     hex::decode_to_slice(lookup.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
     access
-        .gateway_directory(&lookup.device, lookup.nonce, signature, &lookup.revision)
+        .gateway_directory(
+            &lookup.device,
+            lookup.nonce,
+            signature,
+            &lookup.revision,
+            lookup.device_info.as_deref(),
+        )
         .await
         .map(Json)
         .map_err(|_| StatusCode::FORBIDDEN)
@@ -165,12 +179,13 @@ async fn contacts(
     let mut signature = [0; 64];
     hex::decode_to_slice(lookup.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
     access
-        .contacts_page(
+        .contacts_page_options(
             &lookup.device,
             lookup.nonce,
             signature,
             &lookup.avatars,
             lookup.after.as_deref(),
+            lookup.availability,
         )
         .await
         .map(Json)
@@ -423,7 +438,46 @@ pub async fn serve_session<F, R>(
     }
 }
 
+// Direct roster heartbeats also refresh the phone's ten-second presence
+// hints. Coalesce only these directory notifications, per connected phone.
+// Keep an observed change across cancellation by another select branch.
+struct PhoneRosterHints {
+    changes: tokio::sync::watch::Receiver<u64>,
+    pending: bool,
+    next: tokio::time::Instant,
+}
+
+impl PhoneRosterHints {
+    fn new(changes: tokio::sync::watch::Receiver<u64>) -> Self {
+        Self {
+            changes,
+            pending: false,
+            next: tokio::time::Instant::now(),
+        }
+    }
+
+    async fn changed(&mut self) -> bool {
+        if !self.pending {
+            if self.changes.changed().await.is_err() {
+                return false;
+            }
+            self.pending = true;
+        }
+        if self.next > tokio::time::Instant::now() {
+            tokio::time::sleep_until(self.next).await;
+        }
+        if self.changes.has_changed().is_err() {
+            return false;
+        }
+        self.changes.borrow_and_update();
+        self.pending = false;
+        self.next = tokio::time::Instant::now() + Duration::from_secs(4);
+        true
+    }
+}
+
 async fn desktop_events(
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
     State(access): State<Arc<BrowserAccess>>,
     origin: Option<Extension<HeaderValue>>,
     lifetime: Option<Extension<SocketLifetime>>,
@@ -434,13 +488,18 @@ async fn desktop_events(
     let proof: ContactLookup = event_proof(&headers, &origin.ok_or(StatusCode::FORBIDDEN)?.0)?;
     let mut signature = [0; 64];
     hex::decode_to_slice(proof.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
-    let (mut changes, mut roster) = access
+    let (mut changes, roster) = access
         .subscribe_phone(&proof.device, proof.nonce, signature)
         .await
         .map_err(|_| StatusCode::FORBIDDEN)?;
+    let mut roster = PhoneRosterHints::new(roster);
+    // Legacy subscribers consume only invalidations. An opted-in socket
+    // renews the unchanged online subset without rereading host storage.
+    let mut stamp = (query.as_deref() == Some("fresh=1")).then(|| access.phone_directory_stamp());
     let permit = SLOTS
         .try_acquire()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let mut remarks = access.remarks.as_ref().map(|store| store.subscribe());
     let weak = Arc::downgrade(&access);
     let mut previous = *changes.borrow_and_update();
     Ok(ws
@@ -467,20 +526,39 @@ async fn desktop_events(
                             }
                             "changed"
                         },
-                        r = roster.changed() => { if r.is_err() { break } "directory" },
+                        r = async {
+                            match remarks.as_mut() {
+                                Some(changes) => changes.changed().await,
+                                None => std::future::pending().await,
+                            }
+                        } => { if r.is_err() { break } "directory" },
+                        open = roster.changed() => { if !open { break } "roster" },
                         _ = tokio::time::sleep(Duration::from_secs(30)) => ""
                     };
                     let Some(access) = weak.upgrade() else { break };
                     if access.phone_authorized(&proof.device).await.is_err() {
                         break;
                     }
+                    let event = if event == "roster" {
+                        let same = stamp.as_mut().is_some_and(|last| {
+                            let next = access.phone_directory_stamp();
+                            std::mem::replace(last, next) == next
+                        });
+                        if same {
+                            access.phone_freshness(&proof.nonce)
+                        } else {
+                            "directory".to_owned()
+                        }
+                    } else {
+                        event.to_owned()
+                    };
                     if !event.is_empty() && tx.send(event).await.is_err() {
                         break;
                     }
                     tokio::time::sleep(Duration::from_millis(200)).await;
                 }
             };
-            tokio::select! {_=publish=>{},_=serve_events(socket,lifetime,rx)=>{}}
+            tokio::select! {_=publish=>{},_=serve_session(socket,lifetime,rx,|_| std::future::ready(None))=>{}}
         }))
 }
 
@@ -533,9 +611,42 @@ pub(crate) struct PhoneEndpoint {
     gateway: String,
     public_root: Option<Arc<[u8]>>,
 }
-pub(crate) type PhoneLink = tokio::sync::watch::Receiver<Option<PhoneEndpoint>>;
+/// The host owns the signed-in account's private contact preferences. Calls
+/// run on a blocking worker. Only the verified page subset leaves the node.
+pub trait PhoneRemarks: Send + Sync {
+    fn snapshot(&self) -> Result<std::collections::HashMap<String, String>, String>;
+    /// Compare against the displayed remark. A concurrent edit returns false.
+    fn replace(&self, account: &str, previous: &str, value: &str) -> Result<bool, String>;
+    fn subscribe(&self) -> tokio::sync::watch::Receiver<()>;
+}
+
+pub(crate) type PhoneExclusions =
+    Arc<dyn Fn(&Node) -> Result<std::collections::HashSet<String>, String> + Send + Sync>;
+
+pub(crate) struct PhoneLink {
+    gateway: String,
+    origins: String,
+    ready: tokio::sync::watch::Receiver<Option<PhoneEndpoint>>,
+}
 
 impl NodeRuntime {
+    /// Install the host preference owner before the phone listener starts.
+    pub fn set_phone_remarks(&mut self, store: impl PhoneRemarks + 'static) {
+        self.phone_remarks = Some(Arc::new(store));
+    }
+
+    /// Before attachment the host can supply its local visibility projection.
+    /// It only narrows the signed directory. It cannot grant messaging access.
+    pub fn set_phone_contact_exclusions(
+        &mut self,
+        read: impl Fn(&Node) -> Result<std::collections::HashSet<String>, String>
+        + Send
+        + Sync
+        + 'static,
+    ) {
+        self.phone_exclusions = Some(Arc::new(read));
+    }
+
     /// The desktop host owns configuration and the installed-session barrier.
     pub fn attach_phone_gateway(
         &mut self,
@@ -584,6 +695,7 @@ impl NodeRuntime {
     {
         let gateway = https_origin(gateway)?.origin().ascii_serialization();
         let origin: PwaOrigins = app.parse()?;
+        let origins = app.to_owned();
         let app = origin
             .iter_origins()
             .next()
@@ -592,10 +704,16 @@ impl NodeRuntime {
         if self.phone_link.is_some() {
             return Err("Invalid phone listener".into());
         }
+        let exclusions = self.phone_exclusions.take();
+        let remarks = self.phone_remarks.take();
         let advertised = gateway.clone();
         let node = self.handle();
         let (ready, state) = tokio::sync::watch::channel(None);
-        self.phone_link = Some(state);
+        self.phone_link = Some(PhoneLink {
+            gateway: gateway.clone(),
+            origins,
+            ready: state,
+        });
         let (shutdown, mut stopped) = tokio::sync::oneshot::channel();
         self.register_graceful_host_task(
             shutdown,
@@ -604,7 +722,10 @@ impl NodeRuntime {
                     _ = &mut stopped => return,
                     result = installed.wait_for(|v| *v) => if result.is_err() {return},
                 }
-                let access = Arc::new(BrowserAccess::prepare(node));
+                let mut access = BrowserAccess::prepare(node);
+                access.exclusions = exclusions;
+                access.remarks = remarks;
+                let access = Arc::new(access);
                 let router = router(access.clone(), origin);
                 if let Some((public_root, serve)) = prepare(router, stopped).await {
                     let root = public_root.clone();
@@ -629,8 +750,15 @@ impl NodeRuntime {
         Ok(())
     }
 
+    /// Session configuration, including a starting or failed listener. Only
+    /// phone_gateway_origin and phone_invitation indicate actual readiness.
+    pub fn phone_gateway_configuration(&self) -> Option<(&str, &str)> {
+        let link = self.phone_link.as_ref()?;
+        Some((&link.gateway, &link.origins))
+    }
+
     pub fn phone_gateway_origin(&self) -> Option<String> {
-        let state = self.phone_link.as_ref()?;
+        let state = &self.phone_link.as_ref()?.ready;
         state.has_changed().ok()?;
         state
             .borrow()
@@ -639,19 +767,19 @@ impl NodeRuntime {
     }
 
     pub fn phone_access(&self) -> Option<Arc<BrowserAccess>> {
-        let state = self.phone_link.as_ref()?;
+        let state = &self.phone_link.as_ref()?.ready;
         state.has_changed().ok()?;
         Some(state.borrow().as_ref()?.access.clone())
     }
 
     pub fn phone_gateway_root(&self) -> Option<Arc<[u8]>> {
-        let state = self.phone_link.as_ref()?;
+        let state = &self.phone_link.as_ref()?.ready;
         state.has_changed().ok()?;
         state.borrow().as_ref()?.public_root.clone()
     }
 
     pub fn phone_invitation(&self) -> Option<String> {
-        let state = self.phone_link.as_ref()?;
+        let state = &self.phone_link.as_ref()?.ready;
         state.has_changed().ok()?;
         let current = state.borrow();
         let endpoint = current.as_ref()?;
@@ -662,6 +790,39 @@ impl NodeRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn phone_roster_hints_keep_the_last_change_across_other_events() {
+        use futures_util::FutureExt;
+        let (tx, rx) = tokio::sync::watch::channel(0);
+        let mut hints = PhoneRosterHints::new(rx);
+        assert!(hints.changed().now_or_never().is_none());
+        tx.send(1).unwrap();
+        assert_eq!(hints.changed().now_or_never(), Some(true));
+        tx.send(2).unwrap();
+        // A message or remark can win the select after observing the roster.
+        assert!(hints.changed().now_or_never().is_none());
+        tokio::time::advance(Duration::from_millis(3999)).await;
+        assert!(hints.changed().now_or_never().is_none());
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert_eq!(hints.changed().now_or_never(), Some(true));
+
+        for update in 3..=102 {
+            tx.send(update).unwrap();
+            assert!(hints.changed().now_or_never().is_none());
+            tokio::time::advance(Duration::from_millis(40)).await;
+        }
+        assert_eq!(hints.changed().now_or_never(), Some(true));
+        assert_eq!(*hints.changes.borrow(), 102);
+        tokio::time::advance(Duration::from_secs(30)).await;
+        assert!(hints.changed().now_or_never().is_none());
+        tx.send(103).unwrap();
+        assert_eq!(hints.changed().now_or_never(), Some(true));
+        tx.send(104).unwrap();
+        assert!(hints.changed().now_or_never().is_none());
+        drop(tx);
+        assert!(!hints.changed().await);
+    }
 
     #[test]
     fn exact_pwa_origins_select_one_header_and_reject_ambiguous_configuration() {
@@ -791,7 +952,11 @@ mod tests {
         assert!(runtime.phone_gateway_origin().is_none());
         assert!(runtime.phone_invitation().is_none());
         assert!(runtime.phone_gateway_root().is_none());
-        let mut listener = runtime.phone_link.clone().unwrap();
+        assert_eq!(
+            runtime.phone_gateway_configuration(),
+            Some(("https://pc.local", app))
+        );
+        let mut listener = runtime.phone_link.as_ref().unwrap().ready.clone();
         installed.send(true).unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(20), listener.changed())
             .await

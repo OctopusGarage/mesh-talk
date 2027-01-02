@@ -2,6 +2,9 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Listener, Manager};
 
+const MENU_ASSIST: &str = "assistance-pause";
+const PAUSE_LABEL: &str = "Pause Network Assistance for 1 Hour";
+const RESUME_LABEL: &str = "Resume Network Assistance";
 const MENU_SHOW: &str = "show";
 const MENU_HIDE: &str = "hide";
 const MENU_QUIT: &str = "quit";
@@ -14,6 +17,7 @@ pub const TRAY_ID: &str = "mesh-talk-tray";
 
 struct TrayMenuState<R: tauri::Runtime> {
     unread: MenuItem<R>,
+    assistance: MenuItem<R>,
     navigation: std::sync::Mutex<Navigation>,
     actions: [(&'static str, &'static str, MenuItem<R>); 6],
 }
@@ -135,10 +139,62 @@ pub(crate) fn hide_main(app: &AppHandle) {
     let _ = app.emit("main-window-hide-result", hidden);
 }
 
+/// Owned by the installed runtime. No deadline or polling while unpaused.
+pub(crate) async fn observe_pause<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    node: std::sync::Arc<mesh_talk_core::node::Node>,
+    authority: crate::chat_commands::RuntimeAuthority,
+) {
+    loop {
+        let until = node.assistance_status().pause_until;
+        let current = authority.clone();
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if current.current(|_| ()).is_err() {
+                return;
+            }
+            if let Some(menu) = handle.try_state::<TrayMenuState<R>>() {
+                let label = if until == 0 {
+                    PAUSE_LABEL
+                } else {
+                    RESUME_LABEL
+                };
+                let _ = menu.assistance.set_text(label);
+            }
+            let _ = handle.emit("assistance-pause-changed", ());
+        });
+        node.wait_assistance_pause_change(until).await;
+    }
+}
+
+fn toggle_pause(app: &AppHandle) {
+    let admission = crate::runtime_admission::RuntimeAdmission::capture_current(
+        &app.state::<crate::state::AppState>(),
+        &app.state::<crate::chat_commands::NodeState>(),
+    );
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Ok(admission) = admission
+            && admission
+                .with_runtime(|runtime| {
+                    runtime.handle().toggle_assistance_pause();
+                    Ok(())
+                })
+                .await
+                .is_ok()
+        {
+            return;
+        }
+        // A signed-out or locked session must be opened before this action.
+        let _ = restore_from_tray(&app);
+    });
+}
+
 /// Create the main tray icon and its native, keyboard-accessible menu.
 pub fn create_system_tray(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, MENU_SHOW, "Open Mesh-Talk", true, None::<&str>)?;
     let unread = MenuItem::with_id(app, MENU_UNREAD, unread_menu_label(0), false, None::<&str>)?;
+    let assistance = MenuItem::with_id(app, MENU_ASSIST, PAUSE_LABEL, true, None::<&str>)?;
     let diagnostics = MenuItem::with_id(
         app,
         MENU_DIAGNOSTICS,
@@ -158,6 +214,7 @@ pub fn create_system_tray(app: &AppHandle) -> tauri::Result<()> {
             &show,
             &unread,
             &PredefinedMenuItem::separator(app)?,
+            &assistance,
             &diagnostics,
             &settings,
             &help,
@@ -173,6 +230,7 @@ pub fn create_system_tray(app: &AppHandle) -> tauri::Result<()> {
         .icon_as_template(cfg!(target_os = "macos"))
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
+            MENU_ASSIST => toggle_pause(app),
             MENU_QUIT => app.exit(0),
             MENU_HIDE => hide_main(app),
             MENU_SHOW => {
@@ -238,6 +296,7 @@ pub fn create_system_tray(app: &AppHandle) -> tauri::Result<()> {
     builder.tooltip("Mesh-Talk").build(app)?;
     app.manage(TrayMenuState {
         unread,
+        assistance,
         navigation: std::sync::Mutex::new(Navigation::default()),
         actions: [
             (MENU_SHOW, "Open Mesh-Talk", show),

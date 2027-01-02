@@ -432,7 +432,155 @@ fn exact_federation_and_count_prefixed_wire_digests_and_idle_zero_work() {
     );
 }
 #[test]
-fn selected_digest_is_append_stable_but_not_yet_selected_append_retries() {
+fn mailbox_version_reads_reuse_the_validated_scope() {
+    use rusqlite::StatementStatus::Run;
+    let (_root, signer, state) = fixture();
+    let scopes: Vec<_> = (1..=32).map(conversation).collect();
+    for &conv in &scopes[..24] {
+        state.record(&event(&signer, conv, 1), 100, None).unwrap();
+    }
+    state.request_preparation_at(100).unwrap();
+    finish(&state);
+    let view = state.inventory_view_at(100).unwrap();
+    let prior = state
+        .mailbox_delta_page_at(&scopes[0], None, 8, 100)
+        .unwrap();
+    let reads = state.body_read_counts();
+    let extra_runs = |columns: &str| {
+        state
+            .profile
+            .database()
+            .read(|c| {
+                let sql = format!(
+                    "SELECT {columns} FROM event_conversations WHERE domain=?1 AND conversation=?2"
+                );
+                Ok(c.prepare_cached(&sql)?.reset_status(Run))
+            })
+            .unwrap()
+    };
+    let watch = || extra_runs("destructive_epoch,revision");
+    let digest = || extra_runs("revision,destructive_epoch");
+    watch();
+    let tokens = state.mailbox_watch_snapshot_at(&scopes, 100).unwrap();
+    let watched = watch();
+    assert_eq!(tokens.len(), 32);
+    for (i, token) in tokens.iter().enumerate() {
+        assert_eq!(token.conversation, scopes[i]);
+        assert_eq!(token.revision, i64::from(i < 24));
+        assert_eq!(token.epoch, 0);
+    }
+    let idle = state
+        .mailbox_delta_page_at(&scopes[0], Some(&prior.cursor), 8, 100)
+        .unwrap();
+    let delta = watch();
+    assert!(idle.ids.is_empty() && idle.complete && !idle.reset);
+    assert_eq!(idle.cursor, prior.cursor);
+    digest();
+    let page = state.inventory_page_at(&view, None, 512, 100).unwrap();
+    let inventory = digest();
+    assert_eq!(page.entries.len(), 24);
+    assert_eq!(state.body_read_counts(), reads);
+    assert_eq!((watched, delta, inventory), (0, 0, 0));
+}
+
+#[test]
+fn full_inventory_keeps_the_exact_page_across_a_bounded_append_tail() {
+    let (_root, signer, state) = fixture();
+    let scans = || {
+        state
+            .profile
+            .database()
+            .read(|c| {
+                Ok(c.prepare_cached(view::SELECT_APPEND_KEYS)?
+                    .reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let record = |n, seq| {
+        state
+            .record(&event(&signer, conversation(n), seq), 100, None)
+            .unwrap();
+    };
+    for n in [1, 3, 5] {
+        record(n, 1);
+    }
+    state.request_preparation_at(100).unwrap();
+    finish(&state);
+    let view = state.inventory_view_at(100).unwrap();
+    let expected = state.inventory_page_at(&view, None, 512, 100).unwrap();
+    let head = state.inventory_page_at(&view, None, 1, 100).unwrap();
+    assert!(head.after.is_some());
+    assert_eq!(scans(), 0);
+    // Two existing keys change by different counts. A newly inserted
+    // mailbox sorts inside the original key range, but is outside the cut.
+    record(2, 1);
+    record(3, 2);
+    for seq in 2..=15 {
+        record(5, seq);
+    }
+    let reads = state.body_read_counts();
+    let page = state
+        .inventory_page_at(&view, head.after.as_ref(), 512, 100)
+        .unwrap();
+    assert_eq!(state.body_read_counts(), reads);
+    assert_eq!(scans(), 1, "one indexed tail for both changed mailboxes");
+    assert!(page.after.is_none());
+    assert!(page.appended);
+    assert_eq!(page.examined, 3);
+    assert_eq!(page.entries.len(), 2);
+    for (actual, prior) in page.entries.iter().zip(&expected.entries[1..]) {
+        assert_eq!(actual.id, prior.id);
+        assert_eq!(actual.digest, prior.digest);
+        assert_eq!(actual.first_seen_secs, prior.first_seen_secs);
+    }
+    record(5, 16);
+    assert!(matches!(
+        state.inventory_page_at(&view, head.after.as_ref(), 512, 100),
+        Err(LogError::StaleCursor)
+    ));
+    assert_eq!(
+        scans(),
+        0,
+        "reject excessive growth before reading the tail"
+    );
+}
+
+#[test]
+fn full_inventory_rejects_a_retirement_between_appends() {
+    let (_root, signer, state) = fixture();
+    for n in 1..=2 {
+        state
+            .record(&event(&signer, conversation(n), 1), 100, None)
+            .unwrap();
+    }
+    state.request_preparation_at(100).unwrap();
+    finish(&state);
+    let view = state.inventory_view_at(100).unwrap();
+    state
+        .record(&event(&signer, conversation(1), 2), 100, None)
+        .unwrap();
+    // Isolate the independent repository revision fence. The second
+    // mailbox is off-page and the relay visibility epoch has not moved.
+    state
+        .profile
+        .database()
+        .transaction(|c| {
+            state.repository.begin_retirement_on(c, &conversation(2))?;
+            Ok(())
+        })
+        .unwrap();
+    state
+        .record(&event(&signer, conversation(1), 3), 100, None)
+        .unwrap();
+    state.validate_inventory_at(&view, 100).unwrap();
+    assert!(matches!(
+        state.inventory_page_at(&view, None, 1, 100),
+        Err(LogError::StaleCursor)
+    ));
+}
+
+#[test]
+fn selected_digest_is_append_stable_but_a_replaced_digest_retries() {
     let (_root, identity, state) = fixture();
     let conv = conversation(1);
     state.record(&event(&identity, conv, 1), 100, None).unwrap();
@@ -443,11 +591,17 @@ fn selected_digest_is_append_stable_but_not_yet_selected_append_retries() {
     state.record(&event(&identity, conv, 2), 100, None).unwrap();
     state.validate_inventory_at(&view, 100).unwrap();
     assert_eq!(selected.entries.len(), 1);
+    assert!(!selected.appended);
+    let same_cut = state.inventory_page_at(&view, None, 512, 100).unwrap();
+    assert!(same_cut.appended);
+    assert_eq!(same_cut.entries[0].digest, selected.entries[0].digest);
+    // Once preparation replaces the old digest no current value may be
+    // substituted for the original cut.
+    finish(&state);
     assert!(matches!(
         state.inventory_page_at(&view, None, 512, 100),
         Err(LogError::StaleCursor)
     ));
-    finish(&state);
     let fresh = state.inventory_view_at(100).unwrap();
     assert_ne!(
         state

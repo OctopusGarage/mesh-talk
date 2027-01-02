@@ -49,7 +49,8 @@ pub(crate) mod file_message_identity;
 pub use account_documents::{
     AccountDocument, AccountDocumentDomain, AccountDocumentKey, AccountDocumentMeta,
     AccountDocumentPage, CallActivity, CallOutcome, CallSummary, ConversationPersonalState,
-    DocumentConversation, DocumentVersion, GroupInventoryMember, GroupInventoryReference,
+    DeviceDirectory, DeviceInfo, DocumentConversation, DocumentVersion, GroupInventoryMember,
+    GroupInventoryReference,
 };
 pub(crate) mod account_suppression;
 pub(crate) mod account_sync;
@@ -129,7 +130,7 @@ mod message_actions;
 pub(crate) mod name_directory;
 pub use name_directory::NameDirectory;
 mod network_cost;
-pub use network_cost::{GroupFileSharingStatus, NetworkAssistance, NetworkCost};
+pub use network_cost::{AssistanceStatus, GroupFileSharingStatus, NetworkAssistance, NetworkCost};
 mod host_reception;
 pub(crate) mod node;
 mod opaque_receive_cache;
@@ -160,6 +161,7 @@ pub(crate) mod recall;
 mod temporary;
 pub use recall::policy::{RecallDecision, RecallPolicy};
 pub use temporary::{TemporaryChat, TemporaryChatInfo};
+mod receive_waits;
 pub(crate) mod received_log;
 pub(crate) mod recovered_sent_ids;
 pub(crate) mod recovery;

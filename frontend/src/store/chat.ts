@@ -119,6 +119,8 @@ import {
   emptyConversationHistory,
   reloadConversation,
   requestConversationReload,
+  requestLiveHistory,
+  resumeLiveHistory,
   revealConversationIdentity,
   scanConversationHistory,
 } from "./conversationHistory";
@@ -1193,7 +1195,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
       for (const f of list) map[f.id] = f;
       set({ favorites: map });
     } catch {
-      // favorites are local-only UI prefs; a load failure is non-fatal.
+      // Keep the last acknowledged preferences if the reread fails.
     }
   },
 
@@ -1607,6 +1609,9 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
     };
     const stopReceptionObservation = useChat.subscribe((state, previous) => {
       synchronizeDelivery();
+      // A restore can precede readiness after reconnect.
+      if (state.ready && !previous.ready && lease.current())
+        resumeLiveHistory(rawSet, get);
       const changed = durableReceptionChanged(state, previous);
       if (receiptScope && lease.current() && changed) receiptDirty = true;
       if (
@@ -1835,12 +1840,8 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
       if (
         typeof document === "undefined" ||
         document.visibilityState !== "hidden"
-      ) {
+      )
         hintRecovery();
-        wakeReception();
-        if (lease.current() && get().ready)
-          void refreshGroupOperationIntents(rawSet, get);
-      }
     };
     const flushReceipts = () => flushReceptionPersistence();
     if (typeof window !== "undefined") {
@@ -1883,11 +1884,25 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
           supportsPushState(lease.owner) ? RECOVERY_REFRESH_MS : 2000,
       },
     );
-    const stopChannelRecovery = startRecoveryRefresh(
+    const stopPresentationRecovery = startRecoveryRefresh(
       () => {
-        if (lease.current() && get().ready) void channelRefresh.ifDue();
+        if (!lease.current() || !get().ready) return;
+        resumeLiveHistory(rawSet, get);
+        void channelRefresh.ifDue();
+        // Native restores can arrive without focus or visibilitychange.
+        // The shared status reader coalesces simultaneous window hints.
+        if (get().active?.kind === "channel") void get().refreshStatuses();
       },
       { background: false, intervalMs: null },
+    );
+    // Focus and visibility can describe one restore. Coalesce only those hints;
+    // a real invalidation during the read still needs a follow-up page.
+    const stopControlActivation = startRecoveryRefresh(
+      () => {
+        if (lease.current() && get().ready)
+          void refreshGroupOperationIntents(rawSet, get);
+      },
+      { intervalMs: null },
     );
     const controlObservation = groupOperationObservation(rawSet, get);
     let controlTimer: ReturnType<typeof setTimeout> | undefined;
@@ -2046,6 +2061,11 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         if (scope.owner === lease.owner) hintRecovery();
         if (matchesRuntime(scope)) wakeReception();
       },
+      onPhoneRemarksChanged: (scope) => {
+        if (!matchesRuntime(scope)) return;
+        void get().loadFavorites();
+        notifySyncInvalidation({ owner: scope.owner, kind: "contacts" });
+      },
       onRosterChanged: (scope) => {
         // These hints only update the roster presentation. Activation uses a
         // fresh snapshot, and durable receipt wakes have their own handler.
@@ -2097,7 +2117,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
           return;
         // Outgoing delegated sends do not count as inbound notifications. Fetch
         // their content through the same guarded history path as ordinary sends.
-        void requestConversationReload(rawSet, get);
+        void requestLiveHistory(rawSet, get);
       },
 
       onDm: (e) => {
@@ -2166,7 +2186,8 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         document.removeEventListener?.("visibilitychange", flushReceipts);
       resetRosterHints();
       stopRosterRecovery();
-      stopChannelRecovery();
+      stopPresentationRecovery();
+      stopControlActivation();
       stopControlObservation();
       stopControlDemand();
       if (controlTimer !== undefined) clearTimeout(controlTimer);
@@ -3154,7 +3175,7 @@ function get_handleDm(set: Set, get: Get, e: DmReceivedEvent) {
     // Compatibility for event providers predating logical DM identities.
     bump(set, key, isActive && isConversationVisible());
   }
-  if (isActive) void requestConversationReload(set, get);
+  if (isActive) void requestLiveHistory(set, get);
 }
 
 function get_handleChannel(set: Set, get: Get, e: ChannelMessageEvent) {
@@ -3208,7 +3229,7 @@ function get_handleChannel(set: Set, get: Get, e: ChannelMessageEvent) {
       ),
     );
   } else if (!e.own_device) bump(set, key, isActive && isConversationVisible());
-  if (isActive) void requestConversationReload(set, get);
+  if (isActive) void requestLiveHistory(set, get);
 }
 
 function get_handleFile(set: Set, get: Get, e: FileReceivedEvent) {
@@ -3282,7 +3303,7 @@ function get_handleFile(set: Set, get: Get, e: FileReceivedEvent) {
   }
   const isActive = get().active !== null && convKey(get().active!) === key;
   if (!e.event_id && !own) bump(set, key, isActive && isConversationVisible());
-  if (isActive && !knownIdentity) void requestConversationReload(set, get);
+  if (isActive && !knownIdentity) void requestLiveHistory(set, get);
 }
 
 useChat.subscribe((state, previous) => {

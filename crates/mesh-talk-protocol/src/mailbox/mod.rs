@@ -1,5 +1,5 @@
 //! Pairwise, opaque envelopes carried by the existing signed relay log.
-//! The relay sees a pseudonymous mailbox and constant event headers, never
+//! The relay sees a pseudonymous mailbox and a signed alert disposition, never
 //! the signed inner event. Direct peer sync continues to use the inner event.
 
 use crate::device::{DeviceIdentity, PublicIdentity};
@@ -28,12 +28,48 @@ pub const MAX_INNER_BYTES: usize = BUCKETS[5] - 4;
 const LEGACY_MAX_PLAINTEXT: usize = 65_519;
 const _: () = assert!(BUCKETS[5] + 28 + 1024 < LEGACY_MAX_PLAINTEXT);
 
+/// A new text author can request quiet return mail inside its authenticated
+/// MTDE1 logical id. Old authors keep the original receipt and envelope.
+/// These bytes never replace an event id, a key, or a nonce.
+pub const QUIET_RECEIPT_REQUEST: &[u8; 8] = b"MTQuiet1";
+
+/// The delivery-control family reserves the first 32 bytes for framing.
+/// Both retain the zero vector length at 32..40 for legacy sealed boxes.
+pub const DELIVERY_FRAME: [u8; 40] =
+    *b"mesh-talk-dm-delivery-v1\x01\x00\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+pub const QUIET_DELIVERY_FRAME: [u8; 40] = {
+    let mut frame = DELIVERY_FRAME;
+    frame[25] = 1;
+    frame
+};
+
+/// The opaque envelope has no logical clock. Reserve exactly one signed
+/// value for suppressing a user-visible notification, never custody or sync.
+const QUIET: u64 = u64::from_le_bytes(*b"MTQ1\0\0\0\0");
+
+fn quiet_eligible(id: &ConversationId) -> bool {
+    RelayMailbox::is_federated_id(id) && RelayMailbox::short_expiry(id).is_none()
+}
+
+fn disposition(id: &ConversationId, inner: &Event, segment: bool) -> u64 {
+    if !segment
+        && quiet_eligible(id)
+        && inner.kind == EventKind::Message
+        && inner.ciphertext.starts_with(&QUIET_DELIVERY_FRAME)
+    {
+        QUIET
+    } else {
+        0
+    }
+}
+
 /// Cheap wire-shape gate for a production relay. It cannot prove that a client
 /// actually encrypted the bytes, but blocks old clear-header event formats.
 pub fn envelope_shape(event: &Event) -> bool {
     event.kind == EventKind::Message
         && event.parents.is_empty()
-        && event.lamport == 0
+        && (event.lamport == 0
+            || (event.lamport == QUIET && quiet_eligible(&event.conversation_id)))
         && event.wall_clock == 0
         && event.ciphertext.len() >= 28
         && BUCKETS.contains(&(event.ciphertext.len() - 28))
@@ -275,7 +311,7 @@ impl RelayMailbox {
             self.id,
             seq,
             vec![],
-            0,
+            disposition(&self.id, inner, segment),
             0,
             EventKind::Message,
             body,
@@ -292,20 +328,12 @@ impl RelayMailbox {
     fn open_record(&self, outer: &Event, segment: bool) -> Result<Event, MailboxError> {
         if outer.conversation_id != self.id
             || outer.author != Author::from_ed25519(self.signer.public().ed25519_pub)
-            || outer.kind != EventKind::Message
-            || !outer.parents.is_empty()
-            || outer.lamport != 0
-            || outer.wall_clock != 0
-            || outer.ciphertext.len() < 28
-            || outer.ciphertext.len() > BUCKETS[5] + 28
+            || !envelope_shape(outer)
             || !outer.verify_signed_event()
         {
             return Err(MailboxError::InvalidEnvelope);
         }
         let nonce: [u8; 12] = outer.ciphertext[..12].try_into().unwrap();
-        if outer.seq != u64::from_le_bytes(nonce[..8].try_into().unwrap()) {
-            return Err(MailboxError::InvalidEnvelope);
-        }
         let cipher = Aes256Gcm::new_from_slice(&self.key).expect("valid key length");
         let aead_nonce = Nonce::try_from(nonce.as_slice()).expect("valid nonce length");
         let mut plaintext = cipher
@@ -340,7 +368,10 @@ impl RelayMailbox {
             .deserialize(&plaintext[4..4 + length]);
         plaintext.zeroize();
         let inner = result.map_err(|_| MailboxError::InvalidEnvelope)?;
-        if self.nonce_for(&inner.id, segment) != nonce || !inner.verify_signed_event() {
+        if outer.lamport != disposition(&self.id, &inner, segment)
+            || self.nonce_for(&inner.id, segment) != nonce
+            || !inner.verify_signed_event()
+        {
             return Err(MailboxError::InvalidEnvelope);
         }
         Ok(inner)
@@ -438,6 +469,45 @@ mod tests {
                     .windows(16)
                     .any(|bytes| bytes == [14; 16])
             );
+        }
+    }
+
+    #[test]
+    fn signed_disposition_must_match_the_sealed_control() {
+        let alice = DeviceIdentity::generate();
+        let bob = DeviceIdentity::generate();
+        let out = RelayMailbox::federated(&alice, &bob.public()).unwrap();
+        let inbound = RelayMailbox::federated(&bob, &alice.public()).unwrap();
+        for (marker, expected, opposite) in
+            [(DELIVERY_FRAME, 0, QUIET), (QUIET_DELIVERY_FRAME, QUIET, 0)]
+        {
+            let inner = Event::new(
+                &alice,
+                ConversationId::new([5; 32]),
+                1,
+                vec![],
+                1,
+                2,
+                EventKind::Message,
+                marker.to_vec(),
+            );
+            let original = out.wrap(&inner).unwrap();
+            assert_eq!(original.lamport, expected);
+            assert_eq!(inbound.open(&original).unwrap(), inner);
+            // Even a mailbox signer cannot change the meaning of an inner
+            // device-signed event for the receiving application.
+            let relabelled = Event::new(
+                &out.signer,
+                out.id(),
+                original.seq,
+                vec![],
+                opposite,
+                0,
+                EventKind::Message,
+                original.ciphertext,
+            );
+            assert!(envelope_shape(&relabelled) && relabelled.verify_signed_event());
+            assert!(inbound.open(&relabelled).is_err());
         }
     }
 

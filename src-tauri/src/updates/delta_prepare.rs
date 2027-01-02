@@ -193,8 +193,20 @@ pub(super) async fn prepare<R: tauri::Runtime>(
         _ => return fallback("space"),
     }
     let snapshot_cancel = cancel.clone();
+    #[cfg(target_os = "macos")]
+    let original = host.cache_path.clone();
     let base = tokio::task::spawn_blocking(move || {
         use std::io::Read;
+        // A local signature changes the executable. The existing disposable
+        // payload may still contain the original. Both sources must pass the
+        // same authenticated catalog tag, length and digest check below.
+        #[cfg(target_os = "macos")]
+        if permission_signing::requires_local_install() == Ok(true) {
+            return original
+                .as_deref()
+                .and_then(|path| macos_bundle::cached_base(path, &snapshot_cancel))
+                .ok_or("Original executable unavailable");
+        }
         let file = std::fs::File::open(base_path).map_err(|_| "Executable base unavailable")?;
         if file
             .metadata()

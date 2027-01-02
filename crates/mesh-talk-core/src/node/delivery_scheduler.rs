@@ -357,7 +357,9 @@ impl FileDeliveryScheduler {
                     .lock()
                     .expect("outgoing file progress lock not poisoned")
                     .remove(&key);
-                node.note_file_change();
+                // Retiring a private destination changes sender progress only.
+                // Keep the completed group discovery cursor parked.
+                node.note_file_progress_change();
             }
         }
         if !failed

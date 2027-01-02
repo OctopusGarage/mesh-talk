@@ -10,7 +10,8 @@ import {
 import test from "node:test";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { buildAffectedPlan } from "../validation/affected.mjs";
 import * as maintenance from "../release/maintenance.mjs";
 const { assertDraftBuild, assertReleaseBaseline, nextDevelopmentVersion } =
@@ -314,7 +315,7 @@ test("curated changelog and deleted proposal configs retain their release valida
   assert.ok(plan.owners.some((c) => c.id === "release-publication"));
 });
 
-test("remote tag reads distinguish exact lightweight/annotated tags from same-named branches, absence and failed reads", (t) => {
+function remoteTagFixture(t) {
   const directory = mkdtempSync(join(tmpdir(), "mesh-release-tag-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const root = join(directory, "repo"),
@@ -355,6 +356,47 @@ test("remote tag reads distinguish exact lightweight/annotated tags from same-na
     "refs/tags/v0.4.5.1",
     "refs/tags/v0.4.6",
   );
+  return { directory, root, git, first, second };
+}
+
+test("next-development verifies the published tag without buffering commit patches", {
+  skip: process.platform === "win32",
+}, (t) => {
+  const { directory, root, git } = remoteTagFixture(t);
+  // The target is already ahead. Source checks must still run before the no-op.
+  writeFileSync(join(root, "Cargo.toml"), '[workspace.package]\nversion = "0.5.0"\n');
+  writeFileSync(join(directory, "gh"), `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args.some(arg => arg.includes("/commits/"))) {
+  process.stdout.write(JSON.stringify({ files: [{ patch: "x".repeat(1200000) }] }));
+} else {
+  require("node:assert").ok(args.includes("repos/fixture/repo/releases?per_page=100"));
+  console.log(JSON.stringify({ tag_name: process.env.FIXTURE_TAG, draft: false, prerelease: false }));
+}
+`, { mode: 0o755 });
+  const script = fileURLToPath(new URL("../release/maintenance.mjs", import.meta.url));
+  const run = (tag) => execFileSync(process.execPath, [script, "next-development", tag], {
+    cwd: root,
+    encoding: "utf8",
+    stdio: "pipe",
+    env: {
+      ...process.env,
+      PATH: `${directory}${delimiter}${process.env.PATH}`,
+      GITHUB_REPOSITORY: "fixture/repo",
+      GITHUB_REF: "refs/heads/main",
+      GITHUB_OUTPUT: join(directory, "output"),
+      FIXTURE_TAG: tag,
+    },
+  }).trim();
+  assert.equal(run("v0.4.6"), "changed=false");
+  assert.throws(() => run("v0.4.7"), /published Stable tag missing on origin/);
+  const future = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "outside main");
+  git("push", "origin", `${future}:refs/tags/v0.4.7`);
+  assert.throws(() => run("v0.4.7"), /merge-base --is-ancestor/);
+});
+
+test("remote tag reads distinguish exact lightweight/annotated tags from same-named branches, absence and failed reads", (t) => {
+  const { root, git, first, second, directory } = remoteTagFixture(t);
   assert.equal(maintenance.existingTagSource("v0.4.5", { cwd: root }), first);
   assert.equal(maintenance.existingTagSource("v0.4.5.1", { cwd: root }), first);
   assert.equal(maintenance.existingTagSource("v0.4.5.2", { cwd: root }), null);

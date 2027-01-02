@@ -173,7 +173,23 @@ async fn accountless_signed_discovery_reuses_five_completed_generic_rounds() {
 
 #[tokio::test]
 async fn accountless_cached_sync_preserves_identity_role_and_account_pins() {
+    cached_identity_only_session(false).await;
+}
+
+#[tokio::test]
+async fn mailbox_pool_preserves_identity_role_and_account_pins() {
+    cached_identity_only_session(true).await;
+}
+
+async fn cached_identity_only_session(office: bool) {
+    use super::super::session_pool::SessionProtocol;
+    let (protocol, other) = if office {
+        (SessionProtocol::Mailbox, SessionProtocol::Sync)
+    } else {
+        (SessionProtocol::Sync, SessionProtocol::Mailbox)
+    };
     for boundary in [
+        "missing",
         "unchanged",
         "identity_x",
         "account",
@@ -196,7 +212,11 @@ async fn accountless_cached_sync_preserves_identity_role_and_account_pins() {
             .unwrap();
         let expected = bob.identity.public();
         let (addr, accepted, server) = counted_sync_peer(bob.clone()).await;
-        let accountless = Announce::new(&bob.identity, "Bob", addr.port());
+        let accountless = if office {
+            Announce::new_post_office(&bob.identity, "Bob", addr.port())
+        } else {
+            Announce::new(&bob.identity, "Bob", addr.port())
+        };
         alice
             .roster
             .lock()
@@ -211,7 +231,14 @@ async fn accountless_cached_sync_preserves_identity_role_and_account_pins() {
         )
         .await
         .unwrap();
-        alice.recycle_sync_channel(channel);
+        alice.recycle_channel(protocol, channel);
+        assert!(
+            alice
+                .checkout_reusable_channel(other, addr, &expected)
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(alice.sessions.test_capacity_snapshot().3, Some(1));
         let generation = alice.privacy.generation.load(Ordering::SeqCst);
         let mut requested = expected.clone();
@@ -228,10 +255,18 @@ async fn accountless_cached_sync_preserves_identity_role_and_account_pins() {
                 requested = proof.public();
             }
             "account" | "relay" => {
-                let proof = if boundary == "account" {
-                    bob.signed_announce("Account-bound Bob", addr.port())
-                } else {
-                    Announce::new_post_office(&bob.identity, "Relay Bob", addr.port())
+                let proof = match (office, boundary) {
+                    (true, "account") => Announce::new_post_office_with_account(
+                        &bob.identity,
+                        &crate::identity::account::Account::generate(),
+                        "Office",
+                        addr.port(),
+                    ),
+                    (true, _) => Announce::new(&bob.identity, "Bob", addr.port()),
+                    (false, "account") => bob.signed_announce("Account-bound Bob", addr.port()),
+                    (false, _) => {
+                        Announce::new_post_office(&bob.identity, "Relay Bob", addr.port())
+                    }
                 };
                 assert!(proof.valid_presence());
                 alice
@@ -295,6 +330,9 @@ async fn accountless_cached_sync_preserves_identity_role_and_account_pins() {
                     );
                 }
             }
+            "missing" => {
+                alice.roster.lock().unwrap().forget(&expected);
+            }
             "unchanged" => {}
             _ => unreachable!(),
         }
@@ -304,17 +342,13 @@ async fn accountless_cached_sync_preserves_identity_role_and_account_pins() {
             "presence/pin assertions must not be masked by generation invalidation"
         );
         let reused = alice
-            .checkout_reusable_channel(
-                super::super::session_pool::SessionProtocol::Sync,
-                addr,
-                &requested,
-            )
+            .checkout_reusable_channel(protocol, addr, &requested)
             .await
             .unwrap();
         assert_eq!(
             reused.is_some(),
-            boundary == "unchanged",
-            "boundary={boundary}"
+            boundary == "unchanged" || (!office && boundary == "missing"),
+            "protocol={protocol:?} boundary={boundary}"
         );
         assert_eq!(
             accepted.load(Ordering::SeqCst),
@@ -596,6 +630,74 @@ async fn sync_pool_does_not_reuse_for_one_shot_or_wrong_identity_and_drops_cance
     drop(reused); // cancellation/default drop is never an implicit return
     drop(alice.privacy_sync_dial(addr, &expected).await.unwrap());
     assert_eq!(count.load(Ordering::SeqCst), 4);
+    server.abort();
+}
+
+#[tokio::test]
+async fn paused_peer_drops_channels_recycled_during_drain() {
+    use crate::node::test_support::IndependentPeerRuntime;
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = node(&dir.path().join("alice"));
+    let (bob, _) = node(&dir.path().join("bob"));
+    let expected = bob.identity.public();
+    let (addr, count, server) = counted_sync_peer(bob).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut owner = IndependentPeerRuntime::start_multithreaded_with(
+        alice.clone(),
+        listener,
+        |node, listener| node.run_inbound_connections_for_test(listener),
+    )
+    .await;
+    owner.launch();
+    let runtime = owner.runtime_handle();
+    async fn round(
+        client: &Node,
+        addr: std::net::SocketAddr,
+        expected: &PublicIdentity,
+    ) -> SecureChannel<TcpStream> {
+        let mut channel = client.privacy_sync_dial(addr, expected).await.unwrap();
+        super::session::request_round(
+            &mut channel,
+            &client.sync_store(expected),
+            crate::eventlog::ConversationId::new([33; 32]),
+        )
+        .await
+        .unwrap();
+        channel
+    }
+    let peer = expected.clone();
+    let client = alice.clone();
+    let permit = alice.runtime_work.admit().unwrap();
+    let (ready, seeded) = tokio::sync::oneshot::channel();
+    let late = runtime.spawn(permit.track(async move {
+        let held = round(&client, addr, &peer).await;
+        let idle = round(&client, addr, &peer).await;
+        client.recycle_sync_channel(idle);
+        assert_eq!(client.sessions.test_capacity_snapshot().3, Some(1));
+        ready.send(()).unwrap();
+        // The first eviction marks the start of drain. An already admitted
+        // exchange can still return its own healthy connection at this point.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while client.sessions.test_capacity_snapshot().3 != Some(0) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("pause must release idle connections before waiting for admitted work");
+        client.recycle_sync_channel(held);
+        assert_eq!(client.sessions.test_capacity_snapshot().3, Some(1));
+    }));
+    seeded.await.unwrap();
+    owner.pause().await;
+    late.await.unwrap();
+    assert_eq!(alice.sessions.test_capacity_snapshot().3, Some(0));
+    assert!(!alice.runtime_work.is_closed());
+    drop(round(&alice, addr, &expected).await);
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        3,
+        "the next runtime must authenticate a fresh connection"
+    );
     server.abort();
 }
 

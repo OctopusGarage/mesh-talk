@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/popover";
 
 type Mode = "inherit" | "ask" | "auto";
+type PreferenceChange = Mode | "video" | { limit: string };
 
 // Only unsettled writes live here. A reopened editor must read the host after
 // the preceding write, even if its originating view is already gone.
@@ -22,12 +23,22 @@ const pendingWrites = new Map<string, Promise<void>>();
 
 export function AttachmentReceiveSettings({
   account,
+  group,
   enabled = true,
 }: {
   account?: string;
+  group?: string;
   enabled?: boolean;
 }) {
   const { t } = useTranslation();
+  const scoped = !!(account || group);
+  const label = group
+    ? t("files.groupReceiveMode")
+    : account
+      ? t("files.contactReceiveMode")
+      : t("files.globalReceiveMode");
+  const [limit, setLimit] = useState("all");
+  const [globalAuto, setGlobalAuto] = useState(false);
   const ownerGeneration = useAuth((state) => state.generation);
   const runEpoch = useChat((state) => state.runEpoch);
   const identityEpoch = useChat((state) => state.identityEpoch);
@@ -36,6 +47,7 @@ export function AttachmentReceiveSettings({
     runEpoch,
     identityEpoch,
     account,
+    group,
   ]);
   const [mode, setMode] = useState<Mode | "">("");
   const [cleared, setCleared] = useState(false);
@@ -48,7 +60,7 @@ export function AttachmentReceiveSettings({
   const view = useRef({ valid: false });
   const savePending = useRef(false);
   const fields = useRef<HTMLDivElement>(null);
-  const returnTo = useRef<"select" | "input" | null>(null);
+  const returnTo = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (saving || loading || !enabled || !returnTo.current) return;
     const selector = loadFailed ? "button" : returnTo.current;
@@ -72,7 +84,7 @@ export function AttachmentReceiveSettings({
     setSaving(false);
     setError(null);
     const pending = pendingWrites.get(policyScope);
-    const read = () => chat.attachmentReceivePolicy(account);
+    const read = () => chat.attachmentReceivePolicy(account, group);
     const readCurrent = () =>
       current && generation.valid && lease.current() ? read() : undefined;
     void (pending ? pending.then(readCurrent, readCurrent) : read()).then(
@@ -80,17 +92,14 @@ export function AttachmentReceiveSettings({
         if (!policy || !current || !generation.valid || !lease.current())
           return;
         setVideoAuto(policy.video_auto ?? true);
-        setMode(
-          account
-            ? policy.contact_auto === null
-              ? "inherit"
-              : policy.contact_auto
-                ? "auto"
-                : "ask"
-            : policy.global_auto
-              ? "auto"
-              : "ask",
-        );
+        setGlobalAuto(policy.global_auto);
+        setLimit(String(policy.max_mib ?? "all"));
+        const preference = group
+          ? policy.group_auto
+          : account
+            ? policy.contact_auto
+            : policy.global_auto;
+        setMode(preference == null ? "inherit" : preference ? "auto" : "ask");
         setLoading(false);
       },
       (reason) => {
@@ -106,6 +115,7 @@ export function AttachmentReceiveSettings({
     };
   }, [
     account,
+    group,
     enabled,
     ownerGeneration,
     runEpoch,
@@ -114,7 +124,19 @@ export function AttachmentReceiveSettings({
     policyScope,
   ]);
 
-  const change = async (next: Mode | "video") => {
+  function savePreference(next: PreferenceChange) {
+    if (typeof next === "object")
+      return chat.setAttachmentAutoLimit(
+        next.limit === "all" ? null : Number(next.limit),
+      );
+    if (next === "video") return chat.setVideoAuto(!videoAuto);
+    const auto = next === "inherit" ? null : next === "auto";
+    if (group) return chat.setAttachmentGroupAuto(group, auto);
+    if (account) return chat.setAttachmentContactAuto(account, auto);
+    return chat.setAttachmentGlobalAuto(next === "auto");
+  }
+
+  const change = async (next: PreferenceChange) => {
     if (
       !enabled ||
       loading ||
@@ -127,20 +149,17 @@ export function AttachmentReceiveSettings({
     const generation = view.current;
     const lease = captureChatOwnership();
     if (!lease.current()) return;
-    returnTo.current = next === "video" ? "input" : "select";
+    returnTo.current =
+      typeof next === "object"
+        ? "#setting-attachment-limit"
+        : next === "video"
+          ? "input"
+          : "select";
     savePending.current = true;
     setSaving(true);
     setError(null);
     try {
-      const write =
-        next === "video"
-          ? chat.setVideoAuto(!videoAuto)
-          : account
-            ? chat.setAttachmentContactAuto(
-                account,
-                next === "inherit" ? null : next === "auto",
-              )
-            : chat.setAttachmentGlobalAuto(next === "auto");
+      const write = savePreference(next);
       pendingWrites.set(policyScope, write);
       try {
         await write;
@@ -148,7 +167,8 @@ export function AttachmentReceiveSettings({
         pendingWrites.delete(policyScope);
       }
       if (generation.valid && lease.current()) {
-        if (next === "video") setVideoAuto(!videoAuto);
+        if (typeof next === "object") setLimit(next.limit);
+        else if (next === "video") setVideoAuto(!videoAuto);
         else setMode(next);
       }
     } catch (reason) {
@@ -163,34 +183,79 @@ export function AttachmentReceiveSettings({
   };
 
   const control = (
-    <div ref={fields} className="space-y-1.5">
+    <div ref={fields} className="min-w-0 space-y-2">
       {saving && <p role="status">{t("settings.savingReceive")}</p>}
       <AppSelect
-        id={account ? undefined : "setting-attachment-receive"}
+        id={scoped ? undefined : "setting-attachment-receive"}
         data-testid={
-          account ? "contact-attachment-receive" : "global-attachment-receive"
+          group
+            ? "group-attachment-receive"
+            : account
+              ? "contact-attachment-receive"
+              : "global-attachment-receive"
         }
         aria-busy={loading || saving}
         value={mode}
         onChange={(event) => void change(event.target.value as Mode)}
         disabled={!enabled || loading || loadFailed || saving || !mode}
-        aria-label={
-          account ? t("files.contactReceiveMode") : t("files.globalReceiveMode")
-        }
-        className="h-9 rounded-md border bg-background px-2 text-sm text-foreground"
+        aria-label={label}
+        className="h-9 max-w-full rounded-md border bg-background px-2 text-sm text-foreground"
       >
         {!mode && (
           <option value="">
             {loading ? t("common.loading") : t("files.receiveUnknown")}
           </option>
         )}
-        {account && (
-          <option value="inherit">{t("files.receiveInherit")}</option>
-        )}
+        {scoped && <option value="inherit">{t("files.receiveInherit")}</option>}
         <option value="ask">{t("files.receiveAsk")}</option>
         <option value="auto">{t("files.receiveAuto")}</option>
       </AppSelect>
-      {!account && mode && (
+      {scoped && mode === "inherit" && (
+        <p className="text-xs text-muted-foreground">
+          {t("files.globalReceiveMode")} ·{" "}
+          {t(globalAuto ? "files.receiveAuto" : "files.receiveAsk")}
+        </p>
+      )}
+      {scoped && mode && (
+        <p className="text-xs text-muted-foreground">
+          {t("files.autoLimit")}
+          {" · "}
+          {limit === "all" ? t("deviceSettings.all") : limit + " MiB"}
+        </p>
+      )}
+      {!scoped && (
+        <>
+          <label className="flex flex-wrap items-center gap-2 py-1 text-sm">
+            {t("files.autoLimit")}
+            <AppSelect
+              id="setting-attachment-limit"
+              aria-busy={loading || saving}
+              data-testid="attachment-auto-limit"
+              aria-label={t("files.autoLimit")}
+              value={mode ? limit : ""}
+              disabled={!enabled || loading || loadFailed || saving}
+              onChange={(event) => void change({ limit: event.target.value })}
+              className="h-9 max-w-full rounded-md border bg-background px-2 text-sm text-foreground"
+            >
+              {!mode && (
+                <option value="">
+                  {loading ? t("common.loading") : t("files.receiveUnknown")}
+                </option>
+              )}
+              {[10, 50, 100, 500].map((size) => (
+                <option key={size} value={String(size)}>
+                  {size} MiB
+                </option>
+              ))}
+              <option value="all">{t("deviceSettings.all")}</option>
+            </AppSelect>
+          </label>
+          <p className="text-xs text-muted-foreground">
+            {t("files.autoLimitHint")}
+          </p>
+        </>
+      )}
+      {!scoped && mode && (
         <>
           <label className="flex items-center gap-2 text-sm">
             <input
@@ -244,10 +309,10 @@ export function AttachmentReceiveSettings({
     </div>
   );
 
-  if (!account)
+  if (!scoped)
     return (
       <div
-        className="flex items-center justify-between gap-4 py-3"
+        className="grid items-start gap-3 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]"
         data-testid="global-attachment-settings"
       >
         <div className="min-w-0">
@@ -273,10 +338,14 @@ export function AttachmentReceiveSettings({
         <Button
           variant="ghost"
           size="sm"
-          data-testid="contact-settings-trigger"
-          title={t("files.contactReceiveMode")}
+          data-testid={
+            group
+              ? "group-settings-receive-trigger"
+              : "contact-settings-trigger"
+          }
+          title={label}
           aria-label={t("files.receiveAction")}
-          aria-description={t("files.contactReceiveMode")}
+          aria-description={label}
         >
           <FileDown className="h-4 w-4" />
           <span className="min-w-0">{t("files.receiveAction")}</span>
@@ -284,11 +353,9 @@ export function AttachmentReceiveSettings({
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 space-y-3">
         <div>
-          <div className="text-sm font-medium">
-            {t("files.contactReceiveMode")}
-          </div>
+          <div className="text-sm font-medium">{label}</div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {t("files.contactReceiveDesc")}
+            {t(group ? "files.groupReceiveDesc" : "files.contactReceiveDesc")}
           </p>
         </div>
         {control}

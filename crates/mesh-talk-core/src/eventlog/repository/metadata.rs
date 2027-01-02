@@ -1,6 +1,18 @@
 use super::*;
 use mesh_replication::InventoryDigest;
 
+/// One checked index result for this leased repository and domain. This
+/// records only the presence of a kind, never the caller's authorization.
+pub(super) struct KindProbe {
+    source: CommittedSource,
+    conversation: ConversationId,
+    kind: EventKind,
+    pub(super) present: bool,
+}
+
+pub(super) const HAS_KIND_SQL: &str = "SELECT EXISTS(SELECT 1 FROM retained_events
+    INDEXED BY retained_events_kind_author WHERE domain=?1 AND conversation=?2 AND kind=?3)";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ConversationMetadata {
     pub conversation: ConversationId,
@@ -62,6 +74,30 @@ fn publication_table_present(c: &Connection) -> Result<bool, LogError> {
     Ok(true)
 }
 
+// The connection owner must never accept an arbitrary SQL closure as a
+// profile append. Only this module can construct the checked operation.
+pub(crate) struct ProfilePublication<'a> {
+    repository: &'a EventRepository,
+    event: &'a Event,
+    key: &'a [u8; 32],
+}
+impl ProfilePublication<'_> {
+    pub(crate) fn apply(self, c: &Connection) -> Result<AppendOutcome, LogError> {
+        let Self {
+            repository,
+            event,
+            key,
+        } = self;
+        let outcome = repository.append_on(c, event)?;
+        if !publication_table_present(c)? {
+            c.execute_batch(PROFILE_PUBLICATIONS)?;
+        }
+        c.execute("INSERT INTO profile_publication_hints(domain,publication,event_id) VALUES(?1,?2,?3) ON CONFLICT(domain,publication) DO UPDATE SET event_id=excluded.event_id", params![repository.domain.0.as_slice(), key.as_slice(), event.id.as_bytes().as_slice()])?;
+        c.execute("DELETE FROM profile_publication_hints WHERE sequence IN (SELECT sequence FROM profile_publication_hints ORDER BY sequence DESC LIMIT -1 OFFSET ?1)", [MAX_PROFILE_PUBLICATIONS])?;
+        Ok(outcome)
+    }
+}
+
 impl EventRepository {
     /// Exact retained kind cardinality, without fetching encrypted event bodies.
     pub(crate) fn count_kind(
@@ -111,14 +147,46 @@ impl EventRepository {
     ) -> Result<bool, LogError> {
         self.database.read(|c| self.has_kind_on(c, conv, kind))
     }
+
+    /// Callers sharing a guard must check the repository's connection identity.
+    /// A batch of direct offers often asks about the same membership twice
+    /// per file. Keep the active-scope check and kind lookup together.
     pub(crate) fn has_kind_on(
         &self,
         c: &Connection,
         conv: &ConversationId,
         kind: EventKind,
     ) -> Result<bool, LogError> {
+        let source = self.committed_source_on(c)?;
+        if let Some(current) = source
+            && let Ok(last) = self.last_kind_probe.try_lock()
+            && let Some(hit) = last.as_ref()
+            && hit.source == current
+            && hit.conversation == *conv
+            && hit.kind == kind
+        {
+            return Ok(hit.present);
+        }
         self.require_active_on(c, conv)?;
-        Ok(c.prepare_cached("SELECT EXISTS(SELECT 1 FROM retained_events INDEXED BY retained_events_kind_author WHERE domain=?1 AND conversation=?2 AND kind=?3)")?.query_row(params![self.domain.0.as_slice(),conv.as_bytes().as_slice(),kind as i64],|r|r.get(0))?)
+        let present = c.prepare_cached(HAS_KIND_SQL)?.query_row(
+            params![
+                self.domain.0.as_slice(),
+                conv.as_bytes().as_slice(),
+                kind as i64
+            ],
+            |r| r.get(0),
+        )?;
+        if let Some(source) = source
+            && let Ok(mut last) = self.last_kind_probe.try_lock()
+        {
+            *last = Some(KindProbe {
+                source,
+                conversation: *conv,
+                kind,
+                present,
+            });
+        }
+        Ok(present)
     }
 
     pub(crate) fn domain_charge_on(
@@ -271,12 +339,10 @@ impl EventRepository {
         if event.kind != EventKind::Profile {
             return Err(corrupt("profile publication requires a Profile event"));
         }
-        self.database.transaction(|c| {
-            let outcome = self.append_on(c, event)?;
-            if !publication_table_present(c)? { c.execute_batch(PROFILE_PUBLICATIONS)?; }
-            c.execute("INSERT INTO profile_publication_hints(domain,publication,event_id) VALUES(?1,?2,?3) ON CONFLICT(domain,publication) DO UPDATE SET event_id=excluded.event_id", params![self.domain.0.as_slice(), key.as_slice(), event.id.as_bytes().as_slice()])?;
-            c.execute("DELETE FROM profile_publication_hints WHERE sequence IN (SELECT sequence FROM profile_publication_hints ORDER BY sequence DESC LIMIT -1 OFFSET ?1)", [MAX_PROFILE_PUBLICATIONS])?;
-            Ok(outcome)
+        self.database.profile_publication(ProfilePublication {
+            repository: self,
+            event,
+            key,
         })
     }
 

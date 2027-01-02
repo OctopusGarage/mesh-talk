@@ -1562,7 +1562,6 @@ async fn reconcile_shared_settings(
                 ));
             }
             let node = runtime.handle();
-            let previous = state.get_for_owner(owner)?;
             if !node.device_sync_policy().appearance {
                 return if state.needs_application(runtime, admission) {
                     state.snapshot(owner).map(Some)
@@ -1570,8 +1569,9 @@ async fn reconcile_shared_settings(
                     Ok(None)
                 };
             }
-            let records = node.account_preferences(SyncCategory::Appearance);
+            let previous = state.get_for_owner(owner)?;
             if seed_missing {
+                let records = node.account_preferences(SyncCategory::Appearance);
                 for (key, value) in shared::values(&previous) {
                     if !records.iter().any(|record| record.key == key) {
                         node.set_account_preference_if_absent(

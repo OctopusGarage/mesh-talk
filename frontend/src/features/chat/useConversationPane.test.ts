@@ -128,6 +128,29 @@ it("closes a temporary list on outside pointer, conversation switch or wider col
   expect(document.activeElement).toBe(trigger());
   expect(pane().dataset.list).toBe("closed");
 });
+it("reveals a follow-up inside the already active conversation", () => {
+  resize(500);
+  act(() =>
+    useChat.setState({ active: { kind: "account", id: "bob", name: "Bob" } }),
+  );
+  key(toggle);
+  expect(pane().dataset.list).toBe("overlay");
+  const request = useChat.getState().activeRequest + 1;
+  act(() =>
+    useChat.setState({
+      activeRequest: request,
+      searchTarget: {
+        request,
+        key: "account:bob",
+        reference: { kind: "account", target: "bob", message_id: "first" },
+        followUp: true,
+        context: [],
+      },
+    }),
+  );
+  expect(pane().dataset.list).toBe("closed");
+  expect(document.activeElement).toBe(trigger());
+});
 it("saves wide list changes only from eligible shortcut targets when preferences are loaded", () => {
   resize(900);
   expect(key(toggle, host.querySelector("input")!)).toBe(false);

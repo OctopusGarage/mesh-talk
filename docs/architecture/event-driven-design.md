@@ -71,6 +71,8 @@ Broad state covers delivery, and delivery covers private delivery. File and
 private delivery changes keep their auxiliary notifications and active DM
 reads without reloading the active group's custody or operation journal.
 Older or unknown notifications retain conservative reconciliation.
+The copy count display reads only the visible active channel. A native
+restore can refresh that display even without a WebView focus event.
 
 ## Register a new consumer
 
@@ -140,6 +142,30 @@ heartbeats and lease deadlines with their protocol owner. Keep new threads or
 periodic loops for cases where an existing component cannot meet the documented
 contract. Verify that an empty or unchanged result parks, real work wakes
 promptly, and failures retain bounded retry and recovery.
+
+The [live mailbox handoff](../network/post-office-federation.md#directed-live-handoff)
+uses the relay storage owner's post-commit notifications. A bounded
+broadcast carries exact IDs alongside the existing change watch. The
+federation loop directs participant appends towards exporters and committed
+upstream imports towards local participants. Account writers consume
+individual arrivals for their activated scopes. Bulk reconciliation
+publishes through the existing post-commit change watch. The writer
+checks mailbox stamps and resumes the ordinary export cursor. Upstream
+imports carry durable echo exclusions and skip urgent export.
+An inbound probe may continue along a bounded authenticated path within
+its handler. A federation replica never starts another search.
+The federation loop includes waiting offers in its existing earliest
+deadline. Reconsider them on route changes even before that deadline.
+A busy slot wakes on completion. A full dispatch queue may still consume
+a fresh arrival by replacing a pending hint under the
+[handoff rules](../network/post-office-federation.md#directed-live-handoff).
+Alternate oldest and newest eligible work on dispatch, with no extra
+wake or worker. Share a transport recovery deadline by
+neighbour and direction. A conclusive response clears the failure, while
+a negative result still excludes that hop for the current offer.
+No timer runs for an empty queue.
+Dropping the owner retires hints and outlet registrations. Lag falls
+back to the existing change watch and inventory repair.
 
 ## Schedule work by purpose
 

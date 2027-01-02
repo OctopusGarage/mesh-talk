@@ -7,9 +7,14 @@ import { requiredBrowserPaths } from "../evals/browser-report.mjs";
 const complete = () => ({ stats: { expected: 1, unexpected: 0, skipped: 0, flaky: 0 }, errors: [], suites: [{ title: "portable-core.spec.ts", specs: [{ id: "fixture-id", title: "fixture case", ok: true, tests: [{ projectName: "chromium", status: "expected", results: [{ status: "passed", attachments: ["portable-browser-evidence", "portable-browser-screenshot", "trace"].map(name => ({ name, path: `/tmp/evidence/${name}` })) }] }] }] }] });
 test("portable matrix requires existing receipt and media cases in both tiers", async () => {
   const { requiredBrowserPaths } = await import("../evals/browser-report.mjs");
-  for (const [tier, count] of [["core", 111], ["extended", 112]]) {
+  for (const [tier, count] of [["core", 114], ["extended", 115]]) {
     const paths = requiredBrowserPaths(tier);
     assert.equal(paths.length, count);
+    for (const [file, title] of [
+      ["attachment-approval.spec.ts", "group reception is independent of private chats and supports keyboard selection"],
+      ["media-scroll.spec.ts", "message rows stay flat and Escape restores the actual menu opener"],
+      ["portable-core.spec.ts", "message Copy ignores automatic word selection and copies checked rows in log order"],
+    ]) assert.equal(paths.filter(path => path[0] === file && path[1] === title).length, 1);
     assert.ok(paths.some(path => path[0] === "browser-error-evidence.spec.ts" && path[1] === "browser evidence retains nested causes and preserves the strict error gate"));
     assert.ok(paths.some(path => path[0] === "portable-core.spec.ts" && path[1] === "presence waits for node readiness without showing a startup failure"));
     assert.ok(paths.some(path => path[1] === "city avatar thumbnails load after scrolling the gallery"));
@@ -36,7 +41,7 @@ test("portable matrix requires existing receipt and media cases in both tiers", 
     assert.ok(paths.some(path => path[0] === "automatic-delivery.spec.ts" && path[1] === "delivery recovery survives its receipt and returns focus safely, then retires on logout"));
     assert.equal(paths.filter(path => path[0] === "media-recovery.spec.ts").length, 1);
     assert.equal(paths.filter(path => path[0] === "media-lifecycle.spec.ts").length, 4);
-    assert.equal(paths.filter(path => path[0] === "media-scroll.spec.ts").length, 17);
+    assert.equal(paths.filter(path => path[0] === "media-scroll.spec.ts").length, 18);
     assert.ok(paths.some(path => path[0] === "media-scroll.spec.ts" && path[1] === "panoramic image failure keeps recovery controls inside the card"));
     assert.ok(paths.some(path => path[0] === "media-scroll.spec.ts" && path[1] === "legacy decode preserves the first visible message while reading history"));
     for (const metadata of ["dimensioned", "legacy"]) {
@@ -52,7 +57,7 @@ test("portable matrix requires existing receipt and media cases in both tiers", 
     assert.ok(paths.some(path => path[0] === "screenshot-portable.spec.ts" && path[1] === "clipboard denial retains the edited screenshot for retry without staging"));
     assert.equal(paths.filter(path => path[0] === "file-send-progress.spec.ts").length, 6);
     assert.equal(paths.filter(path => path[0] === "directory-transfer.spec.ts").length, 3);
-    assert.equal(paths.filter(path => path[0] === "attachment-approval.spec.ts").length, 4);
+    assert.equal(paths.filter(path => path[0] === "attachment-approval.spec.ts").length, 5);
     assert.ok(paths.some(path => path[0] === "attachment-approval.spec.ts" && path[1] === "an expired previously ready attachment becomes unavailable"));
     assert.equal(paths.filter(path => path[0] === "unread-badge.spec.ts").length, 15);
     assert.ok(paths.some(path => path[0] === "unread-badge.spec.ts" && path[1] === "channel mention indicator survives later traffic and clears when the mention is viewed"));
@@ -146,12 +151,14 @@ for (const browser of ["chromium", "webkit", "firefox"]) for (const tier of ["co
     const cli = fileURLToPath(new URL("../../frontend/node_modules/@playwright/test/cli.js", import.meta.url));
     const listed = spawnSync(process.execPath, [cli, "test", "--config", "playwright.portable.config.ts", "--list", "--reporter=json"], {
       cwd: frontend,
-      env: { ...process.env, EVAL_BROWSER: browser, EVAL_TIER: tier, EVAL_FIREFOX_PARALLEL: "1" },
+      env: { ...process.env, EVAL_BROWSER: browser, EVAL_TIER: tier, EVAL_FIREFOX_PARALLEL: "1", EVAL_CHROMIUM_PARALLEL: "1" },
       encoding: "utf8", maxBuffer: 8 * 1024 * 1024, timeout: 120_000,
     });
     assert.equal(listed.status, 0, listed.stderr || listed.stdout);
     const report = JSON.parse(listed.stdout);
-    assert.equal(report.config.workers, browser === "firefox" ? 2 : 1);
+    const parallel = browser === "firefox" || (browser === "chromium" && tier === "extended");
+    assert.equal(report.config.workers, parallel ? 2 : 1);
+    assert.equal(report.config.projects[0].retries, 0);
     assert.deepEqual(report.errors, []);
     const paths = [];
     function visit(suite, parents = []) {
@@ -276,4 +283,23 @@ test("WebKit partition evidence survives producer removal and the strict full un
   const evidence = JSON.parse(await readFile(evidenceFile, "utf8"));
   await writeFile(evidenceFile, JSON.stringify({ ...evidence, sourceSha: "b".repeat(40) }));
   await assert.rejects(collectPartitions(input, identity), /Stale browser evidence/);
+});
+
+test("isolated replay only selects current exact portable paths and compares observable state", async () => {
+  const { inventory, selectCase, readRun, difference } = await import("../validation/scenario.mjs");
+  const rows = inventory();
+  assert.deepEqual(rows.map(row => row.parts), requiredBrowserPaths("extended"));
+  for (const { id, parts } of rows) {
+    const [file, , pattern] = selectCase(id).args;
+    assert.ok(new RegExp(file).test(parts[0]));
+    const matches = rows.filter(row => new RegExp(pattern).test(["chromium", ...row.parts].join(" ")));
+    assert.deepEqual(matches.map(row => row.id), [id]);
+  }
+  assert.throws(() => selectCase("--headed"), /Unknown/);
+  await assert.rejects(readRun(".", "../untrusted"), /Invalid run/);
+  const before = { ...rows[0], runtime: { dialogs: 0, logs: 1 }, status: "passed" };
+  const after = { ...before, runtime: { dialogs: 1, logs: 1 } };
+  assert.deepEqual(difference(before, after).changes, { dialogs: [0, 1] });
+  assert.equal(difference(before, { ...before, runtime: null }).observable, false);
+  assert.throws(() => difference(before, rows[1]), /Different scenarios/);
 });

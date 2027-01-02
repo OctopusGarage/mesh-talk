@@ -1,13 +1,37 @@
 name: Verify CI scope
 description: Revalidate scoped acceptance eligibility against the actual checked-out PR merge.
 inputs:
+  ui_limit:
+    description: Existing repository ceiling for Linux Chromium concurrency.
+    default: ''
+  capacity:
+    description: Read bounded PR scheduling hints only in matrix-owning scope jobs.
+    default: 'false'
   full:
-    description: Expected selection; true conservatively runs everything, false must be independently proved, auto selects.
+    description: Use auto for selection. A reduced profile, including windows-web, requires independent validation.
     default: 'true'
   upstream_result:
     description: The selector must have succeeded; missing or failed selection never permits skipped work.
     default: success
 outputs:
+  draft_prose:
+    description: Unowned prose proven for draft feedback only.
+    value: ${{ steps.scope.outputs.draft_prose }}
+  native_profile:
+    description: Workspace selection. Only a verified frontend PR may use the web profile.
+    value: ${{ steps.scope.outputs.native_profile }}
+  macos_required:
+    description: Whether the checked PR merge requires the native Host.
+    value: ${{ steps.scope.outputs.macos_required }}
+  macos_inline:
+    description: Whether Host must also execute the remaining native selection.
+    value: ${{ steps.scope.outputs.macos_inline }}
+  macos_remaining_required:
+    description: Whether the checked PR merge requires the complete remaining archive.
+    value: ${{ steps.scope.outputs.macos_remaining_required }}
+  limits:
+    description: Parallelism by matrix. Empty outside full PR execution.
+    value: ${{ steps.capacity.outputs.limits }}
   profile:
     description: Independently validated full, docs, version-only, gitleaks, help or frontend acceptance.
     value: ${{ steps.scope.outputs.profile }}
@@ -27,3 +51,13 @@ runs:
         EXPECTED_FULL: ${{ inputs.full }}
         UPSTREAM_RESULT: ${{ inputs.upstream_result }}
       run: node scripts/ci/docs-scope.mjs --expected-full "$EXPECTED_FULL" --upstream-result "$UPSTREAM_RESULT"
+    - id: capacity
+      if: inputs.capacity == 'true' && inputs.full == 'auto' && steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && !(github.base_ref == 'main' && github.event.pull_request.draft)
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        GH_TOKEN: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.token || '' }}
+        PUBLIC_FORK: ${{ github.event.repository.visibility == 'public' && github.event.pull_request.head.repo.full_name != '' && github.event.pull_request.head.repo.full_name != github.repository }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        UI_LINUX_MAX_PARALLEL: ${{ inputs.ui_limit }}
+      run: node scripts/ci/pr-capacity.mjs

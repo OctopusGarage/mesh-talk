@@ -11,14 +11,70 @@ on:
         default: 'true'
       upstream_result:
         type: string
-        default: success
+        required: true
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  native-frontend:
+    name: Shared native frontend
+    if: >-
+      ${{ !cancelled() && (inputs.full || 'true') == 'true' &&
+          (!fromJSON(inputs.verified_sources || '{}')['ubuntu-24.04'] ||
+           !fromJSON(inputs.verified_sources || '{}')['macos-latest'] ||
+           !fromJSON(inputs.verified_sources || '{}')['windows-2022']) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      artifact: ${{ steps.bundle.outputs.artifact-id }}
+      digest: ${{ steps.proof.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: scope
+        uses: ./.github/actions/ci-scope
+        with:
+          full: ${{ (inputs.full || 'true') }}
+          upstream_result: ${{ inputs.upstream_result || (github.event_name == 'workflow_dispatch' && 'success' || 'failure') }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Verify fail-closed evidence validator
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        run: node --test scripts/diagnostics/hidden-contacts-report.test.mjs scripts/diagnostics/png-evidence.test.mjs scripts/diagnostics/native-core-scenarios.test.mjs
+      - name: Build native frontend once
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund --prefer-offline
+          npm run build
+      - name: Bind native frontend to source
+        id: proof
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test -s frontend/dist/index.html
+          node --input-type=module <<'JS' >> "$GITHUB_OUTPUT"
+          import { nativeArtifactDigest } from "./scripts/validation/native-build.mjs";
+          console.log("digest=" + await nativeArtifactDigest("frontend/dist"));
+          JS
+      - name: Upload native frontend
+        id: bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-frontend-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: frontend/dist/
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
   linux-build:
+    needs: [native-frontend]
     name: Linux native build
     if: >-
       ${{ !cancelled() && (inputs.full || 'true') == 'true' &&
@@ -37,13 +93,7 @@ jobs:
         uses: ./.github/actions/ci-scope
         with:
           full: ${{ (inputs.full || 'true') }}
-          upstream_result: ${{ inputs.upstream_result || 'success' }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          upstream_result: ${{ inputs.upstream_result || (github.event_name == 'workflow_dispatch' && 'success' || 'failure') }}
       - name: Prepare hosted Linux build storage
         if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
         id: runner_storage
@@ -78,13 +128,29 @@ jobs:
         run: |
           sudo apt-get update --error-on=any -o Acquire::Retries=3
           sudo apt-get install -y -o Acquire::Retries=3 libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev
-      - name: Install frontend dependencies
+      - name: Require shared frontend proof
         if: ${{ steps.scope.outputs.full == 'true' }}
-        working-directory: frontend
-        run: npm ci --no-audit --no-fund --prefer-offline
-      - name: Build source-pinned frontend, production app, CLI and native driver
+        shell: bash
+        env:
+          RESULT: ${{ needs.native-frontend.result }}
+          ARTIFACT: ${{ needs.native-frontend.outputs.artifact }}
+          DIGEST: ${{ needs.native-frontend.outputs.digest }}
+        run: |
+          test "$RESULT" = success
+          [[ "$ARTIFACT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$DIGEST" =~ ^[a-f0-9]{64}$ ]] || exit 1
+      - name: Restore shared frontend
         if: ${{ steps.scope.outputs.full == 'true' }}
-        run: node scripts/validation/native-build.mjs
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.native-frontend.outputs.artifact }}
+          merge-multiple: true
+          path: frontend/dist
+      - name: Build production app, CLI and native driver with verified frontend
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        env:
+          NATIVE_FRONTEND_SHA256: ${{ needs.native-frontend.outputs.digest }}
+        run: node scripts/validation/native-build.mjs --ci-frontend
       - name: Bind native build manifest
         if: steps.scope.outputs.full == 'true'
         id: proof
@@ -109,7 +175,7 @@ jobs:
           if-no-files-found: error
 
   native:
-    needs: [linux-build]
+    needs: [linux-build, native-frontend]
     if: ${{ !cancelled() }}
     name: Native UI checks (${{ matrix.lane }})
     strategy:
@@ -137,19 +203,13 @@ jobs:
         uses: ./.github/actions/ci-scope
         with:
           full: ${{ (inputs.full || 'true') }}
-          upstream_result: ${{ inputs.upstream_result || 'success' }}
+          upstream_result: ${{ inputs.upstream_result || (github.event_name == 'workflow_dispatch' && 'success' || 'failure') }}
       - name: Record verified PR native results
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE != '' }}
         shell: bash
         run: |
           test "$GITHUB_EVENT_NAME" = push && test "$GITHUB_REF" = refs/heads/main
           echo "Accepted $VERIFIED_SOURCE for ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'Windows' }}
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'Windows' }}
       - uses: Swatinem/rust-cache@v2
@@ -171,19 +231,31 @@ jobs:
         run: |
           sudo apt-get update --error-on=any
           sudo apt-get install -y -o Acquire::Retries=3 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-2 libssl3t64 xvfb openbox dbus-x11 x11-utils xdotool fonts-noto-cjk fonts-noto-color-emoji
-      - name: Install frontend dependencies
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'Windows' }}
-        working-directory: frontend
-        run: npm ci --no-audit --no-fund --prefer-offline
-      - name: Verify fail-closed evidence validator
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
-        run: node --test scripts/diagnostics/hidden-contacts-report.test.mjs scripts/diagnostics/png-evidence.test.mjs scripts/diagnostics/native-core-scenarios.test.mjs
-      - name: Build source-pinned frontend, production app, CLI and native driver
+      - name: Require shared frontend proof
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && matrix.os == 'windows-2022' }}
+        shell: bash
+        env:
+          RESULT: ${{ needs.native-frontend.result }}
+          ARTIFACT: ${{ needs.native-frontend.outputs.artifact }}
+          DIGEST: ${{ needs.native-frontend.outputs.digest }}
+        run: |
+          test "$RESULT" = success
+          [[ "$ARTIFACT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$DIGEST" =~ ^[a-f0-9]{64}$ ]] || exit 1
+      - name: Restore shared frontend
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && matrix.os == 'windows-2022' }}
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.native-frontend.outputs.artifact }}
+          merge-multiple: true
+          path: frontend/dist
+      - name: Build production app, CLI and native driver with verified frontend
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'Windows' }}
         # Leave headroom for linking while compiling the cold dependency graph.
         env:
           CARGO_BUILD_JOBS: '3'
-        run: node scripts/validation/native-build.mjs --ci-driver
+          NATIVE_FRONTEND_SHA256: ${{ needs.native-frontend.outputs.digest }}
+        run: node scripts/validation/native-build.mjs --ci-frontend --ci-driver
       - name: Require a successful Linux producer before download
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'Linux' }}
         env:
@@ -246,6 +318,7 @@ jobs:
         run: echo "PR platform evidence uploaded."
 
   windows-native:
+    needs: [native-frontend]
     if: ${{ !cancelled() }}
     name: Native UI checks (${{ matrix.lane }})
     strategy:
@@ -256,6 +329,7 @@ jobs:
             runner: windows-2022
     env:
       VERIFIED_SOURCE: ${{ fromJSON(inputs.verified_sources || '{}')[matrix.os] }}
-    runs-on: ${{ !fromJSON(inputs.verified_sources || '{}')[matrix.os] && (inputs.full || 'true') == 'true' && matrix.runner || 'ubuntu-latest' }}
+    # Reject a failed selector on Ubuntu before requesting a Windows host.
+    runs-on: ${{ (inputs.upstream_result == 'success' || (!inputs.upstream_result && github.event_name == 'workflow_dispatch')) && !fromJSON(inputs.verified_sources || '{}')[matrix.os] && inputs.full != 'false' && needs.native-frontend.result == 'success' && matrix.runner || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps: *native_checks

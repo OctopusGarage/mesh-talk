@@ -117,6 +117,31 @@ for (const invocation of [
   assert.notEqual(run(await fixture(t, { "actions.sarif": report })).status, 0);
 });
 
+test("an analysis error identifies the failing diagnostic without echoing raw tool output", async t => {
+  const report = clean();
+  const analysis = report.runs[0];
+  analysis.artifacts = [{ location: { uri: "src/example.rs" } }];
+  analysis.invocations = [{ executionSuccessful: true, toolExecutionNotifications: [
+    { level: "warning", descriptor: { id: "warning-only" } },
+    {
+      level: "error", descriptor: { id: "rust/diagnostics/extraction-errors" },
+      message: { text: "private runner output\n::error::injected" },
+      locations: [{ physicalLocation: { artifactLocation: { index: 0 }, region: { startLine: 12 } } }],
+    },
+    { level: "error", descriptor: { id: "unexpected\n::error::injected" } },
+    {
+      level: "error", descriptor: { id: "outside" },
+      locations: [{ physicalLocation: { artifactLocation: { uri: "/private/runner/file.rs" } } }],
+    },
+    { level: "error", descriptor: { id: "beyond-limit" } },
+  ] }];
+  const result = run(await fixture(t, { "rust.sarif": report }));
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /rust\.sarif: CodeQL analysis error.*rust\/diagnostics\/extraction-errors.*src\/example\.rs:12/);
+  assert.match(result.stderr, /\(4\).*unknown diagnostic, outside/);
+  assert.doesNotMatch(result.stderr, /private|::error::|warning-only|beyond-limit/);
+});
+
 test("an uploaded finding fails even when a different analysis is clean", async t => {
   const report = clean();
   report.runs[0].results.push({ ruleId: "js/bad-code-sanitization", level: "error", message: { text: "Generated code" } });

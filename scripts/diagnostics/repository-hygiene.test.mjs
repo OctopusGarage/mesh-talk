@@ -48,6 +48,7 @@ test("allows maintained scripts, guides and executable evaluation fixtures", (t)
   const f = fixture(t);
   for (const path of [
     "scripts/release/verify.mjs",
+    ".agents/skills/mesh-talk-evals/SKILL.md",
     "docs/architecture/module-boundaries.md",
     "docs/evals/ai-eval-suite.json",
     "docs/evals/mobile-pwa-evidence-coverage.json",
@@ -68,6 +69,9 @@ test("rejects force-added implementation artifacts using the shared ignore polic
     "docs/investigations/trace.md",
     ".brooks-lint-history.json",
     "tmp/probe.sh",
+    ".agents/local.json",
+    ".agents/skills/private/SKILL.md",
+    ".agents/skills/mesh-talk-evals/run.json",
     "frontend/test-results/result.json",
     "scripts/probe.py.orig",
     "docs/evals/new-review.md",
@@ -79,6 +83,9 @@ test("rejects force-added implementation artifacts using the shared ignore polic
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, /docs\/research\/probe.md/);
   assert.match(result.stderr, /scripts\/probe.py.orig/);
+  assert.match(result.stderr, /\.agents\/local.json/);
+  assert.match(result.stderr, /\.agents\/skills\/private\/SKILL.md/);
+  assert.match(result.stderr, /\.agents\/skills\/mesh-talk-evals\/run.json/);
 });
 
 test("also checks ignored artifacts already present in the index", (t) => {

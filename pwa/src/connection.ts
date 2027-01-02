@@ -1,13 +1,15 @@
 export { ConnectionProblem, contact, identityReply } from "./http.js";
 
-function platform() {
+export function pairingPlatform() {
   const { userAgent, maxTouchPoints } = navigator;
+  if (/Android/.test(userAgent)) return "android";
   if (
     /iPhone|iPad|iPod/.test(userAgent) ||
-    (/Macintosh/.test(userAgent) && maxTouchPoints > 1)
+    ((/Macintosh/.test(userAgent) || navigator.platform === "MacIntel") && maxTouchPoints > 1)
   )
     return "ios";
-  if (/Android/.test(userAgent)) return "android";
+  if (/Windows/.test(userAgent)) return "windows";
+  if (/Macintosh/.test(userAgent)) return "macos";
   return "other";
 }
 
@@ -25,12 +27,115 @@ export function platformSelect(t: Translate) {
   for (const [value, label] of [
     ["ios", "iPhone / iPad"],
     ["android", "Android"],
+    ["macos", "macOS"],
+    ["windows", "Windows"],
     ["other", t("Other devices", "其他设备")],
   ])
     select.add(new Option(label, value));
-  select.value = platform();
+  select.value = pairingPlatform();
   return select;
 }
+
+export function desktopBrowser() {
+  const os = pairingPlatform();
+  return os === "macos" || os === "windows" || os === "other";
+}
+
+// Fetch hides DNS, TLS, local-network permission and CORS failures. Keep
+// the user's actual browser result separate from the desktop's QR hint.
+export function desktopConnectionGuide(
+  container: HTMLElement,
+  origin: string,
+  t: Translate,
+  hasRoot: boolean,
+) {
+  const gateway = new URL(origin);
+  if (gateway.origin !== origin || gateway.protocol !== "https:" ||
+      !/^[a-z0-9-]{1,63}\.local$/.test(gateway.hostname)) return false;
+  const mac = pairingPlatform() === "macos";
+  const chromium = /(?:Chrome|Edg)\//.test(navigator.userAgent);
+  const link = element("a", gateway.origin);
+  link.href = gateway.origin + "/";
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  const choice = (title: string, ...content: HTMLElement[]) => {
+    const row = document.createElement("details");
+    row.append(element("summary", title), ...content);
+    return row;
+  };
+  const cert = choice(
+    t("I see a certificate warning", "提示证书不受信任"),
+    element("p", t(
+      "Stop at the warning. Check the computer name and certificate dates. Never continue past a warning.",
+      "请停在警告页，核对电脑名称和证书有效期。不要跳过警告。",
+    )),
+  );
+  if (mac && chromium) {
+    cert.append(element("p", t(
+      "Chrome and Edge skip Mac trust rules limited to one hostname. Reinstalling the same root won’t help. You can use Safari with a fresh QR code.",
+      "Chrome 和 Edge 会忽略 Mac 针对单个主机的信任规则。重复安装同一根证书无效。可用 Safari 打开本站，用新码配对。",
+    )));
+    cert.append(choice(
+      t("Using Chrome or Edge on the same Mac?", "想在运行 Mesh Talk 的这台 Mac 上继续用当前浏览器？"),
+      element("p", t(
+        "Only on your own Mac, check that the name above matches the desktop app. In Keychain Access, select login → File → Import Items. Press ⇧⌘G and enter the local path below.",
+        "仅限自己的 Mac。确认上方主机名与桌面端一致。在「钥匙串访问」中选「登录」→「文件」→「导入项目」，按 ⇧⌘G，输入以下本机文件路径。",
+      )),
+      element("code", "~/.mesh-talk/phone-tls/" + gateway.hostname + "/server.der"),
+      element("p", t(
+        "Use only this Mac’s server.der. Check the hostname before importing. Open that server certificate → Trust → Secure Sockets Layer (SSL) → Always Trust. Close and authenticate. Check again when the certificate changes.",
+        "只选本机的 server.der，核对主机名后导入。双击这张服务器证书，展开「信任」，仅把「安全套接字层（SSL）」设为「始终信任」。关闭并验证身份。换证后需要重新核对。",
+      )),
+    ));
+  }
+  if (hasRoot) cert.append(element("p", t(
+    "For a new root, open LAN certificate setup below. Compare its full fingerprint with your desktop app first.",
+    "首次安装根证书时，展开下方「设置局域网证书」，先与桌面端核对完整根证书指纹。",
+  )));
+  const permission = choice(
+    t("It opens, even with a 404", "能打开，或显示 404"),
+    element("p", chromium
+      ? t(
+          "Return to this tab. Open the site controls beside the address → Site settings → Local network access → Allow. Then check the connection again.",
+          "回到本页，点地址栏旁的站点图标 → 网站设置 → 本地网络访问 → 允许，再检测连接。",
+        )
+      : t(
+          "Return to this tab and allow local network access for Mesh Talk in your browser and system settings.",
+          "回到本页，在浏览器和系统设置中允许 Mesh Talk 访问本地网络。",
+        )),
+    element("p", t(
+      "If access is already allowed, check that Link a phone on the computer shows the site below.",
+      "如果已允许，请在电脑「连接手机」中确认选择的是这个站点。",
+    )),
+    element("code", location.origin),
+  );
+  container.replaceChildren(
+    element("strong", t("Open this address in a new tab", "用新标签页打开这个地址")),
+    link, cert, permission,
+    choice(
+      t("The address won’t load", "找不到地址或连接超时"),
+      element("p", t(
+        "Keep Mesh Talk signed in on the computer. Use the same local network. Check the computer name and port against the QR screen.",
+        "让电脑端 Mesh Talk 保持登录，确认两端在同一局域网。对照配对页核对电脑名称和端口。",
+      )),
+    ),
+  );
+  container.hidden = false;
+  if (chromium && navigator.permissions) {
+    // One snapshot per failed action. Do not prompt or subscribe to changes.
+    void navigator.permissions.query({ name: "local-network-access" as PermissionName })
+      .then(({ state }) => {
+        if (state !== "denied" || permission.parentNode !== container || container.hidden) return;
+        permission.querySelector("summary")!.textContent = t(
+          "Local network access is blocked", "浏览器已阻止本地网络访问",
+        );
+        permission.open = true;
+        container.prepend(permission);
+      }).catch(() => {});
+  }
+  return true;
+}
+
 export function connectionGuide(
   container: HTMLElement,
   problem: { origin: string; status: number },
@@ -47,7 +152,12 @@ export function connectionGuide(
       ),
       element(
         "p",
-        problem.status === 429
+        problem.status === 403
+          ? t(
+              "The gateway refused access. Check the allowed app site and the local network. No certificate change is needed.",
+              "网关拒绝访问。请核对允许的应用站点和局域网，无需更改证书。",
+            )
+          : problem.status === 429
           ? t(
               "Too many requests. Wait a moment and try again.",
               "请求太频繁，请稍后重试。",
@@ -106,11 +216,19 @@ export function connectionGuide(
         "For a private CA, search Settings for “Trusted credentials”. Check the administrator-verified CA and retry in this browser. Menus vary by device.",
         "如果使用私有 CA，在系统设置中搜索「受信任的凭据」，核对管理员确认过的根证书，再用当前浏览器重试。不同机型菜单可能不同。",
       ),
+      macos: t(
+        "For a verified private CA, check the SSL trust setting in Keychain Access. Adding a certificate alone may leave it untrusted.",
+        "对已核对的私有根证书，请在「钥匙串访问」中检查 SSL 信任设置。仅添加证书可能仍未受信任。",
+      ),
+      windows: t(
+        "Check the verified private CA in Trusted Root Certification Authorities for the current user.",
+        "请在当前用户的「受信任的根证书颁发机构」中检查已核对的私有根证书。",
+      ),
       other: t(
         "For a private CA, ask your administrator to verify the certificate in your system or browser trust store.",
         "如果使用私有 CA，请让管理员检查系统或浏览器的受信任证书列表。",
       ),
-    }[select.value as ReturnType<typeof platform>];
+    }[select.value as ReturnType<typeof pairingPlatform>];
   };
   select.onchange = update;
   update();
@@ -146,8 +264,8 @@ export function certificateHint(
       element(
         "p",
         t(
-          "The computer could not read the certificate. You can still try connecting.",
-          "电脑未能读取网关证书，仍可尝试连接。",
+          "This code has no server certificate details. Your browser will verify the connection.",
+          "此码未包含服务器证书详情，连接时由当前浏览器验证。",
         ),
       ),
     );

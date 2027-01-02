@@ -20,13 +20,16 @@ test("health installs source scanners while Gitleaks owns the full-history scan"
   const workflow = readFileSync(new URL("../../.github/workflows/check-health.yml", import.meta.url), "utf8");
   assert.doesNotMatch(workflow, /actions-rs\/toolchain@/);
   assert.match(workflow, /dtolnay\/rust-toolchain@stable/);
+  for (const source of [workflow, readFileSync(new URL("../check-health.sh", import.meta.url), "utf8")]) {
+    assert.ok(source.includes("bash scripts/ci/shellcheck.sh"));
+  }
   assert.match(workflow, /tool: cargo-deny,cargo-machete,typos-cli,shellcheck/);
   const secrets = readFileSync(new URL("../../.github/workflows/gitleaks.yml", import.meta.url), "utf8");
   assert.match(secrets, /fetch-depth: 0/);
-  assert.match(secrets, /run: bash scripts\/ci-gitleaks\.sh/u);
+  assert.match(secrets, /run: bash scripts\/ci\/gitleaks\.sh/u);
   assert.match(secrets, /GH_TOKEN: \$\{\{ github\.token \}\}/u);
   assert.doesNotMatch(secrets, /curl|tar -xz/u);
-  const scanner = readFileSync(new URL("../ci-gitleaks.sh", import.meta.url), "utf8");
+  const scanner = readFileSync(new URL("../ci/gitleaks.sh", import.meta.url), "utf8");
   assert.match(scanner, /readonly version='8\.30\.1'/u);
   assert.match(scanner, /readonly digest='[a-f0-9]{64}'/u);
   assert.match(scanner, /"\$scanner" git \. --config \.gitleaks\.toml --redact -v/u);

@@ -37,8 +37,10 @@ pub(super) fn install() {
     *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(Sample::now());
     if std::env::var("MESH_TALK_DB_SITES").as_deref() == Ok("1") {
         DETAIL_WINDOWS.store(30, Ordering::Relaxed);
+        work_summary::install_with_site_budget(schedule, Some(&DETAIL_WINDOWS));
+    } else {
+        work_summary::install(schedule);
     }
-    work_summary::install(schedule);
 }
 
 fn schedule(summary: Summary) {
@@ -89,12 +91,16 @@ fn schedule(summary: Summary) {
             };
             logger.log(&log::Record::builder().metadata(metadata.clone()).args(format_args!("host_work_v1 host_window_ms={elapsed} cpu_ms={} cpu_pct={pct} disk_write_bytes={} io_write_bytes={} skipped_windows={skipped}{suffix} {summary}",show(cpu),show(disk),show(io))).build());
             if let Some((id, (pages, _))) = details {
+                // Keep the ordinary summary intact. The first 6 KiB detail
+                // page has room for the bounded pager ranking and host prefix.
+                let pager = format!(" {}", summary.pager_details());
                 for (index, page) in pages.iter().enumerate() {
+                    let suffix = if index == 0 { pager.as_str() } else { "" };
                     logger.log(
                         &log::Record::builder()
                             .metadata(metadata.clone())
                             .args(format_args!(
-                                "host_sites_v1 site_window={id} part={index} site_calls=[{page}]"
+                                "host_sites_v1 site_window={id} part={index} site_calls=[{page}]{suffix}"
                             ))
                             .build(),
                     );

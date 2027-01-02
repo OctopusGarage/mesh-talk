@@ -134,3 +134,58 @@ test("Rust integration targets require scenario review even when their name matc
   const library = summarize(plan, results([{ ...failure, target: "lib" }]));
   assert.equal(library.selectedFailures.length, 1);
 });
+
+const selected = { kind: "node", path: "scripts/diagnostics/example.test.mjs" };
+const candidate = { kind: "node", path: "scripts/diagnostics/sibling.test.mjs" };
+const required = { kind: "native", test: "native contacts" };
+const base = "b".repeat(40);
+const exactPlan = { ...plan, base, files: [selected.path], deleted: [], blockers: [], acknowledged: [] };
+const changes = [{ path: selected.path, status: "M", before: "100644", after: "100644", binary: false }];
+const sample = {
+  ...results([]), timings: { base, expected: [selected, candidate, required], rows: [
+    { ...selected, durationMs: 5, outcome: "passed" }, { ...candidate, durationMs: 41, outcome: "passed" },
+    { ...required, durationMs: 83, outcome: "passed" },
+  ] },
+};
+
+test("shadow costs use the existing selector and retain browser, native and non-library evidence", () => {
+  const report = summarize(exactPlan, sample, changes);
+  assert.deepEqual(report.shadow.wouldSkip, [candidate]);
+  assert.equal(report.shadow.caseMs, 41);
+  assert.equal(report.shadow.retained, 2);
+  assert.equal(report.shadow.observedSkippedFailures, 0);
+  const rows = sample.timings.rows.map((row, i) => i === 1 ? { ...row, outcome: "failed" } : row);
+  const missed = summarize(exactPlan, { ...sample, failures: [candidate], timings: { ...sample.timings, rows } }, changes);
+  assert.equal(missed.shadow.observedSkippedFailures, 1);
+  assert.equal(missed.exitCode, 1);
+  assert.equal(missed.shadow.caseMs, null);
+  assert.equal(summarize(exactPlan, results([]), changes).shadow, null);
+});
+
+test("missing, duplicate or inconsistent timing inventory cannot qualify a savings estimate", () => {
+  const { rows, expected } = sample.timings;
+  for (const patch of [
+    { rows: [] }, { expected: [] }, { base: source }, { rows: [...rows, rows[0]] },
+    { expected: [...expected, required] }, { rows: rows.slice(1) },
+    { rows: [{ ...rows[0], durationMs: -1 }, ...rows.slice(1)] },
+    { rows: [{ ...rows[0], outcome: "skipped" }, ...rows.slice(1)] },
+    { rows: [{ ...rows[0], outcome: "failed" }, ...rows.slice(1)] },
+  ]) assert.throws(() => summarize(exactPlan, { ...sample, timings: { ...sample.timings, ...patch } }, changes), /timing/i);
+  for (const patch of [{ complete: false }, { source: base }])
+    assert.equal(summarize(exactPlan, { ...sample, ...patch }, changes).shadow, null);
+});
+
+test("shadow stays full on missing baselines, unsupported ownership and non-text or structural changes", () => {
+  for (const patch of [{ status: "R" }, { status: "A" }, { status: "D" }, { binary: true },
+    { before: "120000" }, { after: "100755" }, { path: ".github/workflows/ci.yml" }, { path: "frontend/package-lock.json" },
+    { path: "scripts/ci/required-checks.mjs" }]) {
+    const record = { ...changes[0], ...patch };
+    assert.equal(summarize({ ...exactPlan, files: [record.path] }, sample, [record]).shadow, null);
+  }
+  for (const patch of [{ dirty: true }, { base: undefined }, { deleted: ["gone"] }, { blockers: ["unmapped"] },
+    { files: ["missing"] }, { acknowledged: ["unmapped"] }])
+    assert.equal(summarize({ ...exactPlan, ...patch }, sample, changes).shadow, null);
+  assert.equal(summarize(exactPlan, sample).shadow, null);
+  const extra = { ...changes[0], path: "frontend/src/a.test.ts" };
+  assert.equal(summarize({ ...exactPlan, files: [...exactPlan.files, extra.path] }, sample, [...changes, extra]).shadow, null);
+});

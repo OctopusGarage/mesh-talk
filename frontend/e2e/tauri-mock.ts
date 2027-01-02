@@ -48,18 +48,46 @@ export interface FavoriteAttachmentMock {
  * The real backend is covered separately by the Rust multi-process suite (`make e2e`); this
  * suite guards the UI rendering + wiring (the layer that black-screened v0.1.0).
  */
-export const test = base.extend<{ mockCallsEnabled: boolean }>({
+export const test = base.extend<{
+  mockCallsEnabled: boolean;
+  catalogFixture: "route" | "fetch";
+}>({
   mockCallsEnabled: [true, { option: true }],
-  page: async ({ page, mockCallsEnabled }, provide) => {
-    // Keep UI scenarios independent of the public catalog. Marketplace tests
-    // register their own routes later and override this empty default.
-    await page.route("**/marketplace/catalog.json", (route) =>
-      route.fulfill({
-        contentType: "application/json",
-        headers: { "access-control-allow-origin": "*" },
-        body: JSON.stringify({ schemaVersion: 1, packs: [] }),
-      }),
-    );
+  catalogFixture: ["route", { option: true }],
+  page: async ({ page, mockCallsEnabled, catalogFixture }, provide) => {
+    const emptyCatalog = JSON.stringify({ schemaVersion: 1, packs: [] });
+    if (catalogFixture === "fetch") {
+      // Playwright routing disables browser HTTP caching for every module.
+      // Portable Firefox needs the empty catalog across real navigations.
+      await page.addInitScript((body) => {
+        const fetch = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+          const url =
+            input instanceof Request
+              ? input.url
+              : new URL(input, document.baseURI).href;
+          if (!url.endsWith("/marketplace/catalog.json"))
+            return fetch(input, init);
+          const signal =
+            init?.signal ?? (input instanceof Request ? input.signal : null);
+          signal?.throwIfAborted();
+          const response = new Response(body, {
+            headers: { "content-type": "application/json" },
+          });
+          // The real marketplace reader checks the response origin.
+          return Object.defineProperty(response, "url", { value: url });
+        };
+      }, emptyCatalog);
+    } else {
+      // Marketplace scenarios override this route with their own catalog.
+      await page.route("**/marketplace/catalog.json", (route) =>
+        route.fulfill({
+          contentType: "application/json",
+          headers: { "access-control-allow-origin": "*" },
+          body: emptyCatalog,
+        }),
+      );
+    }
     await page.addInitScript((callsEnabled: boolean) => {
       // E2E-only fixture switch. The URL keeps each adversarial state reloadable without
       // adding test controls to the product UI: ?data=worst|huge|peers-huge|members-huge|empty|offline.
@@ -123,6 +151,15 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           account_id: CAROL.account_id,
         },
       ];
+      if (dataMode === "phone-pairing") {
+        for (const digit of ["a", "b"])
+          peers.push({
+            ...peers[0],
+            name: "Alexandra · Singapore Product Design Team 合作项目设计联系人",
+            account_id: digit.repeat(32),
+            user_id: digit.repeat(32),
+          });
+      }
       if (dataMode === "pairing-routes") {
         peers[0].directly_reachable = true;
         peers[1].directly_reachable = false;
@@ -786,6 +823,8 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           Object.assign(localAgentAccess, patch);
       let nativeLocked = false;
       let attachmentGlobalAuto = false;
+      let attachmentMaxMib: number | null = null;
+      const attachmentGroupAuto: Record<string, boolean> = {};
       let videoAuto = true;
       const attachmentContactAuto: Record<string, boolean> = {};
       const attachmentDecisions: Record<string, boolean> = {};
@@ -1210,6 +1249,8 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
         return path;
       };
       Object.assign(window, { __mockRecordDownload: recordDownload });
+      type Flagged = { kind: string; target: string; message_id: string };
+      const flagsByOwner = new Map<string, Flagged[]>();
       const responses: Record<string, (a: Record<string, unknown>) => unknown> =
         {
           owner_node_identity: (a) => ({
@@ -1949,6 +1990,8 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             })),
           attachment_receive_policy: (a) => ({
             global_auto: attachmentGlobalAuto,
+            max_mib: attachmentMaxMib,
+            group_auto: attachmentGroupAuto[String(a.group)] ?? null,
             video_auto: videoAuto,
             contact_auto:
               a.account &&
@@ -1962,6 +2005,15 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           set_attachment_global_auto: (a) => {
             if (a.video) videoAuto = Boolean(a.auto);
             else attachmentGlobalAuto = Boolean(a.auto);
+            return null;
+          },
+          set_attachment_auto_limit: (a) => {
+            attachmentMaxMib = a.mib === null ? null : Number(a.mib);
+            return null;
+          },
+          set_attachment_group_auto: (a) => {
+            if (a.auto === null) delete attachmentGroupAuto[String(a.group)];
+            else attachmentGroupAuto[String(a.group)] = Boolean(a.auto);
             return null;
           },
           set_attachment_contact_auto: (a) => {
@@ -2098,6 +2150,31 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
               truncated: false,
             },
           }),
+          owner_follow_ups: (a) => flagsByOwner.get(String(a.owner)) ?? [],
+          owner_set_follow_up: (a) => {
+            const reference = a.reference as Flagged;
+            const items = (flagsByOwner.get(String(a.owner)) ?? []).filter(
+              (r) =>
+                r.kind !== reference.kind ||
+                r.target !== reference.target ||
+                r.message_id !== reference.message_id,
+            );
+            if (a.flagged) items.unshift(reference);
+            flagsByOwner.set(String(a.owner), items);
+            return items;
+          },
+          owner_follow_up_previews: (a) =>
+            (a.references as Flagged[]).map((r) => {
+              const key = (r.kind === "channel" ? "ch:" : "acc:") + r.target;
+              const row = msgs[key]?.find((m) => m.id === r.message_id);
+              return !row || row.protection
+                ? null
+                : {
+                    ...row,
+                    text: row.recalled ? "" : (row.file?.name ?? row.text),
+                    attachment: !!row.file,
+                  };
+            }),
           owner_search_context: (a) => {
             const reference = a.reference as {
               kind: string;
@@ -2712,6 +2789,15 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             return localAgentAccess;
           },
           group_file_sharing_status: () => ({
+            activity: {
+              history: 0,
+              files: 0,
+              calls: 0,
+              mailbox: 0,
+              grant: 0,
+              held: 0,
+              pause_until: 0,
+            },
             network_cost: "unrestricted",
             override_enabled: false,
             paused: false,

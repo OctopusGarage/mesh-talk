@@ -310,6 +310,14 @@ def clean(args, state):
                     continue
                 size, newest = tree_stats(target)
                 total += size
+                if args.dry_run:
+                    for cache in cache_groups(root):
+                        if cache.name == "incremental":
+                            try:
+                                allocated, _ = tree_stats(cache)
+                            except FileNotFoundError:
+                                continue
+                            print(f"Incremental cache: {allocated} bytes at {cache}")
                 marker = target / ".mesh-talk-build-use"
                 if marker.is_file():
                     newest = max(newest, marker.stat().st_mtime)

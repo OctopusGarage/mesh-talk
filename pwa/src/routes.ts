@@ -1,3 +1,4 @@
+import { sharedOffice } from "./install.js";
 import { officeCandidateLimit } from "./office.js";
 import { ConnectionProblem, element } from "./connection.js";
 
@@ -22,7 +23,9 @@ interface Row {
   status: HTMLElement;
   scope: string;
   connected?: boolean;
+  requestFailed?: boolean;
   active?: boolean;
+  paused?: boolean;
   rtt?: number;
   time?: number;
   token?: object;
@@ -98,9 +101,11 @@ export function routePanel(t: Translate, locale = navigator.language) {
   function live(office: Endpoint, ready: boolean, rtt?: number) {
     const row = entries.get(id(office));
     if (!row) return;
+    const dropped = row.connected && !ready;
     row.connected = ready;
     row.rtt = ready && rtt !== undefined ? Math.round(rtt) : undefined;
-    if (ready && row.state !== "denied" && row.state !== "invalid") {
+    // A socket heartbeat proves liveness, not recovery of the HTTPS service.
+    if (ready && !row.requestFailed) {
       row.state = "reachable";
       row.time = Date.now();
     } else if (row.state === "unknown" || row.state === "stale") {
@@ -108,34 +113,61 @@ export function routePanel(t: Translate, locale = navigator.language) {
       row.time = Date.now();
     }
     paint(row);
+    return dropped;
   }
   function paint(row: Row) {
+    if (row.paused) {
+      row.status.textContent = t("Off on this device", "已在本机停用");
+      row.status.dataset.state = "disabled";
+      return;
+    }
     const state = !navigator.onLine
       ? "offline"
       : row.time && Date.now() - row.time > 60000
         ? "stale"
         : row.state;
     const label = labels[state];
-    row.status.textContent =
-      label +
-      (row.time && state !== "offline" ? " · " + format.format(row.time) : "");
-    if (row.connected && state === "reachable")
-      row.status.textContent =
-        t("Connected", "已连接") +
-        (row.rtt === undefined ? "" : " · " + row.rtt + " ms");
-    row.status.dataset.state = state;
+    const detail =
+      row.connected && state === "reachable"
+        ? t("Connected", "已连接") +
+          (row.rtt === undefined ? "" : " · " + row.rtt + " ms")
+        : label +
+          (row.time && state !== "offline"
+            ? " · " + format.format(row.time)
+            : "");
+    if (row.status.textContent !== detail) row.status.textContent = detail;
+    if (row.status.dataset.state !== state) row.status.dataset.state = state;
 
     if (chat && row.active) {
-      bar.dataset.state = state;
-      bar.querySelector("strong")!.textContent =
+      if (bar.dataset.state !== state) bar.dataset.state = state;
+      const title = bar.querySelector("strong")!;
+      const text =
         (row.office ? t("Post office", "邮局") : t("My PC", "我的电脑")) +
         " · " +
         row.scope;
-      bar.querySelector("span")!.textContent = label;
+      if (title.textContent !== text) title.textContent = text;
+      const summary = bar.querySelector("span")!;
+      if (summary.textContent !== label) summary.textContent = label;
     }
   }
   function refresh() {
     for (const row of entries.values()) paint(row);
+  }
+  // Directory reads are account work. A chat change or a newer request must
+  // not let an old computer's result clear the current row's failure.
+  function desktopRead() {
+    const row = entries.get("desktop");
+    const token = row?.token;
+    return (url: string) => {
+      if (!row || row !== entries.get("desktop") || row.url !== url || token !== row.token) return;
+      row.requestFailed = false;
+      row.state = "reachable";
+      row.time = Date.now();
+      paint(row);
+    };
+  }
+  function desktopStale() {
+    return entries.get("desktop")?.status.dataset.state === "stale";
   }
   function configure(
     binding: Binding | undefined,
@@ -149,6 +181,8 @@ export function routePanel(t: Translate, locale = navigator.language) {
       selected: boolean;
       rtt?: number;
     }[] = [],
+    paused: readonly Office[] = [],
+    manage?: (office: Office, anchor: HTMLButtonElement) => void,
   ) {
     bar.hidden = !peer;
     list.hidden = !binding;
@@ -164,12 +198,15 @@ export function routePanel(t: Translate, locale = navigator.language) {
       role: string,
       active = false,
       standby?: string,
+      disabled = false,
     ) {
       const key = standby ?? id(office);
       if (entries.has(key)) return;
       const url = office?.url ?? standby ?? gateway;
+      const kind = office && sharedOffice(office);
       const name = office
-        ? t("Post office", "邮局")
+        ? kind ? t("Shared office", "共用邮局")
+          : t("Post office", "邮局")
         : t("Same-account PC", "同账号电脑");
       const previous = old.get(key);
       const row: Row = (previous?.url === url ? previous : undefined) ?? {
@@ -184,11 +221,26 @@ export function routePanel(t: Translate, locale = navigator.language) {
 
       entries.set(key, row);
       row.active = active;
+      row.paused = disabled;
+      if (disabled) {
+        row.token = {};
+        row.connected = false;
+        row.time = undefined;
+        row.state = "unknown";
+      }
       const heading = element("strong", name + " · " + row.scope);
       const host = element("bdi", new URL(url).host);
       const info = element("div", "");
       info.append(heading, host, row.status);
       row.node.replaceChildren(element("span", role), info);
+      if (office && manage) {
+        const action = element("button", t("Manage", "管理"));
+        action.type = "button";
+        action.dataset.manageOffice = "";
+        action.setAttribute("aria-label", action.textContent + " · " + new URL(office.url).host);
+        action.onclick = () => manage(office, action);
+        row.node.append(action);
+      }
       row.node.classList.toggle("current", active);
       paint(row);
     }
@@ -211,6 +263,7 @@ export function routePanel(t: Translate, locale = navigator.language) {
     }
     if (peer && backup) add(backup, t("Backup", "备用"));
     for (const office of saved) add(office, t("Saved", "已保存"));
+    for (const office of paused) add(office, t("Saved", "已保存"), false, undefined, true);
     list
       .querySelector("ul")!
       .replaceChildren(...Array.from(entries.values(), (r) => r.node));
@@ -222,6 +275,7 @@ export function routePanel(t: Translate, locale = navigator.language) {
     function record(state: Health) {
       if (!row || entries.get(id(office)) !== row || row.token !== token)
         return;
+      row.requestFailed = state !== "reachable";
       row.state = state;
       row.time = Date.now();
       paint(row);
@@ -252,12 +306,14 @@ export function routePanel(t: Translate, locale = navigator.language) {
   }
   function reset() {
     for (const row of entries.values()) {
-      row.token = row.time = row.connected = row.rtt = undefined;
+      row.token = {};
+      row.time = row.connected = row.rtt = undefined;
+      row.requestFailed = false;
       row.state = "unknown";
     }
     refresh();
   }
-  return { live, configure, watch, refresh, reset, localize };
+  return { live, configure, watch, refresh, reset, localize, desktopRead, desktopStale };
 }
 
 // Only callers that already have consent for this conversation may add rows.

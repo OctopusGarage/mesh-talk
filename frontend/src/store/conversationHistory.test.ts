@@ -16,6 +16,8 @@ import {
   type ConversationHistoryContext,
   reloadConversation,
   requestConversationReload,
+  requestLiveHistory,
+  resumeLiveHistory,
   revealConversationIdentity,
   scanConversationHistory,
 } from "./conversationHistory";
@@ -971,6 +973,65 @@ it("runs queued automatic history against the latest selected conversation", asy
   expect(store.getState().messages[key]).toBeUndefined();
   expect(store.getState().messages[latestKey][0].id).toBe("latest");
 });
+
+it("parks a queued live refresh if the window hides before native settlement", async () => {
+  const store = session();
+  store.setState({ active: conversation, cacheOrder: [key] });
+  const page = { visibilityState: "visible" };
+  vi.stubGlobal("document", page);
+  vi.useFakeTimers();
+  let finish!: () => void;
+  invoke.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve([]);
+      }),
+  );
+  try {
+    requestLiveHistory(store.setState, store.getState);
+    requestLiveHistory(store.setState, store.getState);
+    page.visibilityState = "hidden";
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(historyBundleReads()).toHaveLength(1);
+    expect(store.getState().loading).toBe(false);
+    page.visibilityState = "visible";
+    resumeLiveHistory(store.setState, store.getState);
+    resumeLiveHistory(store.setState, store.getState);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(historyBundleReads()).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["navigation", "identity", "runtime", "login", "explicit"])(
+  "retires hidden live history after %s replacement",
+  async (change) => {
+    const store = session();
+    store.setState({ active: conversation, cacheOrder: [key] });
+    const page = { visibilityState: "hidden" };
+    vi.stubGlobal("document", page);
+    try {
+      requestLiveHistory(store.setState, store.getState);
+      expect(historyBundleReads()).toHaveLength(0);
+      if (change === "navigation") store.setState({ activeRequest: 1 });
+      if (change === "identity") store.setState({ identityEpoch: 1 });
+      if (change === "runtime") store.setState({ runEpoch: 1 });
+      if (change === "login") useAuth.setState({ generation: 1 });
+      if (change === "explicit") {
+        await reloadConversation(store.setState, store.getState);
+        expect(historyBundleReads()).toHaveLength(1);
+      }
+      page.visibilityState = "visible";
+      resumeLiveHistory(store.setState, store.getState);
+      expect(historyBundleReads()).toHaveLength(change === "explicit" ? 1 : 0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 it("keeps a queued live invalidation when a coalesced roster request retires", async () => {
   const store = session();

@@ -219,6 +219,7 @@ async fn read_receipt_publication_only_invalidates_receipt_observers() {
     let message = "b".repeat(64);
 
     let custody = node.observe_channel_custody_revision().await.unwrap();
+    let publication = node.group_publication_revision().unwrap();
     let file_authority = node.group_file_authority_revision().unwrap();
     let meta = node
         .mark_account_message_seen_if(conversation.clone(), message.clone(), |commit| commit())
@@ -245,7 +246,9 @@ async fn read_receipt_publication_only_invalidates_receipt_observers() {
         node.group_file_authority_revision().unwrap(),
         file_authority
     );
+    assert_eq!(node.group_publication_revision().unwrap(), publication);
     node.documents_imported_domain(Some(AccountDocumentDomain::ReadReceipt));
+    assert_eq!(node.group_publication_revision().unwrap(), publication);
     assert_eq!(
         node.group_file_authority_revision().unwrap(),
         file_authority
@@ -271,9 +274,15 @@ async fn read_receipt_publication_only_invalidates_receipt_observers() {
         node.observe_channel_custody_revision().await.unwrap(),
         witnessed
     );
+    let changed_publication = node.group_publication_revision().unwrap();
+    assert_ne!(changed_publication, publication);
     let changed = node.group_file_authority_revision().unwrap();
     assert_ne!(changed, file_authority);
     node.documents_imported_domain(None);
+    assert_ne!(
+        node.group_publication_revision().unwrap(),
+        changed_publication
+    );
     assert_ne!(node.group_file_authority_revision().unwrap(), changed);
 }
 
@@ -844,6 +853,7 @@ async fn failed_initial_sibling_custody_recovery(with_offline_route: bool) {
         *node.account_client_test_hook.lock().unwrap() =
             Some(std::sync::Arc::new(move |peer, phase| {
                 if phase.starts_with("custody_")
+                    || phase.starts_with("wake_")
                     || phase == "channel_recovery_custody_input_done unchanged=false"
                     || phase.starts_with("page_end") && phase.contains("scope=Optional")
                 {
@@ -1054,6 +1064,7 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
     sibling_server.launch();
     let mut history = false;
     let mut shared_count = None;
+    let mut requested_absence = false;
     let recovered = tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             history = ready_history(sibling.channel_history(group, 10))
@@ -1062,7 +1073,15 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
             let shared = sibling.channel_custody_observations(group, event);
             // History, signed observations and the verified role are separate
             // arrivals. An unresolved role must not be interpreted as zero.
-            if history && reports.len() == 1 && reports[0].tombstone && reports == shared {
+            let signed_absence = history && reports.len() == 1 && reports[0].tombstone;
+            if signed_absence && !requested_absence && reports != shared {
+                // The history-only receiver can finish its startup pull before
+                // the source signs the absence. As for the positive below,
+                // request that document once, without relying on a repair tick.
+                sibling.request_sibling_pull_for_test(&source.identity.public());
+                requested_absence = true;
+            }
+            if signed_absence && reports == shared {
                 // The count checks the current role inside its own read. A
                 // separate access check can race the next document projection.
                 shared_count = sibling.channel_custody_count(group, event).unwrap();
@@ -1085,6 +1104,7 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
         .contains(&sibling.identity.public());
     let reports = source.channel_custody_observations(group, event);
     let shared_reports = sibling.channel_custody_observations(group, event);
+    let mut replies = Vec::with_capacity(2);
     let positive = if recovered.is_ok() {
         // The existing original-event durability boundary, separate from
         // History's plaintext-only import, is required for a positive reply.
@@ -1106,41 +1126,25 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
         }
         sibling.process_channel(group);
         let peer = source.routing_peer(&sibling.user_id()).unwrap();
-        // The production probe returns () even when a busy connection gave
-        // no answer. Only retry that outcome, never an authenticated absence.
-        let unanswered = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let previous = {
-            let mut hook = source.account_client_test_hook.lock().unwrap();
-            let unanswered = unanswered.clone();
-            let expected = peer.public.clone();
-            let caller = tokio::task::try_id();
-            let prior = hook.clone();
-            hook.replace(std::sync::Arc::new(move |remote, phase| {
-                if remote == expected
-                    && caller == tokio::task::try_id()
-                    && phase == "custody_probe_unconfirmed"
-                {
-                    unanswered.store(true, std::sync::atomic::Ordering::Release);
-                }
-                if let Some(prior) = &prior {
-                    prior(remote, phase);
-                }
-            }))
-        };
+        // This explicit recheck can overlap the receiver's document pull.
+        // Spend the one permitted retry only after capacity is available and
+        // only if the first query had no authenticated answer.
         let query = tokio::time::timeout(Duration::from_secs(8), async {
-            source
+            let first = source
                 .recheck_channel_custody_peer(group, event, &peer)
                 .await;
-            if unanswered.load(std::sync::atomic::Ordering::Acquire) {
-                source
-                    .recheck_channel_custody_peer(group, event, &peer)
-                    .await;
+            replies.push(first);
+            if first.is_none() && source.sessions.wait_for_peer_socket(&peer.public).await {
+                replies.push(
+                    source
+                        .recheck_channel_custody_peer(group, event, &peer)
+                        .await,
+                );
             }
             let reports = source.channel_custody_observations(group, event);
-            reports.len() == 1 && !reports[0].tombstone
+            replies.last() == Some(&Some(true)) && reports.len() == 1 && !reports[0].tombstone
         })
         .await;
-        *source.account_client_test_hook.lock().unwrap() = previous;
         let shared = tokio::time::timeout(Duration::from_secs(8), async {
             if matches!(query, Ok(true)) {
                 // The receiver runs only the history loop. Request the new signed
@@ -1187,7 +1191,9 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
     );
     assert!(
         recovered.is_ok(),
-        "a certified nonphysical sibling can report an honest absence: reports={reports:?} shared_count={shared_count:?}"
+        "a certified nonphysical sibling can report an honest absence: source_reports={} shared={} requested_absence={requested_absence} shared_count={shared_count:?}",
+        reports.len(),
+        reports == shared_reports,
     );
     assert_eq!(reports.len(), 1);
     assert_eq!(
@@ -1207,7 +1213,7 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
     assert_eq!(
         positive,
         Some((true, true, Some(0), None)),
-        "real stored originals can produce positive evidence, but a nonphysical view cannot misclassify unresolved positives as zero"
+        "stored originals must produce a shared positive report while the nonphysical count stays unknown, replies={replies:?}"
     );
 }
 
@@ -1329,6 +1335,10 @@ async fn unreadable_channel_custody_blob_is_repaired_without_version_churn() {
             None,
             "unreadable positive evidence is unknown, never zero confirmed copies"
         );
+        assert_eq!(
+            source.channel_custody_counts(channel, &[event]).unwrap(),
+            vec![(None, None)]
+        );
         let peer = source.routing_peer(&holder.user_id()).unwrap();
         source
             .recheck_channel_custody_peer(channel, event, &peer)
@@ -1346,6 +1356,47 @@ async fn unreadable_channel_custody_blob_is_repaired_without_version_churn() {
             source.channel_custody_count(channel, event).unwrap(),
             Some(1)
         );
+        // A relay fault cannot erase a verified member. Repeated IDs and
+        // separate queries must each see current bytes and signed negatives.
+        let relay = DeviceIdentity::generate().public();
+        let relay_key = AccountDocumentKey::ChannelCustody {
+            channel: hex::encode(channel.as_bytes()),
+            event: event.to_hex(),
+            holder: format!("relay:{}", relay.user_id()),
+        };
+        let publish = |held| {
+            source
+                .publish_channel_custody(channel, event, &relay, held, false, true)
+                .unwrap();
+        };
+        publish(true);
+        let relay_head = source.account_document_meta(&relay_key).unwrap();
+        let counts = || {
+            source
+                .channel_custody_counts(channel, &[event, event])
+                .unwrap()
+        };
+        assert_eq!(counts(), vec![(Some(1), Some(1)); 2]);
+        source
+            .account_documents
+            .lock()
+            .unwrap()
+            .remove_blob_for_test(relay_head.content_hash);
+        assert_eq!(counts(), vec![(Some(1), None); 2]);
+        assert_eq!(
+            source
+                .channel_post_office_custody_count(channel, event)
+                .unwrap(),
+            None
+        );
+        publish(true);
+        assert_eq!(
+            source.account_document_meta(&relay_key).unwrap(),
+            relay_head
+        );
+        assert_eq!(counts(), vec![(Some(1), Some(1)); 2]);
+        publish(false);
+        assert_eq!(counts(), vec![(Some(1), Some(0)); 2]);
         source.runtime_work.close();
         source.runtime_work.drain().await;
         *source.account_documents.lock().unwrap() = AccountDocumentStore::open(
@@ -1487,9 +1538,13 @@ async fn sibling_custody_report_queries_never_replicate_the_missing_original() {
                 matches!(session::serve_wire_bytes(&mut channel, &store, &bytes).await.unwrap(), session::Served::Handled(id) if id == group)
             );
         });
-        source
-            .recheck_channel_custody_peer(group, event, &peer)
-            .await;
+        assert_eq!(
+            source
+                .recheck_channel_custody_peer(group, event, &peer)
+                .await,
+            Some(index == 1),
+            "both absence and presence must come from an authenticated reply"
+        );
         responder.await.unwrap();
         assert_eq!(
             sibling.log.lock().unwrap().get(&event).unwrap().is_some(),
@@ -1737,6 +1792,18 @@ async fn custody_source_history_observation_keeps_identity_and_original_deadline
 
 // Observes the real owner's durable confirmation without driving network work.
 // Register before the read: a publication between the read and await must wake us.
+async fn observe_custody_source<T>(source: &Node, mut read: impl FnMut() -> Option<T>) -> T {
+    loop {
+        let changed = source.delivery_status_notify.notified();
+        tokio::pin!(changed);
+        changed.as_mut().enable();
+        if let Some(value) = read() {
+            return value;
+        }
+        changed.await;
+    }
+}
+
 async fn wait_custody_source_count(
     source: &Node,
     channel: crate::eventlog::ConversationId,
@@ -1744,23 +1811,18 @@ async fn wait_custody_source_count(
     expected: usize,
     deadline: tokio::time::Instant,
 ) -> Result<(), tokio::time::error::Elapsed> {
-    tokio::time::timeout_at(deadline, async {
-        loop {
-            let changed = source.delivery_status_notify.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            let observed = source.channel_custody_count(channel, event).unwrap();
-            if observed == Some(expected) {
-                break;
-            }
-            assert!(
-                observed.is_none_or(|count| count < expected),
-                "custody source setup exceeded its exact expected count"
-            );
-            changed.await;
+    let confirmed = observe_custody_source(source, || {
+        let observed = source.channel_custody_count(channel, event).unwrap();
+        if observed == Some(expected) {
+            return Some(());
         }
-    })
-    .await
+        assert!(
+            observed.is_none_or(|count| count < expected),
+            "custody source setup exceeded its exact expected count"
+        );
+        None
+    });
+    tokio::time::timeout_at(deadline, confirmed).await
 }
 
 // Prepare only this channel over authenticated requests before autonomous work.
@@ -2134,7 +2196,10 @@ async fn channel_custody_converges_while_directory_is_held() {
 }
 
 async fn channel_custody_sibling_scenario(external_online: bool) {
-    use crate::{discovery::Announce, node::account_devices::AccountDevice};
+    use crate::{
+        discovery::Announce,
+        node::{account_devices::AccountDevice, test_support::IndependentPeerRuntime},
+    };
     use futures_util::FutureExt;
     use std::{net::IpAddr, time::Duration};
     use tokio::net::TcpListener;
@@ -2168,8 +2233,10 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
         )
         .await
         .unwrap();
+    let setup_deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     prepare_custody_channel(&a, &sibling, channel, Some(&bob)).await;
     let mut servers = Vec::new();
+    let mut offline_wake = None;
     for (current, owner) in [(&a, &account), (&sibling, &account), (&bob, &other)] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -2191,13 +2258,21 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
                 );
             }
         }
-        servers.push(Some(
-            crate::node::test_support::IndependentPeerRuntime::start_multithreaded(
+        let server = if !external_online && std::sync::Arc::ptr_eq(current, &a) {
+            // A cold Wake can fail during the initial fanout and leave the
+            // route cooling down across the first signed custody report.
+            let (start, gate) = tokio::sync::oneshot::channel();
+            offline_wake = Some(start);
+            IndependentPeerRuntime::start_multithreaded_with(
                 current.clone(),
                 listener,
+                move |node, listener| node.run_accept_loop_with_wake_gate(listener, gate),
             )
-            .await,
-        ));
+            .await
+        } else {
+            IndependentPeerRuntime::start_multithreaded(current.clone(), listener).await
+        };
+        servers.push(Some(server));
     }
     // Bounded metadata-only diagnostics for this one source/sibling route.
     let custody_trace =
@@ -2206,16 +2281,37 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
     let custody_important =
         std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
     let custody_trace_omitted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    for (label, current, peer) in [
-        ("source", &a, sibling.identity.public()),
-        ("sibling", &sibling, a.identity.public()),
-        ("holder", &bob, a.identity.public()),
+    let first_source_wake = std::sync::Arc::new(std::sync::OnceLock::new());
+    let first_sibling_history = std::sync::Arc::new(std::sync::OnceLock::new());
+    let (setup, mut startup) = tokio::sync::watch::channel(SiblingStartup::default());
+    for (label, current, peer, direction) in [
+        ("source", &a, sibling.identity.public(), Some(0)),
+        ("sibling", &sibling, a.identity.public(), Some(1)),
+        ("holder", &bob, a.identity.public(), None),
     ] {
+        let setup = direction
+            .filter(|_| !external_online)
+            .map(|i| (setup.clone(), i));
         let trace = custody_trace.clone();
         let omitted = custody_trace_omitted.clone();
         let important = custody_important.clone();
+        let first_wake = first_source_wake.clone();
+        let first_history = first_sibling_history.clone();
         *current.account_client_test_hook.lock().unwrap() =
             Some(std::sync::Arc::new(move |observed, phase| {
+                if observed == peer
+                    && phase.starts_with("page_end ")
+                    && let Some((setup, direction)) = &setup
+                    && !setup.is_closed()
+                {
+                    setup.send_if_modified(|state| state.observe(*direction, &phase));
+                }
+                if label == "source" && observed == peer && phase.starts_with("wake_send_begin ") {
+                    let _ = first_wake.set(phase.clone());
+                }
+                if label == "sibling" && observed == peer && phase.starts_with("history_begin ") {
+                    let _ = first_history.set(());
+                }
                 if !phase.starts_with("custody_probe_")
                     && !phase.starts_with("history_wire_failed")
                     && (observed != peer
@@ -2261,15 +2357,39 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
         bob.runtime_work.clone(),
     ];
     let outcome = std::panic::AssertUnwindSafe(Box::pin(async {
+    if !external_online {
+        // Complete the offline cut before either linked host starts dialing.
+        // Neither observer should spend its cold pass on a retired listener.
+        servers[2].take().unwrap().pause().await;
+        for observer in [&a, &sibling] {
+            observer.roster.lock().unwrap().forget(&bob.identity.public());
+            assert!(observer.routing_peer(&bob.user_id()).is_none());
+        }
+    }
+    // The first source Wake depends on the sibling's History row. If the cold
+    // pull reads an empty source and live fanout misses, neither can progress.
+    let start_history = (!external_online).then(|| {
+        let (start, gate) = tokio::sync::oneshot::channel();
+        *sibling.account_history_start_gate.lock().unwrap() = Some((a.identity.public(), gate));
+        start
+    });
     for server in servers.iter_mut().flatten() { server.launch(); }
+    drop(setup);
+    if !external_online {
+        // Initial mandatory pulls and the first fanout compete for the same
+        // sockets. Observe both directions before the message exists, without
+        // waiting for Optional or releasing the source's Wake publisher.
+        drop(
+            tokio::time::timeout_at(setup_deadline, startup.wait_for(SiblingStartup::documents_ready))
+                .await
+                .expect("both siblings must finish Control and Directory within channel setup")
+                .expect("both sibling observers must survive setup"),
+        );
+    }
+    drop(startup);
     a.trace_account_client(&sibling.identity.public(), || {
         "fixture_channel_setup_complete".into()
     });
-    if !external_online {
-        let server = servers[2].take().unwrap();
-        server.pause().await;
-        a.roster.lock().unwrap().forget(&bob.identity.public());
-    }
     let mut custody_hold = external_online.then(|| {
         assert!(
             sibling.routing_peer(&bob.user_id()).is_none(),
@@ -2288,6 +2408,13 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
         + Duration::from_secs(if external_online { 30 } else { 8 });
     let event = wait_custody_source_event(&a, channel, text, source_deadline)
         .await.expect("the exact outgoing source event must become readable within the existing preparation or delivery budget");
+    if let Some(start) = start_history {
+        assert!(
+            first_sibling_history.get().is_none(),
+            "the sibling's first History request must see the committed outgoing event"
+        );
+        start.send(()).expect("the sibling's History worker must remain live");
+    }
     if external_online {
         // Sender acceptance is not receiver projection completion. Its actual
         // independent host owns reception; share the existing cold setup bound
@@ -2411,17 +2538,32 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
     let custody_observation_offset = custody_trace_started.elapsed().as_millis();
     let custody_observation_started = std::time::Instant::now();
     let actual = tokio::time::timeout(Duration::from_secs(8), async {
+        if !external_online {
+            // A local sender can report a zero count even without a signed
+            // observation. Wait for this exact sibling's report inside the
+            // original budget. A signed absence and an own copy both count as zero.
+            let key = AccountDocumentKey::ChannelCustody {
+                channel: hex::encode(channel.as_bytes()),
+                event: event.to_hex(),
+                holder: sibling.user_id(),
+            };
+            let head = observe_custody_source(&a, || a.account_document_meta(&key)).await;
+            assert!(head.writer_device == a.user_id() && head.valid(&account.public().ed25519_pub));
+            assert_eq!(
+                first_source_wake.get(), None,
+                "source Wake started before observing the signed sibling report"
+            );
+            required_source_observation = Some(head);
+            offline_wake.take().unwrap().send(()).expect("source publisher must remain live");
+        }
+        let required = required_source_observation.as_ref().expect("signed custody observation");
         loop {
             let imported_source_observation =
-                required_source_observation.as_ref().is_none_or(|required| {
-                    sibling
-                        .account_document_meta(&required.key)
-                        .is_some_and(|meta| {
-                            !meta.tombstone
-                                && meta.writer_device == a.user_id()
-                                && meta.valid(&account.public().ed25519_pub)
-                                && meta.order() >= required.order()
-                        })
+                sibling.account_document_meta(&required.key).is_some_and(|meta| {
+                    (!external_online || !meta.tombstone)
+                        && meta.writer_device == a.user_id()
+                        && meta.valid(&account.public().ed25519_pub)
+                        && meta.order() >= required.order()
                 });
             if sibling.channel_custody_count(channel, event).unwrap() == Some(expected)
                 && imported_source_observation
@@ -2506,6 +2648,15 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
             "incoming foreign history is never own custody"
         );
         let source_peer = sibling.routing_peer(&a.user_id()).unwrap();
+        // Automatic delivery and the returning holder's receipt are proven.
+        // Join the receiver before the explicit policy and replay probes so
+        // its parallel pulls cannot race them for the same peer sockets.
+        a.roster.lock().unwrap().forget(&sibling.identity.public());
+        servers[1].take().unwrap().pause().await;
+        assert!(
+            servers[1].is_none() && a.routing_peer(&sibling.user_id()).is_none(),
+            "explicit custody pulls must own the receiver after automatic propagation"
+        );
         let mut cursor = custody_cursor();
         pull_custody_page(&sibling, &source_peer, &mut cursor).await;
         assert_eq!(
@@ -2612,10 +2763,11 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
             Some(0),
             "an old journal positive cannot resurrect the newer shared negative"
         );
-        // Join producers and admitted blocking writes before reopening this profile.
-        let server = servers[1].take().unwrap();
+        // The receive host is already joined. Retire work from the explicit
+        // exchanges before reopening this profile.
         sibling.runtime_work.close();
-        server.stop().await;
+        sibling.sessions.clear();
+        sibling.runtime_work.drain().await;
         let secret = sibling.identity.secret_bytes();
         drop(sibling);
         sibling = node_with_identity(
@@ -3914,6 +4066,7 @@ async fn policy_off_on_while_payload_is_inflight_denies_document_commit() {
             },
             AccountHistoryFrame::DocumentsComplete {
                 body: serde_json::to_vec(&wire::DocumentComplete {
+                    device_info: false,
                     private_notes: true,
                     call_history: true,
                     recall_agreement: false,
@@ -4622,6 +4775,9 @@ fn private_control_request_versions_keep_legacy_domains_unchanged() {
         (AccountDocumentDomain::GroupControl, 3, false),
         (AccountDocumentDomain::GroupControl, 4, false),
         (AccountDocumentDomain::GroupControl, 5, true),
+        (AccountDocumentDomain::DeviceInfo, 9, false),
+        (AccountDocumentDomain::DeviceInfo, 10, true),
+        (AccountDocumentDomain::DeviceInfo, 11, false),
         (AccountDocumentDomain::Draft, 4, false),
     ] {
         let request = DocumentRequest {
@@ -4644,28 +4800,19 @@ async fn assert_optional_close_retry(
     peer: &crate::discovery::roster::PeerRecord,
     domain: AccountDocumentDomain,
 ) {
+    use crate::node::account_sync::DocumentCheckpoint;
     use std::time::Instant;
-    let mut optional = sync::DocumentSyncCursor::optional();
+    let mut optional = DocumentCheckpoint::from(sync::DocumentSyncCursor::optional());
     optional.domain = domain as usize;
     let started = Instant::now();
-    assert!(
-        target
-            .pull_account_documents_page(peer, &mut optional)
-            .await
-            .is_err()
-    );
+    assert!(optional.pull_page(target, peer).await.is_err());
     assert!(optional.pending && !optional.requires_upgrade);
     assert_eq!(optional.domain, domain as usize);
     let delay = std::time::Duration::from_millis(250);
     assert!((started + delay..=Instant::now() + delay).contains(&optional.retry_at.unwrap()));
     assert!(!optional.begin_refresh());
     optional.retry_at = Some(Instant::now());
-    assert!(
-        target
-            .pull_account_documents_page(peer, &mut optional)
-            .await
-            .is_err()
-    );
+    assert!(optional.pull_page(target, peer).await.is_err());
     assert!(optional.status(target.device_sync_policy()).2);
 }
 
@@ -5334,6 +5481,82 @@ async fn channel_custody_refreshes_holder_certificates_and_deduplicates_explicit
     );
 }
 
+#[derive(Default, Debug)]
+struct SiblingStartup {
+    // Source and target each pull their own Control and Directory scopes.
+    terminal: [crate::node::test_support::StartupDocumentPages; 2],
+    source_ack: bool,
+}
+
+impl SiblingStartup {
+    fn documents_ready(&self) -> bool {
+        self.terminal.iter().all(|pages| pages.ready())
+    }
+
+    fn observe(&mut self, direction: usize, phase: &str) -> bool {
+        if direction == 0 && phase.starts_with("wake_send_ack ") && self.documents_ready() {
+            return !std::mem::replace(&mut self.source_ack, true);
+        }
+        self.terminal[direction].observe(phase)
+    }
+}
+
+#[test]
+fn offline_custody_setup_requires_each_mandatory_page_before_fanout() {
+    let control =
+        "page_end outcome=ok scope=Control completed=true pending=false after=false deferred=false";
+    let directory = "page_end outcome=ok scope=Directory completed=true pending=false after=false deferred=false";
+    for (last, page) in [(0, control), (0, directory), (1, control), (1, directory)] {
+        let mut setup = SiblingStartup::default();
+        for direction in 0..2 {
+            for phase in [control, directory] {
+                if (direction, phase) != (last, page) {
+                    setup.observe(direction, phase);
+                }
+            }
+        }
+        setup.observe(1 - last, page);
+        setup.observe(last, &page.replace("outcome=ok", "outcome=transport"));
+        setup.observe(last, &page.replace("completed=true", "completed=false"));
+        assert!(!setup.documents_ready());
+        assert!(setup.observe(last, page));
+        assert!(setup.documents_ready());
+        assert!(!setup.source_ack);
+        assert!(!setup.observe(last, &page.replace("pending=false", "pending=true")));
+        assert!(setup.documents_ready());
+    }
+}
+
+#[test]
+fn inventory_setup_requires_both_sibling_directions_before_the_source_wake() {
+    let mut setup = SiblingStartup::default();
+    let control =
+        "page_end outcome=ok scope=Control completed=true pending=false after=false deferred=false";
+    let directory = "page_end outcome=ok scope=Directory completed=true pending=false after=false deferred=false";
+    setup.observe(0, control);
+    setup.observe(0, directory);
+    setup.observe(1, control);
+    for invalid in [
+        "wake_send_ack revision=1".to_owned(),
+        directory.replace("outcome=ok", "outcome=transport"),
+        directory.replace("completed=true", "completed=false"),
+        directory.replace("pending=false", "pending=true"),
+        directory.replace("after=false", "after=true"),
+        directory.replace("deferred=false", "deferred=true"),
+        directory.replace("Directory", "Optional"),
+    ] {
+        setup.observe(1, &invalid);
+        assert!(!setup.documents_ready());
+    }
+    setup.observe(0, "wake_send_ack revision=1");
+    setup.observe(1, directory);
+    assert!(setup.documents_ready());
+    setup.observe(1, "wake_send_ack revision=2");
+    assert!(!setup.source_ack);
+    setup.observe(0, "wake_send_ack revision=2");
+    assert!(setup.source_ack);
+}
+
 #[tokio::test]
 async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_held() {
     use crate::{
@@ -5417,7 +5640,6 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
     for (node, proof) in [
         (&source, &target_proof),
         (&target, &source_proof),
-        (&source, &peer_proof),
         (&peer, &source_proof),
     ] {
         node.roster
@@ -5495,6 +5717,24 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
     let peer_ends = Arc::new(AtomicUsize::new(0));
     let phases = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
     let started = std::time::Instant::now();
+    let (setup, mut startup) = tokio::sync::watch::channel(SiblingStartup::default());
+    let wakes_during_hold = Arc::new(AtomicUsize::new(0));
+    *target.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let setup = setup.clone();
+        let armed = armed.clone();
+        let wakes = wakes_during_hold.clone();
+        let sibling = source.identity.public();
+        move |remote, phase| {
+            if remote != sibling {
+                return;
+            }
+            if phase.starts_with("page_end ") {
+                setup.send_if_modified(|state| state.observe(1, &phase));
+            } else if armed.load(Ordering::Acquire) && phase.starts_with("wake_received ") {
+                wakes.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }));
     *source.account_client_test_hook.lock().unwrap() = Some(Arc::new({
         let weak = Arc::downgrade(&source);
         let armed = armed.clone();
@@ -5504,9 +5744,15 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
         let peer_ends = peer_ends.clone();
         let phases = phases.clone();
         let expected_peer = peer.identity.public();
+        let sibling = target.identity.public();
         let begin = format!("channel_recovery_peer_begin channel={held_group:?}");
         let end = format!("channel_recovery_peer_end channel={held_group:?}");
         move |remote, phase| {
+            if remote == sibling
+                && (phase.starts_with("page_end ") || phase.starts_with("wake_send_ack "))
+            {
+                setup.send_if_modified(|state| state.observe(0, &phase));
+            }
             if remote == expected_peer {
                 if phase == begin {
                     peer_begins.fetch_add(1, Ordering::Relaxed);
@@ -5537,12 +5783,14 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
             }
         }
     }));
-    source.schedule_channel_recovery(held_group);
-    let mut source_host = crate::node::test_support::IndependentPeerRuntime::start_multithreaded(
-        source.clone(),
-        source_listener,
-    )
-    .await;
+    let (start_wake, gate) = tokio::sync::oneshot::channel();
+    let mut source_host =
+        crate::node::test_support::IndependentPeerRuntime::start_multithreaded_with(
+            source.clone(),
+            source_listener,
+            move |node, listener| node.run_accept_loop_with_wake_gate(listener, gate),
+        )
+        .await;
     let mut target_host = crate::node::test_support::IndependentPeerRuntime::start_multithreaded(
         target.clone(),
         target_listener,
@@ -5551,10 +5799,33 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
     source_host.launch();
     target_host.launch();
     let observed = std::panic::AssertUnwindSafe(async {
-        tokio::time::timeout(Duration::from_secs(30), entry)
-            .await
-            .expect("the unrelated authenticated sync request must enter its real peer hold")
-            .unwrap();
+        // Spend one setup budget. Authenticate both directions before the
+        // source's first Wake, then expose the unrelated peer. No cold work
+        // should consume the held transport's own deadline.
+        tokio::time::timeout(Duration::from_secs(30), async {
+            drop(
+                startup
+                    .wait_for(SiblingStartup::documents_ready)
+                    .await
+                    .unwrap(),
+            );
+            start_wake.send(()).expect("source must survive setup");
+            drop(startup.wait_for(|state| state.source_ack).await.unwrap());
+            source.roster.lock().unwrap().update(
+                &peer_proof,
+                "127.0.0.1".parse().unwrap(),
+                &source.user_id(),
+            );
+            source.schedule_channel_recovery(held_group);
+            entry.await.unwrap();
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "authenticated peer hold did not start after sibling setup: {:?}",
+                startup.borrow()
+            )
+        });
         assert!(active.load(Ordering::Acquire));
         let ends_before = peer_ends.load(Ordering::Relaxed);
         let begins_before = peer_begins.load(Ordering::Relaxed);
@@ -5659,11 +5930,12 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
     .catch_unwind()
     .await;
     eprintln!(
-        "held peer publication turns={} first_pending={} peer_ends={} held={} source_head={} target_head={} policy_ready={} phases={:?}",
+        "held peer publication turns={} first_pending={} peer_ends={} held={} wakes_during_hold={} source_head={} target_head={} policy_ready={} phases={:?}",
         turns.load(Ordering::Relaxed),
         first_pending.load(Ordering::Relaxed),
         peer_ends.load(Ordering::Relaxed),
         active.load(Ordering::Acquire),
+        wakes_during_hold.load(Ordering::Relaxed),
         source.account_document_meta(&key).is_some(),
         target.account_document_meta(&key).is_some(),
         source
@@ -5673,6 +5945,7 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
         phases.lock().unwrap()
     );
     *source.account_client_test_hook.lock().unwrap() = None;
+    *target.account_client_test_hook.lock().unwrap() = None;
     for node in [&source, &target, &peer] {
         node.runtime_work.close();
         node.sessions.clear();
@@ -5810,14 +6083,18 @@ async fn group_inventory_worker_scenario(optional_off: bool) {
     let address = listener.local_addr().unwrap();
     let target_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let target_address = target_listener.local_addr().unwrap();
-    for (node, path, name, port) in [
-        (&source, &source_path, "source", address.port()),
-        (&target, &target_path, "target", target_address.port()),
+    let source_announce =
+        Announce::new_with_account(&source.identity, &account, "source", address.port());
+    let target_announce =
+        Announce::new_with_account(&target.identity, &account, "target", target_address.port());
+    for (node, path, announce) in [
+        (&source, &source_path, &source_announce),
+        (&target, &target_path, &target_announce),
     ] {
         node.configure_privacy(
             path,
             "pw",
-            &Announce::new_with_account(&node.identity, &account, name, port),
+            announce,
             std::sync::Arc::new(crate::discovery::DiscoveryVisibility::default()),
         )
         .unwrap();
@@ -5829,15 +6106,26 @@ async fn group_inventory_worker_scenario(optional_off: bool) {
             "127.0.0.1".parse().unwrap(),
         )
         .unwrap();
-    target.roster.lock().unwrap().update(
-        &Announce::new_with_account(&source.identity, &account, "source", address.port()),
-        address.ip(),
-        &target.user_id(),
-    );
-    source.roster.lock().unwrap().update(
-        &Announce::new_with_account(&target.identity, &account, "target", target_address.port()),
-        target_address.ip(),
-        &source.user_id(),
+    // Persist only the discovered identities before the simultaneous cold start.
+    // Neither host has served a page or sent a Wake at this boundary.
+    for (observer, announce, ip) in [
+        (&target, &source_announce, address.ip()),
+        (&source, &target_announce, target_address.ip()),
+    ] {
+        observer
+            .roster
+            .lock()
+            .unwrap()
+            .update(announce, ip, &observer.user_id());
+        observer.cached_peer_snapshot_async().await.unwrap();
+        assert!(observer.historical_author(&announce.ed25519_pub).as_ref() == Some(announce));
+    }
+    assert!(
+        target
+            .list_channels()
+            .unwrap()
+            .iter()
+            .all(|row| !ids.contains(&row.id))
     );
     let source_phase = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let publication_trace =
@@ -5883,13 +6171,11 @@ async fn group_inventory_worker_scenario(optional_off: bool) {
     server.launch();
     worker.launch();
     let result = tokio::time::timeout(std::time::Duration::from_secs(8), async {
-        while !ids.iter().all(|id| {
-            target
-                .list_channels()
-                .unwrap()
-                .iter()
-                .any(|row| row.id == *id)
-        }) {
+        loop {
+            let rows = target.list_channels().unwrap();
+            if ids.iter().all(|id| rows.iter().any(|row| row.id == *id)) {
+                break;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
@@ -6043,17 +6329,18 @@ pub(super) fn group_inventory_legacy_fixture(
     settle_group_metadata(source, id);
     id
 }
-pub(super) fn group_inventory_source_document(
+pub(in crate::node) fn group_inventory_source_document(
     source: &Node,
     id: crate::eventlog::ConversationId,
 ) -> AccountDocument {
-    try_group_inventory_source_document(source, id)
+    try_group_inventory_source_document(source, id, |_| {})
         .unwrap_or_else(|error| panic!("directory fixture publication failed: {error}"))
 }
 
 pub(super) fn try_group_inventory_source_document(
     source: &Node,
     id: crate::eventlog::ConversationId,
+    mut on_pending: impl FnMut(usize),
 ) -> Result<AccountDocument, NodeError> {
     let count = source
         .log
@@ -6084,11 +6371,16 @@ pub(super) fn try_group_inventory_source_document(
                     .unwrap();
             }
         }
+        let reads = || source.account_documents.lock().unwrap().body_read_count();
+        let before = reads();
         match source.try_publish_group_inventory_groups(&[id]) {
             Ok(()) => break,
             Err(NodeError::Log(crate::eventlog::LogError::StaleCursor)) => {}
             Err(NodeError::Log(crate::eventlog::LogError::Io(error)))
-                if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                if error.kind() == std::io::ErrorKind::WouldBlock =>
+            {
+                on_pending(reads() - before);
+            }
             Err(error) => return Err(error),
         }
         assert!(
@@ -9893,7 +10185,70 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
     source
         .set_device_hostname(Some("Private-Office-PC"))
         .unwrap();
+    let report = r#"{"platform":"iphone","systemVersion":null,"client":"pwa","version":"1.2.3","channel":"dev"}"#;
+    let report_request = async |sent: &str| {
+        let (nonce, _) = access.challenge(&[4; 32]).unwrap();
+        let signature = signing.sign(
+            &[
+                b"mesh-talk-browser-gateways-v1".as_slice(),
+                &source.identity.public().ed25519_pub,
+                &nonce,
+                b"\n",
+                report.as_bytes(),
+            ]
+            .concat(),
+        );
+        access
+            .gateway_directory(&phone, nonce, signature, "", Some(sent))
+            .await
+    };
+    assert!(
+        report_request(&report.replace("dev", "stable"))
+            .await
+            .is_err()
+    );
+    let phone_key = AccountDocumentKey::DeviceInfo {
+        device_id: phone.user_id(),
+    };
+    assert!(source.account_document_meta(&phone_key).is_none());
+    report_request(report).await.unwrap();
+    let original = source.account_document_meta(&phone_key).unwrap();
+    report_request(report).await.unwrap();
+    assert_eq!(source.account_document_meta(&phone_key).unwrap(), original);
+    let info = DeviceInfo {
+        platform: "macos".into(),
+        system_version: Some("15.5".into()),
+        client: "desktop".into(),
+        version: Some("1.2.3-dev".into()),
+        channel: "dev".into(),
+    };
+    source.publish_desktop_info(info.clone()).unwrap();
+    let key = AccountDocumentKey::DeviceInfo {
+        device_id: source.user_id(),
+    };
+    let head = source.account_document_meta(&key).unwrap();
+    let payload = source
+        .account_documents
+        .lock()
+        .unwrap()
+        .get(&key)
+        .unwrap()
+        .unwrap();
+    let mut forged = head.clone();
+    forged.writer_device = phone.user_id();
+    assert!(!device_info::valid_payload(&forged, payload.payload()));
+    let mut malformed = info.clone();
+    malformed.version = Some("1.2.3\nOther installation".into());
+    assert!(source.publish_desktop_info(malformed).is_err());
+    source.publish_desktop_info(info.clone()).unwrap();
+    assert_eq!(source.account_document_meta(&key).unwrap(), head);
+    assert!(
+        source
+            .put_account_document_if(key, vec![], None, |commit| commit())
+            .is_err()
+    );
     let announce = Announce::new_with_account(&source.identity, &account, "Public nickname", 4242);
+    assert!(!format!("{announce:?}").contains("1.2.3-dev"));
     assert!(!format!("{announce:?}").contains("Private-Office-PC"));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let peer = PeerRecord {
@@ -9930,7 +10285,8 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
         drop(channel);
         serving.run_accept_loop(listener).await;
     });
-    let mut cursor = sync::DocumentSyncCursor::for_domain(AccountDocumentDomain::DeviceHostname);
+    let mut cursor = sync::DocumentSyncCursor::directory();
+    cursor.domain = AccountDocumentDomain::DeviceHostname as usize;
     target
         .pull_account_documents_page(&peer, &mut cursor)
         .await
@@ -9939,6 +10295,24 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
         target.device_hostnames().unwrap()[&source.user_id()],
         "Private-Office-PC"
     );
+    target
+        .pull_account_documents_page(&peer, &mut cursor)
+        .await
+        .unwrap();
+    let directory = target.device_directory().unwrap();
+    assert_eq!(directory.info.get(&source.user_id()), Some(&info));
+    assert!(directory.phones.contains(&phone.user_id()));
+    assert_eq!(directory.info[&phone.user_id()].platform, "iphone");
+    assert_eq!(directory.info[&phone.user_id()].channel, "dev");
+    assert!(directory.info[&phone.user_id()].system_version.is_none());
+    let reopened = AccountDocumentStore::open(
+        &dir.path().join("target"),
+        "pw",
+        &account.public().ed25519_pub,
+    )
+    .unwrap();
+    assert_eq!(reopened.get(&phone_key).unwrap().unwrap().meta, original);
+    drop(reopened);
     gateway.phone_authorized(&phone).await.unwrap();
     assert_eq!(gateway.paired_phones(), vec![phone.user_id()]);
     let mut swapped = phone.clone();
@@ -10015,7 +10389,22 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
     );
     assert!(gateway.phone_authorized(&phone).await.is_err());
     assert!(gateway.paired_phones().is_empty());
+    assert!(
+        !target
+            .device_directory()
+            .unwrap()
+            .info
+            .contains_key(&phone.user_id())
+    );
+    assert!(report_request(report).await.is_err());
     source.grant_phone(&phone).unwrap();
+    assert!(
+        !source
+            .device_directory()
+            .unwrap()
+            .info
+            .contains_key(&phone.user_id())
+    );
     source.set_device_hostname(None).unwrap();
     cursor = sync::DocumentSyncCursor::for_domain(AccountDocumentDomain::DeviceHostname);
     target
@@ -10514,6 +10903,170 @@ fn idle_resource_nonlocal_inventory_listing_reads_and_checks_live_sources() {
         !target.list_channels().unwrap().iter().any(|c| c.id == id),
         "warm validation must not hide missing durable inventory"
     );
+}
+
+#[tokio::test]
+async fn maintenance_uses_archived_checkpoint_ids_without_rereading_display_inventory() {
+    use crate::node::channel_account_maintenance::ChannelAccountMaintenance;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let source = node(&dir.path().join("source"), &account);
+    let target = node(&dir.path().join("target"), &account);
+    let owner = node(&dir.path().join("owner"), &Account::generate());
+    let id = group_inventory_legacy_fixture(&owner, &source, "Retained history");
+    let document = group_inventory_source_document(&source, id);
+    target
+        .account_documents
+        .lock()
+        .unwrap()
+        .merge(document.meta.clone(), document.payload())
+        .unwrap();
+    let event = source.log.lock().unwrap().events(&id).unwrap()[0].clone();
+    {
+        let mut log = target.log.lock().unwrap();
+        log.append(event).unwrap();
+        assert!((0..32).any(|_| {
+            target
+                .channel_checkpoints
+                .project_step(log.repository().unwrap(), &target.identity, id)
+                .unwrap()
+        }));
+    }
+    assert!(target.channels.lock().unwrap().state(&id).is_none());
+    assert!(
+        target
+            .channel_checkpoints
+            .metadata_page(None, false)
+            .unwrap()
+            .iter()
+            .any(|state| state.id() == id)
+    );
+    let visits = Arc::new(AtomicUsize::new(0));
+    let count = visits.clone();
+    *target.account_channel_maintenance_test_hook.lock().unwrap() =
+        Some(Arc::new(move |channel| {
+            assert_eq!(channel, id);
+            count.fetch_add(1, Ordering::Relaxed);
+            false
+        }));
+    let mut work = ChannelAccountMaintenance::default();
+    let reads = || target.test_group_inventory_body_read_count();
+    let before = reads();
+    for _ in 0..8 {
+        target.maintain_account_channels(&mut work).await;
+    }
+    assert_eq!(visits.load(Ordering::Relaxed), 8);
+    assert_eq!(
+        reads() - before,
+        0,
+        "archived IDs do not need display inventory"
+    );
+    assert_eq!(target.list_channels().unwrap()[0].name, "Retained history");
+    assert_eq!(
+        reads() - before,
+        1,
+        "the display still needs live inventory"
+    );
+    assert!(!target.channel_can_send(id).unwrap());
+}
+
+#[tokio::test]
+async fn deferred_inventory_ignores_unrelated_routes_but_rechecks_live_sources() {
+    use crate::discovery::Announce;
+    use crate::node::channel_account_maintenance::ChannelAccountMaintenance;
+    use std::net::Ipv4Addr;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let source = node(&dir.path().join("source"), &account);
+    let target = node(&dir.path().join("target"), &account);
+    let owner = node(&dir.path().join("owner"), &Account::generate());
+    let id = group_inventory_legacy_fixture(&owner, &source, "Archived group");
+    let document = group_inventory_source_document(&source, id);
+    target
+        .account_documents
+        .lock()
+        .unwrap()
+        .merge(document.meta.clone(), document.payload())
+        .unwrap();
+    let other = Announce::new_with_account(
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+        "other",
+        47476,
+    );
+    let route = |ip| {
+        target.roster.lock().unwrap().update(
+            &other,
+            Ipv4Addr::new(127, 0, 0, ip).into(),
+            &target.user_id(),
+        );
+    };
+    route(1);
+    let visits = Arc::new(AtomicUsize::new(0));
+    let count = visits.clone();
+    *target.account_channel_maintenance_test_hook.lock().unwrap() =
+        Some(Arc::new(move |channel| {
+            assert_eq!(channel, id);
+            count.fetch_add(1, Ordering::Relaxed);
+            false
+        }));
+    let mut work = ChannelAccountMaintenance::default();
+    target.maintain_account_channels(&mut work).await;
+    assert_eq!(visits.load(Ordering::Relaxed), 1);
+    let deadline = work.deadline();
+    let reads = || target.test_group_inventory_body_read_count();
+    let before = reads();
+    for ip in 2..=7 {
+        route(ip);
+        target
+            .maintain_account_channels_after_wake(&mut work, true)
+            .await;
+    }
+    assert_eq!(
+        reads() - before,
+        0,
+        "route-only wakes reopened archived inventory"
+    );
+    assert_eq!(visits.load(Ordering::Relaxed), 1);
+    assert_eq!(work.deadline(), deadline);
+
+    // A new scheduling input and an explicit turn must still rediscover the group.
+    target
+        .privacy
+        .projection_revision
+        .fetch_add(1, Ordering::SeqCst);
+    target
+        .maintain_account_channels_after_wake(&mut work, true)
+        .await;
+    assert_eq!(visits.load(Ordering::Relaxed), 2);
+    assert_eq!(reads() - before, 1);
+    route(8);
+    target
+        .maintain_account_channels_after_wake(&mut work, false)
+        .await;
+    assert_eq!(visits.load(Ordering::Relaxed), 3);
+    target
+        .account_documents
+        .lock()
+        .unwrap()
+        .remove_blob_for_test(document.meta.content_hash);
+    target
+        .maintain_account_channels_after_wake(&mut work, false)
+        .await;
+    assert_eq!(
+        visits.load(Ordering::Relaxed),
+        3,
+        "a missing body cannot grant visibility"
+    );
+    *target.account_channel_maintenance_test_hook.lock().unwrap() = None;
 }
 
 #[tokio::test]

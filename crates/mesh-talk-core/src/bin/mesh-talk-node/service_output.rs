@@ -1,4 +1,6 @@
 //! Private, bounded output for a managed service. Interactive CLI output stays on stdout.
+#[path = "service_output/live.rs"]
+pub(crate) mod live;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -28,10 +30,14 @@ pub(super) fn managed() -> bool {
 /// Only the managed host checks its private log directory, once at startup.
 /// No file contents are opened, and inability to claim a request is non-fatal.
 pub(super) fn take_activity_request() -> bool {
-    OUTPUT
+    let requested = OUTPUT
         .get()
         .and_then(|sink| sink.lock().ok())
-        .is_some_and(|sink| claim_activity(&sink.dir))
+        .is_some_and(|sink| claim_activity(&sink.dir));
+    if requested {
+        live::enable();
+    }
+    requested
 }
 
 fn claim_activity(dir: &std::path::Path) -> bool {

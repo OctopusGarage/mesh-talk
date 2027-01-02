@@ -378,6 +378,72 @@ impl Node {
         self.reference_context(reference, false)
     }
 
+    /// Resolve a page of personal message markers in input order without reading
+    /// neighboring bodies. Missing, protected or ineligible rows stay empty.
+    /// A recall may return a tombstone, never the author's re-edit text.
+    pub fn search_selected(
+        &self,
+        references: &[SearchReference],
+    ) -> Result<Vec<Option<super::HistoryEntry>>, NodeError> {
+        if references.len() > 20 {
+            return Err(NodeError::InvalidInput("too many selected messages".into()));
+        }
+        let conversations = self.search_conversations()?;
+        let own = self.account_id();
+        let mut groups = std::collections::HashMap::new();
+        for (index, reference) in references.iter().enumerate() {
+            let (account, id) = match reference {
+                SearchReference::Account {
+                    account_id,
+                    message_id: Some(id),
+                } => (Some(account_id.as_str()), *id),
+                SearchReference::Channel {
+                    channel_id,
+                    message_id: Some(id),
+                } if !super::temporary::marked(*channel_id) => (None, *id),
+                _ => continue,
+            };
+            if id.as_bytes() == &[0; 32] {
+                continue;
+            }
+            let conversation = if account == Some(own.as_str()) {
+                account_conversation_id(&own, &own)
+            } else if let Some(found) = conversations.iter().find(|c| c.matches(reference)) {
+                found.id
+            } else {
+                continue;
+            };
+            groups
+                .entry((conversation, account))
+                .or_insert_with(Vec::new)
+                .push((index, id));
+        }
+        let mut result = vec![None; references.len()];
+        for ((conversation, account), group) in groups {
+            let ids: Vec<_> = group.iter().map(|(_, id)| *id).collect();
+            let Some(context) = self.project_history(
+                conversation,
+                account,
+                super::queries::HistorySelection::Selected(&ids),
+            )?
+            else {
+                continue;
+            };
+            for mut entry in context.messages {
+                if entry.protection.is_some() {
+                    continue;
+                }
+                entry.recalled_text = None;
+                for (index, id) in &group {
+                    if *id == entry.id {
+                        result[*index] = Some(entry.clone());
+                    }
+                }
+            }
+        }
+        Ok(result)
+    }
+
     fn reference_context(
         &self,
         reference: &SearchReference,
@@ -412,19 +478,7 @@ impl Node {
         let conversation = self
             .search_conversations()?
             .into_iter()
-            .find(|conversation| match (reference, &conversation.source) {
-                (SearchReference::Account { account_id, .. }, SearchSource::Account(account)) => {
-                    account_id == account
-                }
-                (SearchReference::Channel { channel_id, .. }, SearchSource::Channel) => {
-                    *channel_id == conversation.id
-                }
-                (
-                    SearchReference::LegacyDevice { device_id, .. },
-                    SearchSource::LegacyDevice(public),
-                ) => *device_id == public.user_id(),
-                _ => false,
-            });
+            .find(|conversation| conversation.matches(reference));
         let Some(conversation) = conversation else {
             return Ok(None);
         };
@@ -638,6 +692,22 @@ enum SearchSource {
 }
 
 impl SearchConversation {
+    fn matches(&self, reference: &SearchReference) -> bool {
+        match (reference, &self.source) {
+            (SearchReference::Account { account_id, .. }, SearchSource::Account(account)) => {
+                account_id == account
+            }
+            (SearchReference::Channel { channel_id, .. }, SearchSource::Channel) => {
+                *channel_id == self.id
+            }
+            (
+                SearchReference::LegacyDevice { device_id, .. },
+                SearchSource::LegacyDevice(public),
+            ) => *device_id == public.user_id(),
+            _ => false,
+        }
+    }
+
     fn hit(&self, from_me: bool, who: String, text: Vec<u8>, wall_clock: u64) -> SearchHit {
         SearchHit {
             is_channel: matches!(self.source, SearchSource::Channel),

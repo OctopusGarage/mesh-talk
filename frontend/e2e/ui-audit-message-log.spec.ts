@@ -9,6 +9,40 @@ import {
 
 test.use({ viewport: { width: 1100, height: 760 } });
 
+test("follow-up controls preserve the compact message width", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 760, height: 620 });
+  await enterChat(page);
+  await openBobDm(page);
+  await page.getByTestId("composer-input").fill("A longer message ".repeat(4));
+  await page.getByTestId("composer-send").click();
+  const row = page.getByTestId("message-bubble").last();
+  const flag = row.getByTestId("message-flag");
+  await expect(flag).toBeVisible();
+  await row.hover();
+  await expect(flag).toBeInViewport({ ratio: 1 });
+  // Text, reply and menu share 72% of the row inside its padding. The follow-up
+  // button must not take space away from that original content.
+  const width = await row.evaluate((el) => {
+    const style = getComputedStyle(el);
+    const inner =
+      el.clientWidth -
+      parseFloat(style.paddingLeft) -
+      parseFloat(style.paddingRight);
+    const bubble = el.querySelector<HTMLElement>("[data-context-menu]")!;
+    const actions = el.querySelector<HTMLElement>(
+      '[data-testid="message-reply"]',
+    )!.parentElement!;
+    const gap = parseFloat(getComputedStyle(bubble.parentElement!).columnGap);
+    return (bubble.offsetWidth + actions.offsetWidth + gap) / inner;
+  });
+  expect(width).toBeCloseTo(0.72, 2);
+  await flag.click();
+  await expect(flag).toHaveAttribute("aria-pressed", "true");
+  await expectNoHorizontalOverflow(page, "compact message with follow-up");
+});
+
 test("message log actions, menus, and reaction chips stay usable", async ({
   page,
 }) => {

@@ -617,9 +617,8 @@ async fn group_file_checkpoint_only_readiness_retains_a_wake_before_deferred_ins
 async fn group_file_full_queue_request_survives_older_discovery_eof() {
     let fixture = queued_fixture().await;
     let node = &fixture.node;
-    let (key, job) = node
-        .group_file_delivery
-        .jobs
+    let queue = &node.group_file_delivery.jobs;
+    let (key, job) = queue
         .lock()
         .unwrap()
         .iter()
@@ -627,16 +626,18 @@ async fn group_file_full_queue_request_survives_older_discovery_eof() {
         .map(|(key, job)| (*key, job.clone()))
         .unwrap();
     assert!(settle_job(node, &job));
-    // Controlled precondition: this dispatch was already accepted. The actual
-    // HAVE and persistence-failure cuts are covered by the mailbox regression.
-    assert!(
-        node.files
-            .lock()
-            .unwrap()
-            .settle_attachment_custody(fixture.file, fixture.manifest, &job.recipient, None)
-            .unwrap()
-    );
-    node.group_file_delivery.jobs.lock().unwrap().remove(&key);
+    // Simulate a second completion that passed its preflight before the first
+    // committed. Both jobs retire, but only the first changes visible progress.
+    let progress = node.subscribe_file_changes();
+    let generation = || *progress.borrow();
+    let initial = generation();
+    assert!(node.settle_group_file_dispatch(&key, &job).unwrap());
+    assert_eq!(generation(), initial.wrapping_add(1));
+    assert!(queue.lock().unwrap().insert(key, job.clone()).is_none());
+    assert!(node.settle_group_file_dispatch(&key, &job).unwrap());
+    assert!(!queue.lock().unwrap().contains_key(&key));
+    assert!(node.group_custody_pending(fixture.manifest));
+    assert_eq!(generation(), initial.wrapping_add(1));
     let recipient = fixture
         .peers
         .iter()
@@ -706,11 +707,19 @@ async fn group_file_full_queue_request_survives_older_discovery_eof() {
         );
     }
     *node.account_client_test_hook.lock().unwrap() = None;
-    {
-        let mut jobs = node.group_file_delivery.jobs.lock().unwrap();
-        let victim = *jobs.keys().find(|candidate| **candidate != key).unwrap();
-        jobs.remove(&victim);
-    }
+    // Use a synthetic full-queue entry with no durable offer. A late HAVE
+    // must leave it for revalidation and cannot publish success.
+    let (victim, missing) = queue
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(_, job)| job.manifest != fixture.manifest)
+        .map(|(key, job)| (*key, job.clone()))
+        .unwrap();
+    let before = generation();
+    assert!(!node.settle_group_file_dispatch(&victim, &missing).unwrap());
+    assert_eq!(generation(), before);
+    assert!(queue.lock().unwrap().remove(&victim).is_some());
     // The signed request changes the authorization source. Its bounded
     // preparation can require several turns for whichever recipient the
     // randomized identities placed first; one turn is not an admission promise.
@@ -729,13 +738,46 @@ async fn group_file_full_queue_request_survives_older_discovery_eof() {
             break;
         }
     }
-    let jobs = node.group_file_delivery.jobs.lock().unwrap();
+    let mut jobs = queue.lock().unwrap();
     assert_eq!(
         jobs[&key].demand,
         Some(requested_id),
         "releasing one bounded slot must admit the retained current request"
     );
     assert!(jobs.len() <= MAX_GROUP_FILE_JOBS);
+    // Leave one pending recipient for this manifest alongside unrelated jobs.
+    jobs.retain(|candidate, _| candidate.0 != fixture.manifest || *candidate == key);
+    drop(jobs);
+    let before = generation();
+    assert!(node.settle_group_file_dispatch(&key, &job).unwrap());
+    assert_eq!(generation(), before);
+    let current = queue.lock().unwrap()[&key].clone();
+    assert_eq!(
+        current.demand,
+        Some(requested_id),
+        "a repeated completion cannot retire a newer signed request"
+    );
+    assert!(node.settle_group_file_dispatch(&key, &current).unwrap());
+    assert!(!node.group_custody_pending(fixture.manifest));
+    assert_eq!(
+        generation(),
+        before.wrapping_add(1),
+        "acceptance and final retirement share a wake"
+    );
+    queue.lock().unwrap().insert(key, current.clone());
+    assert!(node.settle_group_file_dispatch(&key, &current).unwrap());
+    assert!(!node.group_custody_pending(fixture.manifest));
+    assert_eq!(
+        generation(),
+        before.wrapping_add(2),
+        "retiring the last pending recipient changes the card"
+    );
+    assert!(node.settle_group_file_dispatch(&key, &current).unwrap());
+    assert_eq!(
+        generation(),
+        before.wrapping_add(2),
+        "already retired and unchanged"
+    );
 }
 
 #[tokio::test]
@@ -887,8 +929,10 @@ async fn group_file_publisher_leaves_incoming_mailbox_to_dedicated_drain() {
             c.execute_batch("CREATE TEMP TRIGGER fail_custody_dispatch BEFORE INSERT ON file_book_custody_dispatch BEGIN SELECT RAISE(ABORT,'injected dispatch failure'); END")?;
             Ok(())
         }).unwrap();
+        let progress = node.subscribe_file_changes();
         RECEIVE_ENTRY_CALLS.with(|calls| calls.set(0));
         node.retry_group_file_delivery().await;
+        assert!(!progress.has_changed().unwrap(), "failed settlement must not announce progress");
         assert!(office.durable_have(&mailbox.id(), &final_outer).unwrap(),
             "the failure cut is after actual durable relay acceptance");
         assert!(node.group_file_delivery.jobs.lock().unwrap().contains_key(&key),
@@ -901,6 +945,7 @@ async fn group_file_publisher_leaves_incoming_mailbox_to_dedicated_drain() {
         }).unwrap();
         node.group_file_delivery.jobs.lock().unwrap().get_mut(&key).unwrap().retry_after = None;
         node.retry_group_file_delivery().await;
+        assert!(progress.has_changed().unwrap(), "successful retry must announce durable acceptance");
         let publisher_reads = RECEIVE_ENTRY_CALLS.with(std::cell::Cell::get);
         let held_before_approval = office.durable_have(&mailbox.id(), &final_outer).unwrap();
         assert!(
@@ -1462,6 +1507,28 @@ async fn group_file_refused_and_completed_cold_recipients_skip_outgoing_preparat
                 .expect("the authenticated exact control must be durably retained");
             assert_eq!(retained.id, event.id);
             assert!(Decision::open(&retained).is_some_and(|opened| opened == decision));
+            let projections = node.channel_checkpoints.projection_hydrations();
+            let states = node.channel_checkpoints.state_hydrations();
+            let changes = || {
+                node.storage
+                    .database()
+                    .read(|c| Ok(c.total_changes()))
+                    .unwrap()
+            };
+            let before = changes();
+            assert!(
+                node.accept_file_consent_event(&event, &peer.public())
+                    .unwrap()
+            );
+            assert_eq!(changes(), before, "a duplicate must not publish any rows");
+            assert_eq!(
+                (
+                    node.channel_checkpoints.projection_hydrations() - projections,
+                    node.channel_checkpoints.state_hydrations() - states
+                ),
+                (0, 0),
+                "a signed relay replay cannot change this recipient's durable choice"
+            );
         }
         // Simulate reconstruction after process-local jobs and selections were
         // discarded. Signed terminal controls remain in their durable owner.
@@ -1503,7 +1570,21 @@ async fn group_file_refused_and_completed_cold_recipients_skip_outgoing_preparat
         }
         let progress = node.file_progress(fixture.file).unwrap().unwrap();
         assert_eq!(progress.done, progress.total);
-        node.group_file_delivery.jobs.lock().unwrap().clear();
+        let changes = node.subscribe_file_changes();
+        let initial = *changes.borrow();
+        assert!(node.group_custody_pending(fixture.manifest));
+        for _ in 0..fixture.peers.len() {
+            node.retry_group_file_delivery().await;
+            if !node.group_custody_pending(fixture.manifest) {
+                break;
+            }
+        }
+        assert!(!node.group_custody_pending(fixture.manifest));
+        assert_eq!(
+            *changes.borrow(),
+            initial.wrapping_add(1),
+            "only the final closed recipient clears the pending card"
+        );
         node.group_file_delivery
             .authorization
             .lock()
@@ -1515,11 +1596,18 @@ async fn group_file_refused_and_completed_cold_recipients_skip_outgoing_preparat
             .read(|c| Ok(c.total_changes()))
             .unwrap();
         crate::node::file_consent::signature_observations::reset();
-        for _ in 0..2 {
+        let batches = || node.file_consent.lock().unwrap().admission_batches.get();
+        let initial = batches();
+        for pass in 1..=2 {
             node.queue_group_file_delivery(fixture.file, fixture.manifest)
                 .expect(
                     "definitive signed terminal decisions must bypass cold entitlement preparation",
                 );
+            assert_eq!(
+                batches() - initial,
+                pass,
+                "five terminal recipients share one fresh publication check per pass"
+            );
             assert!(node.group_file_delivery.jobs.lock().unwrap().is_empty());
             assert!(
                 node.group_file_delivery
@@ -1646,6 +1734,35 @@ async fn group_file_admission_reads_one_signed_decision_per_new_recipient() {
     assert_eq!(reads() - before, 1);
 }
 
+#[test]
+fn group_file_discovery_distinguishes_early_restarts_from_due_repairs() {
+    use crate::storage::work_summary::GroupPageReason as Reason;
+    let input = ([0; 32], false, 1, 2);
+    let source = (3, 4);
+    let mut scan = GroupFileScan::default();
+    assert_eq!(scan.page_reason(input, source), Reason::First);
+    scan.source = Some(source);
+    scan.input = Some(input);
+    assert_eq!(scan.page_reason(input, source), Reason::Retry);
+    scan.cursor = Some(7);
+    assert_eq!(scan.page_reason(input, (4, 4)), Reason::Resume);
+    assert_eq!(scan.page_reason(input, (4, 5)), Reason::Transcript);
+    scan.cursor = None;
+    scan.repair_after = Some(std::time::Instant::now());
+    assert_eq!(scan.page_reason(input, source), Reason::Repair);
+    assert_eq!(scan.page_reason(input, (4, 4)), Reason::Transcript);
+    for (changed, expected) in [
+        (([1; 32], false, 1, 2), Reason::Authority),
+        (([0; 32], true, 1, 2), Reason::Sharing),
+        (([0; 32], false, 1, 3), Reason::Policy),
+        (([1; 32], false, 2, 3), Reason::Files),
+    ] {
+        assert_eq!(scan.page_reason(changed, source), expected);
+    }
+    scan.rescan_requested = true;
+    assert_eq!(scan.page_reason(input, source), Reason::Overflow);
+}
+
 #[tokio::test]
 async fn group_file_stable_refill_eof_skips_unchanged_rows() {
     use crate::node::transcript_repository::take_header_reads_for_test as take_reads;
@@ -1718,10 +1835,33 @@ async fn group_file_stable_refill_eof_skips_unchanged_rows() {
 #[tokio::test]
 async fn group_file_quiet_discovery_reopens_for_semantics_and_exact_request() {
     use crate::node::transcript_repository::take_header_reads_for_test as take_reads;
+    use crate::storage::database::observations::READ_GUARDS;
     let fixture = queued_fixture().await;
     let node = &fixture.node;
     node.refill_group_file_delivery().unwrap();
     take_reads();
+    let reads = READ_GUARDS.get();
+    node.group_file_authority_revision().unwrap();
+    let authority_reads = READ_GUARDS.get() - reads;
+    let reads = READ_GUARDS.get();
+    let input = node.group_file_discovery_input().unwrap();
+    assert_eq!(
+        READ_GUARDS.get() - reads,
+        authority_reads,
+        "unexpected consent read during discovery"
+    );
+    node.attachment_consent
+        .lock()
+        .unwrap()
+        .decide(EventId::new([191; 32]), false)
+        .unwrap();
+    assert_eq!(node.group_file_discovery_input().unwrap(), input);
+    node.refill_group_file_delivery().unwrap();
+    assert_eq!(
+        take_reads(),
+        0,
+        "an unrelated incoming decision reopened authored history"
+    );
     node.set_network_cost(super::super::network_cost::NetworkCost::Restricted);
     node.refill_group_file_delivery().unwrap();
     assert!(
@@ -1783,6 +1923,7 @@ async fn group_file_quiet_discovery_reopens_for_semantics_and_exact_request() {
             .repair_after
             .is_some()
     );
+    let before = *node.file_changes.borrow();
     assert!(
         node.accept_file_consent_event(&request, &job.recipient)
             .unwrap()
@@ -1791,6 +1932,18 @@ async fn group_file_quiet_discovery_reopens_for_semantics_and_exact_request() {
         node.group_file_delivery.jobs.lock().unwrap()[&key].demand,
         Some(request.id),
         "authenticated exact demand enters immediately despite quiet discovery"
+    );
+    assert_ne!(*node.file_changes.borrow(), before, "publish file progress");
+    take_reads();
+    node.refill_group_file_delivery().unwrap();
+    assert_eq!(
+        take_reads(),
+        0,
+        "an admitted request must not reopen discovery"
+    );
+    assert_eq!(
+        node.group_file_delivery.jobs.lock().unwrap()[&key].demand,
+        Some(request.id)
     );
 }
 
@@ -1902,6 +2055,262 @@ fn unrelated_file_row(index: u64) -> super::super::received_log::ReceivedEntry {
         wall_clock: 1,
         plaintext: vec![1],
     }
+}
+
+#[tokio::test]
+async fn group_file_consent_page_reloads_after_a_source_change() {
+    let root = tempfile::tempdir().unwrap();
+    let node = node(root.path());
+    let peer = DeviceIdentity::generate();
+    let channel = node
+        .create_channel("Shared", vec![peer.public()])
+        .await
+        .unwrap();
+    crate::node::test_support::settle_group_metadata(&node, channel);
+    let source = node
+        .channel_checkpoints
+        .source_binding(channel)
+        .unwrap()
+        .unwrap();
+    let mut page = GroupOfferPage::default();
+    let load = || {
+        node.channel_checkpoints
+            .published_projection_at(channel, Some(source))?
+            .ok_or(LogError::StaleCursor)
+    };
+    page.projection(source, load).unwrap();
+    page.projection(source, || panic!("unchanged source"))
+        .unwrap();
+    append_history(&node, channel, 1);
+    crate::node::test_support::settle_group_metadata(&node, channel);
+    let newer = node
+        .channel_checkpoints
+        .source_binding(channel)
+        .unwrap()
+        .unwrap();
+    assert!(source != newer);
+    assert!(matches!(
+        page.projection(newer, load),
+        Err(LogError::StaleCursor)
+    ));
+    let before = node.channel_checkpoints.projection_hydrations();
+    page.projection(newer, || {
+        node.channel_checkpoints
+            .published_projection_at(channel, Some(newer))?
+            .ok_or(LogError::StaleCursor)
+    })
+    .unwrap();
+    page.projection(newer, || panic!("replacement source"))
+        .unwrap();
+    assert_eq!(node.channel_checkpoints.projection_hydrations(), before + 1);
+}
+
+#[tokio::test]
+async fn group_file_refill_shares_one_consent_read_per_bounded_set_of_pairs() {
+    let fixture = queued_fixture().await;
+    let node = &fixture.node;
+    let (key, job) = node
+        .group_file_delivery
+        .jobs
+        .lock()
+        .unwrap()
+        .pop_first()
+        .unwrap();
+    let mut offers = vec![(fixture.manifest, fixture.file)];
+    let source = fixture._root.path().join("more.bin");
+    for n in 1..=3 {
+        std::fs::write(&source, vec![n; 77]).unwrap();
+        offers.push(
+            node.enqueue_file_channel_progress_expiring_if(
+                fixture.channel,
+                &source,
+                crate::file::FileKind::File,
+                |_| {},
+                None,
+                |commit| commit(),
+            )
+            .await
+            .unwrap(),
+        );
+        crate::node::test_support::settle_group_metadata(node, fixture.channel);
+    }
+    use crate::node::filebook::indexed::OWNER_CHECKS;
+    node.group_file_delivery.jobs.lock().unwrap().clear();
+    for &(manifest, file) in &offers {
+        for peer in &fixture.peers {
+            node.files
+                .lock()
+                .unwrap()
+                .settle_attachment_custody(file, manifest, &peer.public(), None)
+                .unwrap();
+        }
+    }
+    node.group_file_delivery.scan.lock().unwrap().repair_after = None;
+    let before = OWNER_CHECKS.get();
+    node.refill_group_file_delivery().unwrap();
+    assert!(node.group_file_delivery.jobs.lock().unwrap().is_empty());
+    assert_eq!(OWNER_CHECKS.get() - before, 2, "15 settled pairs then 5");
+    let before = OWNER_CHECKS.get();
+    node.refill_group_file_delivery().unwrap();
+    assert_eq!(
+        OWNER_CHECKS.get(),
+        before,
+        "quiet EOF must not probe custody"
+    );
+    for (manifest, file) in offers {
+        for peer in &fixture.peers {
+            let proof = node.historical_author(&peer.public().ed25519_pub).unwrap();
+            let decision = Decision {
+                file,
+                manifest,
+                sender: node.identity.public(),
+                recipient: peer.public(),
+                sender_account: Some(node.account_id()),
+                recipient_account: proof.account_id().unwrap(),
+                decision: ReceiveDecision::Declined,
+                completion: None,
+            };
+            let event = decision.event(peer, 1).unwrap();
+            assert!(
+                node.accept_file_consent_event(&event, &peer.public())
+                    .unwrap()
+            );
+        }
+    }
+    node.group_file_delivery.jobs.lock().unwrap().clear();
+    let counts = || {
+        let store = node.file_consent.lock().unwrap();
+        (
+            store.admission_batches.get(),
+            store.decision_snapshot_reads.get(),
+        )
+    };
+    for _ in 0..2 {
+        node.group_file_delivery.scan.lock().unwrap().repair_after = None;
+        let (batches, decisions) = counts();
+        node.refill_group_file_delivery().unwrap();
+        assert_eq!(counts(), (batches + 2, decisions + 20), "15 pairs then 5");
+        assert!(node.group_file_delivery.jobs.lock().unwrap().is_empty());
+    }
+    let settled = counts();
+    node.refill_group_file_delivery().unwrap();
+    assert_eq!(counts(), settled, "quiet EOF must not probe any decisions");
+
+    node.group_file_delivery
+        .jobs
+        .lock()
+        .unwrap()
+        .insert(key, job);
+    node.group_file_delivery.scan.lock().unwrap().repair_after = None;
+    node.refill_group_file_delivery().unwrap();
+    assert_eq!(
+        counts(),
+        (settled.0 + 2, settled.1 + 19),
+        "four unqueued peers on the first offer, then three complete groups of five"
+    );
+}
+
+#[tokio::test]
+async fn group_file_sparse_repair_batches_authored_headers_in_transcript_order() {
+    use crate::storage::database::observations::READ_GUARDS;
+    let fixture = queued_fixture().await;
+    let node = &fixture.node;
+    let refill = || {
+        let before = READ_GUARDS.get();
+        node.refill_group_file_delivery().unwrap();
+        READ_GUARDS.get() - before
+    };
+    refill();
+    node.group_file_delivery.scan.lock().unwrap().repair_after = None;
+    let baseline = refill();
+    let mut row = unrelated_file_row(0);
+    row.from = node.user_id();
+    row.plaintext = node
+        .received_files
+        .lock()
+        .unwrap()
+        .entry(fixture.manifest)
+        .unwrap()
+        .unwrap()
+        .plaintext;
+    let jobs = node.group_file_delivery.jobs.lock().unwrap().len();
+    for index in 1..=32 {
+        row.event_id = unrelated_file_row(index).event_id;
+        node.received_files
+            .lock()
+            .unwrap()
+            .record_durable(&row)
+            .unwrap();
+    }
+    // Missing retained headers cannot supply the group of a neighboring row.
+    assert_eq!(refill(), baseline + 2, "two extra batches of 16 headers");
+    assert_eq!(node.group_file_delivery.jobs.lock().unwrap().len(), jobs);
+    assert!(
+        node.group_file_delivery
+            .scan
+            .lock()
+            .unwrap()
+            .repair_after
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn group_file_repair_keeps_prefix_before_retiring_header() {
+    let fixture = queued_fixture().await;
+    let node = &fixture.node;
+    let mut row = unrelated_file_row(219);
+    row.from = node.user_id();
+    row.plaintext = node
+        .received_files
+        .lock()
+        .unwrap()
+        .entry(fixture.manifest)
+        .unwrap()
+        .unwrap()
+        .plaintext;
+    let other = ConversationId::new([198; 32]);
+    let event = Event::new(
+        &node.identity,
+        other,
+        1,
+        vec![],
+        1,
+        0,
+        EventKind::Message,
+        vec![1],
+    );
+    row.event_id = event.id;
+    {
+        let mut log = node.log.lock().unwrap();
+        log.append_durable(event).unwrap();
+        log.repository().unwrap().begin_retirement(&other).unwrap();
+    }
+    node.received_files
+        .lock()
+        .unwrap()
+        .record_durable(&row)
+        .unwrap();
+    let page = node
+        .received_files
+        .lock()
+        .unwrap()
+        .authored_manifest_page(
+            &node.user_id(),
+            None,
+            super::super::transcript_repository::TranscriptPageLimit::default(),
+        )
+        .unwrap();
+    assert_eq!(page.rows.len(), 2);
+    assert_eq!(page.rows[0].1, fixture.manifest);
+    assert_eq!(page.rows[1].1, row.event_id);
+    assert!(matches!(
+        node.refill_group_file_delivery(),
+        Err(LogError::ConversationRetiring)
+    ));
+    let scan = node.group_file_delivery.scan.lock().unwrap();
+    assert_eq!(scan.cursor, Some(page.rows[0].0));
+    assert!(scan.repair_after.is_none());
 }
 
 #[tokio::test]
@@ -2018,7 +2427,13 @@ async fn group_file_unfinished_discovery_keeps_short_cadence_until_eof() {
         node.retry_file_receives();
         node.maintain_media().unwrap();
         node.pull_pending_files().await;
-        let downloading = node.files.lock().unwrap().download_work_pending().unwrap();
+        let downloading = node
+            .files
+            .lock()
+            .unwrap()
+            .download_schedule()
+            .unwrap()
+            .pending;
         if !downloading
             && !node.media_maintenance_pending().unwrap()
             && node.pending_channel_file().is_none()
@@ -2026,7 +2441,15 @@ async fn group_file_unfinished_discovery_keeps_short_cadence_until_eof() {
             break;
         }
     }
-    assert!(!node.files.lock().unwrap().download_work_pending().unwrap());
+    assert!(
+        !node
+            .files
+            .lock()
+            .unwrap()
+            .download_schedule()
+            .unwrap()
+            .pending
+    );
     assert!(!node.media_maintenance_pending().unwrap());
     assert!(node.pending_channel_file().is_none());
     for job in node.group_file_delivery.jobs.lock().unwrap().values_mut() {
@@ -2380,11 +2803,8 @@ async fn group_file_control_decision_reads_authenticated_manifest_once() {
     );
 }
 
-#[tokio::test]
-async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserves_read_failure() {
-    let fixture = queued_fixture().await;
+fn install_equivalent_offer(fixture: &QueuedFixture, signer: &DeviceIdentity) -> Event {
     let node = &fixture.node;
-    let signer = &fixture.peers[0];
     let peer = signer.public();
     // Install a peer-signed equivalent offer in the same retained transcript,
     // using the existing immutable transfer so the actual control owner runs.
@@ -2424,6 +2844,52 @@ async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserve
         .record_file_with_reception(&row, Some(&event), None)
         .unwrap();
     crate::node::test_support::settle_group_metadata(node, fixture.channel);
+    event
+}
+
+#[tokio::test]
+async fn download_admission_checks_every_equivalent_offer_before_routing() {
+    use crate::node::attachment_consent::AttachmentPeerRole;
+    let fixture = queued_fixture().await;
+    let node = &fixture.node;
+    let file = fixture.file;
+    let peer = fixture.peers[0].public();
+    let first = install_equivalent_offer(&fixture, &fixture.peers[0]);
+    let second = install_equivalent_offer(&fixture, &fixture.peers[1]);
+    let third = install_equivalent_offer(&fixture, &fixture.peers[0]);
+    node.decide_attachment(file, true).unwrap();
+    let selected = node.incoming_offer(file, None, None).unwrap().unwrap();
+    assert_eq!(selected.2, first.id.min(second.id).min(third.id));
+    assert_eq!(
+        node.accepted_download_source(file).unwrap(),
+        Some((selected.2, selected.3))
+    );
+    assert_eq!(
+        node.attachment_peer_role(file, &peer).unwrap(),
+        AttachmentPeerRole::Sender(first.id)
+    );
+    assert_eq!(
+        node.attachment_peer_role(file, &fixture.peers[1].public())
+            .unwrap(),
+        AttachmentPeerRole::Sender(second.id)
+    );
+    // A match cannot authorize an exchange before the remaining offers pass.
+    node.log.lock().unwrap().fail_read_for(Some(third.id));
+    assert!(node.attachment_peer_role(file, &peer).is_err());
+    assert!(node.accepted_download_source(file).is_err());
+    node.log.lock().unwrap().fail_read_for(None);
+    assert_eq!(
+        node.attachment_peer_role(file, &peer).unwrap(),
+        AttachmentPeerRole::Sender(first.id)
+    );
+}
+
+#[tokio::test]
+async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserves_read_failure() {
+    let fixture = queued_fixture().await;
+    let node = &fixture.node;
+    let peer = fixture.peers[0].public();
+    let event = install_equivalent_offer(&fixture, &fixture.peers[0]);
     let offers = [(fixture.file, event.id)];
     let first = node.file_consent_controls(&peer, &offers, true).unwrap();
     assert_eq!(first.len(), 1);
@@ -2483,6 +2949,9 @@ async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserve
             .unwrap(),
         writes
     );
+    use crate::storage::database::observations::READ_GUARDS;
+    let before = READ_GUARDS.get();
+    let bindings = MANIFEST_BODY_READS.get();
     assert!(
         node.incoming_offer_with_retained_event(
             fixture.file,
@@ -2493,7 +2962,24 @@ async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserve
         .unwrap()
         .is_some()
     );
+    assert_eq!(
+        READ_GUARDS.get() - before,
+        1,
+        "one guarded read for the retained event scope and canonical file binding"
+    );
+    assert_eq!(MANIFEST_BODY_READS.get() - bindings, 1);
     node.log.lock().unwrap().fail_read_for(Some(event.id));
+    assert!(
+        node.incoming_offer_with_retained_event(
+            ConversationId::new([0x31; 32]),
+            Some(event.id),
+            Some(&peer),
+            Some(&event),
+        )
+        .unwrap()
+        .is_none(),
+        "a missing file binding needs no scope read"
+    );
     assert!(
         node.incoming_offer_with_retained_event(
             fixture.file,
@@ -2516,6 +3002,37 @@ async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserve
         .is_some(),
         "the same offer recovers when its owner becomes readable"
     );
+
+    // An independent log must never consult this file book's event table.
+    let directory = tempfile::tempdir().unwrap();
+    let other = self::node(directory.path());
+    let book = node.files.lock().unwrap().clone();
+    let before = READ_GUARDS.get();
+    let snapshot = {
+        let log = other.log.lock().unwrap();
+        book.retained_offer_snapshot(fixture.file, &event, &log)
+            .unwrap()
+            .unwrap()
+    };
+    assert!(snapshot.validate().unwrap().is_none());
+    assert_eq!(READ_GUARDS.get() - before, 2);
+
+    node.log
+        .lock()
+        .unwrap()
+        .repository()
+        .unwrap()
+        .begin_retirement(&event.conversation_id)
+        .unwrap();
+    assert!(matches!(
+        node.incoming_offer_with_retained_event(
+            fixture.file,
+            Some(event.id),
+            Some(&peer),
+            Some(&event),
+        ),
+        Err(LogError::ConversationRetiring)
+    ));
 }
 
 #[tokio::test]
@@ -2891,8 +3408,9 @@ async fn isolated_file_lane_group_pending_preserves_receive_backoff() {
             .files
             .lock()
             .unwrap()
-            .download_preparation_pending()
+            .download_schedule()
             .unwrap()
+            .preparing
             && !node.media_maintenance_pending().unwrap()
         {
             break;
@@ -2903,8 +3421,9 @@ async fn isolated_file_lane_group_pending_preserves_receive_backoff() {
             .files
             .lock()
             .unwrap()
-            .download_preparation_pending()
+            .download_schedule()
             .unwrap()
+            .preparing
     );
     assert!(!node.media_maintenance_pending().unwrap());
     assert!(
@@ -2955,7 +3474,7 @@ async fn isolated_file_lane_group_notifications_do_not_wake_receives() {
                 &mut available,
                 &mut channels,
                 &mut peers,
-                Duration::from_secs(300)
+                tokio::time::Instant::now() + Duration::from_secs(300)
             )
         )
         .await
@@ -3312,8 +3831,8 @@ async fn group_file_attempt_rechecks_bytes_without_redecoding_unchanged_chunk_ma
         MANIFEST_DECODES.get() - decodes
     );
     assert!(
-        READ_GUARDS.get() - guards <= 120,
-        "eight warm grants must share the two local mark checks"
+        READ_GUARDS.get() - guards <= 104,
+        "eight warm grants must share withdrawal, visibility and projection capture"
     );
     assert_eq!(MANIFEST_BODY_READS.get() - reads, 8);
     assert_eq!(MANIFEST_DECODES.get() - decodes, 0);
@@ -3415,8 +3934,26 @@ async fn group_file_warm_offer_rechecks_both_local_marks_in_one_read() {
                 .unwrap()
         );
         assert_eq!(READ_GUARDS.get() - guards, 1);
+        let guards = READ_GUARDS.get();
+        assert!(
+            node.visible_group_file_offer(job.channel, job.manifest, |_| false)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(READ_GUARDS.get() - guards, 1);
         assert!(node.group_file_custody_current(&job, &attempt));
         mark(job.channel);
+        let states = node.channel_checkpoints.state_hydrations();
+        let guards = READ_GUARDS.get();
+        assert!(
+            node.visible_group_file_offer(job.channel, job.manifest, |_| panic!(
+                "unexpected projection capture"
+            ))
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(READ_GUARDS.get() - guards, 1);
+        assert_eq!(node.channel_checkpoints.state_hydrations(), states);
         assert!(
             node.file_offer_withdrawn(job.channel, job.manifest)
                 .unwrap()

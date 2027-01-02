@@ -13,6 +13,9 @@ export default defineConfig({
     compatibilityDate: "2026-07-01",
     exports: { AccountMail: exports.durableObject({ storage: "sqlite" }) },
     env: {
+      MAIL_OVERFLOW: process.env.MESH_TALK_MAIL_OVERFLOW === "oldest"
+        ? bindings.text("oldest")
+        : undefined,
       MAIL: bindings.durableObject({
         worker: workerName,
         exportName: "AccountMail",

@@ -31,6 +31,48 @@ pub(in crate::node) const FILE_SCOPE_REVISIONS_SQL: &str =
 pub(super) struct ScopeRevisions {
     source: crate::storage::database::CommittedSource,
     revisions: (u64, u64),
+    // One positive row identity for request preflight only. It cannot
+    // authorize a bitmap, a body, or any other file-scope lookup.
+    last_offer: Option<ConversationId>,
+}
+
+impl super::indexed::IndexedFileBook {
+    /// The session must follow preflight with a fresh offer read during
+    /// participant validation, even on a hit. No negative answer is retained.
+    pub(in crate::node) fn has_chunk_offer(&self, file: ConversationId) -> Result<bool, LogError> {
+        let database = self.profile.database();
+        database
+            .read(|c| self.has_chunk_offer_on(database, c, database.committed_source_on(c)?, file))
+    }
+
+    pub(in crate::node) fn has_chunk_offer_on(
+        &self,
+        database: &EncryptedDatabase,
+        c: &Connection,
+        committed: Option<CommittedSource>,
+        file: ConversationId,
+    ) -> Result<bool, LogError> {
+        if !std::ptr::eq(database, self.profile.database()) {
+            return Err(LogError::StaleCursor);
+        }
+        self.check(c)?;
+        if self.receive_owner.is_some()
+            && let Some(source) = committed
+            && let Ok(last) = self.scope_revisions.try_lock()
+            && let Some(saved) = last.as_ref()
+            && saved.source == source
+            && saved.last_offer == Some(file)
+        {
+            return Ok(true);
+        }
+        self.has_offer_on(c, file)
+    }
+}
+
+/// Request-local, never part of the cached revision pair or a parked view.
+pub(in crate::node) struct OfferProbe {
+    pub file: ConversationId,
+    pub present: bool,
 }
 
 const SCHEMA: &str = "
@@ -131,9 +173,9 @@ impl IndexedManifestScopes {
     pub(in crate::node) fn put_on(
         c: &Connection,
         scope: &StoredManifestScope,
-    ) -> Result<(), LogError> {
+    ) -> Result<bool, LogError> {
         if scope.file == scope.parent {
-            return Ok(());
+            return Ok(false);
         }
         let account = active(c)?;
         let changed = c.execute(
@@ -149,13 +191,13 @@ impl IndexedManifestScopes {
         if changed != 0 {
             c.execute("INSERT INTO sent_file_scope_revision VALUES(?1,1) ON CONFLICT(account) DO UPDATE SET revision=revision+1",[account.as_slice()])?;
         }
-        Ok(())
+        Ok(changed != 0)
     }
     pub(in crate::node) fn insert(
         &self,
         file: ConversationId,
         scope: ManifestScope,
-    ) -> Result<(), LogError> {
+    ) -> Result<bool, LogError> {
         self.source.check_write()?;
         self.source.profile().database().transaction(|c| {
             self.check(c)?;
@@ -177,12 +219,35 @@ impl IndexedManifestScopes {
         book: &super::indexed::IndexedFileBook,
     ) -> Result<(u64, u64), LogError> {
         let database = self.source.profile().database();
-        database.read(|c| {
-            self.revisions_with_offers_on(book, database, c, database.committed_source_on(c)?)
-        })
+        database.read(|c| self.revisions_on(book, database, c, database.committed_source_on(c)?))
     }
 
     pub(in crate::node) fn revisions_with_offers_on(
+        &self,
+        book: &super::indexed::IndexedFileBook,
+        database: &EncryptedDatabase,
+        c: &Connection,
+        committed: Option<CommittedSource>,
+        probe: Option<&mut OfferProbe>,
+    ) -> Result<(u64, u64), LogError> {
+        let revisions = self.revisions_on(book, database, c, committed)?;
+        // A cached pair still only qualifies this owner and connection.
+        // Always check the requested file under the same lease.
+        if let Some(probe) = probe {
+            let present = book.has_offer_on(c, probe.file);
+            if let Some(source) = committed
+                && let Ok(mut last) = book.scope_revisions.try_lock()
+                && let Some(saved) = last.as_mut()
+                && saved.source == source
+            {
+                saved.last_offer = matches!(present, Ok(true)).then_some(probe.file);
+            }
+            probe.present = present?;
+        }
+        Ok(revisions)
+    }
+
+    fn revisions_on(
         &self,
         book: &super::indexed::IndexedFileBook,
         database: &EncryptedDatabase,
@@ -216,7 +281,11 @@ impl IndexedManifestScopes {
         if let Some(source) = source
             && let Ok(mut last) = book.scope_revisions.try_lock()
         {
-            *last = Some(ScopeRevisions { source, revisions });
+            *last = Some(ScopeRevisions {
+                source,
+                revisions,
+                last_offer: None,
+            });
         }
         Ok(revisions)
     }

@@ -1,18 +1,34 @@
 //! Explicit legacy collection boundary and direct mandatory paged backend.
 use super::*;
 use crate::eventlog::sync::network::{
-    ExportPage, ExportPageBudget, IdPageBudget, NetworkSyncStore, PreparationBudget,
-    PreparationStep, SyncMetadata, SyncPage, apply_received_events,
+    ExportPage, ExportPageBudget, FileAvailability, IdPageBudget, NetworkSyncStore,
+    PreparationBudget, PreparationStep, SyncMetadata, SyncPage, apply_received_events,
 };
 use crate::eventlog::{Event, LogError};
 use std::collections::{HashSet, VecDeque};
 
 pub(super) trait SessionBackend {
+    fn export_meter(
+        &self,
+        _view: &Self::View,
+        _events: &[Event],
+    ) -> mesh_talk_protocol::legacy_round::ExportMeter {
+        Default::default()
+    }
     type View;
     type HaveCursor;
     type ExportCursor;
     fn supports_file_chunk_scope(&self, _file: &ConversationId) -> Result<bool, LogError> {
         Ok(false)
+    }
+    fn file_availability(
+        &self,
+        _file: &ConversationId,
+        _author: crate::eventlog::Author,
+        _start: u32,
+        _count: u32,
+    ) -> Result<FileAvailability<Self::View>, LogError> {
+        Ok(FileAvailability::Unsupported)
     }
     fn available_file_chunks(
         &self,
@@ -70,6 +86,12 @@ pub(super) trait SessionBackend {
     ) -> Result<Option<Self::View>, LogError> {
         Ok(None)
     }
+    fn take_ready_file_export(
+        &self,
+        _conversation: &ConversationId,
+    ) -> Result<Option<(Self::View, bool)>, LogError> {
+        Ok(None)
+    }
     fn take_legacy_view(
         &self,
         _conversation: &ConversationId,
@@ -78,6 +100,9 @@ pub(super) trait SessionBackend {
     }
     fn retain_custody_view(&self, view: Self::View) -> Result<Option<Self::View>, LogError> {
         Ok(Some(view))
+    }
+    fn retain_file_export(&self, view: Self::View) -> Result<Option<Self::View>, LogError> {
+        self.retain_custody_view(view)
     }
     fn retain_limited_view(&self, view: Self::View) -> Result<Option<Self::View>, LogError> {
         self.retain_custody_view(view)
@@ -403,6 +428,12 @@ pub(super) struct PagedNetworkBackend<'a, S>(
     pub(super) Option<&'a RemoteHaveBudget>,
 );
 impl<S: NetworkSyncStore> SessionBackend for PagedNetworkBackend<'_, S> {
+    fn export_meter(&self, view: &Self::View, events: &[Event]) -> legacy_round::ExportMeter {
+        self.0
+            .lock()
+            .expect("store mutex not poisoned")
+            .export_meter(view, events)
+    }
     fn bind_session_peer(&self, peer: &crate::identity::device::PublicIdentity) {
         self.0
             .lock()
@@ -489,6 +520,15 @@ impl<S: NetworkSyncStore> SessionBackend for PagedNetworkBackend<'_, S> {
             .expect("store mutex not poisoned")
             .take_ready_custody_view(c)
     }
+    fn take_ready_file_export(
+        &self,
+        c: &ConversationId,
+    ) -> Result<Option<(S::View, bool)>, LogError> {
+        self.0
+            .lock()
+            .expect("store mutex not poisoned")
+            .take_ready_file_export(c)
+    }
     fn take_legacy_view(&self, c: &ConversationId) -> Result<Option<S::View>, LogError> {
         self.0
             .lock()
@@ -506,6 +546,12 @@ impl<S: NetworkSyncStore> SessionBackend for PagedNetworkBackend<'_, S> {
             .lock()
             .expect("store mutex not poisoned")
             .retain_custody_view(view)
+    }
+    fn retain_file_export(&self, view: S::View) -> Result<Option<S::View>, LogError> {
+        self.0
+            .lock()
+            .expect("store mutex not poisoned")
+            .retain_file_export(view)
     }
     fn prepare_view_step(
         &self,
@@ -565,6 +611,18 @@ impl<S: NetworkSyncStore> SessionBackend for PagedNetworkBackend<'_, S> {
             .lock()
             .expect("store mutex not poisoned")
             .supports_file_chunk_scope(file)
+    }
+    fn file_availability(
+        &self,
+        file: &ConversationId,
+        author: crate::eventlog::Author,
+        start: u32,
+        count: u32,
+    ) -> Result<FileAvailability<Self::View>, LogError> {
+        self.0
+            .lock()
+            .expect("store mutex not poisoned")
+            .file_availability(file, author, start, count)
     }
     fn available_file_chunks(
         &self,
@@ -930,12 +988,26 @@ impl<B: SessionBackend> mesh_replication::session::ExportSource for SessionExpor
     }
 }
 
-pub(super) async fn prepare_outgoing_selection<B: SessionBackend>(
+/// File requests always use an empty Have set. A cached selection may
+/// still lack an export plan, or carry one bound to another Have.
+pub(super) async fn open_file_export<B: SessionBackend>(
     backend: &B,
-    view: &B::View,
-    have: &HashSet<EventId>,
-) -> Result<(), SessionError> {
-    prepare_outgoing(backend, view, have, None).await
+    file: &ConversationId,
+) -> Result<B::View, SessionError> {
+    let have = HashSet::new();
+    let (view, ready) = match backend.take_ready_file_export(file)? {
+        Some(checked) => checked,
+        None => {
+            let view = backend.open_view(file)?;
+            prepare_view(backend, &view).await?;
+            let ready = backend.reusable_export(&view, &have)?;
+            (view, ready)
+        }
+    };
+    if !ready {
+        prepare_outgoing(backend, &view, &have, None).await?;
+    }
+    Ok(view)
 }
 
 async fn prepare_outgoing<B: SessionBackend>(
@@ -952,41 +1024,39 @@ async fn prepare_outgoing<B: SessionBackend>(
         }
         None => Ok(()),
     };
-    if !backend.reusable_export(view, have)? {
-        loop {
-            charge()?;
-            if backend
-                .reset_export_step(view, PreparationBudget::default())?
-                .ready
-            {
-                break;
-            }
-            tokio::task::yield_now().await;
+    loop {
+        charge()?;
+        if backend
+            .reset_export_step(view, PreparationBudget::default())?
+            .ready
+        {
+            break;
         }
-        if backend.export_preparation_needs_have(view)? {
-            let mut have_batch = Vec::with_capacity(PreparationBudget::default().rows);
-            for id in have {
-                have_batch.push(*id);
-                if have_batch.len() == PreparationBudget::default().rows {
-                    backend.stage_export_have(view, &have_batch)?;
-                    have_batch.clear();
-                    tokio::task::yield_now().await;
-                }
-            }
-            if !have_batch.is_empty() {
+        tokio::task::yield_now().await;
+    }
+    if backend.export_preparation_needs_have(view)? {
+        let mut have_batch = Vec::with_capacity(PreparationBudget::default().rows);
+        for id in have {
+            have_batch.push(*id);
+            if have_batch.len() == PreparationBudget::default().rows {
                 backend.stage_export_have(view, &have_batch)?;
+                have_batch.clear();
+                tokio::task::yield_now().await;
             }
         }
-        loop {
-            charge()?;
-            if backend
-                .prepare_export_step(view, have, PreparationBudget::default())?
-                .ready
-            {
-                break;
-            }
-            tokio::task::yield_now().await;
+        if !have_batch.is_empty() {
+            backend.stage_export_have(view, &have_batch)?;
         }
+    }
+    loop {
+        charge()?;
+        if backend
+            .prepare_export_step(view, have, PreparationBudget::default())?
+            .ready
+        {
+            break;
+        }
+        tokio::task::yield_now().await;
     }
     Ok(())
 }
@@ -1020,7 +1090,9 @@ async fn select_export<B: SessionBackend>(
     if records == 0 || bytes == 0 {
         return Err(SessionError::ResourceUnavailable);
     }
-    prepare_outgoing(backend, view, have, budget.map(|_| 4)).await?;
+    if !backend.reusable_export(view, have)? {
+        prepare_outgoing(backend, view, have, budget.map(|_| 4)).await?;
+    }
 
     let limits = ExportLimits {
         frames: max_frames,
@@ -1050,6 +1122,9 @@ pub(super) struct RoundStoreAdapter<'a, B>(pub &'a B, pub(super) Option<&'a Mute
 
 impl<B: SessionBackend> legacy_round::RoundBackend<SessionError> for RoundStoreAdapter<'_, B> {
     type Peer = ReconciliationPeer;
+    fn export_meter(&self, view: &Self::View, events: &[Event]) -> legacy_round::ExportMeter {
+        self.0.export_meter(view, events)
+    }
     type View = B::View;
     type RemoteHave = have_budget::ReceivedHave;
 

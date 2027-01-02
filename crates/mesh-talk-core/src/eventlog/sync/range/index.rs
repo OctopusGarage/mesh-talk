@@ -448,7 +448,14 @@ impl Checkpoint {
             Ok(prefix) => prefix,
             Err(error) => return Ok(Err(error)),
         };
-        let equal = local.summary(prefix)? == frame.summary || frame.summary.count == 0;
+        // valid_reader_binding just matched this pinned reader's live root.
+        // Only a descendant still needs its own summary after validation.
+        let summary = if prefix == Prefix::root() {
+            self.local_root
+        } else {
+            local.summary(prefix)?
+        };
+        let equal = summary == frame.summary || frame.summary.count == 0;
         let mut overlap_known = self.overlap_known;
         let mut overlap_missing = self.overlap_missing;
         if equal && frame.summary.count > 0 {
@@ -495,6 +502,7 @@ impl Checkpoint {
 mod reader_tests {
     use super::*;
     struct Reader {
+        reads: std::cell::Cell<usize>,
         index: RangeIndex,
         fail: std::cell::Cell<bool>,
     }
@@ -504,6 +512,7 @@ mod reader_tests {
             self.index.revision()
         }
         fn summary(&self, p: Prefix) -> Result<Summary, Self::Error> {
+            self.reads.set(self.reads.get() + 1);
             if self.fail.get() {
                 Err("storage unavailable")
             } else {
@@ -521,6 +530,7 @@ mod reader_tests {
     #[test]
     fn failed_reader_does_not_consume_frontier_or_claim_equality() {
         let local = Reader {
+            reads: std::cell::Cell::new(0),
             index: RangeIndex::default(),
             fail: std::cell::Cell::new(false),
         };
@@ -544,6 +554,7 @@ mod reader_tests {
         );
         assert_eq!(checkpoint.next_query(), Some(Prefix::root()));
         local.fail.set(false);
+        local.reads.set(0);
         assert_eq!(
             checkpoint
                 .accept_reader(&local, [1; 32], [4; 32], [2; 32], remote.revision(), frame)
@@ -551,6 +562,7 @@ mod reader_tests {
                 .unwrap(),
             vec![[3; 32]]
         );
+        assert_eq!(local.reads.get(), 1, "one live root check per reply");
     }
 }
 

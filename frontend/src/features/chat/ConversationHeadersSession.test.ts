@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
-import "@/lib/i18n";
-import { act, createElement } from "react";
+import i18n from "@/lib/i18n";
+import { act, createElement, Profiler } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { useAuth } from "@/store/auth";
+import { usePresence } from "@/store/presence";
 import { registerRuntimeSnapshot } from "@/store/ownership";
 const runtime = vi.hoisted(() => ({ runEpoch: 1, identityEpoch: 1 }));
 const api = vi.hoisted(() => ({
   getTrust: vi.fn(),
   requestDmRepair: vi.fn().mockResolvedValue(undefined),
-  online: false,
 }));
 vi.mock("@/lib/api", () => ({ chat: api }));
 vi.mock("@/store/chat", () => ({
@@ -18,11 +18,6 @@ vi.mock("@/store/chat", () => ({
       ...runtime,
       peers: [{ account_id: "alice", user_id: "device-alice" }],
     }),
-}));
-vi.mock("@/store/presence", () => ({
-  usePresenceFor: () => ({ online: api.online }),
-  presenceStatus: () => "offline",
-  presenceLabel: () => "Offline",
 }));
 vi.mock("@/components/identity", async () => ({
   IdentityCrest: (await import("@/components/identity/IdentityCrest"))
@@ -175,7 +170,7 @@ it("opens the accepted peer profile and dismisses it when the temporary pair cha
   }
 });
 
-it("requests repair only when the open DM becomes online, independent of rerenders", async () => {
+it("updates the DM header and requests repair on going online without rendering lease renewals", async () => {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   useAuth.setState({
     user: { id: "owner", username: "owner", display_name: "Owner" },
@@ -184,24 +179,69 @@ it("requests repair only when the open DM becomes online, independent of rerende
     verified: false,
     fingerprint_changed: false,
   });
-  const root = createRoot(document.createElement("div"));
+  const initial = usePresence.getState().map;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const onRender = vi.fn();
   const render = () =>
     act(async () =>
-      root.render(createElement(DmHeader, { id: "alice", name: "Alice" })),
+      root.render(
+        createElement(
+          Profiler,
+          { id: "dm", onRender },
+          createElement(DmHeader, { id: "alice", name: "Alice" }),
+        ),
+      ),
+    );
+  const renew = (seconds: number, weak = false) =>
+    act(async () =>
+      usePresence.setState({
+        map: {
+          alice: {
+            online: true,
+            connection_weak: weak,
+            last_seen_secs: 0,
+            online_expires_in_secs: seconds,
+          },
+        },
+      }),
     );
   try {
     await render();
     expect(api.requestDmRepair).not.toHaveBeenCalled();
-    api.online = true;
-    await render();
+    await act(async () =>
+      usePresence.setState({
+        map: {
+          alice: {
+            online: false,
+            last_seen_secs: 20,
+            reconnect_expires_in_secs: 15,
+          },
+        },
+      }),
+    );
+    expect(api.requestDmRepair).not.toHaveBeenCalled();
+    await renew(12, true);
+    expect(host.querySelector("button")?.title).toBe(
+      i18n.t("presence.onlineWeak"),
+    );
+    expect(api.requestDmRepair).toHaveBeenCalledTimes(1);
+    await renew(15);
+    expect(host.querySelector("button")?.title).toBe("Online");
+    const commits = onRender.mock.calls.length;
+    expect(commits).toBeGreaterThan(0);
+    for (let i = 0; i < 30; i++) await renew(14 - (i % 3));
+    expect(onRender).toHaveBeenCalledTimes(commits);
     await render();
     expect(api.requestDmRepair).toHaveBeenCalledExactlyOnceWith(
       "owner",
       "alice",
       "device-alice",
     );
+    await act(async () => usePresence.setState({ map: {} }));
+    expect(host.querySelector("button")?.title).toBe("Offline");
   } finally {
-    api.online = false;
     await act(async () => root.unmount());
+    usePresence.setState({ map: initial });
   }
 });

@@ -79,11 +79,24 @@ test("voice recording supports cancel, failed replacement, review and explicit s
   await expect(page.locator("html")).toHaveAttribute("data-mic-requests", "1");
   await expect(input).toBeHidden();
   const voice = page.getByTestId("voice-capture-dialog");
+  // A busy renderer or a late observer can skip a whole second.
+  const waitForRecording = async (minimumSeconds: number) => {
+    const timer = voice.getByRole("timer");
+    await expect
+      .poll(async () => {
+        const readings = await timer.allInnerTexts();
+        if (readings.length !== 1) return -1;
+        const text = readings[0];
+        if (text === "1:00") return 60;
+        return /^0:[0-5]\d$/u.test(text) ? Number(text.slice(2)) : -1;
+      })
+      .toBeGreaterThanOrEqual(minimumSeconds);
+  };
 
   await expect(
     voice.getByRole("button", { name: "Stop recording" }),
   ).toBeVisible();
-  await expect(voice.getByRole("timer")).toHaveText("0:01");
+  await waitForRecording(1);
   await voice.getByRole("button", { name: "Cancel" }).click();
   await voice.getByRole("button", { name: "Discard", exact: true }).click();
   await expect(voice).toHaveCount(0);
@@ -95,7 +108,7 @@ test("voice recording supports cancel, failed replacement, review and explicit s
   await openVoice();
 
   await expect(page.locator("html")).toHaveAttribute("data-voice-bytes", "1");
-  await expect(voice.getByRole("timer")).toHaveText("0:02");
+  await waitForRecording(2);
   await voice.getByRole("button", { name: "Stop recording" }).click();
   await voice.getByTestId("voice-message").click();
   const preview = voice.locator("audio");
@@ -133,7 +146,7 @@ test("voice recording supports cancel, failed replacement, review and explicit s
     delete document.documentElement.dataset.micDenied;
   });
   await openVoice();
-  await expect(voice.getByRole("timer")).toHaveText("0:01");
+  await waitForRecording(1);
   await expect(
     voice.getByRole("button", { name: "Send voice message" }),
   ).toBeDisabled();
@@ -144,13 +157,7 @@ test("voice recording supports cancel, failed replacement, review and explicit s
   expect(originalTake).toMatch(/^[1-9]\d*″$/u);
   const originalSeconds = Number.parseInt(originalTake, 10);
   await voice.getByRole("button", { name: "Record again" }).click();
-  await expect
-    .poll(async () => {
-      const timer = await voice.getByRole("timer").innerText();
-      const [minutes, seconds] = timer.split(":").map(Number);
-      return minutes * 60 + seconds;
-    })
-    .toBeGreaterThan(originalSeconds);
+  await waitForRecording(originalSeconds + 1);
   await page.evaluate(
     () => (document.documentElement.dataset.holdStop = "yes"),
   );
@@ -173,7 +180,9 @@ test("voice recording supports cancel, failed replacement, review and explicit s
   await expect(takes.first()).toHaveAccessibleName(/Previous recording.*Play/);
   await expect(takes.last()).toHaveAccessibleName(/New recording.*Play/);
   await expect(takes.first()).toHaveText(originalTake);
-  await expect(takes.last()).not.toHaveText(originalTake);
+  const replacementTake = await takes.last().innerText();
+  expect(replacementTake).toMatch(/^[1-9]\d*″$/u);
+  expect(Number.parseInt(replacementTake, 10)).toBeGreaterThan(originalSeconds);
   await takes.first().press("Enter");
   await expect(takes.first()).toHaveAccessibleName(/Previous recording.*Pause/);
   await takes.last().press("Enter");
@@ -212,7 +221,7 @@ test("voice recording supports cancel, failed replacement, review and explicit s
   await expect(voice).toHaveCount(0);
   await expect(bubble).toHaveCount(2);
   await openVoice();
-  await expect(voice.getByRole("timer")).toHaveText("0:01");
+  await waitForRecording(1);
   await page.getByTestId("conversation-row-acc_self_aaaa1111").click();
   await expect(page.locator("html")).toHaveAttribute(
     "data-voice-track",

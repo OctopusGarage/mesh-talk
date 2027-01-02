@@ -42,12 +42,53 @@ pub(super) fn valid_payload(meta: &AccountDocumentMeta, payload: &[u8]) -> bool 
 thread_local! {
     static CUSTODY_CERTIFICATES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+/// One synchronous journal page. Event and holder authority stay per row.
+/// Different signed event keys can reference the same immutable media object.
+#[derive(Default)]
+struct CustodyPage {
+    observer: std::cell::OnceCell<AccountDevice>,
+    verified: std::collections::BTreeSet<([u8; 32], usize)>,
+}
+
+fn custody_holder(holder: &PublicIdentity, post_office: bool) -> String {
+    if post_office {
+        format!("relay:{}", holder.user_id())
+    } else {
+        holder.user_id()
+    }
+}
+
 impl Node {
     #[cfg(test)]
     pub(in crate::node) fn custody_certificate_builds(&self) -> usize {
         CUSTODY_CERTIFICATES.with(std::cell::Cell::get)
     }
 
+    /// Publish or verify the signed head before updating the compatibility
+    /// journal. Neither owner lock crosses the other write or notification.
+    pub(in crate::node) fn publish_and_record_channel_custody(
+        &self,
+        channel: ConversationId,
+        event: EventId,
+        holder: &PublicIdentity,
+        held: bool,
+        post_office: bool,
+    ) -> Result<bool, NodeError> {
+        self.publish_custody_observation(channel, event, holder, held, post_office, None)?;
+        let changed = self
+            .channel_custody
+            .lock()
+            .expect("channel custody mutex")
+            .record_published(event, &custody_holder(holder, post_office), held)?;
+        if changed {
+            use crate::storage::work_summary::{Activity, activity};
+            activity(Activity::CustodyLiveChange);
+            self.note_delivery_change();
+        }
+        Ok(changed)
+    }
+
+    #[cfg(test)]
     pub(in crate::node) fn publish_channel_custody(
         &self,
         channel: ConversationId,
@@ -56,6 +97,25 @@ impl Node {
         held: bool,
         migration: bool,
         post_office: bool,
+    ) -> Result<(), NodeError> {
+        self.publish_custody_observation(
+            channel,
+            event,
+            holder,
+            held,
+            post_office,
+            migration.then_some(&mut CustodyPage::default()),
+        )
+    }
+
+    fn publish_custody_observation(
+        &self,
+        channel: ConversationId,
+        event: EventId,
+        holder: &PublicIdentity,
+        held: bool,
+        post_office: bool,
+        mut page: Option<&mut CustodyPage>,
     ) -> Result<(), NodeError> {
         {
             let book = self.channels.lock().expect("channels mutex");
@@ -69,24 +129,27 @@ impl Node {
         let key = AccountDocumentKey::ChannelCustody {
             channel: hex::encode(channel.as_bytes()),
             event: hex::encode(event.as_bytes()),
-            holder: if post_office {
-                format!("relay:{}", holder.user_id())
-            } else {
-                holder.user_id()
-            },
+            holder: custody_holder(holder, post_office),
         };
         let holder_certificate = self
             .historical_author(&holder.ed25519_pub)
             .filter(|proof| proof.public() == *holder)
             .and_then(|proof| proof.account_cert);
         let payload = if held {
-            #[cfg(test)]
-            CUSTODY_CERTIFICATES.with(|count| count.set(count.get() + 1));
-            serde_json::to_vec(&Observation {
-                observer: AccountDevice {
+            let observer = || {
+                #[cfg(test)]
+                CUSTODY_CERTIFICATES.with(|count| count.set(count.get() + 1));
+                AccountDevice {
                     public: self.identity.public(),
                     certificate: self.account.certify(&self.identity.public().ed25519_pub),
-                },
+                }
+            };
+            let observer = match &page {
+                Some(page) => page.observer.get_or_init(observer).clone(),
+                None => observer(),
+            };
+            serde_json::to_vec(&Observation {
+                observer,
                 holder: holder.clone(),
                 holder_certificate,
                 post_office,
@@ -95,6 +158,7 @@ impl Node {
         } else {
             Vec::new()
         };
+        let migration = page.is_some();
         let mut recheck_scope = migration;
         let changed = loop {
             let mut store = self.account_documents.lock().expect("documents mutex");
@@ -107,10 +171,27 @@ impl Node {
             if migration && previous.is_some() && !identical {
                 return Ok(());
             }
-            // A repeated local observation can retain its authenticated head.
-            // Check the actual stored bytes so a lost blob still takes the repair path.
-            if identical && held && store.has_readable_custody_payload(&key, &payload) {
-                return Ok(());
+            if identical
+                && held
+                && let Some(meta) = &previous
+            {
+                let blob = (meta.content_hash, payload.len());
+                // A hit cannot cover an incomplete row. Only a successful
+                // read under this store lock can seed the page.
+                if page
+                    .as_ref()
+                    .is_some_and(|page| page.verified.contains(&blob))
+                    && meta.content_len as usize == payload.len()
+                    && store.custody_migrated(&key)
+                {
+                    return Ok(());
+                }
+                if store.has_readable_custody_payload(&key, &payload) {
+                    if let Some(page) = &mut page {
+                        page.verified.insert(blob);
+                    }
+                    return Ok(());
+                }
             }
             if recheck_scope {
                 // Selection is only a hint. Never nest documents -> log, and
@@ -192,6 +273,7 @@ impl Node {
             .lock()
             .expect("log mutex")
             .event_conversation_page(&ids)?;
+        let mut page = CustodyPage::default();
         for (((event, holder), held), channel) in rows.into_iter().zip(scopes) {
             if let Some(channel) = channel {
                 let key = AccountDocumentKey::ChannelCustody {
@@ -235,13 +317,13 @@ impl Node {
                             })
                     };
                     if let Some(public) = public {
-                        self.publish_channel_custody(
+                        self.publish_custody_observation(
                             channel,
                             event,
                             &public,
                             held,
-                            true,
                             post_office,
+                            Some(&mut page),
                         )?;
                     }
                 }
@@ -264,6 +346,7 @@ impl Node {
         self.channel_custody_holder_binding_with_verifier(
             key,
             &mut super::super::channels::CustodyCertificateVerifier::default(),
+            None,
         )
     }
 
@@ -271,6 +354,7 @@ impl Node {
         &self,
         key: &AccountDocumentKey,
         verifier: &mut super::super::channels::CustodyCertificateVerifier,
+        locators: Option<&crate::node::media_store::LocatorPage>,
     ) -> Option<(PublicIdentity, Option<String>)> {
         let document = {
             let store = self.account_documents.lock().expect("documents mutex");
@@ -280,7 +364,7 @@ impl Node {
                     return Some(binding.clone());
                 }
             }
-            store.get(key).ok()??
+            store.get_with_locators(key, locators).ok()??
         };
         let value: Observation = serde_json::from_slice(document.payload()).ok()?;
         let account = value

@@ -846,10 +846,8 @@ impl Node {
             .lock()
             .expect("group operation journal mutex");
         let mut requests = std::collections::HashMap::new();
-        for entry in journal.entries.values().filter(|entry| {
-            !entry.terminal()
-                && entry.reference.origin.public() == own
-                && entry.reference.executor.device != own
+        for entry in journal.pending_entries().filter(|entry| {
+            entry.reference.origin.public() == own && entry.reference.executor.device != own
         }) {
             let public = &entry.reference.executor.device;
             requests
@@ -928,28 +926,45 @@ impl Node {
                 .group_operations
                 .lock()
                 .expect("group operation journal mutex");
-            journal
-                .entries
-                .values()
-                .filter(|entry| !journal.legacy_children.contains_key(&entry.reference.id))
-                .map(|entry| entry.status.clone())
-                .chain(journal.lookups.values().map(|entry| entry.status.clone()))
-                .collect()
+            let visible = |status: &AccountGroupOperationStatus| {
+                query.group.is_none_or(|group| status.group == group)
+                    && query.after.is_none_or(|after| status.id > after)
+            };
+            let mut selected = Vec::new();
+            let collect = |entry: &journal::Entry| {
+                if !journal.legacy_children.contains_key(&entry.reference.id)
+                    && visible(&entry.status)
+                {
+                    selected.push(entry.status.clone());
+                }
+            };
+            if query.pending_only {
+                journal.pending_list_candidates().for_each(collect);
+            } else {
+                journal.entries.values().for_each(collect);
+            }
+            selected.extend(
+                journal
+                    .lookups
+                    .values()
+                    .map(|entry| &entry.status)
+                    .filter(|status| visible(status))
+                    .cloned(),
+            );
+            selected
         };
-        statuses.retain(|status| {
-            query.group.is_none_or(|group| status.group == group)
-                && query.after.is_none_or(|after| status.id > after)
-                && (!query.pending_only
-                    || (status.phase == AccountGroupOperationPhase::Committed
-                        && self.account_group_leave_cleanup(status.id) == Some(true)
-                        && self.account_group_leave_cleanup_complete(status.id) != Some(true))
-                    || !matches!(
-                        status.phase,
-                        AccountGroupOperationPhase::Committed
-                            | AccountGroupOperationPhase::Cancelled
-                            | AccountGroupOperationPhase::Rejected { .. }
-                    ))
-        });
+        // Consult live document state only after releasing the journal.
+        if query.pending_only {
+            statuses.retain(|status| match status.phase {
+                AccountGroupOperationPhase::Committed => {
+                    status.kind == AccountGroupOperationKind::LeaveAccount
+                        && self.account_group_leave_cleanup_complete(status.id) == Some(false)
+                }
+                AccountGroupOperationPhase::Cancelled
+                | AccountGroupOperationPhase::Rejected { .. } => false,
+                _ => true,
+            });
+        }
         statuses.sort_by_key(|status| status.id);
         statuses.truncate(query.limit.clamp(1, 64));
         Ok(statuses)
@@ -1185,18 +1200,20 @@ impl Node {
                 || self.legacy_group_leave_ready(&source.device))
     }
 
+    fn current_remote_operation_kinds(&self, device: &PublicIdentity) -> u16 {
+        self.group_operation_versions
+            .lock()
+            .expect("operation versions mutex")
+            .get(&device.user_id())
+            .map_or(0, |support| {
+                support.current_kinds(device, std::time::Instant::now())
+            })
+    }
+
     pub(in crate::node) fn legacy_group_leave_ready(&self, device: &PublicIdentity) -> bool {
         device == &self.identity.public()
-            || self
-                .group_operation_versions
-                .lock()
-                .expect("operation versions mutex")
-                .get(&device.user_id())
-                .is_some_and(|support| {
-                    support.public == *device
-                        && support.kinds & legacy_wire::LEGACY_LEAVE_CAPABILITY != 0
-                        && support.observed_at.elapsed() < std::time::Duration::from_secs(60)
-                })
+            || self.current_remote_operation_kinds(device) & legacy_wire::LEGACY_LEAVE_CAPABILITY
+                != 0
     }
 
     pub(in crate::node) fn account_group_operation_ready_for(
@@ -1205,15 +1222,6 @@ impl Node {
         kind: AccountGroupOperationKind,
     ) -> bool {
         device == &self.identity.public() && kind.supported_here()
-            || self
-                .group_operation_versions
-                .lock()
-                .expect("operation versions mutex")
-                .get(&device.user_id())
-                .is_some_and(|support| {
-                    support.public == *device
-                        && support.kinds & kind.capability_bit() != 0
-                        && support.observed_at.elapsed() < std::time::Duration::from_secs(60)
-                })
+            || self.current_remote_operation_kinds(device) & kind.capability_bit() != 0
     }
 }

@@ -7,6 +7,13 @@ use mesh_talk_core::{
 use std::path::Path;
 use tokio::sync::watch;
 
+#[cfg(any(target_os = "macos", test))]
+fn includes_preview(origins: &str) -> bool {
+    origins
+        .split(',')
+        .any(|origin| origin == "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev")
+}
+
 pub(super) fn attach(
     runtime: &mut NodeRuntime,
     base: &Path,
@@ -25,12 +32,27 @@ pub(super) fn attach(
     }
     let host = host.to_owned();
     let dir = base.join("phone-tls").join(&host);
+    #[cfg(target_os = "macos")]
+    let preview = includes_preview(app);
     let _ = runtime.attach_phone_service(
         base,
         gateway,
         app,
         installed,
         move |router, stopped| async move {
+            #[cfg(target_os = "macos")]
+            let listener = if preview {
+                let requested = match std::env::var_os("MESH_TALK_PWA_LAN_IP") {
+                    Some(value) => Some(value.to_str()?.parse().ok()?),
+                    None => None,
+                };
+                mesh_talk_core::lan_https::bind_development_phone(port, requested)
+                    .await
+                    .ok()?
+            } else {
+                bind_lan(port).await.ok()?
+            };
+            #[cfg(not(target_os = "macos"))]
             let listener = bind_lan(port).await.ok()?;
             let (tls, root) = tokio::task::spawn_blocking(move || identity(&dir, &host))
                 .await
@@ -53,11 +75,18 @@ struct Settings {
 
 impl Settings {
     fn endpoints(&self) -> Option<(String, String)> {
-        if !valid_lan_host(&self.host) || self.origin.len() > 512 || self.origin.contains(',') {
+        if !valid_lan_host(&self.host) {
             return None;
         }
         self.origin.parse::<PwaOrigins>().ok()?;
         Some((format!("https://{}:8877", self.host), self.origin.clone()))
+    }
+
+    fn restart_required(&self, configured: Option<(&str, &str)>) -> bool {
+        self.endpoints()
+            .as_ref()
+            .map(|(gateway, origins)| (gateway.as_str(), origins.as_str()))
+            != configured
     }
 }
 
@@ -142,7 +171,7 @@ pub(crate) async fn phone_gateway_settings(
             ));
         }
         return admission.blocking(|rt, _| Ok(serde_json::json!({
-            "managed": true, "phones": rt.phone_access().map(|access| access.paired_phones())
+            "managed": true, "running": rt.phone_gateway_origin().is_some(), "phones": rt.phone_access().map(|access| access.paired_phones())
         }))).await;
     }
     if change.is_some() {
@@ -167,7 +196,7 @@ pub(crate) async fn phone_gateway_settings(
                     && value.endpoints().is_none()
                 {
                     return Err(CommandError::Validation(
-                        "Expected a .local hostname and an exact HTTPS origin".into(),
+                        "Expected a .local hostname and up to eight distinct HTTPS origins".into(),
                     ));
                 }
                 let write = config_store::prepare_account_write(&file, &value)?;
@@ -178,6 +207,7 @@ pub(crate) async fn phone_gateway_settings(
             };
             Ok(serde_json::json!({
                 "enabled": settings.endpoints().is_some(),
+                "restartRequired": settings.restart_required(rt.phone_gateway_configuration()),
                 "host": if settings.host.is_empty() { suggested } else { settings.host },
                 "origin": settings.origin,
                 "running": rt.phone_gateway_origin().is_some(),
@@ -228,11 +258,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_phone_access_requires_explicit_local_host_and_single_origin() {
+    fn only_an_exact_preview_site_selects_the_development_listener() {
+        let preview = "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev";
+        let stable = "https://octopusgarage.github.io";
+        assert!(includes_preview(preview));
+        assert!(includes_preview(&format!("{stable},{preview}")));
+        assert!(!includes_preview(stable));
+        assert!(!includes_preview(&format!("{preview}.invalid")));
+    }
+
+    #[test]
+    fn native_phone_access_requires_explicit_local_host_and_exact_origins() {
         assert!(Settings::default().endpoints().is_none());
         for (host, origin) in [
             ("pc.local", "http://app.test"),
-            ("pc.local", "https://a.test,https://b.test"),
+            ("pc.local", "https://a.test,https://a.test"),
+            ("pc.local", "https://a.test,http://b.test"),
+            ("pc.local", "https://a.test,https://*.test"),
             ("pc.local", "https://app.test/pwa"),
             ("other.test", "https://app.test"),
         ] {
@@ -250,6 +292,22 @@ mod tests {
             origin: "https://app.test".into(),
         };
         assert_eq!(value.endpoints().unwrap().0, "https://pc.local:8877");
+        assert!(value.restart_required(None));
+        let gateway = "https://pc.local:8877";
+        let configured = Some((gateway, value.origin.as_str()));
+        assert!(!value.restart_required(configured));
+        let several = Settings {
+            host: value.host.clone(),
+            origin: "https://app.test,https://preview.test".into(),
+        };
+        assert_eq!(
+            several.endpoints().unwrap(),
+            (gateway.into(), several.origin.clone())
+        );
+        assert!(several.restart_required(configured));
+        assert!(!several.restart_required(Some((gateway, &several.origin))));
+        assert!(Settings::default().restart_required(configured));
+        assert!(!Settings::default().restart_required(None));
         let file = |device| path(Path::new("base"), "owner", "account", device);
         assert_ne!(file("one"), file("two"));
     }

@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "purpose": "Failure modes grounded in executable regressions. Observations are synthetic judge controls, not user transcripts or incident counts.",
+  "cases": [
+    {
+      "id": "directory-rejection-observation",
+      "pwa": "MT-PWA-015",
+      "layer": "browser_runtime",
+      "failure": "Sampling the refresh button separately from the directory can mix an earlier result with a new loading state.",
+      "criterion": "A rejected gateway directory must show the directory error and zero selectable users together after the response completes.",
+      "controls": [
+        {"id": "R18", "observation": "After the response the list is idle. One snapshot shows Invalid desktop directory with zero contacts.", "pass": true},
+        {"id": "R17", "observation": "A previous refresh showed the error. The new request is still busy and the empty list has no status.", "pass": false}
+      ]
+    },
+    {
+      "id": "duplicate-after-reconnect",
+      "pwa": "MT-PWA-018",
+      "layer": "backend_runtime",
+      "failure": "Retry after losing the response duplicates a message.",
+      "criterion": "The recipient must observe exactly one copy of the queued message after reconnect and relaunch.",
+      "controls": [
+        {"id": "R14", "observation": "The outbox is empty. The recipient logs the same message twice.", "pass": false},
+        {"id": "R07", "observation": "The sender retries after a dropped response. The recipient count remains one after relaunch.", "pass": true}
+      ]
+    },
+    {
+      "id": "stale-revocation",
+      "pwa": "MT-PWA-023",
+      "layer": "backend_runtime",
+      "failure": "A revoked phone retains access to the recipient directory.",
+      "criterion": "After desktop revocation, the contacts request must be rejected with 403. An unrelated failure is insufficient.",
+      "controls": [
+        {"id": "R11", "observation": "Revocation acknowledged. Reloading contacts shows contact permissions HTTP 403.", "pass": true},
+        {"id": "R03", "observation": "The chat read returned 403. The contacts refresh still returned 200 and a new directory.", "pass": false}
+      ]
+    },
+    {
+      "id": "route-recovery",
+      "pwa": "MT-PWA-021",
+      "layer": "browser_runtime",
+      "failure": "After failover the browser shows a reachable computer but keeps the wrong active route.",
+      "criterion": "The paired computer must become the current route after recovery.",
+      "controls": [
+        {"id": "R16", "observation": "After reconnection the paired computer is reachable. The current node remains the relay.", "pass": false},
+        {"id": "R01", "observation": "On reconnection the active marker switches to Same-account PC. Both backup entries remain visible.", "pass": true}
+      ]
+    },
+    {
+      "id": "grant-retention",
+      "pwa": "MT-PWA-020",
+      "layer": "browser_runtime",
+      "failure": "Closing grant details leaves private text in the field.",
+      "criterion": "The grant input must be empty after closing the details.",
+      "controls": [
+        {"id": "R06", "observation": "The panel closes and reading the field returns an empty string.", "pass": true},
+        {"id": "R10", "observation": "The field is hidden from view but still holds the previous value.", "pass": false}
+      ]
+    },
+    {
+      "id": "cancelled-unlock",
+      "pwa": "MT-PWA-031",
+      "layer": "browser_runtime",
+      "failure": "Cancelling an unlock attempt permits a protected read.",
+      "criterion": "A cancelled unlock must keep the protected store locked.",
+      "controls": [
+        {"id": "R05", "observation": "A cancellation notice is visible and the protected preference can be read before retry.", "pass": false},
+        {"id": "R12", "observation": "A read is rejected as locked after cancellation. A later successful unlock restores access.", "pass": true}
+      ]
+    },
+    {
+      "id": "linked-profile-parent",
+      "rust": "node::node::tests::account_profile_linked_device_pair_preserves_metadata_and_requires_card_parent",
+      "failure": "A sibling accepts profile metadata without its required card parent.",
+      "criterion": "Reject the child before its parent, then preserve metadata on the linked device when the parent is available.",
+      "controls": [
+        {"id": "R09", "observation": "The orphan update is refused. After parent import both devices display identical metadata.", "pass": true},
+        {"id": "R02", "observation": "The sibling displays the new metadata even though it never received the parent.", "pass": false}
+      ]
+    },
+    {
+      "id": "history-resurrection",
+      "rust": "node::node::tests::linked_history_clear_and_retention_survive_restart_without_resurrection",
+      "failure": "Cleared linked history reappears on restart.",
+      "criterion": "Cleared history must stay absent after restart.",
+      "controls": [
+        {"id": "R08", "observation": "The cleared item is gone on screen, but returns after reopening the store.", "pass": false},
+        {"id": "R13", "observation": "The cleared item stays absent on reopening the store.", "pass": true}
+      ]
+    },
+    {
+      "id": "file-resume-integrity",
+      "rust": "node::node::tests::large_file_range_resumes_verified_export_over_loopback",
+      "failure": "A resumed transfer reports success with missing or different bytes.",
+      "criterion": "The exported bytes after a resumed range transfer must match the sender's content.",
+      "controls": [
+        {"id": "R04", "observation": "The resumed export completes and a byte comparison with the original succeeds.", "pass": true},
+        {"id": "R15", "observation": "All ranges show complete. The file has the expected length but the last byte differs.", "pass": false}
+      ]
+    }
+  ]
+}

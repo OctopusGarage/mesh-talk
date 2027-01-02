@@ -2,6 +2,24 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { ImageWaitArtwork } from "./pack";
 import { create } from "zustand";
 
+import classic from "@/assets/default-icons/classic.png";
+import glacier from "@/assets/default-icons/glacier.png";
+import aurora from "@/assets/default-icons/aurora.png";
+import graphite from "@/assets/default-icons/graphite.png";
+import sorbet from "@/assets/default-icons/sorbet.png";
+import pine from "@/assets/default-icons/pine.png";
+import pearl from "@/assets/default-icons/pearl.png";
+
+export const iconPresets = [
+  { preset: "classic", icon: classic, label: "settings.defaultIconClassic" },
+  { preset: "glacier", icon: glacier, label: "settings.defaultIconGlacier" },
+  { preset: "aurora", icon: aurora, label: "settings.defaultIconAurora" },
+  { preset: "graphite", icon: graphite, label: "settings.defaultIconGraphite" },
+  { preset: "sorbet", icon: sorbet, label: "settings.defaultIconSorbet" },
+  { preset: "pearl", icon: pearl, label: "settings.defaultIconPearl" },
+  { preset: "pine", icon: pine, label: "settings.defaultIconPine" },
+] as const;
+
 export interface IconTheme {
   imageWait?: ImageWaitArtwork;
   desktop?: string;
@@ -11,8 +29,7 @@ export interface IconTheme {
   window?: string;
 }
 
-export type DefaultPreset =
-  "classic" | "glacier" | "aurora" | "graphite" | "sorbet" | "pearl" | "pine";
+export type DefaultPreset = (typeof iconPresets)[number]["preset"];
 
 export interface IconPresentation {
   defaultPreset?: DefaultPreset;
@@ -26,13 +43,13 @@ export interface IconPresentation {
 
 export const useAppBrand = create<{
   imageWait: ImageWaitArtwork | null;
-  desktop: string | null;
-  png: string | null;
+  desktopSrc: string | null;
+  brandSrc: string | null;
   text: string | null;
 }>(() => ({
   imageWait: null,
-  desktop: null,
-  png: null,
+  desktopSrc: null,
+  brandSrc: null,
   text: null,
 }));
 
@@ -41,10 +58,20 @@ export function useAppDisplayName() {
 }
 
 function publishBrand(value: IconPresentation) {
+  // Classic has separate tile and transparent artwork. Keep each surface's fallback.
+  const presetSrc =
+    !value.customized &&
+    value.defaultPreset &&
+    value.defaultPreset !== "classic"
+      ? iconPresets.find((item) => item.preset === value.defaultPreset)?.icon
+      : null;
+  const desktopSrc = value.desktop
+    ? `data:image/png;base64,${value.desktop}`
+    : (presetSrc ?? null);
   useAppBrand.setState({
     imageWait: value.imageWait ?? null,
-    desktop: value.desktop,
-    png: value.brand ?? value.desktop,
+    desktopSrc,
+    brandSrc: value.brand ? `data:image/png;base64,${value.brand}` : desktopSrc,
     text: value.brandText ?? null,
   });
 }

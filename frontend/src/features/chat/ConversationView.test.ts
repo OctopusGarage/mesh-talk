@@ -110,6 +110,7 @@ vi.mock("@/lib/motion", async (importOriginal) => ({
 vi.mock("./DiagnosticsDialog", () => ({
   DiagnosticsDialog: () => null,
 }));
+vi.mock("./LinkDeviceDialog", () => ({ LinkDeviceDialog: () => null }));
 vi.mock("./HiddenContactsDialog", () => ({
   HiddenContactsDialog: () => createElement("button", null, "Manage"),
 }));

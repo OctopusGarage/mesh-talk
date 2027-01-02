@@ -11,6 +11,7 @@
         "frontend/src/features/chat/RelaySettings.tsx",
         "frontend/src/features/chat/ConversationTranslation.tsx",
         "frontend/src/features/chat/TranslationComparison.tsx",
+        "frontend/src/features/chat/MessageTranslationActions.tsx",
         "frontend/src/features/chat/AttachmentReceiveSettings.tsx",
         "frontend/e2e/minimum-window.spec.ts",
         "frontend/src/features/chat/Composer.tsx",
@@ -34,12 +35,17 @@
         "src/features/chat/translationQueue.test.ts",
         "src/features/chat/useConversationTranslation.test.ts",
         "src/features/chat/MessageBubble.test.ts",
+        "src/features/chat/MessageBubble.visibility.test.ts",
         "src/lib/localeParity.test.ts"
       ],
       "capability": {
         "summary": "Offer on-device Apple translation and opt-in Google Translate or up to ten OpenAI-compatible AI translation profiles on desktop.",
         "guide": "docs/features/settings.md#desktop-chat-translation",
         "invariants": [
+          {
+            "name": "Per-message translation, comparison and result controls use the dedicated language button. The shared message context menu contains no translation commands.",
+            "reference": "docs/features/settings.md#desktop-chat-translation"
+          },
           {
             "name": "Search opens translation defaults under Appearance & language. A relay model may be blank. More is the shared entry in direct and group chats. Enabled translation never adds a header control. Online services require explicit selection. Highlight the privacy risk for Google and remote AI in translation settings, service setup and comparison. Replacing a profile revokes its automation and cached results independently. Compare at most three sources including the primary. Store credentials only in the OS credential store. Switching providers turns off automatic translation and draft previews. Only device preferences persist. Keep bounded results above page navigation across full chat unmounts. Retire cached, queued and late results on account change, logout or lock. Restore exact automatic results during settings reads without authorizing work or revealing hidden results. Keep the loading menu entry identifiable and offer retry on read failure. Never translate protected or expiring messages or drafts, including selections, comparisons and history. Exclude drafts from caching and recheck queued requests before dispatch. Allow one job per service. Compare only explicitly selected services per message or for visible messages in the selected chat and direction, including history. Never scan history in the background. Only an explicitly authorized primary AI service may receive up to 20 preceding loaded rows (3000 characters total). Device history defaults apply to direct chats only. Regular groups require a per-group grant or a one-time action. Reset clears group consent. Send request-local speaker numbers without member identifiers. One-time consent covers at most five rows. Use only the eligible in-window parent for replies. Slide the ordinary history window across pauses without backfilling excluded rows. Report included count and limit, including zero when enabled. Exclude concealed, recalled, protected and expiring content. Bind cache reuse to the exact dialogue. Keep drafts on the primary service. A draft target follows the message target unless overridden. Off hides the button and permits explicit shortcuts. Manual reveals the button without enabling preview. Preserve existing preview grants on upgrade. Tab accepts only a ready preview. Never send on replacement or overwrite a later edit.",
             "reference": "docs/features/settings.md#desktop-chat-translation"
@@ -99,8 +105,12 @@
         "guide": "docs/requirements/remote-control-requirements.md#attended-viewing-prototype",
         "invariants": [
           {
+            "name": "Pending control is visible and can be withdrawn before data-channel activation. Pending permission cannot enable input or clipboard.",
+            "reference": "docs/requirements/remote-control-requirements.md#attended-viewing-prototype"
+          },
+          {
             "name": "Only the local host offers screen or input recovery after a failed visit. Permission changes never retry a visit or approve control.",
-            "reference": "specifications/platform_permissions.md#device-permissions"
+            "reference": "docs/operations/platform-permissions.md#device-permissions"
           },
           {
             "name": "Saved access is explicitly authorized. Restart restores policy only. A new visit must validate membership and the selected display. Revocation discards pending frames.",
@@ -386,6 +396,10 @@
             "reference": "docs/features/settings.md#personal-chat-in-the-sidebar"
           },
           {
+            "name": "Ordinary rerenders retain the mounted virtual list listener. Replacing the conversation measures its own scroller. Presentation observers suspend while hidden or minimized and resume with current geometry.",
+            "reference": "docs/performance-requirements.md#desktop-acceptance"
+          },
+          {
             "name": "Changing position preserves message ownership and chronology. Spacing and size are independent, and the active reading anchor, live edge and composer draft survive layout changes. Saving failures preserve the acknowledged profile choice.",
             "reference": "docs/help/topics/appearance.md#adjust-chat-layout"
           }
@@ -395,8 +409,13 @@
     {
       "id": "frontend-download-projection",
       "paths": [
+        "frontend/src/features/chat/AttachmentReceiveSettings.tsx",
+        "frontend/src/features/chat/settingsRecoveryFlows.test.ts",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/e2e/attachment-approval.spec.ts",
         "frontend/src/features/chat/ConversationHistoryDialog.tsx",
         "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/store/fileAvailability.ts",
         "frontend/src/store/outgoingIntent.ts",
         "frontend/src/lib/downloadProjection.ts",
         "frontend/src/lib/automaticDownloads.ts",
@@ -406,8 +425,11 @@
       ],
       "frontend": [
         "src/features/chat/ConversationHistoryDialog.test.ts",
+        "src/features/chat/settingsRecoveryFlows.test.ts",
+        "src/lib/api.test.ts",
         "src/features/chat/attachments/attachmentDecisionConsumers.test.ts",
         "src/store/outgoingIntent.test.ts",
+        "src/store/fileAvailability.test.ts",
         "src/lib/automaticDownloads.test.ts",
         "src/lib/attachmentSave.test.ts",
         "src/lib/savedDownloads.test.ts"
@@ -416,6 +438,14 @@
         "summary": "Persist device-local automatic export progress and replay its original publication after interruption.",
         "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
         "invariants": [
+          {
+            "name": "Private chat and group overrides use independent controls. Failed size or receiving changes preserve the last confirmed choice. A new automatic download requires an accepted ready offer.",
+            "reference": "docs/features/settings.md#receiving-and-saving-files"
+          },
+          {
+            "name": "Hidden and minimized cards defer shared status reads through activation, including between pages. Automatic downloads retain file-specific demand and explicit saves retain their own readiness checks.",
+            "reference": "docs/architecture/scheduled-work.md#refactor-and-verify-a-scheduling-path"
+          },
           {
             "name": "Missing saved destinations offer explicit recovery across attachment surfaces. A failed reveal alone cannot discard a receipt or replay automatic export.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
@@ -623,6 +653,8 @@
     {
       "id": "frontend-dialog-focus",
       "paths": [
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
         "frontend/src/components/ui/dialog.tsx",
         "frontend/src/components/ui/dialog.test.ts",
         "frontend/src/components/ui/app-select.test.ts",
@@ -643,12 +675,18 @@
       "frontend": [
         "src/components/ui/dialog.test.ts",
         "src/components/ui/app-select.test.ts",
+        "src/features/chat/MessageBubble.visibility.test.ts",
+        "src/features/chat/ConversationViewIdle.test.ts",
         "src/components/ui/context-menu.test.ts"
       ],
       "capability": {
         "summary": "Preserve active focus ownership and visible keyboard indication across shared dialogs, menus and subsequent user interactions.",
         "guide": "docs/architecture/module-boundaries.md#dialog-focus-ownership",
         "invariants": [
+          {
+            "name": "The message row and history fallback retain focus without a full-width outline. Escape restores visible focus to the More button or keyboard menu trigger unless a newer control owns focus.",
+            "reference": "docs/architecture/module-boundaries.md#dialog-focus-ownership"
+          },
           {
             "name": "Restoring trigger focus keeps hints closed until deliberate focus or hover. Default dialog close restoration preserves a newer connected focus owner outside the closing content; ordinary and nested trigger restoration, consumer handlers and neutral document/focus-guard behavior remain intact.",
             "reference": "docs/architecture/module-boundaries.md#dialog-focus-ownership"
@@ -671,7 +709,8 @@
       ],
       "node": [
         "scripts/diagnostics/react-singleton.test.mjs",
-        "frontend/scripts/theme-alpha.test.mjs"
+        "frontend/scripts/theme-alpha.test.mjs",
+        "tools/help/site-dependencies.test.mjs"
       ],
       "capability": {
         "summary": "Keep the production React renderer and hooks bound to one runtime across dependency layouts.",
@@ -805,6 +844,8 @@
       "paths": [
         "frontend/src/features/chat/DeliveryFooter.tsx",
         "frontend/src/features/chat/deliveryFooter.test.ts",
+        "frontend/src/store/chat.ts",
+        "frontend/src/store/chat.test.ts",
         "frontend/src/store/outgoingIntent.ts",
         "frontend/src/store/outgoingIntent.test.ts",
         "frontend/e2e/automatic-delivery.spec.ts",
@@ -814,12 +855,17 @@
         "src/features/chat/deliveryFooter.test.ts",
         "src/store/outgoingIntent.test.ts",
         "src/store/chat.test.ts",
+        "src/lib/recoveryRefresh.test.ts",
         "src/features/chat/DeliveryDetails.test.ts"
       ],
       "capability": {
         "summary": "Render unknown, zero, external-member and post-office copy observations distinctly across linked devices.",
         "guide": "docs/help/topics/channels.md#understand-message-copy-status",
         "invariants": [
+          {
+            "name": "Read historical copy counts only for the visible active channel. A hide retires pending results and a restore coalesces through the serial status reader without blocking private delivery.",
+            "reference": "docs/architecture/scheduled-work.md#refactor-and-verify-a-scheduling-path"
+          },
           {
             "name": "Absent status never becomes a zero or positive claim; omitted rows retire stale counts only within the requested message/runtime scope.",
             "reference": "docs/help/topics/channels.md#understand-message-copy-status"
@@ -840,12 +886,12 @@
         "frontend/src/features/chat/notes/",
         "frontend/e2e/private-notes.spec.ts",
         "frontend/src/lib/api/accountDocuments.ts",
-        "frontend/src/lib/linkedAvatarOverrides.ts",
-        "frontend/src/lib/linkedAvatarOverrides.test.ts",
-        "frontend/src/lib/linkedReadReceipts.ts",
-        "frontend/src/lib/linkedReadReceipts.test.ts",
-        "frontend/src/lib/linkedCustomizationPacks.ts",
-        "frontend/src/lib/linkedCustomizationPacks.test.ts",
+        "frontend/src/lib/linkedDevices/avatarOverrides.ts",
+        "frontend/src/lib/linkedDevices/avatarOverrides.test.ts",
+        "frontend/src/lib/linkedDevices/readReceipts.ts",
+        "frontend/src/lib/linkedDevices/readReceipts.test.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.test.ts",
         "frontend/src/lib/packArchive.ts",
         "frontend/src/lib/packArchive.test.ts",
         "frontend/src/store/nativePackStorage.ts",
@@ -860,13 +906,13 @@
         "frontend/src/store/packs.ts",
         "frontend/e2e/customization-pending-storage.spec.ts",
         "frontend/e2e/pack-storage.spec.ts",
-        "docs/features/CUSTOMIZATION_PACKS.md"
+        "docs/features/customization-packs.md"
       ],
       "frontend": [
         "src/features/chat/notes/notebook.test.ts",
-        "src/lib/linkedAvatarOverrides.test.ts",
-        "src/lib/linkedReadReceipts.test.ts",
-        "src/lib/linkedCustomizationPacks.test.ts",
+        "src/lib/linkedDevices/avatarOverrides.test.ts",
+        "src/lib/linkedDevices/readReceipts.test.ts",
+        "src/lib/linkedDevices/customizationPacks.test.ts",
         "src/lib/packArchive.test.ts",
         "src/store/nativePackStorage.test.ts",
         "src/store/packs.test.ts",
@@ -887,7 +933,7 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "Avatar and receipt reads have bounded observation waits; a stalled receipt write retains mutation serialization while remote receipt polling continues independently, and retired owners cannot publish late snapshots. Only a complete scan with one stable nonzero domain digest permits skipping later receipt pages for that owner. Check consent and preserve local writes on a hit.",
+            "name": "Avatar and receipt reads have bounded observation waits; a stalled receipt write retains mutation serialization while remote receipt polling continues independently, and retired owners cannot publish late snapshots. Only a complete scan with one stable nonzero domain digest permits skipping later receipt pages for that owner. Recovery requests at most one item on a digest hit. Check consent and preserve local writes. On a miss apply the first item before resuming normal pages. Coalesce import notifications across bounded read turns. A ninth page may cover existing entries, fail or lose consent. Publish independent edits during reads without echoing earlier entries.",
             "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           },
           {
@@ -896,11 +942,11 @@
           },
           {
             "name": "Catalog and payload updates commit atomically; quiet catalog and unchanged linked-version reads do not hydrate archives, and pending publication streams one payload without losing failure fairness or exact-sequence acknowledgment.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#runtime-loading"
+            "reference": "docs/features/customization-packs.md#runtime-loading"
           },
           {
             "name": "Only the active account and public pack database retain connections; owner/session replacement, versionchange and closure retire them while admitted operations retain their own leases. Fresh equal-version compact reads skip read-write admission, atomic edits recheck scope/version, and only committed local edits trigger publication rather than selection or remote projection.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#runtime-loading"
+            "reference": "docs/features/customization-packs.md#runtime-loading"
           }
         ]
       },
@@ -914,13 +960,13 @@
       "paths": [
         "frontend/src/store/packs.ts",
         "frontend/src/store/packs.test.ts",
-        "frontend/src/lib/linkedAppearance.ts",
+        "frontend/src/lib/linkedDevices/appearance.ts",
         "frontend/src/lib/appearancePersistence.ts",
         "frontend/src/main.test.ts",
         "frontend/src/lib/appearancePersistence.test.ts",
-        "frontend/src/lib/linkedAppearance.test.ts",
-        "frontend/src/lib/linkedCustomizationPacks.ts",
-        "frontend/src/lib/linkedCustomizationPacks.test.ts",
+        "frontend/src/lib/linkedDevices/appearance.test.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.test.ts",
         "frontend/src/features/chat/ChatApp.tsx",
         "frontend/e2e/theme-picker.spec.ts",
         "frontend/e2e/helpers/packs.ts",
@@ -940,10 +986,10 @@
       ],
       "frontend": [
         "src/store/packs.test.ts",
-        "src/lib/linkedAppearance.test.ts",
+        "src/lib/linkedDevices/appearance.test.ts",
         "src/lib/appearancePersistence.test.ts",
         "src/main.test.ts",
-        "src/lib/linkedCustomizationPacks.test.ts",
+        "src/lib/linkedDevices/customizationPacks.test.ts",
         "src/lib/theme-linked.test.ts",
         "src/store/chat.test.ts",
         "src/lib/initialPresentation.test.ts",
@@ -953,11 +999,11 @@
       ],
       "capability": {
         "summary": "Restore selected private appearance from a verified account scope before unrelated gallery loading and retain it through transient runtime readiness changes.",
-        "guide": "docs/features/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance",
+        "guide": "docs/features/customization-packs.md#account-scoped-startup-appearance",
         "invariants": [
           {
             "name": "Native installation appearance contains explicit public choices. Account-local theme and language feedback follows the latest native edit independently of linked publication. Private selections and unacknowledged edits survive restart in the verified device profile when sync is disabled. Selected-theme hydration uses verified owner/account scope; logout, replacement and stale async cache reads cannot retain private wallpaper CSS. Startup observation never grants runtime readiness. The startup browser scenario retains held gallery, readiness and real logout/relogin evidence; it cannot model account replacement by mutating a derived chat field while the authoritative identity fixture remains unchanged. Existing scoped pack and linked appearance controls retain replacement and stale-read acceptance.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance"
+            "reference": "docs/features/customization-packs.md#account-scoped-startup-appearance"
           },
           {
             "name": "Authenticated appearance starts before lazy chat; initial native acknowledgement waits for the matching selected-theme preparation, decoded selected image and committed safe surface. Unrelated gallery enumeration cannot block a prepared theme; locked or retired account assets cannot paint.",
@@ -965,7 +1011,7 @@
           },
           {
             "name": "The image-free catalog is distinct from prepared assets. Shared reads have finite admission, retiring queued observers start no work without surviving demand, and local appearance edits remain publishable while remote assets hydrate.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#runtime-loading"
+            "reference": "docs/features/customization-packs.md#runtime-loading"
           }
         ]
       },
@@ -1026,6 +1072,7 @@
       ],
       "frontend": [
         "src/features/chat/favorites/selection.test.ts",
+        "src/features/chat/ConversationViewIdle.test.ts",
         "src/features/chat/favorites/FavoriteEditor.test.ts",
         "src/features/chat/favorites/FavoritesDialog.test.ts",
         "src/features/chat/favorites/FavoriteAttachment.test.ts",
@@ -1042,6 +1089,10 @@
         "summary": "Collect ordered messages as independent favorites with editable searchable group descriptions and individual notes.",
         "guide": "docs/features/favorites.md",
         "invariants": [
+          {
+            "name": "Copy uses a deliberate excerpt or the original message. During multi-selection only the toolbar copies, in log order, and every selected row must still supply visible text.",
+            "reference": "docs/help/topics/history.md#copy-messages"
+          },
           {
             "name": "Opening Favorites starts a visible read immediately. Loading, search, empty results and detail navigation preserve the viewport and only matching rows remain visible.",
             "reference": "docs/features/favorites.md#collection-and-metadata"
@@ -1149,6 +1200,46 @@
       ]
     },
     {
+      "id": "frontend-follow-ups",
+      "paths": [
+        "frontend/src/features/chat/FollowUps.tsx",
+        "frontend/src/features/chat/useFollowUps.ts",
+        "frontend/src/features/chat/FollowUpList.tsx",
+        "frontend/src/features/chat/FollowUps.test.ts",
+        "frontend/src/lib/api/followUps.ts",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/Sidebar.tsx",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/useConversationPane.ts",
+        "frontend/src/features/chat/DesktopWorkspaces.tsx",
+        "frontend/src/store/conversationModel.ts",
+        "frontend/e2e/chat.spec.ts"
+      ],
+      "frontend": [
+        "src/features/chat/FollowUps.test.ts",
+        "src/features/chat/MessageBubble.test.ts",
+        "src/features/chat/ConversationViewIdle.test.ts",
+        "src/features/chat/Sidebar.test.ts",
+        "src/features/chat/DesktopWorkspaces.test.ts",
+        "src/features/chat/useConversationPane.test.ts"
+      ],
+      "capability": {
+        "summary": "Flag local chat messages and resume the exact conversation context from a private list.",
+        "guide": "docs/help/topics/history.md#flag-a-message-for-follow-up",
+        "invariants": [
+          {
+            "name": "The sidebar flag has an accessible name and no visible text. An empty list restores conversations and hides the flag. A failed read keeps retry reachable.",
+            "reference": "docs/decisions.md#keep-follow-ups-bound-to-the-original-message"
+          },
+          {
+            "name": "Only acknowledged changes affect membership. Opening and replying preserve flags. Unavailable rows stay removable without disclosing their contents.",
+            "reference": "docs/ARCHITECTURE.md#recent-search-references"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-search",
       "paths": [
         "frontend/e2e/break-ui.spec.ts",
@@ -1180,7 +1271,7 @@
         "guide": "docs/ARCHITECTURE.md#recent-search-references",
         "invariants": [
           {
-            "name": "One admitted native search owns its full lifetime. Only the latest debounced query can wait, and closing or retiring the dialog discards the pending query and rejects stale results.",
+            "name": "One admitted native search owns its full lifetime. Only the latest debounced query can wait, and closing or retiring the dialog discards the pending query and rejects stale results. Closing must hide results in the same render that releases the roster used for contact visibility.",
             "reference": "docs/ARCHITECTURE.md#recent-search-references"
           },
           {
@@ -1227,7 +1318,7 @@
             "reference": "docs/network-design-reference.md#runtime-delivery-observations"
           },
           {
-            "name": "Delivered messages and retired owners cannot retain an awaiting disclosure",
+            "name": "Delivered messages and retired owners cannot retain an awaiting disclosure. Keep an open delivered DM current on a second device receipt, coalesce overlapping reads and reject stale account responses",
             "reference": "docs/help/topics/delivery.md#inspect-delivery-details"
           },
           {
@@ -1243,6 +1334,9 @@
     {
       "id": "frontend-offline-contacts",
       "paths": [
+        "frontend/src/features/chat/sidebar/ConversationLayout.tsx",
+        "frontend/src/store/presence.ts",
+        "frontend/src/store/presence.test.ts",
         "frontend/src/features/chat/sidebar/useContactPreview.ts",
         "frontend/src/features/chat/sidebar/ConversationRow.tsx",
         "frontend/src/features/chat/sidebar/ConversationRow.test.ts",
@@ -1255,6 +1349,7 @@
         "frontend/src/features/chat/sidebar/useConversationNavigation.test.ts"
       ],
       "frontend": [
+        "src/store/presence.test.ts",
         "src/features/chat/sidebar/ConversationRow.test.ts",
         "src/features/chat/Sidebar.test.ts",
         "src/features/chat/sidebar/conversationList.test.ts",
@@ -1265,11 +1360,19 @@
         "guide": "docs/decisions.md#show-online-contacts-first-in-the-sidebar",
         "invariants": [
           {
-            "name": "Direct contact previews preserve draft and message privacy, never substitute presence text, and read at most one latest item per uncached visible row without opening the conversation.",
+            "name": "Foreground repair preserves contact positions until a fresh result, failure or bounded layout deadline. Evidence expires independently. An unchanged renewal preserves row identity without notifying the store. Hidden or minimized windows cancel motion and skip layout measurements. Unchanged order and reduced motion skip transitions.",
+            "reference": "docs/decisions.md#show-online-contacts-first-in-the-sidebar"
+          },
+          {
+            "name": "Direct contact previews preserve draft and message privacy, never substitute presence text, and read at most one latest item per uncached visible row without opening the conversation. Hidden or minimized windows defer new reads and restoration drains only current demand.",
             "reference": "docs/decisions.md#show-online-contacts-first-in-the-sidebar"
           },
           {
             "name": "Only folded contacts contribute to the unread summary. Opening the section preserves navigation positions across virtualized lists.",
+            "reference": "docs/decisions.md#show-online-contacts-first-in-the-sidebar"
+          },
+          {
+            "name": "The sidebar subscribes to distinct contact keys. Changing addresses or device order alone causes no extra React commits. Account membership and presence still update the counts.",
             "reference": "docs/decisions.md#show-online-contacts-first-in-the-sidebar"
           }
         ]
@@ -1415,7 +1518,7 @@
           },
           {
             "name": "Presentation failure preserves backend acceptance",
-            "reference": "GLOSSARY.md#acceptance-and-delivery"
+            "reference": "docs/glossary.md#acceptance-and-delivery"
           },
           {
             "name": "Retired frontend owners cannot publish send completion",
@@ -1470,7 +1573,7 @@
         "frontend/e2e/connection-recovery.spec.ts",
         "frontend/src/store/chatExpiry.ts"
       ],
-      "frontend": ["src/store/chat.test.ts"],
+      "frontend": ["src/store/chat.test.ts", "src/store/rosterRefresh.test.ts"],
       "capability": {
         "summary": "Bound identity startup waits and recover automatically after transient identity failures while retaining owner and runtime authority.",
         "guide": "docs/architecture/module-boundaries.md#coordinated-state-owners",
@@ -1641,13 +1744,24 @@
         "frontend/src/features/chat/DeliveryRecoveryProvider.tsx",
         "frontend/src/features/chat/ConversationStates.tsx",
         "frontend/src/features/chat/sidebar/SidebarUtilities.tsx",
-        "frontend/src/features/chat/settings/loadSettingsPage.ts"
+        "frontend/src/features/chat/settings/loadSettingsPage.ts",
+        "frontend/src/lib/displayIdentity.ts",
+        "frontend/src/lib/displayIdentity.test.ts",
+        "frontend/src/features/chat/ConversationViewIdle.test.ts",
+        "frontend/src/features/chat/CreateChannelDialog.tsx",
+        "frontend/src/features/chat/SearchDialog.tsx",
+        "frontend/src/components/GroupAvatar.tsx"
       ],
       "frontend": [
         "src/features/chat/chatViews.test.ts",
         "src/features/chat/SettingsDialog.test.ts",
         "src/features/chat/ConversationViewIdle.test.ts",
-        "src/features/chat/Sidebar.test.ts"
+        "src/features/chat/Sidebar.test.ts",
+        "src/lib/displayIdentity.test.ts",
+        "src/lib/rosterProjection.test.ts",
+        "src/features/chat/CreateChannelDialog.test.ts",
+        "src/features/chat/SearchDialog.test.ts",
+        "src/components/GroupAvatar.test.ts"
       ],
       "capability": {
         "summary": "Prepare optional chat views without starting feature work.",
@@ -1655,6 +1769,10 @@
         "invariants": [
           {
             "name": "Only visible conversations schedule bounded idle imports. Opening shares pending work and retired views cannot mount late.",
+            "reference": "docs/performance-requirements.md#chat-view-loading"
+          },
+          {
+            "name": "Route renewals preserve the transcript and group avatar when labels and account tiles are unchanged. Closed dialogs consume current peers on open. Device rebindings and fallback contact changes remain visible.",
             "reference": "docs/performance-requirements.md#chat-view-loading"
           }
         ]
@@ -1811,7 +1929,7 @@
         "invariants": [
           {
             "name": "Each submission has one retry owner; acceptance and recipient confirmation remain separate",
-            "reference": "GLOSSARY.md#acceptance-and-delivery"
+            "reference": "docs/glossary.md#acceptance-and-delivery"
           },
           {
             "name": "Late acceptance or failure never restores submitted text over the next draft",
@@ -1834,11 +1952,11 @@
         "invariants": [
           {
             "name": "Live DM and account history share a logical message identity",
-            "reference": "GLOSSARY.md#conversations-and-history"
+            "reference": "docs/glossary.md#conversations-and-history"
           },
           {
             "name": "Equal message text does not imply equal identity or read state",
-            "reference": "GLOSSARY.md#acceptance-and-delivery"
+            "reference": "docs/glossary.md#acceptance-and-delivery"
           }
         ]
       }
@@ -1859,6 +1977,9 @@
         "frontend/e2e/person-presence.spec.ts",
         "frontend/src/components/identity/IdentityCrest.tsx",
         "frontend/src/features/chat/ConversationHeaders.tsx",
+        "frontend/src/features/chat/ConversationHeadersSession.test.ts",
+        "frontend/src/features/chat/VerifyContactDialog.tsx",
+        "frontend/src/features/chat/VerifyContactDialog.test.ts",
         "frontend/src/features/chat/MemberProfileDialog.tsx",
         "frontend/src/features/chat/memberProfileDetails.ts",
         "frontend/src/features/chat/memberProfileDetails.test.ts"
@@ -1866,6 +1987,7 @@
       "frontend": [
         "src/store/presence.test.ts",
         "src/features/chat/ConversationHeadersSession.test.ts",
+        "src/features/chat/VerifyContactDialog.test.ts",
         "src/features/chat/PersonalDevices.test.ts",
         "src/lib/presenceLabels.test.ts",
         "src/features/chat/connectionState.test.ts",
@@ -1931,12 +2053,14 @@
         "frontend/src/lib/readDeadline.ts",
         "frontend/src/lib/readDeadline.test.ts",
         "frontend/src/lib/syncInvalidation.ts",
-        "frontend/src/lib/linkedContacts.ts",
-        "frontend/src/lib/linkedContacts.test.ts",
-        "frontend/src/lib/linkedAppearance.ts",
-        "frontend/src/lib/linkedAppearance.test.ts",
-        "frontend/src/lib/linkedPreferencePublisher.ts",
-        "frontend/src/lib/linkedPreferencePublisher.test.ts",
+        "frontend/src/lib/linkedDevices/syncPolicy.ts",
+        "frontend/src/lib/linkedDevices/syncPolicy.test.ts",
+        "frontend/src/lib/linkedDevices/contacts.ts",
+        "frontend/src/lib/linkedDevices/contacts.test.ts",
+        "frontend/src/lib/linkedDevices/appearance.ts",
+        "frontend/src/lib/linkedDevices/appearance.test.ts",
+        "frontend/src/lib/linkedDevices/preferencePublisher.ts",
+        "frontend/src/lib/linkedDevices/preferencePublisher.test.ts",
         "frontend/src/lib/events.ts",
         "frontend/src/lib/events.test.ts",
         "frontend/src/lib/types.ts",
@@ -1967,20 +2091,21 @@
         "frontend/src/store/privacy.test.ts",
         "frontend/src/lib/recoveryRefresh.ts",
         "frontend/src/lib/recoveryRefresh.test.ts",
-        "frontend/src/lib/linkedCustomizationPacks.ts",
-        "frontend/src/lib/linkedCustomizationPacks.test.ts",
-        "frontend/src/lib/linkedAvatarOverrides.ts",
-        "frontend/src/lib/linkedAvatarOverrides.test.ts",
-        "frontend/src/lib/linkedReadReceipts.ts",
-        "frontend/src/lib/linkedReadReceipts.test.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.test.ts",
+        "frontend/src/lib/linkedDevices/avatarOverrides.ts",
+        "frontend/src/lib/linkedDevices/avatarOverrides.test.ts",
+        "frontend/src/lib/linkedDevices/readReceipts.ts",
+        "frontend/src/lib/linkedDevices/readReceipts.test.ts",
         "frontend/src/store/drafts.test.ts"
       ],
       "frontend": [
         "src/lib/readDeadline.test.ts",
         "src/lib/events.test.ts",
-        "src/lib/linkedContacts.test.ts",
-        "src/lib/linkedAppearance.test.ts",
-        "src/lib/linkedPreferencePublisher.test.ts",
+        "src/lib/linkedDevices/syncPolicy.test.ts",
+        "src/lib/linkedDevices/contacts.test.ts",
+        "src/lib/linkedDevices/appearance.test.ts",
+        "src/lib/linkedDevices/preferencePublisher.test.ts",
         "src/store/fileAvailability.test.ts",
         "src/store/presence.test.ts",
         "src/store/contactPolicy.test.ts",
@@ -1992,9 +2117,9 @@
         "src/features/chat/LinkDeviceDialog.test.ts",
         "src/store/privacy.test.ts",
         "src/lib/recoveryRefresh.test.ts",
-        "src/lib/linkedCustomizationPacks.test.ts",
-        "src/lib/linkedAvatarOverrides.test.ts",
-        "src/lib/linkedReadReceipts.test.ts",
+        "src/lib/linkedDevices/customizationPacks.test.ts",
+        "src/lib/linkedDevices/avatarOverrides.test.ts",
+        "src/lib/linkedDevices/readReceipts.test.ts",
         "src/store/drafts.test.ts"
       ],
       "consumers": [
@@ -2008,15 +2133,23 @@
         "guide": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery",
         "invariants": [
           {
-            "name": "Phone pairing keeps the contact selector above a fully visible square QR at minimum desktop size and retires the invitation on dismissal.",
+            "name": "Ready linked readers share a policy observation within one runtime, account and notification or recovery dispatch. Later work reads again, including retries after timeout.",
+            "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
+          },
+          {
+            "name": "Phone and browser enrollment stays separate from computer account adoption and sync status. Focus the title on entry, keep the contact selector above a fully visible square QR at minimum desktop size and retry failed cancellation within the original deadline. Block gateway writes during issuance. Both panes distinguish pending and unconfirmed cancellation, using the latest possible host expiry for a failed stop even after a delayed visible code. Replacing a launcher cancels its visible invitation only on the issuing runtime. Keep an expired public fingerprint until successful replacement or configuration change. Reveal Retry for a stopped gateway. Report late rotation only within the originating login and return focus to recovery after capture failure.",
             "reference": "docs/decisions.md#keep-phone-pairing-scannable-at-minimum-desktop-size"
+          },
+          {
+            "name": "Web grants and sibling sync progress use account-scoped names. Compare full device IDs before withdrawal. Sync availability never establishes presence. Keep actionable progress visible and reuse names across status-only refreshes.",
+            "reference": "docs/help/topics/link-devices.md#identify-a-device-before-revoking-access"
           },
           {
             "name": "Device linking makes account replacement explicit, invalidates stale consent, prepares source preferences before complete-sync enrollment, excludes mailbox-only peers and preserves scoped recovery",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "Renderer recovery, native read watchdogs, chat and contact expiry, and trailing contact refresh share one timer. Visible-only recovery parks when hidden. Cancellation retires individual callbacks while native read capacity remains held through settlement.",
+            "name": "Renderer recovery, native read watchdogs, chat and contact expiry, and trailing contact refresh share one timer. Hidden views park presentation work and preserve durable deadlines. Cancellation retires individual callbacks while native read capacity remains held through settlement.",
             "reference": "docs/architecture/scheduled-work.md#choose-an-existing-owner"
           },
           {
@@ -2024,11 +2157,11 @@
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           },
           {
-            "name": "Linked read receipt pages and bounded local publication turns apply exact identities together per conversation. Replay cannot echo remote receipts, and successful local writes are applied before a failed write is retried.",
+            "name": "Linked read receipt pages and bounded local publication turns apply exact identities once per conversation. Only a fully drained, unchanged ledger skips enumeration. Successful local writes are applied before a failed write is retried.",
             "reference": "docs/architecture/event-driven-design.md#event-catalog-and-registration"
           },
           {
-            "name": "Preference projection uses the same revision and author ordering as the core; imported complete contact records publish after bounded batch persistence.",
+            "name": "Reconciliation checks current category consent before reading preferences. Contact projection preserves core revision and author order, skips equal values and acknowledges each batch after native commit.",
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           },
           {
@@ -2446,6 +2579,7 @@
         "frontend/e2e/site-downloads.spec.ts",
         "frontend/e2e/helpers/public-site.ts",
         "tools/help/site-fixture.mjs",
+        "tools/help/site-dependencies.test.mjs",
         "tools/help/site.mjs",
         "tools/help/navigation.mjs",
         "site/404.html",
@@ -2486,19 +2620,27 @@
       ],
       "capability": {
         "summary": "Present the public product tour and searchable versioned user guide with accessible progressive interactions.",
-        "guide": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling",
+        "guide": "docs/development/documentation-guidelines.md#public-documentation-styling",
         "invariants": [
           {
+            "name": "Pages and browser fixtures build the same PWA with only their own locked build dependencies installed.",
+            "reference": "docs/development/help-system.md#public-discovery-and-factual-accuracy"
+          },
+          {
             "name": "The static site and current/versioned help share the public theme and self-hosted font; content, download destinations and guide navigation remain usable without JavaScript.",
-            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+            "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
           },
           {
             "name": "Visible landing copy and generated discovery metadata identify decentralized, encrypted LAN messaging and say that cross-subnet communication requires reachable routes. The public overview explains offline delivery and group history recovery.",
-            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+            "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
           },
           {
             "name": "Product previews and platform controls support keyboard selection, screenshot viewers restore focus, and motion respects reduced-motion preferences.",
-            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+            "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
+          },
+          {
+            "name": "The phone setup link withholds package recommendations until a compatible Stable is verified. Older maintenance releases remain available for ordinary downloads. A failed lookup can retry.",
+            "reference": "docs/updates.md#public-website-downloads"
           },
           {
             "name": "Direct downloads use current published Stable metadata and exact desktop asset URLs; browser OS detection never silently substitutes an uncertain architecture. Download help matches the exact installer format and repeat URL without claiming transfer or verification completed. The public release history uses CHANGELOG.md.",
@@ -2506,19 +2648,19 @@
           },
           {
             "name": "User-selected platform/architecture control both the hero and closing downloads; session preferences, modal focus, gallery navigation, FAQ fragments and help search history remain coherent across supported browser engines.",
-            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+            "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
           },
           {
             "name": "The public language owner ships complete same-key locale resources; URL choice overrides saved/browser preferences. Article English fallback is explicit, commands and resource destinations remain unchanged, and failed or stale loads cannot partially translate the current page. Settlement observes the latest owned language change without replaying it or treating completion as success.",
-            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+            "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
           },
           {
             "name": "The core messaging preview precedes optional Marketplace examples; motion is bounded, interruptible and immediately cancelled by reduced-motion preference changes without delaying native interactions.",
-            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+            "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
           },
           {
             "name": "Topology packets illustrate direct LAN and optional routed custody, never live delivery evidence. User pause, viewport exit, tab hiding and reduced-motion changes stop traffic work. Image selection commits only decoded current requests; FAQ transitions remain interruptible and preserve native semantics.",
-            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+            "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
           },
           {
             "name": "The visible tour keeps controls and timestamps off the artwork in every playback state, loads one muted clip after selection settles, advances on completion and respects pause, dismissal, reduced motion and data saving. One timed English caption follows the active player between the overlay and the narrow story row without moving the frame. Switching clips preserves page position, chapter links preserve manual mode, narrow-screen window selection reuses the player and wraps active cues, scene jumps track the media clock, localized chapter labels stay intact with aligned highlights at enlarged text sizes, and only visibility-suspended autoplay resumes on return. Each route shows its own topology and packet path. The offline simulation distinguishes an encrypted copy from each recipient's transfer and resets in-flight visuals. Capture the sticker picker only after its pack images decode. Theme comparison remains operable by keyboard.",
@@ -2537,6 +2679,7 @@
       "node": [
         "tools/help/help.test.mjs",
         "tools/help/corpus.test.mjs",
+        "tools/help/site-dependencies.test.mjs",
         "tools/help/public-language.test.mjs",
         "tools/help/discovery.test.mjs"
       ]
@@ -2594,6 +2737,9 @@
     {
       "id": "frontend-group-file-network-cost",
       "paths": [
+        "frontend/src/features/chat/settings/NetworkSettings.tsx",
+        "frontend/src/features/chat/settings/NetworkSettings.test.ts",
+        "frontend/src/lib/api.test.ts",
         "frontend/src/features/chat/MembersDialog.tsx",
         "frontend/src/features/chat/GroupPreferences.tsx",
         "frontend/src/features/chat/MembersDialog.test.ts",
@@ -2602,6 +2748,8 @@
         "frontend/src/lib/types.ts"
       ],
       "frontend": [
+        "src/features/chat/settings/NetworkSettings.test.ts",
+        "src/lib/api.test.ts",
         "src/features/chat/MembersDialog.test.ts",
         "src/store/channelRefresh.test.ts"
       ],
@@ -2609,6 +2757,10 @@
         "summary": "Distinguish temporary local file-sharing protection from durable group sharing intent and offer an owner-bound temporary override.",
         "guide": "docs/help/topics/channels.md#network-data-protection",
         "invariants": [
+          {
+            "name": "Local upload totals, temporary pauses and outgoing mailbox observations belong to the current runtime. Late responses cannot repaint another account or overwrite a newer tray refresh.",
+            "reference": "docs/features/settings.md#network-preferences-and-effective-behavior"
+          },
           {
             "name": "Metered/unknown status is local-device-only, preserves the saved sharing toggle, and failed exceptions do not claim permission.",
             "reference": "docs/help/topics/channels.md#network-data-protection"
@@ -2624,12 +2776,12 @@
       "paths": [
         "frontend/src/lib/stickerOrigin.ts",
         "frontend/src/lib/stickerOrigin.test.ts",
-        "frontend/src/features/chat/StickerPackDialog.tsx",
-        "frontend/src/features/chat/StickerPackDialog.test.ts",
-        "frontend/src/features/chat/StickerThumb.tsx",
-        "frontend/src/features/chat/StickerThumb.test.ts",
-        "frontend/src/features/chat/StickerPicker.tsx",
-        "frontend/src/features/chat/StickerPicker.test.ts",
+        "frontend/src/features/chat/stickers/StickerPackDialog.tsx",
+        "frontend/src/features/chat/stickers/StickerPackDialog.test.ts",
+        "frontend/src/features/chat/stickers/StickerThumb.tsx",
+        "frontend/src/features/chat/stickers/StickerThumb.test.ts",
+        "frontend/src/features/chat/stickers/StickerPicker.tsx",
+        "frontend/src/features/chat/stickers/StickerPicker.test.ts",
         "frontend/src/lib/stickerMedia.ts",
         "frontend/src/lib/stickerMedia.test.ts",
         "frontend/src/lib/directoryAttachment.ts",
@@ -2637,8 +2789,8 @@
         "frontend/src/features/chat/FilesTray.tsx",
         "frontend/src/features/chat/ConversationHistoryDialog.tsx",
         "frontend/src/features/chat/favorites/FavoriteAttachment.tsx",
-        "frontend/src/features/chat/MediaSticker.tsx",
-        "frontend/src/features/chat/MediaSticker.test.ts",
+        "frontend/src/features/chat/stickers/MediaSticker.tsx",
+        "frontend/src/features/chat/stickers/MediaSticker.test.ts",
         "frontend/src/features/chat/mediaFile.tsx",
         "frontend/src/features/chat/mediaFileRead.test.ts",
         "frontend/src/features/chat/MessageBubble.tsx",
@@ -2651,17 +2803,17 @@
         "frontend/src/lib/personalStickers.ts",
         "frontend/src/lib/personalStickers.test.ts",
         "frontend/src/lib/personalStickerSync.ts",
-        "frontend/src/features/chat/PersonalStickerActions.tsx",
-        "frontend/src/features/chat/PersonalStickerActions.test.ts",
-        "frontend/src/features/chat/PersonalStickerGrid.test.ts",
-        "frontend/src/features/chat/useStickerActions.ts",
-        "frontend/src/features/chat/PersonalStickerGrid.tsx",
-        "frontend/src/features/chat/StickerTagEditor.tsx",
-        "frontend/src/features/chat/useStickerDrag.ts",
+        "frontend/src/features/chat/stickers/PersonalStickerActions.tsx",
+        "frontend/src/features/chat/stickers/PersonalStickerActions.test.ts",
+        "frontend/src/features/chat/stickers/PersonalStickerGrid.test.ts",
+        "frontend/src/features/chat/stickers/useStickerActions.ts",
+        "frontend/src/features/chat/stickers/PersonalStickerGrid.tsx",
+        "frontend/src/features/chat/stickers/StickerTagEditor.tsx",
+        "frontend/src/features/chat/stickers/useStickerDrag.ts",
         "frontend/src/lib/installedStickerSources.ts",
         "frontend/src/lib/installedStickerSources.test.ts",
-        "frontend/src/lib/linkedCustomizationPacks.ts",
-        "frontend/src/lib/linkedCustomizationPacks.test.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.test.ts",
         "frontend/src/store/reception.ts",
         "frontend/src/store/reception.test.ts",
         "frontend/src/lib/unreadStorage.ts",
@@ -2689,22 +2841,22 @@
       ],
       "frontend": [
         "src/lib/stickerOrigin.test.ts",
-        "src/features/chat/StickerPackDialog.test.ts",
-        "src/features/chat/StickerThumb.test.ts",
-        "src/features/chat/StickerPicker.test.ts",
+        "src/features/chat/stickers/StickerPackDialog.test.ts",
+        "src/features/chat/stickers/StickerThumb.test.ts",
+        "src/features/chat/stickers/StickerPicker.test.ts",
         "src/lib/stickerMedia.test.ts",
         "src/lib/directoryAttachment.test.ts",
-        "src/features/chat/MediaSticker.test.ts",
+        "src/features/chat/stickers/MediaSticker.test.ts",
         "src/features/chat/mediaFileRead.test.ts",
         "src/features/chat/mediaFile.test.ts",
         "src/lib/stickerPacks.test.ts",
         "src/store/chat.test.ts",
         "src/store/outgoingIntent.test.ts",
         "src/lib/personalStickers.test.ts",
-        "src/features/chat/PersonalStickerActions.test.ts",
-        "src/features/chat/PersonalStickerGrid.test.ts",
+        "src/features/chat/stickers/PersonalStickerActions.test.ts",
+        "src/features/chat/stickers/PersonalStickerGrid.test.ts",
         "src/lib/installedStickerSources.test.ts",
-        "src/lib/linkedCustomizationPacks.test.ts",
+        "src/lib/linkedDevices/customizationPacks.test.ts",
         "src/store/reception.test.ts",
         "src/store/conversationHistory.test.ts",
         "src/lib/unreadStorage.test.ts",
@@ -2719,15 +2871,15 @@
       ],
       "capability": {
         "summary": "Send selected sticker artwork as bounded ordinary media while preserving legacy sticker identities and account-owned file retry.",
-        "guide": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery",
+        "guide": "docs/features/customization-packs.md#sticker-message-delivery",
         "invariants": [
           {
             "name": "Saving an eligible image preserves its original media identity and checksum without installing a pack. Private tags, ranks and undo state never enter outgoing metadata. A stale offline edit cannot resurrect a linked removal.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#personal-stickers"
+            "reference": "docs/features/customization-packs.md#personal-stickers"
           },
           {
-            "name": "A canonical bounded filename carries presentation identity; the authenticated manifest binds image bytes. Existing pending metadata owns serial installed-source preparation: no demand reads no artwork, filtered pages retain progress and cache eviction permits re-demand. Current owner/account and content fences remain authoritative.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "name": "A canonical bounded filename carries presentation identity; the authenticated manifest binds image bytes. An empty pack and personal source catalog skips demand pages. New local and linked sources resume serial preparation from existing pending metadata: no demand reads no artwork, filtered pages retain progress and cache eviction permits re-demand. Current owner/account and content fences remain authoritative.",
+            "reference": "docs/features/customization-packs.md#sticker-message-delivery"
           },
           {
             "name": "Selected artwork is snapshotted before asynchronous staging; stale account work cannot dispatch, retained file intents retry the same bytes, and retention removes visible blob URLs.",
@@ -2739,7 +2891,7 @@
           },
           {
             "name": "Sent v2 semantic labels survive pack removal and retry; compact surfaces share one summary with localized legacy fallback and protected/recalled/expired content takes priority.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "reference": "docs/features/customization-packs.md#sticker-message-delivery"
           },
           {
             "name": "Ordinary static previews are bounded derived images with current consent, expiry and immutable-source rechecks; originals and protected reveals retain independent access paths.",
@@ -2796,6 +2948,10 @@
             "reference": "docs/features/privacy-controls.md#startup-verification"
           },
           {
+            "name": "Opening phone setup from the welcome screen reads readiness on demand. Access changes and private invitations require separate actions. Cancelling a code allows another request.",
+            "reference": "docs/help/topics/link-devices.md#connect-a-phone"
+          },
+          {
             "name": "Device-linking authentication precedes sync expansion and source code display waits for snapshot preparation.",
             "reference": "docs/features/privacy-controls.md#verify-sensitive-operations"
           }
@@ -2808,6 +2964,8 @@
     {
       "id": "frontend-private-device-hostnames",
       "paths": [
+        "frontend/src/features/chat/PersonalDeviceRow.tsx",
+        "frontend/src/features/chat/personalDevice.ts",
         "frontend/src/features/chat/PersonalDevices.tsx",
         "frontend/src/features/chat/PersonalDevices.test.ts",
         "frontend/src/lib/api/chat.ts",
@@ -2821,7 +2979,7 @@
         "Check hostname wrapping and local-device labeling in the device popover on native linked devices; browser mocks do not prove private transport."
       ],
       "capability": {
-        "summary": "Display OS hostnames only within the same account through encrypted certified-sibling device synchronization.",
+        "summary": "Show device names, systems and client builds from the private account directory. Keep presence, phone access and remote control independent of display metadata.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
           {
@@ -2895,6 +3053,7 @@
       "paths": [
         "frontend/src/components/Logo.tsx",
         "frontend/src/assets/default-icons/",
+        "frontend/src/features/chat/SelectionPanel.tsx",
         "frontend/src/features/chat/settings/AppIconSettings.tsx",
         "frontend/src/features/chat/settings/useAppIconSettings.ts",
         "frontend/src/features/chat/settings/AppIconSettings.test.ts",
@@ -3005,6 +3164,9 @@
         "frontend/src/features/chat/SpeechSetup.tsx",
         "frontend/src/features/chat/settings/loadSettingsPage.ts",
         "frontend/src/features/chat/DevicePermissions.test.ts",
+        "frontend/src/features/chat/PermissionSigning.tsx",
+        "frontend/src/features/chat/PermissionSigning.test.ts",
+        "frontend/src/lib/api/permissionSigning.ts",
         "frontend/src/features/chat/settings/ScreenshotShortcutSettings.tsx",
         "frontend/src/features/chat/settings/ScreenshotShortcutSettings.test.ts",
         "frontend/src/features/chat/settings/GeneralSettings.tsx",
@@ -3032,6 +3194,8 @@
         "src/features/chat/screenshot/useScreenshotShortcuts.test.ts",
         "src/features/chat/DevicePermissions.test.ts",
         "src/features/chat/settings/ScreenshotShortcutSettings.test.ts",
+        "src/features/chat/PermissionSigning.test.ts",
+        "src/store/updateRestart.test.ts",
         "src/features/chat/settings/useSettingsController.test.ts",
         "src/features/chat/ScreenshotEditor.test.ts",
         "src/features/chat/ComposerScreenshot.test.ts",
@@ -3043,7 +3207,11 @@
         "invariants": [
           {
             "name": "Accessibility and remote input share a searchable review step with independent probes. Only the native draggable row offers a drag handle. Review and skip move focus only, including notifications. Visible device controls share a current observation until the last control closes. Background grant events refresh visible views without capturing media or starting a call.",
-            "reference": "specifications/platform_permissions.md#device-permissions"
+            "reference": "docs/operations/platform-permissions.md#device-permissions"
+          },
+          {
+            "name": "Local Mac signing requires explicit consent and stays separate from device grants. Share pending changes across settings visits and recheck active work and drafts before restart.",
+            "reference": "docs/operations/platform-permissions.md#keep-permissions-after-updates"
           },
           {
             "name": "Native registration is transactional and scoped to the unlocked session; retired cleanup cannot release a newer registration.",
@@ -3139,23 +3307,23 @@
         "frontend/e2e/helpers/group-fanout-network.ts",
         "frontend/e2e/helpers/group-fanout-renderer.ts",
         "frontend/e2e/helpers/group-fanout-room.html",
-        "frontend/src/store/groupAudioCodec.test.ts",
-        "frontend/src/store/groupAudioCodec.ts",
-        "frontend/src/store/groupAudioCodecSamples.ts",
-        "frontend/src/store/groupAudioCodecWorklet.js",
-        "frontend/src/store/groupVoiceDistribution.test.ts",
-        "frontend/src/store/groupVoiceFanout.test.ts",
-        "frontend/src/store/groupVoiceTrackPacket.test.ts",
-        "frontend/src/store/groupVoiceDistribution.ts",
-        "frontend/src/store/groupVoiceFanout.ts",
-        "frontend/src/store/groupVoiceFanout.test.ts",
-        "frontend/src/store/groupVoiceTrackPacket.ts",
-        "frontend/src/store/groupVoice.ts",
-        "frontend/src/store/groupVoiceMediaRoute.ts",
-        "frontend/src/store/groupVoiceQuality.ts",
-        "frontend/src/store/groupVoicePacket.ts",
-        "frontend/src/store/groupVoice.test.ts",
-        "frontend/src/store/groupVoice.lifecycle.test.ts",
+        "frontend/src/store/groupVoice/audioCodec.test.ts",
+        "frontend/src/store/groupVoice/audioCodec.ts",
+        "frontend/src/store/groupVoice/audioCodecSamples.ts",
+        "frontend/src/store/groupVoice/groupAudioCodecWorklet.js",
+        "frontend/src/store/groupVoice/distribution.test.ts",
+        "frontend/src/store/groupVoice/fanout.test.ts",
+        "frontend/src/store/groupVoice/trackPacket.test.ts",
+        "frontend/src/store/groupVoice/distribution.ts",
+        "frontend/src/store/groupVoice/fanout.ts",
+        "frontend/src/store/groupVoice/trackPacket.ts",
+        "frontend/src/store/groupVoice/index.ts",
+        "frontend/src/store/groupVoice/mediaRoute.ts",
+        "frontend/src/store/groupVoice/quality.ts",
+        "frontend/src/store/groupVoice/quality.test.ts",
+        "frontend/src/store/groupVoice/packet.ts",
+        "frontend/src/store/groupVoice/groupVoice.test.ts",
+        "frontend/src/store/groupVoice/groupVoice.lifecycle.test.ts",
         "frontend/src/features/chat/GroupVoiceControls.tsx",
         "frontend/src/features/chat/GroupVoiceControls.test.ts",
         "frontend/src/store/directCallHistory.ts",
@@ -3188,12 +3356,13 @@
       "frontend": [
         "src/lib/ringtones.test.ts",
         "src/features/chat/settings/NotificationSettings.test.ts",
-        "src/store/groupAudioCodec.test.ts",
-        "src/store/groupVoiceDistribution.test.ts",
-        "src/store/groupVoiceFanout.test.ts",
-        "src/store/groupVoiceTrackPacket.test.ts",
-        "src/store/groupVoice.test.ts",
-        "src/store/groupVoice.lifecycle.test.ts",
+        "src/store/groupVoice/audioCodec.test.ts",
+        "src/store/groupVoice/distribution.test.ts",
+        "src/store/groupVoice/fanout.test.ts",
+        "src/store/groupVoice/quality.test.ts",
+        "src/store/groupVoice/trackPacket.test.ts",
+        "src/store/groupVoice/groupVoice.test.ts",
+        "src/store/groupVoice/groupVoice.lifecycle.test.ts",
         "src/features/chat/GroupVoiceControls.test.ts",
         "src/store/calls.test.ts",
         "src/features/chat/CallWhiteboard.test.ts",
@@ -3211,7 +3380,7 @@
         "invariants": [
           {
             "name": "A video call using audio fallback offers camera recovery only on confirmed denial. Granting access never starts a camera track.",
-            "reference": "specifications/platform_permissions.md#device-permissions"
+            "reference": "docs/operations/platform-permissions.md#device-permissions"
           },
           {
             "name": "Member audio forwarding requires local consent. Automatic offers withdraw on resource pressure. Only recent native sends to another listener light the activity indicator.",
@@ -3314,7 +3483,7 @@
           },
           {
             "name": "Publication cards and private dismissal never fabricate message unread counts, recipient delivery or public read receipts.",
-            "reference": "GLOSSARY.md"
+            "reference": "docs/glossary.md"
           }
         ]
       },
@@ -3403,6 +3572,10 @@
         "guide": "docs/architecture/module-boundaries.md#inline-media-presentation",
         "invariants": [
           {
+            "name": "Hidden and minimized inline media defer new reads, original-file fallback and retry deadlines. Restoration coalesces missed presentation work, preserving the single bounded preview attempt.",
+            "reference": "docs/architecture/scheduled-work.md#refactor-and-verify-a-scheduling-path"
+          },
+          {
             "name": "QR decoding starts only on explicit ordinary image preview demand. The result precedes external navigation or opening an existing account conversation.",
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
@@ -3411,7 +3584,7 @@
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
-            "name": "Image rows use available dimension metadata immediately; legacy rows fit the frame to decoded dimensions and reuse owned geometry on remount. Active-scroll remounts preserve the last committed display frame until gesture settlement, including when decode has completed. Reveal and enable decoded photos only with their fitted frame. Already fitted photos stay visible through gestures. Input admits deferral before virtualizer movement; one cancelable quiet deadline settles it without idle polling. Decoded pixels retain their original ratio without upscaling or extra frame padding, and user scroll intent prevents stale anchor restoration. A predecessor mounting between wheel steps cannot reverse the retained row even without a list resize.",
+            "name": "Image rows use available dimension metadata immediately. Legacy rows fit the frame to decoded dimensions and reuse owned geometry on remount. Active-scroll remounts preserve the last committed display frame until gesture settlement, including when decode has completed. Reveal and enable decoded photos only with their fitted frame. Already fitted photos stay visible through gestures. Input admits deferral before virtualizer movement. One cancelable quiet deadline settles it without idle polling. Decoded pixels retain their original ratio without upscaling or extra frame padding, and user scroll intent prevents stale anchor restoration. A predecessor mounting or publishing its measured size between wheel steps cannot reverse the retained row even without a list resize. Removing or remounting a decoded predecessor before its size is published and applying late size compensation must each preserve the settled offset before the next scroll event and yield to pending input. Fractional changes across loads and scroll stops cannot accumulate drift on the same stationary row.",
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
@@ -3606,7 +3779,7 @@
         "src/store/unreadBadge.test.ts",
         "src/lib/badgeSync.test.ts",
         "src/lib/unreadStorage.test.ts",
-        "src/lib/linkedReadReceipts.test.ts",
+        "src/lib/linkedDevices/readReceipts.test.ts",
         "src/features/chat/unreadSources.test.ts",
         "src/features/chat/Sidebar.test.ts",
         "src/features/chat/sidebar/ConversationRow.test.ts",
@@ -3734,6 +3907,7 @@
         ]
       },
       "escalation": [
+        "Keep exact timer tick checks in VoiceCaptureDialog.test.ts. Exercise late observations in the live browser, require elapsed recording time and compare both saved durations before restoring the original.",
         "Run e2e/voice-message.spec.ts and verify capture, audition and offline attachment playback with a microphone on target native desktop engines."
       ]
     },
@@ -3894,7 +4068,7 @@
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
           {
-            "name": "A stalled renderer retains one pull and one dirty wake; exact runtime/account/device scope rejects replaced replies.",
+            "name": "A stalled renderer retains one pull and one dirty wake. A paired focus and visibility activation requests one page. Independent durable arrivals still wake hidden renderers, and exact runtime/account/device scope rejects replaced replies.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
@@ -4127,6 +4301,22 @@
       "native": ["host"]
     },
     {
+      "id": "frontend-message-actions-acceptance",
+      "paths": [
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/MessageTranslationActions.tsx",
+        "frontend/src/features/chat/favorites/MessageCollection.tsx",
+        "frontend/src/features/chat/favorites/selection.ts"
+      ],
+      "browser": [
+        "e2e/media-scroll.spec.ts",
+        "e2e/portable-core.spec.ts",
+        "e2e/chat.spec.ts",
+        "e2e/minimum-window.spec.ts"
+      ]
+    },
+    {
       "id": "frontend-dialog-focus-acceptance",
       "paths": [
         "frontend/src/components/ui/dialog.tsx",
@@ -4180,6 +4370,19 @@
         "e2e/settings-categories.spec.ts"
       ],
       "native": ["host"]
+    },
+    {
+      "id": "frontend-follow-ups-acceptance",
+      "paths": [
+        "frontend/src/features/chat/Sidebar.tsx",
+        "frontend/src/features/chat/FollowUps.tsx",
+        "frontend/src/features/chat/useFollowUps.ts",
+        "frontend/src/features/chat/FollowUpList.tsx",
+        "frontend/src/lib/api/followUps.ts",
+        "src-tauri/src/owner_commands/search/follow_ups.rs",
+        "crates/mesh-talk-core/src/node/search.rs"
+      ],
+      "browser": ["e2e/chat.spec.ts", "e2e/sidebar-row-layout.spec.ts"]
     },
     {
       "id": "frontend-exact-search-acceptance",
@@ -4357,7 +4560,7 @@
     {
       "id": "frontend-stickers-acceptance",
       "paths": [
-        "frontend/src/features/chat/StickerPicker.tsx",
+        "frontend/src/features/chat/stickers/StickerPicker.tsx",
         "frontend/e2e/stickers.spec.ts"
       ],
       "browser": ["e2e/stickers.spec.ts"]
@@ -4369,7 +4572,7 @@
         "frontend/e2e/helpers/packs.ts",
         "frontend/e2e/helpers/session.ts",
         "frontend/src/store/packs.ts",
-        "frontend/src/lib/linkedAppearance.ts",
+        "frontend/src/lib/linkedDevices/appearance.ts",
         "frontend/src/lib/usePack.ts",
         "frontend/src/lib/usePack.test.ts"
       ],
@@ -4499,12 +4702,12 @@
         "frontend/src/lib/readDeadline.ts",
         "frontend/src/lib/readDeadline.test.ts",
         "frontend/src/lib/syncInvalidation.ts",
-        "frontend/src/lib/linkedContacts.ts",
-        "frontend/src/lib/linkedContacts.test.ts",
-        "frontend/src/lib/linkedAppearance.ts",
-        "frontend/src/lib/linkedAppearance.test.ts",
-        "frontend/src/lib/linkedPreferencePublisher.ts",
-        "frontend/src/lib/linkedPreferencePublisher.test.ts",
+        "frontend/src/lib/linkedDevices/contacts.ts",
+        "frontend/src/lib/linkedDevices/contacts.test.ts",
+        "frontend/src/lib/linkedDevices/appearance.ts",
+        "frontend/src/lib/linkedDevices/appearance.test.ts",
+        "frontend/src/lib/linkedDevices/preferencePublisher.ts",
+        "frontend/src/lib/linkedDevices/preferencePublisher.test.ts",
         "frontend/src/lib/events.ts",
         "frontend/src/lib/events.test.ts",
         "frontend/src/lib/types.ts",
@@ -4798,21 +5001,22 @@
     {
       "id": "frontend-call-media-acceptance",
       "paths": [
-        "frontend/src/store/groupVoice.lifecycle.test.ts",
-        "frontend/src/store/groupVoice.test.ts",
-        "frontend/src/store/groupVoice.ts",
-        "frontend/src/store/groupVoiceDistribution.test.ts",
-        "frontend/src/store/groupVoiceDistribution.ts",
-        "frontend/src/store/groupVoiceFanout.ts",
-        "frontend/src/store/groupVoiceFanout.test.ts",
-        "frontend/src/store/groupVoiceMediaRoute.ts",
-        "frontend/src/store/groupVoicePacket.ts",
-        "frontend/src/store/groupVoiceQuality.ts",
-        "frontend/src/store/groupVoiceTrackPacket.ts",
-        "frontend/src/store/groupAudioCodec.test.ts",
-        "frontend/src/store/groupAudioCodec.ts",
-        "frontend/src/store/groupAudioCodecSamples.ts",
-        "frontend/src/store/groupAudioCodecWorklet.js",
+        "frontend/src/store/groupVoice/groupVoice.lifecycle.test.ts",
+        "frontend/src/store/groupVoice/groupVoice.test.ts",
+        "frontend/src/store/groupVoice/index.ts",
+        "frontend/src/store/groupVoice/distribution.test.ts",
+        "frontend/src/store/groupVoice/distribution.ts",
+        "frontend/src/store/groupVoice/fanout.ts",
+        "frontend/src/store/groupVoice/fanout.test.ts",
+        "frontend/src/store/groupVoice/mediaRoute.ts",
+        "frontend/src/store/groupVoice/packet.ts",
+        "frontend/src/store/groupVoice/quality.ts",
+        "frontend/src/store/groupVoice/quality.test.ts",
+        "frontend/src/store/groupVoice/trackPacket.ts",
+        "frontend/src/store/groupVoice/audioCodec.test.ts",
+        "frontend/src/store/groupVoice/audioCodec.ts",
+        "frontend/src/store/groupVoice/audioCodecSamples.ts",
+        "frontend/src/store/groupVoice/groupAudioCodecWorklet.js",
         "frontend/e2e/group-voice-fanout.spec.ts",
         "frontend/e2e/helpers/group-fanout-network.ts",
         "frontend/e2e/helpers/group-fanout-renderer.ts",

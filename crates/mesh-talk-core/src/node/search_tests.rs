@@ -623,6 +623,23 @@ fn search_context_selects_exact_old_account_id_and_bounded_canonical_neighbors()
         message_id: Some(history[50].id),
     };
     let context = node.search_context(&reference).unwrap().unwrap();
+    let selected = node
+        .search_selected(&[
+            SearchReference::Account {
+                account_id: contact.clone(),
+                message_id: Some(history[88].id),
+            },
+            SearchReference::Account {
+                account_id: "e".repeat(32),
+                message_id: Some(history[50].id),
+            },
+            reference.clone(),
+        ])
+        .unwrap();
+    assert_eq!(selected[0].as_ref().unwrap().id, history[88].id);
+    assert!(selected[1].is_none());
+    assert_eq!(selected[2].as_ref().unwrap().id, history[50].id);
+    assert!(node.search_selected(&vec![reference.clone(); 21]).is_err());
     assert_eq!(context.newer_entries, 549);
     assert_eq!(context.messages.len(), 51);
     assert_eq!(
@@ -861,9 +878,19 @@ async fn search_context_channel_uses_canonical_exact_identity() {
             .collect::<Vec<_>>(),
         history.iter().map(|e| e.id).collect::<Vec<_>>()
     );
+    let selected = || {
+        node.search_selected(std::slice::from_ref(&reference))
+            .unwrap()
+            .pop()
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(selected().id, history[1].id);
     node.recall_channel(channel, history[1].id).await.unwrap();
     settle_channel_reads(&node, channel);
     assert!(node.search_context(&reference).unwrap().is_none());
+    let tombstone = selected();
+    assert!(tombstone.recalled && tombstone.text.is_empty() && tombstone.recalled_text.is_none());
     let window = node
         .channel_history_window(channel, history[1].id)
         .unwrap()
@@ -2058,8 +2085,50 @@ fn account_ever_history_preserves_verified_route_less_legacy_transcripts() {
 }
 
 #[test]
+fn account_ever_history_sparse_desktop_bounds_one_roster_observation() {
+    use crate::storage::database::observations::READ_GUARDS;
+    let dir = tempfile::tempdir().unwrap();
+    let node = recent_search_node(dir.path());
+    let candidates: Vec<_> = (0..83 * 128).map(|n| format!("{n:032x}")).collect();
+    let before = READ_GUARDS.get();
+    let found = node.contact_history_account_ids(&candidates).unwrap();
+    let guards = READ_GUARDS.get() - before;
+    assert!(found.is_empty());
+    assert_eq!(guards, 4, "two empty pages each validate their source");
+
+    // Commits after the empty observation must be visible on both pages.
+    let own = node.account_id();
+    let across_pages = [candidates[0].clone(), candidates.last().unwrap().clone()];
+    for account in &across_pages {
+        let message = DmEnvelope::new(
+            own.clone(),
+            account.clone(),
+            [8; 32],
+            MessageBody::new(b"recent".to_vec(), None).encode(),
+        );
+        node.sentlog
+            .lock()
+            .unwrap()
+            .record(
+                account_conversation_id(&own, account),
+                1,
+                1,
+                &message.encode(),
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        node.contact_history_account_ids(&candidates).unwrap(),
+        std::collections::HashSet::from(across_pages)
+    );
+}
+
+#[test]
 fn account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches() {
+    use super::super::queries::take_contact_history_keys;
     use crate::eventlog::{Author, event::EventId};
+    use crate::storage::work_summary::LAST_SITE;
+    use std::collections::HashSet;
     let dir = tempfile::tempdir().unwrap();
     let origins: Vec<_> = (0..64).map(|_| DeviceIdentity::generate()).collect();
     let (mut origin_log, _) = crate::storage::record_log::EncryptedRecordLog::<[u8; 32]>::open(
@@ -2114,6 +2183,8 @@ fn account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches(
         requested.push(format!("{index:032x}"));
     }
     let result = node.accounts_with_ever_history(&requested).unwrap();
+    let explicit = LAST_SITE.take().expect("explicit account history lookup");
+    assert_eq!(explicit.file(), file!());
     assert_eq!(result, std::collections::HashSet::from([positive.clone()]));
     node.cached_peer_snapshot().unwrap();
     node.received
@@ -2133,12 +2204,149 @@ fn account_ever_history_attributes_recovery_origins_in_bounded_metadata_batches(
         reopened.accounts_with_ever_history(&requested).unwrap(),
         std::collections::HashSet::from([positive.clone()])
     );
-    assert!(
-        reopened
-            .contact_history_account_ids(&[])
-            .unwrap()
-            .contains(&positive)
+    // One peer already has a durable account route, one is deleted, and the
+    // last is discoverable only through its cleared, offline legacy history.
+    let own = reopened.account_id();
+    let message = DmEnvelope::new(
+        own.clone(),
+        requested[0].clone(),
+        [8; 32],
+        MessageBody::new(b"account".to_vec(), None).encode(),
     );
+    reopened
+        .sentlog
+        .lock()
+        .unwrap()
+        .record(
+            account_conversation_id(&own, &requested[0]),
+            1,
+            1,
+            &message.encode(),
+        )
+        .unwrap();
+    let durable: HashSet<_> = reopened.known_account_ids().unwrap().into_iter().collect();
+    assert_eq!(durable, HashSet::from([requested[0].clone()]));
+    let mut deleted = HashSet::from([requested[1].clone()]);
+    take_contact_history_keys();
+    let legacy = reopened.contact_history_account_ids(&[]).unwrap();
+    let roster = LAST_SITE.take().expect("roster history lookup");
+    assert_eq!(roster.file(), file!());
+    assert_ne!(roster.line(), explicit.line());
+    assert_eq!(legacy, HashSet::from([positive.clone()]));
+    assert_eq!(take_contact_history_keys(), 3 * 65);
+    let additional = |deleted: &HashSet<String>| {
+        reopened
+            .additional_contact_history_account_ids(
+                requested[..2].iter().map(String::as_str),
+                &durable,
+                deleted,
+            )
+            .unwrap()
+    };
+    assert_eq!(additional(&deleted), legacy);
+    assert_eq!(take_contact_history_keys(), 65);
+    deleted.insert(positive.clone());
+    assert!(additional(&deleted).is_empty());
+    assert_eq!(take_contact_history_keys(), 0);
+    // The exclusions apply only to this observation, including for other hosts.
+    assert_eq!(reopened.contact_history_account_ids(&[]).unwrap(), legacy);
+    take_contact_history_keys();
+    reopened
+        .account_documents
+        .lock()
+        .unwrap()
+        .call_accounts
+        .extend(requested[..3].iter().cloned());
+    // Known and deleted accounts stay excluded even with call history.
+    assert!(additional(&deleted).is_empty());
+    deleted.remove(&positive);
+    let calls = reopened
+        .additional_contact_history_account_ids(
+            requested[..3].iter().map(String::as_str),
+            &durable,
+            &deleted,
+        )
+        .unwrap();
+    assert_eq!(calls, legacy);
+    assert_eq!(
+        take_contact_history_keys(),
+        0,
+        "no canonical or legacy probes for calls"
+    );
+    assert_eq!(
+        reopened
+            .accounts_with_ever_history(&requested[..3])
+            .unwrap(),
+        requested[..3]
+            .iter()
+            .cloned()
+            .collect::<std::collections::HashSet<_>>()
+    );
+    assert_eq!(take_contact_history_keys(), 0);
+    reopened
+        .account_documents
+        .lock()
+        .unwrap()
+        .call_accounts
+        .clear();
+    assert_eq!(additional(&deleted), legacy);
+    assert_eq!(
+        take_contact_history_keys(),
+        65,
+        "call evidence is observation-local"
+    );
+    // Clearing calls removes only the call-only account. The sent message
+    // and the recovered legacy transcript both still establish history.
+    assert_eq!(
+        reopened
+            .accounts_with_ever_history(&requested[..3])
+            .unwrap(),
+        HashSet::from([requested[0].clone(), positive])
+    );
+    assert!(take_contact_history_keys() >= 3);
+
+    // One cleared legacy conversation among 162 peers and 65 local authors.
+    // No canonical candidates: this isolates the offline device-pair expansion.
+    use crate::storage::database::observations::READ_GUARDS;
+    for _ in 3..162 {
+        let peer = DeviceIdentity::generate();
+        let account = crate::identity::account::Account::generate();
+        assert!(
+            reopened
+                .roster
+                .lock()
+                .unwrap()
+                .update(
+                    &Announce::new_with_account(&peer, &account, "Sparse", 1),
+                    IpAddr::V4(Ipv4Addr::LOCALHOST),
+                    &reopened.user_id(),
+                )
+                .accepted()
+        );
+    }
+    let before = READ_GUARDS.get();
+    assert_eq!(reopened.contact_history_account_ids(&[]).unwrap(), legacy);
+    let guards = READ_GUARDS.get() - before;
+    assert_eq!(guards, 3, "sample, exact confirmation, source validation");
+    assert_eq!(LAST_SITE.take().unwrap().file(), file!());
+    // An incomplete prefix set must never hide the cleared legacy match.
+    reopened.storage.database().transaction(|c| {
+        let mut put = c.prepare(
+            "INSERT INTO transcript_conversations(kind,conversation,record_count,body_bytes,revision) VALUES(?1,?2,0,0,1)"
+        )?;
+        for i in 1..=128u8 {
+            put.execute(rusqlite::params![super::super::transcript_repository::SENT, &[i; 32]])?;
+        }
+        Ok(())
+    }).unwrap();
+    take_contact_history_keys();
+    let before = READ_GUARDS.get();
+    assert_eq!(reopened.contact_history_account_ids(&[]).unwrap(), legacy);
+    assert_eq!(
+        READ_GUARDS.get() - before,
+        1 + (162_usize * 65).div_ceil(128)
+    );
+    assert_eq!(take_contact_history_keys(), 162 * 65);
 }
 
 fn configure_ever_history_privacy(node: &Node, directory: &std::path::Path) {

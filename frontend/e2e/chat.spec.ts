@@ -523,17 +523,27 @@ test.describe("Mesh-Talk UI flow", () => {
       window.getSelection()!.setBaseAndExtent(leaf, 0, leaf, 3);
     });
     await menuTarget.press("Shift+F10");
-    await page.getByTestId("msg-copy-selection").click({ timeout: 5000 });
+    const menu = page.getByTestId("message-context-menu");
+    await expect(menu.getByRole("menuitem", { name: /^Copy/ })).toHaveCount(1);
+    await page.getByTestId("msg-copy").click({ timeout: 5000 });
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       "hey",
     );
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
     // Right-click the bubble → our custom in-app menu opens (not the browser menu).
     await firstBubble
       .getByText("hey, welcome to the mesh")
       .click({ button: "right" });
     await expect(page.getByTestId("message-context-menu")).toBeVisible();
     const copy = page.getByTestId("msg-copy");
-    await expect(copy).toBeVisible();
+    await expect(copy).toHaveText("Copy");
+    await expect(menu.getByRole("menuitem", { name: /^Copy/ })).toHaveCount(1);
+    await expect(
+      menu.locator('[data-testid="msg-reply"] .lucide-corner-up-left'),
+    ).toBeVisible();
+    await expect(
+      menu.locator('[data-testid="msg-forward"] .lucide-corner-up-right'),
+    ).toBeVisible();
     await expect(page.getByTestId("msg-reply")).toBeVisible();
     await expect(page.getByTestId("msg-react")).toBeVisible();
 
@@ -570,6 +580,65 @@ test.describe("Mesh-Talk UI flow", () => {
     await expect(page.getByTestId("mention-popover")).toBeVisible();
     await page.getByTestId("mention-option-carol").click();
     await expect(box).toHaveValue("@carol ");
+  });
+
+  test("follow-ups keep the draft, open the original across chats and support reply, completion and undo", async ({
+    page,
+  }) => {
+    await enterChat(page);
+    await openBobDm(page);
+    const message = page
+      .getByRole("log")
+      .getByTestId("message-bubble")
+      .filter({ hasText: "hey, welcome to the mesh" });
+    const flag = message.getByTestId("message-flag");
+    const toggle = page.getByTestId("follow-ups-toggle");
+    const composer = page.getByTestId("composer-input");
+    await expect(toggle).toHaveCount(0);
+    await composer.fill("unfinished thought");
+    await message.hover();
+    await flag.click();
+    await expect(flag).toHaveAttribute("aria-pressed", "true");
+    await expect(toggle).toHaveAccessibleName("Follow-ups");
+    await expect(toggle).toHaveText("");
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue("unfinished thought");
+    await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
+    await expect(
+      page.getByRole("log").getByText("channel kickoff"),
+    ).toBeVisible();
+    await toggle.click();
+    const item = page.getByTestId("follow-up-open");
+    await expect(item).toContainText("hey, welcome to the mesh");
+    await expectMessageHighlight(page, "65".padStart(64, "0"), () =>
+      item.click(),
+    );
+    await expect(item).toHaveAttribute("aria-current", "true");
+    await expect(composer).toHaveValue("unfinished thought");
+    await message.hover();
+    await message.getByTestId("message-reply").click();
+    await expect(page.getByTestId("composer-reply-banner")).toContainText(
+      "hey, welcome to the mesh",
+    );
+    await page.getByTestId("follow-up-done").click();
+    await expect(item).toHaveCount(0);
+    await expect(toggle).toHaveCount(0);
+    await expect(page.getByTestId("conversation-nav")).toBeVisible();
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await toggle.click();
+    await expect(item).toContainText("hey, welcome to the mesh");
+    await expect(flag).toHaveAttribute("aria-pressed", "true");
+    // The row spans the log. Only the bubble owns the context menu.
+    await message.locator("[data-context-menu]").click({ button: "right" });
+    const menu = page.getByTestId("message-context-menu");
+    await expect(menu).toBeVisible();
+    const done = menu.getByTestId("msg-flag");
+    await expect(done).toHaveAccessibleName("Mark as done");
+    await done.click();
+    await expect(item).toHaveCount(0);
+    await expect(toggle).toHaveCount(0);
+    await expect(message).toBeVisible();
   });
 
   test("reply-to shows the banner and the parent snippet", async ({ page }) => {
@@ -1063,6 +1132,7 @@ test.describe("Mesh-Talk UI flow", () => {
     await enterChat(page);
     await page.getByTestId("sidebar-overflow").click();
     await page.getByTestId("sidebar-action-link").click();
+    await page.locator("#link-view-computer").click();
     await expect(page.getByTestId("link-device-dialog")).toBeVisible();
     const linking = page.getByTestId("link-device-dialog");
     await expect(

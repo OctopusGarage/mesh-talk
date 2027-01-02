@@ -14,6 +14,7 @@ function copyVersionInputs(root) {
   for (const file of [
     "Cargo.toml",
     "Cargo.lock",
+    "fuzz/Cargo.lock",
     "package.json",
     "package-lock.json",
     "frontend/package.json",
@@ -234,6 +235,27 @@ test("Nightly treats unsuccessful completed checks as pending while waiting for 
     assert.equal(run.reads(), 2);
     assert.deepEqual(run.sleeps, [10]);
   }
+});
+
+test("Nightly does not reserve a second wait window for an already stale main failure", async () => {
+  const failed = { ...provenance.runs[0], conclusion: "failure", updated_at: new Date(-20).toISOString() };
+  const withRuns = (...runs) => ({ ...successState, runs: [...runs, ...provenance.runs.slice(1)] });
+  const stale = checkWait([withRuns(failed)]);
+  await assert.rejects(stale.result, /source workflow.*failure/);
+  assert.deepEqual(stale.sleeps, []);
+  for (const update of [
+    { updated_at: new Date(-5).toISOString() },
+    { updated_at: undefined },
+    { updated_at: "invalid" },
+    { status: "in_progress", conclusion: null, run_attempt: 2 },
+  ]) {
+    const recovering = checkWait([withRuns({ ...failed, ...update }), successState]);
+    await recovering.result;
+    assert.deepEqual(recovering.sleeps, [10]);
+  }
+  const newer = checkWait([withRuns(failed, { ...provenance.runs[0], id: 999 })]);
+  await newer.result;
+  assert.deepEqual(newer.sleeps, []);
 });
 
 test("Nightly never retries scanning alerts or API errors and refreshes alerts while waiting", async () => {

@@ -2,6 +2,7 @@
 use super::*;
 use crate::node::relay_call;
 mod conditional;
+mod live;
 mod reusable;
 use crate::{
     node::session::{
@@ -159,6 +160,8 @@ pub struct IndexedRelayEndpoint {
     directory: Option<FederationDirectory>,
     trust: Option<IndexedRelayTrust>,
     budget: RemoteHaveBudget,
+    live_permits: Arc<tokio::sync::Semaphore>,
+    live_routes: Arc<Mutex<live::path::Routes>>,
     watch_permits: Arc<tokio::sync::Semaphore>,
     call_routes: Arc<Mutex<CallRoutes>>,
     call_forwards: Arc<tokio::sync::Semaphore>,
@@ -205,6 +208,8 @@ impl IndexedRelayEndpoint {
             directory,
             trust,
             budget: RemoteHaveBudget::default(),
+            live_permits: Arc::new(tokio::sync::Semaphore::new(2)),
+            live_routes: Default::default(),
             watch_permits: Arc::new(tokio::sync::Semaphore::new(64)),
             call_routes: Default::default(),
             call_forwards: Arc::new(tokio::sync::Semaphore::new(8)),
@@ -276,6 +281,10 @@ impl IndexedRelayEndpoint {
     fn note_call_route(&self, office: &PublicIdentity, addr: SocketAddr) {
         let now = Instant::now();
         let key = (office.ed25519_pub, office.x25519_pub);
+        self.live_routes
+            .lock()
+            .expect("live routes")
+            .verified(key, addr);
         let mut routes = self.call_routes.lock().expect("call route lock");
         if routes.len() >= 256 {
             routes.retain(|_, (_, until)| *until > now);
@@ -406,7 +415,8 @@ impl IndexedRelayEndpoint {
             .state
             .inventory_view_at(unix_now())
             .map_err(IndexedRelayError::from)?;
-        self.send_selected_inventory(channel, &lease, &view, conditional)
+        let appended = self
+            .send_selected_inventory(channel, &lease, &view, conditional)
             .await?;
         receive_selected_inventory(channel, &lease, conditional)
             .await
@@ -419,7 +429,7 @@ impl IndexedRelayEndpoint {
                     error
                 }
             })?;
-        self.correct_origins(&lease).await?;
+        let retiring = self.correct_origins(&lease).await?;
         receive_presence_pages(channel, self.directory(), limit, routed, origins).await?;
         self.office
             .state
@@ -451,6 +461,15 @@ impl IndexedRelayEndpoint {
             // the absolute exchange deadline/cancellation can interrupt a scan.
             tokio::task::yield_now().await;
         }
+        // The local inventory omits a retiring mailbox. The same key in
+        // the peer's inventory is a real mismatch, but requesting it would
+        // abort the entire session. Keep it in the comparison budget and
+        // out of this round's requests. Normal refresh retries after cleanup.
+        let equal = ids.is_empty() && !appended;
+        let full = ids.len() == MAX_MAILBOXES_PER_EXCHANGE;
+        if let Some(id) = retiring {
+            ids.retain(|candidate| *candidate != id);
+        }
         let store = Mutex::new(IndexedFederationStore::new(&self.office, lease));
         let expedited = self
             .office
@@ -479,16 +498,25 @@ impl IndexedRelayEndpoint {
             slowest = slowest.max(started.elapsed());
         }
         if let Some(proof) = conditional {
-            self.finish_conditional_client(channel, proof, ids.is_empty())
+            self.finish_conditional_client(channel, proof, equal)
                 .await?;
+        }
+        // Preserve the existing paced continuation for a full selection
+        // even when one key was skipped. A historical digest also needs it.
+        if let Some(batch) = budget {
+            batch.deferred |= appended || (full && completed < MAX_MAILBOXES_PER_EXCHANGE);
         }
         // `owner` remains live through every round and transport await. A cloned
         // store/view/lease cannot extend this authority after return/cancellation.
         drop(owner);
         Ok(completed)
     }
-    async fn correct_origins(&self, lease: &SessionLease) -> Result<(), IndexedRelayError> {
+    async fn correct_origins(
+        &self,
+        lease: &SessionLease,
+    ) -> Result<Option<ConversationId>, IndexedRelayError> {
         let mut after = None;
+        let mut retiring = None;
         loop {
             let step = self
                 .office
@@ -496,20 +524,22 @@ impl IndexedRelayEndpoint {
                 .correct_known_origins_at(lease, after.as_ref(), 512, unix_now())
                 .map_err(IndexedRelayError::from)?;
             log::trace!("relay origin correction examined {} keys", step.examined);
+            retiring = step.retiring.or(retiring);
             after = step.after;
             if after.is_none() {
-                return Ok(());
+                return Ok(retiring);
             }
             tokio::task::yield_now().await;
         }
     }
+    /// Returns whether the full inventory used a pre-append digest.
     async fn send_selected_inventory<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         channel: &mut SecureChannel<IO>,
         lease: &SessionLease,
         view: &InventoryView,
         proof: Option<&ProofContext>,
-    ) -> Result<(), IndexedRelayError> {
+    ) -> Result<bool, IndexedRelayError> {
         if let Some(proof) = proof
             && let Some(ids) = &proof.subset
         {
@@ -521,7 +551,7 @@ impl IndexedRelayEndpoint {
                     .state
                     .selected_inventory_subset_at(view, lease, ids, unix_now())?;
             send_frame(channel, &encode_page(&entries, true)?).await?;
-            return Ok(());
+            return Ok(false);
         }
         self.send_inventory(channel, lease, view).await
     }
@@ -533,8 +563,9 @@ impl IndexedRelayEndpoint {
         channel: &mut SecureChannel<IO>,
         lease: &SessionLease,
         view: &InventoryView,
-    ) -> Result<(), IndexedRelayError> {
+    ) -> Result<bool, IndexedRelayError> {
         let mut after = None;
+        let mut appended = false;
         let mut done = false;
         let mut frame = Vec::with_capacity(IDS_PER_PAGE);
         loop {
@@ -551,6 +582,7 @@ impl IndexedRelayEndpoint {
                     )
                     .map_err(IndexedRelayError::from)?;
                 log::trace!("relay inventory examined {} keys", page.examined);
+                appended |= page.appended;
                 frame.extend(page.entries);
                 after = page.after;
                 done = after.is_none();
@@ -569,6 +601,7 @@ impl IndexedRelayEndpoint {
                         unix_now(),
                     )
                     .map_err(IndexedRelayError::from)?;
+                appended |= page.appended;
                 next = page.entries;
                 after = page.after;
                 done = after.is_none();
@@ -582,7 +615,7 @@ impl IndexedRelayEndpoint {
                 .map_err(IndexedRelayError::from)?;
             send_frame(channel, &bytes).await?;
             if last {
-                return Ok(());
+                return Ok(appended);
             }
             frame = next;
         }
@@ -660,6 +693,7 @@ impl IndexedRelayEndpoint {
             if !is_inventory_request(&first)
                 && first != REQUEST_V5
                 && first != REQUEST_V6
+                && live::Destination::decode(&first).is_none()
                 && !relay_call::is_forward(&first)
             {
                 return Err("expected authorized federation inventory request".into());
@@ -716,7 +750,11 @@ impl IndexedRelayEndpoint {
             send_frame(&mut channel, &reply).await?;
             return Ok(());
         }
-        if is_inventory_request(&first) || first == REQUEST_V5 || first == REQUEST_V6 {
+        if is_inventory_request(&first)
+            || first == REQUEST_V5
+            || first == REQUEST_V6
+            || live::Destination::decode(&first).is_some()
+        {
             if !network_authorized
                 && !matches!(&self.trust, Some(IndexedRelayTrust::Pinned(pins)) if pins.contains(&channel.peer_identity().user_id()))
             {
@@ -724,6 +762,14 @@ impl IndexedRelayEndpoint {
                     send_frame(&mut channel, conditional::DENIED).await?;
                 }
                 return Err("federation peer is not authorized".into());
+            }
+            if let Some(destination) = live::Destination::decode(&first) {
+                return tokio::time::timeout_at(
+                    deadline.min(tokio::time::Instant::now() + Duration::from_secs(3)),
+                    self.serve_live_mail(&mut channel, origin_signer, destination),
+                )
+                .await
+                .map_err(|_| "live federation deadline exceeded")?;
             }
             if first == REQUEST_V6 {
                 return self.serve_reusing(&mut channel, started).await;
@@ -825,13 +871,14 @@ impl IndexedRelayEndpoint {
         let (limit, routed, origins) = inventory_presence_profile(request);
         receive_presence_pages(channel, self.directory(), limit, routed, origins).await?;
         receive_selected_inventory(channel, &lease, conditional).await?;
-        self.correct_origins(&lease).await?;
+        let retiring = self.correct_origins(&lease).await?;
         let view = self
             .office
             .state
             .inventory_view_at(unix_now())
             .map_err(IndexedRelayError::from)?;
-        self.send_selected_inventory(channel, &lease, &view, conditional)
+        let appended = self
+            .send_selected_inventory(channel, &lease, &view, conditional)
             .await?;
         send_presence_pages(channel, self.directory(), limit, routed, origins).await?;
         let store = Mutex::new(IndexedFederationStore::new(&self.office, lease));
@@ -845,7 +892,7 @@ impl IndexedRelayEndpoint {
                         proof,
                         &view,
                         &owner.lease(),
-                        claimed_equal,
+                        claimed_equal && !appended && retiring.is_none(),
                     )
                     .await?;
                     drop(owner);

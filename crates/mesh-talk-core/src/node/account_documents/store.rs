@@ -2,11 +2,12 @@ use super::*;
 use crate::{
     eventlog::{EventId, LogError, event::ConversationId},
     identity::device::PublicIdentity,
-    node::media_store::{LocatorPage, MediaStore, PRESENCE_BATCH},
+    node::media_store::{LocatorPage, MediaStamp, MediaStore, PRESENCE_BATCH},
     storage::record_log::EncryptedRecordLog,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
+    ops::Bound,
     path::Path,
 };
 #[derive(Deserialize)]
@@ -191,13 +192,22 @@ thread_local! {
 }
 
 // Caller scheduling qualification only: no payload, permission or custody.
-// Direct get() always reads and verifies durable bytes. Hits never renew expiry.
+// Direct get() always reads and verifies durable bytes. A matching file
+// observation cannot renew the deadline for a complete integrity check.
 struct OperationPublication {
     meta: AccountDocumentMeta,
     projection: [u8; 32],
     input: Option<[u8; 32]>,
     repair_at: std::time::Instant,
+    checked_file: Option<CheckedOperationFile>,
 }
+
+struct CheckedOperationFile {
+    stamp: MediaStamp,
+    verify_at: std::time::Instant,
+}
+
+const OPERATION_BODY_CHECK: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 const MAX_OPERATION_PUBLICATIONS: usize = 128;
 const OPERATION_PUBLICATION_REPAIR: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
@@ -208,6 +218,8 @@ pub(in crate::node) struct AccountDocumentStore {
     intrinsic_cache_bytes: usize,
     #[cfg(test)]
     body_reads: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    buffered_bytes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     pub(super) inventory_body_validations: usize,
     file: EncryptedRecordLog<Vec<u8>>,
@@ -246,6 +258,90 @@ fn metadata_hash(meta: &AccountDocumentMeta) -> [u8; 32] {
 fn corrupt() -> LogError {
     LogError::CorruptFile("invalid account document storage".into())
 }
+/// Narrow common recovery reads to one contiguous key variant. These empty
+/// fields are ordering sentinels only. Never persist or transmit them.
+/// GroupControl and DeviceHostname each span disjoint variants and still need
+/// the full suffix, as does a caller resuming from a foreign key.
+fn exchange_bounds(
+    domain: AccountDocumentDomain,
+    after: Option<&AccountDocumentKey>,
+) -> (Bound<AccountDocumentKey>, Bound<AccountDocumentKey>) {
+    use AccountDocumentDomain as Domain;
+    use AccountDocumentKey as Key;
+    use std::ops::Bound::{Excluded, Included, Unbounded};
+    let suffix = || (after.cloned().map_or(Unbounded, Excluded), Unbounded);
+    if after.is_some_and(|key| key.domain() != domain) {
+        return suffix();
+    }
+    if domain == Domain::DeviceInfo {
+        return (
+            after.cloned().map_or_else(
+                || {
+                    Included(Key::DeviceInfo {
+                        device_id: String::new(),
+                    })
+                },
+                Excluded,
+            ),
+            Unbounded,
+        );
+    }
+    let conversation = || DocumentConversation::Account(String::new());
+    let receipts = || Key::ReadReceipt {
+        conversation: conversation(),
+        message_id: String::new(),
+    };
+    let packs = || Key::CustomizationPack {
+        pack_id: String::new(),
+    };
+    let avatars = || Key::AvatarOverride {
+        target: conversation(),
+    };
+    let (first, next) = match domain {
+        Domain::Draft => (
+            Key::Draft {
+                conversation: conversation(),
+            },
+            receipts(),
+        ),
+        Domain::ReadReceipt => (receipts(), packs()),
+        Domain::CustomizationPack => (packs(), avatars()),
+        Domain::AvatarOverride => (
+            avatars(),
+            Key::DmReaction {
+                peer_account: String::new(),
+                target: String::new(),
+                actor_account: String::new(),
+                emoji: String::new(),
+            },
+        ),
+        Domain::GroupInventory => (
+            Key::GroupInventory {
+                channel: String::new(),
+                source_device: String::new(),
+            },
+            Key::DeviceHostname {
+                device_id: String::new(),
+            },
+        ),
+        Domain::PublicProfile => (
+            Key::PublicProfile {
+                account: String::new(),
+                source_device: String::new(),
+            },
+            Key::GroupActivity {
+                channel: String::new(),
+                source_device: String::new(),
+            },
+        ),
+        _ => return suffix(),
+    };
+    (
+        after.cloned().map_or(Included(first), Excluded),
+        Excluded(next),
+    )
+}
+
 fn scope_contains(
     key: &AccountDocumentKey,
     domain: AccountDocumentDomain,
@@ -364,6 +460,8 @@ impl AccountDocumentStore {
             inventory_body_validations: 0,
             #[cfg(test)]
             body_reads: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            buffered_bytes: std::sync::atomic::AtomicUsize::new(0),
             file,
             media,
             current: BTreeMap::new(),
@@ -470,6 +568,10 @@ impl AccountDocumentStore {
             .map_err(LogError::Io)
     }
     #[cfg(test)]
+    pub(super) fn operation_file_for_test(&self, hash: [u8; 32]) -> std::path::PathBuf {
+        self.media.path(ConversationId::new(hash)).unwrap()
+    }
+    #[cfg(test)]
     pub(super) fn remove_blob_for_test(&self, hash: [u8; 32]) {
         self.media.remove(ConversationId::new(hash)).unwrap();
     }
@@ -498,14 +600,80 @@ impl AccountDocumentStore {
             self.operation_publications.remove(&meta.key);
             return false;
         }
-        self.operation_publications
-            .get(&meta.key)
-            .is_some_and(|entry| {
-                entry.meta == *meta
-                    && entry.projection == projection
-                    && std::time::Instant::now() < entry.repair_at
-            })
+        let Some(entry) = self.operation_publications.get_mut(&meta.key) else {
+            return false;
+        };
+        if entry.meta != *meta || entry.projection != projection {
+            return false;
+        }
+        let now = std::time::Instant::now();
+        if now < entry.repair_at {
+            return true;
+        }
+        if let Some(file) = &entry.checked_file
+            && now < file.verify_at
+            && self
+                .media
+                .publication_stamp(ConversationId::new(meta.content_hash))
+                .as_ref()
+                == Some(&file.stamp)
+        {
+            entry.repair_at = (now + OPERATION_PUBLICATION_REPAIR).min(file.verify_at);
+            return true;
+        }
+        // A failed read or repair cannot revive the previous observation.
+        entry.checked_file = None;
+        false
     }
+
+    /// Called after materializing the live projection. Only a previously
+    /// verified, identical head can skip parsing on a due full read. Its
+    /// entire durable blob must still pass authentication, length and hash.
+    pub(super) fn operation_head_matches(
+        &mut self,
+        meta: Option<&AccountDocumentMeta>,
+        projection: [u8; 32],
+        verified: Option<[u8; 32]>,
+        decode_projection: impl FnOnce(AccountDocument) -> Option<[u8; 32]>,
+    ) -> bool {
+        let Some(meta) = meta else { return false };
+        if self.operation_publication_unchanged(Some(meta), projection, verified) {
+            return true;
+        }
+
+        // Missing verification and tombstones retire the entry in the check
+        // above. A cold or replaced head must establish its projection first.
+        let known = self
+            .operation_publications
+            .get(&meta.key)
+            .is_some_and(|entry| entry.meta == *meta && entry.projection == projection);
+        if !known {
+            if self
+                .get(&meta.key)
+                .ok()
+                .flatten()
+                .and_then(decode_projection)
+                != Some(projection)
+            {
+                return false;
+            }
+            self.remember_operation_publication(meta.clone(), projection);
+            return true;
+        }
+
+        let before = if matches!(meta.key, AccountDocumentKey::GroupOperation { .. }) {
+            self.media
+                .publication_stamp(ConversationId::new(meta.content_hash))
+        } else {
+            None
+        };
+        if self.check_document_content(meta, None, None).is_err() {
+            return false;
+        }
+        self.remember_checked_operation(meta, projection, before);
+        true
+    }
+
     pub(super) fn operation_publication_input_unchanged(
         &mut self,
         meta: Option<&AccountDocumentMeta>,
@@ -562,13 +730,62 @@ impl AccountDocumentStore {
                 projection,
                 input: None,
                 repair_at: std::time::Instant::now() + OPERATION_PUBLICATION_REPAIR,
+                checked_file: None,
             },
         );
     }
+
+    /// Only a successful read of an unchanged own frame gets here. Require
+    /// the same locator and regular file on both sides of that verified read.
+    fn remember_checked_operation(
+        &mut self,
+        meta: &AccountDocumentMeta,
+        projection: [u8; 32],
+        before: Option<MediaStamp>,
+    ) {
+        self.remember_operation_publication(meta.clone(), projection);
+        if let Some(stamp) = before
+            && self
+                .media
+                .publication_stamp(ConversationId::new(meta.content_hash))
+                .as_ref()
+                == Some(&stamp)
+            && let Some(entry) = self.operation_publications.get_mut(&meta.key)
+        {
+            entry.checked_file = Some(CheckedOperationFile {
+                stamp,
+                verify_at: std::time::Instant::now() + OPERATION_BODY_CHECK,
+            });
+        }
+    }
+
     #[cfg(test)]
-    pub(super) fn expire_operation_publications_for_test(&mut self) {
+    pub(super) fn operation_body_deadline_for_test(
+        &self,
+        key: &AccountDocumentKey,
+    ) -> Option<std::time::Instant> {
+        Some(
+            self.operation_publications
+                .get(key)?
+                .checked_file
+                .as_ref()?
+                .verify_at,
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn due_operation_file_checks_for_test(&mut self) {
         for entry in self.operation_publications.values_mut() {
             entry.repair_at = std::time::Instant::now();
+        }
+    }
+    #[cfg(test)]
+    pub(super) fn expire_operation_publications_for_test(&mut self) {
+        self.due_operation_file_checks_for_test();
+        for entry in self.operation_publications.values_mut() {
+            if let Some(file) = entry.checked_file.as_mut() {
+                file.verify_at = entry.repair_at;
+            }
         }
     }
     pub(super) fn note_versions(&self, note_id: &str) -> Vec<DocumentVersion> {
@@ -586,6 +803,14 @@ impl AccountDocumentStore {
     }
     pub(super) fn meta(&self, key: &AccountDocumentKey) -> Option<AccountDocumentMeta> {
         self.current.get(key).cloned()
+    }
+    /// Recheck a local publication under the store lock. The caller must have
+    /// read or committed its bytes in this turn. Metadata alone cannot prove them.
+    pub(super) fn inventory_still_current(&self, meta: &AccountDocumentMeta) -> bool {
+        matches!(meta.key, AccountDocumentKey::GroupInventory { .. })
+            && !meta.tombstone
+            && self.current.get(&meta.key) == Some(meta)
+            && !self.incomplete.contains(&meta.key)
     }
     // Grant payloads are certified at merge. Listing needs only current signed
     // heads, including phones enrolled on another desktop.
@@ -741,15 +966,18 @@ impl AccountDocumentStore {
         include_legacy: bool,
         include_personal: bool,
     ) -> impl Iterator<Item = &'a AccountDocumentMeta> {
-        self.current.values().filter(move |meta| {
-            scope_contains(
-                &meta.key,
-                domain,
-                include_operations,
-                include_legacy,
-                include_personal,
-            ) && after.is_none_or(|after| &meta.key > after)
-        })
+        self.current
+            .range(exchange_bounds(domain, after))
+            .map(|(_, meta)| meta)
+            .filter(move |meta| {
+                scope_contains(
+                    &meta.key,
+                    domain,
+                    include_operations,
+                    include_legacy,
+                    include_personal,
+                )
+            })
     }
 
     /// A matching access-only digest makes these role rows redundant, not
@@ -776,6 +1004,9 @@ impl AccountDocumentStore {
         .cloned()
         .collect()
     }
+    pub(super) fn has_device_info(&self) -> bool {
+        self.counts[AccountDocumentDomain::DeviceInfo as usize] != 0
+    }
     pub(super) fn has_private_notes(&self) -> bool {
         self.counts[AccountDocumentDomain::PrivateNote as usize] != 0
     }
@@ -783,7 +1014,12 @@ impl AccountDocumentStore {
         self.counts[AccountDocumentDomain::RecallAgreement as usize] != 0
     }
     pub(super) fn digest(&self, domain: AccountDocumentDomain) -> [u8; 32] {
-        if self.incomplete.iter().any(|key| key.domain() == domain) {
+        if !self.incomplete.is_empty()
+            && self
+                .incomplete
+                .range(exchange_bounds(domain, None))
+                .any(|key| key.domain() == domain)
+        {
             return [0; 32];
         }
         let index = domain as usize;
@@ -886,13 +1122,17 @@ impl AccountDocumentStore {
         };
         self.current.range(start..).take_while(|(key, _)| matches!(key, AccountDocumentKey::GroupInventory { channel: id, .. } if id == channel)).take(MAX_REFERENCE_KEYS).map(|(_, meta)| meta.clone()).collect()
     }
-    pub(super) fn inventory_rows(&self) -> Vec<AccountDocumentMeta> {
-        self.current
-            .values()
-            .filter(|m| m.key.domain() == AccountDocumentDomain::GroupInventory)
-            .take(MAX_REFERENCE_KEYS)
-            .cloned()
-            .collect()
+    // Listing and recovery use the same ordered range. Borrow candidates
+    // so a physical local group can be excluded before cloning metadata.
+    pub(super) fn inventory_rows(&self) -> impl Iterator<Item = &AccountDocumentMeta> {
+        self.exchange_rows(
+            AccountDocumentDomain::GroupInventory,
+            None,
+            false,
+            false,
+            false,
+        )
+        .take(MAX_REFERENCE_KEYS)
     }
     pub(super) fn group_control_rows(&self, channel: &str) -> Vec<AccountDocumentMeta> {
         let start = AccountDocumentKey::GroupControl {
@@ -1129,6 +1369,12 @@ impl AccountDocumentStore {
         self.body_reads.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    #[cfg(test)]
+    pub(super) fn buffered_document_bytes(&self) -> usize {
+        self.buffered_bytes
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     #[cfg(feature = "fast-test-kdf")]
     pub(super) fn inventory_body_read_count(&self) -> usize {
         INVENTORY_BODY_READS.with(|reads| reads.get())
@@ -1196,10 +1442,34 @@ impl AccountDocumentStore {
         &self,
         key: &AccountDocumentKey,
     ) -> Result<Option<AccountDocument>, LogError> {
+        self.get_with_locators(key, None)
+    }
+
+    /// Hints for one display row only. Each read below still selects the live
+    /// key. A replacement with a different hash cannot use the old locator.
+    pub(in crate::node) fn custody_locators(
+        &self,
+        observations: &[AccountDocumentMeta],
+    ) -> Option<LocatorPage> {
+        debug_assert!(observations.len() <= PRESENCE_BATCH);
+        let files: Vec<_> = observations
+            .iter()
+            .filter(|meta| !meta.tombstone && meta.content_len != 0)
+            .map(|meta| ConversationId::new(meta.content_hash))
+            .collect();
+        self.media.unique_locators(&files)
+    }
+
+    #[track_caller]
+    pub(super) fn get_with_locators(
+        &self,
+        key: &AccountDocumentKey,
+        page: Option<&LocatorPage>,
+    ) -> Result<Option<AccountDocument>, LogError> {
         let Some(meta) = self.current.get(key).filter(|m| !m.tombstone) else {
             return Ok(None);
         };
-        self.read_document(meta, None).map(Some)
+        self.read_document(meta, page).map(Some)
     }
 
     #[track_caller]
@@ -1208,32 +1478,55 @@ impl AccountDocumentStore {
         meta: &AccountDocumentMeta,
         page: Option<&LocatorPage>,
     ) -> Result<AccountDocument, LogError> {
-        let payload = if meta.content_len == 0 {
-            Vec::new()
-        } else {
-            struct Bounded {
-                bytes: zeroize::Zeroizing<Vec<u8>>,
-                limit: usize,
-            }
-            impl std::io::Write for Bounded {
-                fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                    if self.bytes.len() + bytes.len() > self.limit {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            "oversized account document blob",
-                        ));
-                    }
-                    self.bytes.extend_from_slice(bytes);
-                    Ok(bytes.len())
+        let mut bytes = zeroize::Zeroizing::new(Vec::new());
+        self.check_document_content(meta, page, Some(&mut bytes))?;
+        #[cfg(test)]
+        self.buffered_bytes
+            .fetch_add(bytes.len(), std::sync::atomic::Ordering::Relaxed);
+        Ok(AccountDocument {
+            meta: meta.clone(),
+            payload: std::mem::take(&mut *bytes),
+        })
+    }
+
+    /// Both forms validate the entire selected blob, including the final EOF.
+    /// Verification alone retains no payload across media chunks.
+    #[track_caller]
+    fn check_document_content(
+        &self,
+        meta: &AccountDocumentMeta,
+        page: Option<&LocatorPage>,
+        bytes: Option<&mut Vec<u8>>,
+    ) -> Result<(), LogError> {
+        struct Bounded<'a> {
+            bytes: Option<&'a mut Vec<u8>>,
+            remaining: usize,
+            hash: Sha256,
+        }
+        impl std::io::Write for Bounded<'_> {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.remaining = self.remaining.checked_sub(bytes.len()).ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "oversized account document blob",
+                    )
+                })?;
+                self.hash.update(bytes);
+                if let Some(output) = &mut self.bytes {
+                    output.extend_from_slice(bytes);
                 }
-                fn flush(&mut self) -> std::io::Result<()> {
-                    Ok(())
-                }
+                Ok(bytes.len())
             }
-            let mut output = Bounded {
-                bytes: zeroize::Zeroizing::new(Vec::new()),
-                limit: meta.content_len as usize,
-            };
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut output = Bounded {
+            bytes,
+            remaining: meta.content_len as usize,
+            hash: content_hasher(),
+        };
+        if meta.content_len != 0 {
             #[cfg(test)]
             self.body_reads
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1244,16 +1537,11 @@ impl AccountDocumentStore {
             self.media
                 .copy_from_page(ConversationId::new(meta.content_hash), &mut output, page)
                 .map_err(LogError::Io)?;
-            std::mem::take(&mut *output.bytes)
-        };
-        if payload.len() != meta.content_len as usize || content_hash(&payload) != meta.content_hash
-        {
+        }
+        if output.remaining != 0 || <[u8; 32]>::from(output.hash.finalize()) != meta.content_hash {
             return Err(corrupt());
         }
-        Ok(AccountDocument {
-            meta: meta.clone(),
-            payload,
-        })
+        Ok(())
     }
     pub(super) fn put(
         &mut self,
@@ -1543,6 +1831,9 @@ impl AccountDocumentStore {
                 }
                 AccountDocumentKey::PhoneGateway { .. } | AccountDocumentKey::PhoneGrant { .. } => {
                     super::phone_gateways::valid_payload(&meta, payload)
+                }
+                AccountDocumentKey::DeviceInfo { .. } => {
+                    super::device_info::valid_payload(&meta, payload)
                 }
                 AccountDocumentKey::DeviceHostname { .. } => {
                     super::device_hostname::valid_payload(&meta, payload)
@@ -1853,6 +2144,58 @@ impl AccountDocumentStore {
 mod tests {
     use super::*;
     #[test]
+    fn access_publication_reads_local_control_once_per_turn_and_rechecks_repair() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = super::super::tests::node(&dir.path().join("node"), &Account::generate());
+        let owner = super::super::tests::node(&dir.path().join("owner"), &Account::generate());
+        let group =
+            super::super::tests::group_inventory_legacy_fixture(&owner, &node, "Local control");
+        node.publish_account_group_access_for(group);
+        let key = AccountDocumentKey::GroupControl {
+            channel: hex::encode(group.as_bytes()),
+            source_device: node.user_id(),
+        };
+        let document = node
+            .account_documents
+            .lock()
+            .unwrap()
+            .get(&key)
+            .unwrap()
+            .unwrap();
+        let blob = ConversationId::new(document.meta.content_hash);
+        let check = |failed| {
+            let before = node.account_documents.lock().unwrap().body_read_count();
+            let turn = node.publish_account_group_access(&mut None);
+            assert_eq!(turn.is_failed(), failed);
+            assert!(!turn.is_pending());
+            let store = node.account_documents.lock().unwrap();
+            assert_eq!(store.meta(&key).as_ref(), Some(&document.meta));
+            assert_eq!(store.body_read_count() - before, 1);
+        };
+        check(false);
+        node.account_documents
+            .lock()
+            .unwrap()
+            .remove_blob_for_test(document.meta.content_hash);
+        check(true);
+        let replace = |bytes: &[u8]| {
+            let store = node.account_documents.lock().unwrap();
+            store
+                .media
+                .store_bytes(blob, "document.bin", bytes)
+                .unwrap();
+        };
+        replace(&vec![0; document.payload().len()]);
+        check(true);
+        node.account_documents
+            .lock()
+            .unwrap()
+            .remove_blob_for_test(document.meta.content_hash);
+        replace(document.payload());
+        check(false);
+    }
+
+    #[test]
     fn control_memo_checks_durable_bytes_and_shares_inventory_budget() {
         use crate::node::account_group::wire::{GroupControlHead, control_head_body_validations};
         let dir = tempfile::tempdir().unwrap();
@@ -2061,6 +2404,75 @@ mod tests {
         assert_eq!(store.meta(&meta.key).as_ref(), Some(&next));
         assert!(store.control_head(&next, &public).is_some());
         assert!(store.intrinsic_cache.contains_key(&meta.key));
+    }
+
+    #[test]
+    fn operation_repair_checks_every_chunk_without_buffering_the_old_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let mut store =
+            AccountDocumentStore::open(dir.path(), "pw", &account.public().ed25519_pub).unwrap();
+        // Store-level fixture. The real ordinary and legacy publishers exercise
+        // signed frames separately. Include several chunks and a short tail.
+        let payload = vec![17; 400 * 1024 + 13];
+        let meta = AccountDocumentMeta::new(
+            &account,
+            "00".repeat(16),
+            AccountDocumentKey::GroupOperation {
+                channel: "01".repeat(32),
+                source_device: "00".repeat(16),
+            },
+            1,
+            &payload,
+            false,
+        );
+        let blob = ConversationId::new(meta.content_hash);
+        store.current.insert(meta.key.clone(), meta.clone());
+        store
+            .media
+            .store_bytes(blob, "document.bin", &payload)
+            .unwrap();
+        let projection = [3; 32];
+        store.remember_operation_publication(meta.clone(), projection);
+        let matches = |store: &mut AccountDocumentStore| {
+            store.operation_head_matches(Some(&meta), projection, Some(meta.content_hash), |_| {
+                panic!("the verified head already has an exact projection")
+            })
+        };
+        store.expire_operation_publications_for_test();
+        let before = store.body_read_count();
+        assert!(matches(&mut store));
+        assert!(matches(&mut store));
+        assert_eq!(store.body_read_count() - before, 1);
+        assert_eq!(store.buffered_document_bytes(), 0);
+        assert_eq!(store.get(&meta.key).unwrap().unwrap().payload(), payload);
+        assert_eq!(store.buffered_document_bytes(), payload.len());
+
+        let mut wrong = payload.clone();
+        *wrong.last_mut().unwrap() ^= 1;
+        let larger = vec![17; payload.len() + 1];
+        for replacement in [&wrong[..], &payload[..payload.len() - 1], &larger[..]] {
+            store.media.remove(blob).unwrap();
+            store
+                .media
+                .store_bytes(blob, "document.bin", replacement)
+                .unwrap();
+            store.expire_operation_publications_for_test();
+            let before = store.body_read_count();
+            assert!(!matches(&mut store));
+            assert!(
+                !matches(&mut store),
+                "failure cannot renew a repair deadline"
+            );
+            assert_eq!(store.body_read_count() - before, 2, "one read per repair");
+        }
+        store.media.remove(blob).unwrap();
+        store
+            .media
+            .store_bytes(blob, "document.bin", &payload)
+            .unwrap();
+        assert!(matches(&mut store));
+        assert_eq!(store.buffered_document_bytes(), payload.len());
     }
 
     #[test]
@@ -2883,6 +3295,158 @@ mod tests {
     }
 
     #[test]
+    fn recovery_ranges_preserve_cursors_gaps_and_incomplete_digests() {
+        use AccountDocumentDomain as Domain;
+        use AccountDocumentKey as Key;
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let mut store =
+            AccountDocumentStore::open(dir.path(), "pw", &account.public().ed25519_pub).unwrap();
+        let peer = "a".repeat(32);
+        let group = "c".repeat(64);
+        let keys = [
+            Key::Draft {
+                conversation: DocumentConversation::Channel(group.clone()),
+            },
+            Key::ReadReceipt {
+                conversation: DocumentConversation::Account(peer.clone()),
+                message_id: "m1".into(),
+            },
+            Key::ReadReceipt {
+                conversation: DocumentConversation::Channel(group.clone()),
+                message_id: "m2".into(),
+            },
+            Key::CustomizationPack {
+                pack_id: "pack-1".into(),
+            },
+            Key::AvatarOverride {
+                target: DocumentConversation::Channel(group.clone()),
+            },
+            Key::DmReaction {
+                peer_account: peer.clone(),
+                target: "d".repeat(64),
+                actor_account: peer.clone(),
+                emoji: "x".into(),
+            },
+            Key::ChannelCustody {
+                channel: group.clone(),
+                event: "e".repeat(64),
+                holder: peer.clone(),
+            },
+            Key::GroupInventory {
+                channel: group.clone(),
+                source_device: peer.clone(),
+            },
+            Key::GroupInventory {
+                channel: "d".repeat(64),
+                source_device: peer.clone(),
+            },
+            Key::DeviceHostname {
+                device_id: peer.clone(),
+            },
+            Key::GroupControl {
+                channel: group.clone(),
+                source_device: peer.clone(),
+            },
+            Key::PublicProfile {
+                account: peer.clone(),
+                source_device: peer.clone(),
+            },
+            Key::GroupActivity {
+                channel: group.clone(),
+                source_device: peer.clone(),
+            },
+            Key::GroupLegacyOperation {
+                channel: group,
+                source_device: peer.clone(),
+            },
+            Key::PhoneGrant { device_id: peer },
+        ];
+        let payload = |key: &Key| -> &'static [u8] {
+            match key {
+                Key::Draft { .. } => b"draft",
+                Key::AvatarOverride { .. } => b"avatar",
+                _ => &[],
+            }
+        };
+        for key in &keys {
+            store.install(AccountDocumentMeta::new(
+                &account,
+                "a".repeat(32),
+                key.clone(),
+                1,
+                payload(key),
+                key.domain() == Domain::CustomizationPack,
+            ));
+        }
+        for domain in [
+            Domain::Draft,
+            Domain::ReadReceipt,
+            Domain::CustomizationPack,
+            Domain::AvatarOverride,
+            Domain::GroupInventory,
+            Domain::PublicProfile,
+            Domain::DeviceHostname,
+            Domain::GroupControl,
+        ] {
+            for after in std::iter::once(None).chain(keys.iter().map(Some)) {
+                let expected: Vec<_> = store
+                    .current
+                    .values()
+                    .filter(|m| m.key.domain() == domain && after.is_none_or(|key| &m.key > key))
+                    .cloned()
+                    .collect();
+                assert_eq!(store.list(domain, after, 64), expected);
+            }
+        }
+        let inventory: Vec<_> = store.inventory_rows().cloned().collect();
+        assert_eq!(inventory.len(), 2);
+        assert_eq!(
+            store
+                .current
+                .range(exchange_bounds(Domain::GroupInventory, None))
+                .count(),
+            2
+        );
+        assert_eq!(inventory, store.list(Domain::GroupInventory, None, 64));
+        let first = store.list(Domain::ReadReceipt, None, 1);
+        assert_eq!(first[0].key, keys[1]);
+        let last = store.list(Domain::ReadReceipt, Some(&first[0].key), 1);
+        assert_eq!(last[0].key, keys[2]);
+        assert!(
+            store
+                .list(Domain::ReadReceipt, Some(&last[0].key), 1)
+                .is_empty()
+        );
+        // Only signed metadata was installed. Let the real open path discover
+        // both missing blobs on opposite sides of the receipt and pack ranges.
+        let draft = store.digest(Domain::Draft);
+        let avatar = store.digest(Domain::AvatarOverride);
+        let receipts = store.digest(Domain::ReadReceipt);
+        let packs = store.digest(Domain::CustomizationPack);
+        for digest in [draft, avatar, receipts, packs] {
+            assert_ne!(digest, [0; 32]);
+        }
+        store.verify_open_documents().unwrap();
+        assert_eq!(store.incomplete.len(), 2);
+        assert_eq!(store.digest(Domain::Draft), [0; 32]);
+        assert_eq!(store.digest(Domain::AvatarOverride), [0; 32]);
+        assert_eq!(store.digest(Domain::ReadReceipt), receipts);
+        assert_eq!(store.digest(Domain::CustomizationPack), packs);
+
+        let repair = |store: &mut AccountDocumentStore, key: &Key| {
+            let meta = store.current[key].clone();
+            assert!(store.merge(meta, payload(key)).unwrap());
+        };
+        repair(&mut store, &keys[0]);
+        assert_eq!(store.digest(Domain::Draft), draft);
+        assert_eq!(store.digest(Domain::AvatarOverride), [0; 32]);
+        repair(&mut store, &keys[4]);
+        assert_eq!(store.digest(Domain::AvatarOverride), avatar);
+        assert!(store.incomplete.is_empty());
+    }
+
+    #[test]
     fn ordinary_and_seen_metadata_caps_are_independent_and_never_evict_rows() {
         let dir = tempfile::tempdir().unwrap();
         let account = Account::generate();
@@ -2933,6 +3497,17 @@ mod tests {
                 .is_err()
         );
         assert_eq!(store.current.len(), 4096 + 65536);
+        // Count candidates before scope filtering, including empty domains.
+        let range = |domain| store.current.range(exchange_bounds(domain, None));
+        assert_eq!(range(AccountDocumentDomain::Draft).count(), 4096);
+        assert_eq!(range(AccountDocumentDomain::ReadReceipt).count(), 65536);
+        assert_eq!(range(AccountDocumentDomain::CustomizationPack).count(), 0);
+        assert_eq!(range(AccountDocumentDomain::AvatarOverride).count(), 0);
+        assert_eq!(range(AccountDocumentDomain::GroupInventory).count(), 0);
+        assert_eq!(store.inventory_rows().count(), 0);
+        let first = store.list(AccountDocumentDomain::ReadReceipt, None, 1);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].key.domain(), AccountDocumentDomain::ReadReceipt);
     }
     #[test]
     fn payload_and_aggregate_live_asset_budget_reject_without_overwriting() {

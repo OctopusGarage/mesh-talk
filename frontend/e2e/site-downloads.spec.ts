@@ -567,3 +567,62 @@ test("late clipboard responses cannot update a reopened installation guide", asy
     dialog.getByRole("button", { name: "Copy command" }),
   ).toBeEnabled();
 });
+
+test("phone setup only recommends a compatible Stable release and continues after download", async ({
+  page,
+}) => {
+  await setup(page, "Windows", "x86");
+  let tag = "v0.4.9.1";
+  await page.route(api, (route) =>
+    route.fulfill({
+      json: release(tag),
+      headers: { "access-control-allow-origin": "*" },
+    }),
+  );
+  await page.goto(site + "?phone=1#download");
+  const recommended = page.locator("#phone-setup .package-action a");
+  await expect(page.locator("#release-status")).toContainText("0.4.9.1");
+  await expect(recommended).toBeHidden();
+  await expect(page.locator("#phone-setup")).toContainText(
+    "doesn’t support phone pairing",
+  );
+  await expect(page.locator(".package-link")).toHaveCount(0);
+  await expect(page.locator("[data-download-primary]")).toHaveAttribute(
+    "href",
+    "#download",
+  );
+  await expect(page.locator("[data-packages]").first()).toBeHidden();
+  await page.goto(site);
+  await expect(page.locator("[data-download-primary]")).toHaveAttribute(
+    "href",
+    /v0\.4\.9\.1_windows_x86_64/,
+  );
+  await expect(page.locator("#phone-setup")).toBeHidden();
+  tag = "v0.4.10";
+  await page.goto(site + "?phone=1#download");
+  await expect(page.locator("#phone-setup")).toContainText("Mobile & web");
+  await expect(recommended).toBeInViewport();
+  await expect(recommended).toHaveAttribute("href", /v0\.4\.10_windows_x86_64/);
+  await page.locator("#tab-macos").click();
+  await expect(recommended).toBeHidden();
+  await page.locator("#tab-windows").click();
+  const download = observePackageRequest(page);
+  await recommended.click();
+  expect(await download).toContain("v0.4.10_windows_x86_64");
+  await expect(page.locator("#phone-next")).toContainText("Show QR code");
+});
+
+test("phone setup recovers from an unavailable release without recommending an unverified package", async ({
+  page,
+}) => {
+  await setup(page, "Linux", "arm");
+  await page.route(api, (route) => route.abort(), { times: 1 });
+  await page.goto(site + "?phone=1#download");
+  await expect(page.locator("#release-retry")).toBeVisible();
+  await expect(page.locator("#phone-setup")).toContainText("couldn’t confirm");
+  await expect(page.locator("#phone-setup .package-action a")).toBeHidden();
+  await expect(page.locator(".package-link")).toHaveCount(0);
+  await page.locator("#release-retry").click();
+  await expect(page.locator("#phone-setup")).toContainText("Mobile & web");
+  await expect(page.locator(".package-link[data-match]").first()).toBeVisible();
+});

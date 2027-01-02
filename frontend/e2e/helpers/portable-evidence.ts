@@ -12,6 +12,9 @@ export function requireNoUncaughtBrowserErrors(errors: readonly string[]) {
 
 // Browser evidence only: this fixture never starts the Rust/Tauri runtime.
 export const test = mocked.extend<{ portableEvidence: void }>({
+  catalogFixture: async ({ browserName }, provide) => {
+    await provide(browserName === "firefox" ? "fetch" : "route");
+  },
   portableEvidence: [
     async ({ page, browserName }, provide, testInfo) => {
       const errors: string[] = [];
@@ -19,15 +22,6 @@ export const test = mocked.extend<{ portableEvidence: void }>({
       let fixtureError: string | undefined;
       let screenshotError: string | undefined;
       const sourceSha = sourceIdentity();
-      // Portable scenarios are offline and must not depend on the public catalog.
-      // WebKit reports failed cross-origin catalog requests as page errors.
-      await page.route("**/marketplace/catalog.json", (route) =>
-        route.fulfill({
-          contentType: "application/json",
-          headers: { "access-control-allow-origin": "*" },
-          body: JSON.stringify({ schemaVersion: 1, packs: [] }),
-        }),
-      );
       page.on("pageerror", (error) => errors.push(error.message));
       try {
         await installBrowserErrorDetails(page);
@@ -44,6 +38,26 @@ export const test = mocked.extend<{ portableEvidence: void }>({
         fixtureError = String(error);
         throw error;
       } finally {
+        // Only the isolated replay command requests this body-free observation.
+        const runtime =
+          process.env.MESH_SCENARIO_SNAPSHOT === "1"
+            ? await page
+                .evaluate(() => ({
+                  dialogs: document.querySelectorAll('[role="dialog"]').length,
+                  messageRows:
+                    document.querySelectorAll("[data-message-id]").length,
+                  logs: document.querySelectorAll('[role="log"]').length,
+                  composerFocused: !!document.activeElement?.closest(
+                    '[data-testid="composer-input"]',
+                  ),
+                  shellMounted: !!document.querySelector(
+                    '[data-testid="chat-shell"]',
+                  ),
+                  horizontalOverflow:
+                    document.documentElement.scrollWidth > window.innerWidth,
+                }))
+                .catch(() => null)
+            : undefined;
         const screenshotPath = testInfo.outputPath("screenshot.png");
         try {
           await page.screenshot({ path: screenshotPath });
@@ -66,6 +80,7 @@ export const test = mocked.extend<{ portableEvidence: void }>({
         await writeFile(
           evidencePath,
           JSON.stringify({
+            runtime,
             platform: process.platform,
             browser: browserName,
             sourceSha,

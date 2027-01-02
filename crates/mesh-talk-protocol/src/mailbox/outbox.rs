@@ -22,6 +22,16 @@ pub fn outbox_route_allowed(
     if destination.is_empty() {
         return false;
     }
+    // The browser has one signed event and an explicit set of eligible
+    // offices for that event. No desktop request, manual transfer or custody
+    // proof can use this admission. Single-office rows keep the SDK pin.
+    if route == "office-set" {
+        return !pinned.is_empty()
+            && fallback.is_empty()
+            && receipt_owner.is_empty()
+            && !transfer
+            && alternate;
+    }
     let route = match route {
         "desktop" if pinned.is_empty() && receipt_owner.is_empty() && !fallback.is_empty() => {
             Route::Unattempted {
@@ -133,6 +143,28 @@ mod tests {
         assert!(!outbox_route_allowed(
             "office", "a", "", "", false, None, false
         ));
+    }
+
+    #[test]
+    fn only_approved_unconfirmed_envelopes_can_follow_an_office_set() {
+        let permits = |route, pin, proof, fallback, approved, transfer| {
+            outbox_route_allowed(
+                route,
+                pin,
+                proof,
+                fallback,
+                approved,
+                Some("b".into()),
+                transfer,
+            )
+        };
+        assert!(permits("office-set", "a", "", "", true, false));
+        assert!(!permits("office-set", "a", "", "", false, false));
+        assert!(!permits("office-set", "a", "a", "", true, false));
+        assert!(!permits("office-set", "a", "", "b", true, false));
+        assert!(!permits("office-set", "", "", "", true, false));
+        assert!(!permits("office-set", "a", "", "", true, true));
+        assert!(!permits("office", "a", "", "", true, false));
     }
 
     #[test]

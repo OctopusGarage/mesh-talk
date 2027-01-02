@@ -307,10 +307,14 @@ enum FilePhase {
 fn consent_retry_after(
     reply: &super::file_consent::ConsentReply,
     mode: crate::file::TransferMode,
+    same_account: bool,
 ) -> std::time::Duration {
-    // The receiver may still be opening the synced offer. Reuse the delivery
-    // tick once, without holding a worker or socket.
-    if reply.first_unconfirmed_pending && mode == crate::file::TransferMode::PlainTcp {
+    // A parallel sync can acknowledge a durable offer before the receiver
+    // opens it. Recheck once on the delivery clock, without retaining a socket
+    // or treating that acknowledgement as permission to send chunks.
+    if reply.first_unconfirmed_pending
+        && (mode == crate::file::TransferMode::PlainTcp || (same_account && mode.is_encrypted()))
+    {
         std::time::Duration::from_millis(500)
     } else {
         FILE_CONSENT_RETRY
@@ -694,12 +698,14 @@ impl Drop for ObservationAttempt {
 #[path = "delivery_file.rs"]
 mod delivery_file;
 
-/// Keep the ranked leader. A fresh zero-hop introduction can move only
-/// within this turn's already selected alternatives, never across batches.
+/// Keep the ranked leader when both slots are available for LAN offices.
+/// With a public transfer in flight, reserve the single initial LAN slot
+/// for the fresh zero-hop route, never reaching outside the selected batch.
 fn upload_origin(
     recipient: &crate::discovery::roster::PeerRecord,
     candidates: &mut [crate::discovery::roster::PeerRecord],
     now: std::time::Instant,
+    public_slot: bool,
 ) -> Option<usize> {
     use crate::discovery::roster::RouteSource;
     if recipient.has_direct_route() || candidates.len() < 2 {
@@ -712,10 +718,9 @@ fn upload_origin(
                 && route.origin_hops == Some(0)
         })
     })?;
-    if index > 1 {
-        candidates[1..=index].rotate_right(1);
-    }
-    Some(index.min(1))
+    let slot = index.min(usize::from(!public_slot));
+    candidates[slot..=index].rotate_right(1);
+    Some(slot)
 }
 
 fn origin_grace(cost: Option<std::time::Duration>) -> std::time::Duration {
@@ -1185,6 +1190,7 @@ impl Node {
         proof: Option<&crate::discovery::Announce>,
         store: &mut DeliveryStore,
     ) -> Result<Option<()>, LogError> {
+        use crate::storage::work_summary::{Activity, activity};
         let event = retained.event();
         let peer = public.clone();
         let sibling = self.certified_sibling(&peer);
@@ -1195,8 +1201,12 @@ impl Node {
         }
         let own = self.identity.public();
         if event.conversation_id == super::delivery_receipt::delivery_conversation_id(&own, &peer) {
+            activity(Activity::DmReceipt);
             if let Some(proof) = proof {
                 self.process_delivery_control(ReceiptSource::Retained(retained), proof, store);
+            } else {
+                activity(Activity::DmReceiptNoProof);
+                store.defer_retained_receipt(retained, None, None);
             }
             return Ok(None);
         }
@@ -1228,19 +1238,22 @@ impl Node {
         }
         store.check_capacity(1, event.ciphertext.len() as u64)?;
         let (plain, prepared, crossed) = {
-            let ratchet = self.dm_ratchet.lock().expect("ratchet lock not poisoned");
-            match ratchet.prepare_decrypt(&self.identity, &peer, &event.ciphertext) {
-                Ok((plain, prepared)) => (plain, prepared, false),
-                Err(_) if sibling => {
-                    let Ok((plain, prepared)) =
-                        ratchet.prepare_crossed_copy(&self.identity, &peer, &event.ciphertext)
-                    else {
-                        return Ok(None);
-                    };
-                    (plain, prepared, true)
-                }
-                Err(_) => return Ok(None),
-            }
+            let mut ratchet = self.dm_ratchet.lock().expect("ratchet lock not poisoned");
+            let opened = match ratchet.prepare_decrypt(&self.identity, &peer, &event.ciphertext) {
+                Ok(pair) => Some((pair, false)),
+                Err(_) if sibling => ratchet
+                    .prepare_crossed_copy(&self.identity, &peer, &event.ciphertext)
+                    .ok()
+                    .map(|pair| (pair, true)),
+                Err(_) => None,
+            };
+            let Some(((plain, prepared), crossed)) = opened else {
+                ratchet.defer_receive(event.conversation_id, event.id, &peer, sibling);
+                drop(ratchet);
+                activity(Activity::DmUnopened);
+                return Ok(None);
+            };
+            (plain, prepared, crossed)
         };
         if plain.len() > 256 * 1024 {
             return Ok(None);
@@ -1566,6 +1579,7 @@ impl Node {
                     .lock()
                     .expect("control ids lock not poisoned")
                     .insert(
+                        &self.identity.public(),
                         receipt.destination.event.id,
                         super::delivery_store::ControlBinding {
                             device: receipt.destination.device.clone(),
@@ -1702,7 +1716,7 @@ impl Node {
                                 entry.wall_clock,
                             )
                         {
-                            self.note_file_download_demand();
+                            self.note_file_download_demand(manifest.file_conv());
                             if !self.certified_sibling(&sender) {
                                 let logical = self.file_message_row_logical_id(&entry)?;
                                 let aliases = self
@@ -1963,13 +1977,23 @@ impl Node {
     ) {
         #[cfg(test)]
         self.trace_account_client(&proof.public(), || "delivery_receipt_open".into());
+        use crate::storage::work_summary::{Activity, activity};
         let event = source.event();
-        let Some(opened) = super::delivery_receipt::open_receipt_source(
-            &self.identity,
-            &self.account_id(),
-            proof,
-            source,
-        ) else {
+        let account = self.account_id();
+        let Some(opened) =
+            super::delivery_receipt::open_receipt_source(&self.identity, &account, proof, source)
+        else {
+            if let ReceiptSource::Retained(retained) = source {
+                activity(if proof.account_id().as_ref() == Some(&account) {
+                    Activity::DmReceiptOwn
+                } else {
+                    Activity::DmReceiptRejected
+                });
+                // An invalid or unrelated proof cannot establish a stable binding.
+                if proof.public().ed25519_pub == *event.author.ed25519_pub() && proof.verify() {
+                    store.defer_retained_receipt(retained, Some(proof), None);
+                }
+            }
             return;
         };
         if store
@@ -2000,16 +2024,21 @@ impl Node {
             }
         };
         let Some(message) = message else {
-            if matches!(source, ReceiptSource::Retained(_)) {
-                store.defer_retained_receipt(
-                    event.id,
-                    opened.logical_id(),
-                    opened.original_event_id(),
-                );
+            // Missing or invalid referenced log entries must retry, even
+            // if the outbox itself has not changed.
+            if let ReceiptSource::Retained(retained) = source
+                && store.completed_work(canonical).is_none()
+            {
+                activity(Activity::DmReceiptMissing);
+                store.defer_retained_receipt(retained, Some(proof), Some(&opened));
             }
             return;
         };
         let Some(authenticated) = opened.authenticate(&message) else {
+            if let ReceiptSource::Retained(retained) = source {
+                activity(Activity::DmReceiptMismatch);
+                store.defer_retained_receipt(retained, Some(proof), Some(&opened));
+            }
             return;
         };
         // Persist the signed control evidence before exposing the durable status.
@@ -2468,10 +2497,18 @@ impl Node {
         };
         let scope = format!("upload:{}", destination.device.user_id());
         let mut candidates = self.relay_candidate_batch(&scope, candidates);
+        let prefer_public = self.prefers_public_mail(destination);
         let origin = recipient
             .as_ref()
             .filter(|_| self.bridge_directory_allowed())
-            .and_then(|peer| upload_origin(peer, &mut candidates, std::time::Instant::now()));
+            .and_then(|peer| {
+                upload_origin(
+                    peer,
+                    &mut candidates,
+                    std::time::Instant::now(),
+                    prefer_public,
+                )
+            });
         let origin_cost = origin.and_then(|index| {
             let office = &candidates[index];
             self.sessions
@@ -2556,16 +2593,33 @@ impl Node {
             }
             self.record_relay_attempt_result(&po.public, result.as_ref().copied())
         });
-        if race_custody(attempts, origin, origin_cost).await {
-            return true;
-        }
-        if self.public_mailbox.get().is_some()
-            && let Ok(Some(_expiry)) = tokio::time::timeout(
-                super::route_timing::MAX_CONTROL_DEADLINE,
-                self.deposit_public_mail(destination),
-            )
-            .await
-        {
+        let public = async {
+            self.public_mailbox.get().is_some()
+                && matches!(
+                    tokio::time::timeout(
+                        super::route_timing::MAX_CONTROL_DEADLINE,
+                        self.deposit_public_mail(destination),
+                    )
+                    .await,
+                    Ok(Some(_))
+                )
+        };
+        // An explicitly preferred public office can be the recipient's
+        // only route. Give it one of the two existing slots, and retain
+        // the same bounded grace when a LAN office wins custody first.
+        let held = if prefer_public {
+            use futures_util::future::Either;
+            // Map after once so the iterator holds only the public future's
+            // pointer. An inline Either would reserve room for a full LAN
+            // transfer even before the first attempt is admitted.
+            let routes = std::iter::once(Box::pin(public))
+                .map(Either::Left)
+                .chain(attempts.map(Either::Right));
+            race_custody(routes, Some(0), Some(std::time::Duration::from_secs(3))).await
+        } else {
+            race_custody(attempts, origin, origin_cost).await || public.await
+        };
+        if held {
             // A public custody deadline never retires recipient delivery.
             return true;
         }
@@ -2738,19 +2792,32 @@ impl Node {
         let mut budget = self.control_budget(peer);
         tokio::pin!(operation);
         loop {
-            tokio::select! {
-                result = &mut operation => return Some(result),
-                _ = tokio::time::sleep_until(started + budget) => {
-                    // Authentication completed during this exchange may have
-                    // taught us that its remaining round trips need more time.
-                    budget = budget.max(self.control_budget(peer));
-                    if tokio::time::Instant::now() < started + budget { continue; }
-                    let preferred = self.preferred_routes.lock().expect("routes lock not poisoned").get(&peer.user_id()).copied();
-                    let address = preferred.or_else(|| self.routing_peer(&peer.user_id()).filter(|p| p.public == *peer).map(|p| p.addr));
-                    if let Some(address) = address { self.sessions.control_timed_out(peer, address); }
-                    return None;
-                }
+            if let Some(result) =
+                super::route_timing::poll_before(started + budget, operation.as_mut()).await
+            {
+                return Some(result);
             }
+            // A completed authentication may justify more time, still
+            // measured from the start of this exchange.
+            budget = budget.max(self.control_budget(peer));
+            if tokio::time::Instant::now() < started + budget {
+                continue;
+            }
+            let preferred = self
+                .preferred_routes
+                .lock()
+                .expect("routes lock not poisoned")
+                .get(&peer.user_id())
+                .copied();
+            let address = preferred.or_else(|| {
+                self.routing_peer(&peer.user_id())
+                    .filter(|p| p.public == *peer)
+                    .map(|p| p.addr)
+            });
+            if let Some(address) = address {
+                self.sessions.control_timed_out(peer, address);
+            }
+            return None;
         }
     }
 
@@ -3399,8 +3466,18 @@ impl Node {
                             let (failed, advanced) = if progress {
                                 let mut store =
                                     node.delivery.lock().expect("delivery lock not poisoned");
-                                let failed = store.completed_work(id).is_some()
-                                    && store.retire_destination(id, destination.event.id).is_err();
+                                // A sibling's receipt can complete the account while
+                                // this upload is in flight. A relay can settle its
+                                // upload, but cannot retire the recipient's reference.
+                                let failed = if !direct_hold && destination.receipt_eligible {
+                                    store.mailbox_held(destination.event.id);
+                                    false
+                                } else {
+                                    store.completed_work(id).is_some()
+                                        && store
+                                            .retire_destination(id, destination.event.id)
+                                            .is_err()
+                                };
                                 // An unchanged positive remote-have proof is storage
                                 // evidence, not new queue progress. Keep awaiting the
                                 // recipient's receipt with the existing bounded backoff.
@@ -3628,7 +3705,7 @@ impl Node {
                     );
                     messages.combine(receipts)
                 },
-                self.pull_delivery_scope(peer, dm, Some(conv))
+                Box::pin(self.pull_delivery_scope(peer, dm, Some(conv)))
             );
             direct.combine(relay)
         })
@@ -5106,6 +5183,255 @@ mod diagnostic_tests {
         let _ = server.await;
     }
     #[tokio::test]
+    async fn quiet_relay_pull_skips_only_blocked_sibling_messages_until_session_change() {
+        use crate::{
+            discovery::Announce,
+            eventlog::{Event, EventKind},
+            identity::{account::Account, device::DeviceIdentity},
+        };
+        use std::sync::{Arc, Mutex};
+        let dir = tempfile::tempdir().unwrap();
+        let remote = DeviceIdentity::generate();
+        let account = Account::generate();
+        let peer = Announce::new_with_account(&remote, &account, "Peer", 9);
+        let (node, _, _) = super::super::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            account,
+            &peer,
+        );
+        node.set_bridge_discovery_enabled(false);
+        node.replace_verified_dm_pull_peers(vec![peer.user_id.clone()]);
+        let dm =
+            super::super::conversation::dm_conversation_id(&node.identity.public(), &peer.public());
+        let receipts = super::super::delivery_receipt::delivery_conversation_id(
+            &node.identity.public(),
+            &peer.public(),
+        );
+        node.account_devices
+            .lock()
+            .unwrap()
+            .insert(super::super::account_devices::AccountDevice {
+                public: peer.public(),
+                certificate: node.account.certify(&peer.public().ed25519_pub),
+            })
+            .unwrap();
+        assert!(node.certified_sibling(&peer.public()));
+        // The already consumed packet cannot open again. Each signed event
+        // must remain queued without changing the established session.
+        let mut sender = super::super::DmRatchet::new(
+            super::super::ratchet_sessions::RatchetSessions::open(
+                &dir.path().join("peer-sessions"),
+                "pw",
+            )
+            .unwrap(),
+        );
+        let packet = sender
+            .encrypt(&remote, &node.identity.public(), b"previous")
+            .unwrap();
+        node.dm_ratchet
+            .lock()
+            .unwrap()
+            .decrypt(&node.identity, &peer.public(), &packet)
+            .unwrap();
+        let mut pending = Vec::new();
+        for seq in 1..=57 {
+            let event = Event::new(
+                &remote,
+                dm,
+                seq,
+                vec![],
+                seq,
+                seq,
+                EventKind::Message,
+                packet.clone(),
+            );
+            pending.push(event.id);
+            node.log.lock().unwrap().append_durable(event).unwrap();
+        }
+        // A signed receipt envelope may be queued even though the current
+        // account binding cannot supply a recipient receipt.
+        let mut blocked = Vec::new();
+        for seq in 1..=44 {
+            let control = Event::new(
+                &remote,
+                receipts,
+                seq,
+                vec![],
+                seq,
+                seq,
+                EventKind::Message,
+                vec![7; 32],
+            );
+            blocked.push(control.id);
+            node.log.lock().unwrap().append_durable(control).unwrap();
+        }
+        let check_pending = || {
+            let log = node.log.lock().unwrap();
+            assert_eq!(
+                log.repository()
+                    .unwrap()
+                    .pending_receive_ids(receipts, 128, 8 * 1024 * 1024)
+                    .unwrap(),
+                blocked
+            );
+            assert_eq!(
+                log.repository()
+                    .unwrap()
+                    .pending_receive_ids(dm, 128, 8 * 1024 * 1024)
+                    .unwrap(),
+                pending
+            );
+        };
+        check_pending();
+        let mut servers = tokio::task::JoinSet::new();
+        for i in 0..3 {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let office = DeviceIdentity::generate();
+            let relay = Announce::new_post_office(&office, "Office", addr.port());
+            node.roster
+                .lock()
+                .unwrap()
+                .update(&relay, addr.ip(), &node.user_id());
+            let keys = office.secret_bytes();
+            let store = crate::postoffice::PostOffice::open(
+                &dir.path().join(format!("relay-{i}")),
+                "pw",
+                office,
+            )
+            .unwrap();
+            servers.spawn(super::super::postbox::run_relay_accept_loop(
+                DeviceIdentity::from_secret_bytes(keys.0, keys.1),
+                listener,
+                Arc::new(Mutex::new(store)),
+            ));
+        }
+        let reads = || {
+            node.log
+                .lock()
+                .unwrap()
+                .repository()
+                .unwrap()
+                .body_read_counts()
+                .0
+        };
+        let before = reads();
+        node.emit_new_messages(dm);
+        assert_eq!(reads() - before, pending.len());
+        let before = reads();
+        node.emit_new_messages(receipts);
+        assert_eq!(reads() - before, blocked.len());
+        check_pending();
+        for _ in 0..2 {
+            let before = reads();
+            assert_eq!(
+                Box::pin(node.pull_delivery_scope(&peer, dm, Some(receipts))).await,
+                super::Reconciliation::Quiet
+            );
+            check_pending();
+            assert_eq!(
+                reads() - before,
+                0,
+                "quiet offices must not reload blocked messages or receipt envelopes"
+            );
+        }
+        let advance = sender
+            .encrypt(&remote, &node.identity.public(), b"next")
+            .unwrap();
+        assert_eq!(
+            node.dm_ratchet
+                .lock()
+                .unwrap()
+                .decrypt(&node.identity, &peer.public(), &advance)
+                .unwrap(),
+            b"next"
+        );
+        let before = reads();
+        node.emit_new_messages(dm);
+        assert_eq!(
+            reads() - before,
+            pending.len(),
+            "recheck after a real session commit"
+        );
+        check_pending();
+        servers.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn deferred_dm_rechecks_a_real_reply_after_the_sender_session_is_installed() {
+        use crate::{
+            discovery::Announce,
+            eventlog::{Event, EventKind},
+            identity::{account::Account, device::DeviceIdentity},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let remote = DeviceIdentity::generate();
+        let account = Account::generate();
+        let peer = Announce::new_with_account(&remote, &account, "Peer", 9);
+        let (node, mut incoming, _) = super::super::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peer,
+        );
+        let dm =
+            super::super::conversation::dm_conversation_id(&node.identity.public(), &peer.public());
+        let mut partner = super::super::DmRatchet::new(
+            super::super::ratchet_sessions::RatchetSessions::open(
+                &dir.path().join("partner"),
+                "pw",
+            )
+            .unwrap(),
+        );
+        // Simulate an interrupted install of the sender's durable transaction.
+        let (first, pending) = node
+            .dm_ratchet
+            .lock()
+            .unwrap()
+            .prepare_encrypt(&node.identity, &peer.public(), b"first")
+            .unwrap();
+        partner
+            .decrypt(&remote, &node.identity.public(), &first)
+            .unwrap();
+        let reply = partner
+            .encrypt(&remote, &node.identity.public(), b"reply")
+            .unwrap();
+        let event = Event::new(&remote, dm, 1, vec![], 1, 1, EventKind::Message, reply);
+        node.log
+            .lock()
+            .unwrap()
+            .append_durable(event.clone())
+            .unwrap();
+        let reads = || {
+            node.log
+                .lock()
+                .unwrap()
+                .repository()
+                .unwrap()
+                .body_read_counts()
+                .0
+        };
+        node.emit_new_messages(dm);
+        assert!(incoming.try_recv().is_err());
+        let before = reads();
+        for _ in 0..8 {
+            node.emit_new_messages(dm);
+        }
+        assert_eq!(reads(), before, "unchanged receive input must stay parked");
+        node.dm_ratchet
+            .lock()
+            .unwrap()
+            .commit_prepared(&pending)
+            .unwrap();
+        node.emit_new_messages(dm);
+        assert_eq!(incoming.try_recv().unwrap().text, b"reply");
+        node.emit_new_messages(dm);
+        assert!(incoming.try_recv().is_err());
+        assert!(node.received.lock().unwrap().processed(event.id).unwrap());
+    }
+
+    #[tokio::test]
     async fn delivery_pull_local_socket_pressure_keeps_relay_eligible_until_remote_failure() {
         use crate::discovery::Announce;
         use crate::identity::{account::Account, device::DeviceIdentity};
@@ -5139,7 +5465,7 @@ mod diagnostic_tests {
             &node.identity.public(),
             &peer.public(),
         );
-        let pull = || node.pull_delivery_scope(&peer, dm, Some(receipts));
+        let pull = || Box::pin(node.pull_delivery_scope(&peer, dm, Some(receipts)));
         let mut permits = Vec::new();
         while let Ok(permit) = node.sessions.peer_socket(&public, true) {
             permits.push(permit);
@@ -5202,7 +5528,7 @@ mod diagnostic_tests {
         // The next attempt reaches the real socket immediately. An EOF during
         // authentication, unlike local pressure, must cool down the relay.
         let (outcome, ()) = tokio::time::timeout(Duration::from_secs(5), async {
-            tokio::join!(pull(), async {
+            tokio::join!(Box::pin(pull()), async {
                 drop(listener.accept().await.unwrap());
             })
         })
@@ -5393,13 +5719,22 @@ mod diagnostic_tests {
         batch.insert(1, other);
         let now = std::time::Instant::now();
         assert_eq!(
-            super::upload_origin(recipient, &mut batch, now + Duration::from_secs(20)),
+            super::upload_origin(recipient, &mut batch, now + Duration::from_secs(20), true),
             None
         );
         assert_eq!(batch[2].public, near.public());
-        assert_eq!(super::upload_origin(recipient, &mut batch, now), Some(1));
+        assert_eq!(
+            super::upload_origin(recipient, &mut batch, now, false),
+            Some(1)
+        );
         assert_eq!(batch[0].public, far.public());
         assert_eq!(batch[1].public, near.public());
+        assert_eq!(
+            super::upload_origin(recipient, &mut batch, now, true),
+            Some(0)
+        );
+        assert_eq!(batch[0].public, near.public());
+        assert_eq!(batch[1].public, far.public());
         let first = || {
             node.post_office_candidates_for(&roster, &peer.public())[0]
                 .public
@@ -5723,7 +6058,7 @@ mod diagnostic_tests {
     }
 
     #[tokio::test]
-    async fn file_scheduler_rechecks_only_first_unconfirmed_plain_pending() {
+    async fn file_scheduler_rechecks_only_first_unconfirmed_plain_or_own_copy_pending() {
         use super::super::test_support::node_with_files;
         use crate::discovery::Announce;
         use crate::eventlog::{EventId, sync::FileConsentStatus};
@@ -5745,13 +6080,23 @@ mod diagnostic_tests {
         };
         let first = observe(2, FileConsentStatus::Pending, true);
         assert_eq!(first.status, FileConsentStatus::Pending);
-        assert_eq!(
-            super::consent_retry_after(&first, TransferMode::PlainTcp),
-            std::time::Duration::from_millis(500)
-        );
-        for mode in [TransferMode::Raw, TransferMode::Encrypted] {
+        for (mode, same_account) in [
+            (TransferMode::PlainTcp, false),
+            (TransferMode::PlainTcp, true),
+            (TransferMode::Encrypted, true),
+        ] {
             assert_eq!(
-                super::consent_retry_after(&first, mode),
+                super::consent_retry_after(&first, mode, same_account),
+                std::time::Duration::from_millis(500)
+            );
+        }
+        for (mode, same_account) in [
+            (TransferMode::Raw, false),
+            (TransferMode::Raw, true),
+            (TransferMode::Encrypted, false),
+        ] {
+            assert_eq!(
+                super::consent_retry_after(&first, mode, same_account),
                 super::FILE_CONSENT_RETRY
             );
         }
@@ -5761,7 +6106,11 @@ mod diagnostic_tests {
             observe(4, FileConsentStatus::Declined, true),
         ] {
             assert_eq!(
-                super::consent_retry_after(&reply, TransferMode::PlainTcp),
+                super::consent_retry_after(&reply, TransferMode::PlainTcp, false),
+                super::FILE_CONSENT_RETRY
+            );
+            assert_eq!(
+                super::consent_retry_after(&reply, TransferMode::Encrypted, true),
                 super::FILE_CONSENT_RETRY
             );
         }
@@ -6211,6 +6560,8 @@ mod diagnostic_tests {
             .reserve(key, routes.clone(), due)
             .unwrap()
             .0;
+        let progress = node.subscribe_file_changes();
+        let group = node.group_file_changes.subscribe();
         let mut replacement_routes = routes.clone();
         replacement_routes.custody = !replacement_routes.custody;
         let replacement = scheduler
@@ -6235,6 +6586,8 @@ mod diagnostic_tests {
         );
         assert!(node.file_destination_current(&card, &destination));
         assert!(scheduler.retries.owns(&key, replacement));
+        assert!(!progress.has_changed().unwrap());
+        assert!(!group.has_changed().unwrap());
         scheduler.retries.complete(&key, replacement, true, due);
         // This injects the scheduler persistence boundary, not crypto acceptance.
         scheduler.transfers.clear();
@@ -6273,6 +6626,8 @@ mod diagnostic_tests {
         );
         assert!(node.file_destination_current(&card, &destination));
         assert!(!scheduler.retries.ready(&key, &routes, due));
+        assert!(!progress.has_changed().unwrap());
+        assert!(!group.has_changed().unwrap());
         node.delivery
             .lock()
             .unwrap()
@@ -6300,6 +6655,8 @@ mod diagnostic_tests {
             recovered,
         );
         assert!(!node.file_destination_current(&card, &destination));
+        assert!(progress.has_changed().unwrap());
+        assert!(!group.has_changed().unwrap());
     }
 
     #[tokio::test]
@@ -6630,7 +6987,7 @@ mod diagnostic_tests {
                     crate::eventlog::sync::FileConsentStatus::Pending
                 );
                 assert_eq!(
-                    super::consent_retry_after(&reply, card.transfer_mode),
+                    super::consent_retry_after(&reply, card.transfer_mode, false),
                     delay
                 );
             }
@@ -6953,9 +7310,12 @@ mod requester_reception_tests {
                         }
                         1 => receiving.deliver_direct(&peer, conversation).await.is_ok(),
                         _ => {
-                            receiving
-                                .pull_delivery_scope(&source_proof, conversation, None)
-                                .await
+                            Box::pin(receiving.pull_delivery_scope(
+                                &source_proof,
+                                conversation,
+                                None,
+                            ))
+                            .await
                                 != Reconciliation::Deferred
                         }
                     };

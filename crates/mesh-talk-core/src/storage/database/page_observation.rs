@@ -142,6 +142,34 @@ unsafe fn pager_counter(db: *mut ffi::sqlite3, operation: i32) -> Option<u64> {
     }
     u64::try_from(current).ok()
 }
+/// Non-resetting counters on the connection already held by the caller.
+/// This does not install or require statement tracing.
+pub(super) struct CacheSample {
+    hits: u64,
+    misses: u64,
+}
+
+impl CacheSample {
+    pub(super) fn read(c: &Connection) -> Option<Self> {
+        // SAFETY: the borrowed connection owns the handle for both scalar reads.
+        unsafe {
+            let db = c.handle();
+            Some(Self {
+                hits: pager_counter(db, ffi::SQLITE_DBSTATUS_CACHE_HIT)?,
+                misses: pager_counter(db, ffi::SQLITE_DBSTATUS_CACHE_MISS)?,
+            })
+        }
+    }
+
+    pub(super) fn delta(self, c: &Connection) -> Option<(u64, u64)> {
+        let after = Self::read(c)?;
+        Some((
+            after.hits.checked_sub(self.hits)?,
+            after.misses.checked_sub(self.misses)?,
+        ))
+    }
+}
+
 unsafe extern "C" fn trace(kind: u32, _: *mut c_void, pointer: *mut c_void, _: *mut c_void) -> i32 {
     if pointer.is_null() {
         return 0;
@@ -310,6 +338,17 @@ mod tests {
             .execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;")
             .unwrap();
         let key = unsafe { connection.handle() } as usize;
+        let sample = || CacheSample::read(&connection).unwrap();
+        assert_eq!(sample().delta(&connection), Some((0, 0)));
+        assert!(
+            CacheSample {
+                hits: u64::MAX,
+                misses: 0
+            }
+            .delta(&connection)
+            .is_none()
+        );
+        let cold = sample();
         let cold_before = state().lock().unwrap().entries[&key].misses[2];
         let before = observed_for_test(&connection);
         assert!(
@@ -321,6 +360,8 @@ mod tests {
                 row.get::<_, String>(0)
             })
             .unwrap();
+        assert!(cold.delta(&connection).unwrap().1 > 0);
+        let warm = sample();
         let cold_after = state().lock().unwrap().entries[&key].misses[2];
         assert!(
             cold_after > cold_before,
@@ -331,6 +372,9 @@ mod tests {
                 row.get::<_, String>(0)
             })
             .unwrap();
+        let (hits, misses) = warm.delta(&connection).unwrap();
+        assert!(hits > 0);
+        assert_eq!(misses, 0);
         assert_eq!(state().lock().unwrap().entries[&key].misses[2], cold_after);
         connection
             .execute(

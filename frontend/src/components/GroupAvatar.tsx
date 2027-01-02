@@ -1,13 +1,41 @@
-import { useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { useMemo, useState } from "react";
 import { Network } from "lucide-react";
 import { IdentityGlyph } from "@/components/identity";
 import { useChat } from "@/store/chat";
 import { useAvatar } from "@/store/avatars";
 import { rosterProjection } from "@/lib/rosterProjection";
 import { channelMemberAccounts } from "@/features/chat/channelMemberProjection";
-import type { ChannelMemberInfo } from "@/lib/types";
+import type { ChannelMemberInfo, PeerInfo } from "@/lib/types";
 
 const NO_MEMBERS: ChannelMemberInfo[] = [];
+const NO_PEERS: readonly PeerInfo[] = [];
+
+// A signed account binding takes precedence. Only legacy members without
+// one need the current roster, and the montage only displays nine keys.
+function selectAvatarSeeds(
+  members: readonly ChannelMemberInfo[],
+  deviceId: string,
+  accountId: string,
+) {
+  const accepted = members.filter((member) => !member.pending);
+  const needsRoster = accepted.some((member) => member.account_id == null);
+  let previous: readonly PeerInfo[] | undefined;
+  let seeds: string[] = [];
+  return ({ peers }: { peers: readonly PeerInfo[] }) => {
+    const input = needsRoster ? peers : NO_PEERS;
+    if (input === previous) return seeds;
+    seeds = channelMemberAccounts(accepted, rosterProjection(input), {
+      deviceId,
+      accountId,
+      ownerId: "",
+    })
+      .slice(0, 9)
+      .map((account) => account.accountId ?? account.representative.user_id);
+    previous = input;
+    return seeds;
+  };
+}
 
 /**
  * A WeChat-style group avatar: a square montage of up to 9 account identity glyphs/avatars,
@@ -25,8 +53,6 @@ export function GroupAvatar({
   title?: string;
 }) {
   const members = useChat((s) => s.channelMembersById[channelId] ?? NO_MEMBERS);
-  const peers = useChat((s) => s.peers);
-  const roster = rosterProjection(peers);
   const myId = useChat((s) => s.myId);
   const myAccountId = useChat((s) => s.myAccountId);
 
@@ -44,7 +70,14 @@ export function GroupAvatar({
   const label = title ?? (channelName || channelId);
   const photo = custom ?? shared;
   const [broken, setBroken] = useState<string>();
-  if (photo && broken !== photo) {
+  const showPhoto = photo && broken !== photo;
+  const selectSeeds = useMemo(
+    () =>
+      selectAvatarSeeds(showPhoto ? NO_MEMBERS : members, myId, myAccountId),
+    [members, myId, myAccountId, showPhoto],
+  );
+  const seeds = useChat(useShallow(selectSeeds));
+  if (showPhoto) {
     return (
       <img
         src={photo}
@@ -57,16 +90,6 @@ export function GroupAvatar({
       />
     );
   }
-
-  // Match the header's accepted-account count; invitations remain in the member
-  // dialog without adding people to the default avatar.
-  const seeds = channelMemberAccounts(
-    members.filter((member) => !member.pending),
-    roster,
-    { deviceId: myId, accountId: myAccountId, ownerId: "" },
-  )
-    .slice(0, 9)
-    .map((account) => account.accountId ?? account.representative.user_id);
 
   if (seeds.length === 0) {
     return (

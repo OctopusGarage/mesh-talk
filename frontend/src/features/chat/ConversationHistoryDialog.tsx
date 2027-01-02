@@ -70,7 +70,7 @@ import {
 import { ClearHistoryButton } from "./ClearHistoryButton";
 import { messageSticker, messageSummary } from "@/lib/messagePresentation";
 import { usePacks } from "@/store/packs";
-import { MediaSticker } from "./MediaSticker";
+import { MediaSticker } from "./stickers/MediaSticker";
 import { CompatibilityNotice } from "./CompatibilityNotice";
 
 function HistoryMedia({ message }: { message: ChatMessage }) {

@@ -411,7 +411,9 @@ async fn live_transfer_to_certified_sibling_only() {
     let _ = task.await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+// Both local decisions in the last round must be queued before the sender
+// can withdraw either invitation. The socket tasks still race after we yield.
+#[tokio::test(flavor = "current_thread")]
 async fn account_invitation_decline_does_not_veto_another_device() {
     let dir = tempfile::tempdir().unwrap();
     let alice = DeviceIdentity::generate();
@@ -500,11 +502,21 @@ async fn account_invitation_decline_does_not_veto_another_device() {
     .await
     .unwrap();
     let first = wait(b, bw, "offer").await;
-    wait(c, cw, "offer").await;
+    let second = wait(c, cw, "offer").await;
     b.answer_direct_file(first.id, Some((next.clone(), allow())))
         .unwrap();
-    wait(c, cw, "taken").await;
-    wait(b, bw, "saved").await;
+    assert_eq!(wait(c, cw, "taken").await.id, second.id);
+    // Once the other device has won, a late click must be rejected.
+    let late = dir.path().join("late");
+    assert_eq!(
+        c.answer_direct_file(second.id, Some((late.clone(), allow())))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::InvalidData
+    );
+    assert_eq!(wait(b, bw, "saved").await.id, first.id);
+    assert_eq!(std::fs::read(&next).unwrap(), b"only once");
+    assert!(!late.exists());
     timeout(Duration::from_secs(12), async {
         loop {
             let next = wake.notified();
@@ -540,14 +552,22 @@ async fn account_invitation_decline_does_not_veto_another_device() {
         .unwrap();
     c.answer_direct_file(second.id, Some((right.clone(), allow())))
         .unwrap();
-    timeout(Duration::from_secs(12), async {
+    for (node, offer) in [(b, first.id), (c, second.id)] {
+        assert!(
+            node.direct_file_transfers()
+                .iter()
+                .any(|t| t.id == offer && t.phase == "connecting")
+        );
+    }
+    let winner = timeout(Duration::from_secs(12), async {
         loop {
             let next = wake.notified();
-            if a.direct_file_transfers()
-                .iter()
-                .any(|t| t.id == id && t.phase == "sent")
+            if let Some(sent) = a
+                .direct_file_transfers()
+                .into_iter()
+                .find(|t| t.id == id && t.phase == "sent")
             {
-                break;
+                break sent.device;
             }
             next.await;
         }
@@ -555,7 +575,11 @@ async fn account_invitation_decline_does_not_veto_another_device() {
     .await
     .unwrap();
     assert_ne!(left.exists(), right.exists());
+    let (device, saved) = if left.exists() { (b, left) } else { (c, right) };
+    assert_eq!(winner, device.user_id());
+    assert_eq!(std::fs::read(saved).unwrap(), b"only once");
     for (_, _, _, task) in receivers {
         task.abort();
+        let _ = task.await;
     }
 }

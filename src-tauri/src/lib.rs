@@ -415,7 +415,7 @@ pub fn run_tauri_configured(
                 }
             }
         })
-        .manage(crate::window_visibility::MainFocus::default())
+        .manage(crate::window_visibility::MainPresentation::default())
         .manage(crate::window_visibility::InitialPresentation::new(
             !std::env::args().any(|argument| argument == "--hidden"),
         ))
@@ -474,6 +474,12 @@ pub fn run_tauri_configured(
                 speech::open_speech_settings,
                 permissions::permission_guide_language,
                 permissions::device_permissions,
+                #[cfg(target_os = "macos")]
+                updates::native::permission_signing::permission_signing_status,
+                #[cfg(target_os = "macos")]
+                updates::native::permission_signing::change_permission_signing,
+                #[cfg(target_os = "macos")]
+                updates::native::permission_signing::restart_after_signing,
                 permissions::open_device_permission,
                 translation::conversation_translation,
                 translation::relay::configure_translation_relay,
@@ -623,6 +629,8 @@ pub fn run_tauri_configured(
                 crate::chat_commands::attachment_receive_policy,
                 crate::chat_commands::set_attachment_global_auto,
                 crate::chat_commands::set_attachment_contact_auto,
+                crate::chat_commands::set_attachment_group_auto,
+                crate::chat_commands::set_attachment_auto_limit,
                 crate::chat_commands::decide_attachment,
                 crate::chat_commands::save_file_to_dir,
                 crate::chat_commands::downloads::download_projection,
@@ -642,6 +650,9 @@ pub fn run_tauri_configured(
                 crate::chat_commands::search,
                 crate::owner_commands::owner_search_recent,
                 crate::owner_commands::owner_search_context,
+                crate::owner_commands::owner_follow_ups,
+                crate::owner_commands::owner_set_follow_up,
+                crate::owner_commands::owner_follow_up_previews,
                 crate::owner_commands::owner_reaction_summaries,
                 crate::lan_review::owner_preview_lan_review,
                 crate::lan_review::owner_start_lan_review,

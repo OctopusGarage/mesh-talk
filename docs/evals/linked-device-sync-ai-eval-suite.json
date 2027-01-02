@@ -256,14 +256,14 @@
     {
       "id": "MT-SYNC-AI-011",
       "name": "linked appearance does not overwrite a fresh device with defaults",
-      "subject_file": "frontend/src/lib/linkedAppearance.ts",
+      "subject_file": "frontend/src/lib/linkedDevices/appearance.ts",
       "context_files": [
         "frontend/src/lib/theme.ts",
-        "frontend/src/lib/linkedPreferencePublisher.ts",
+        "frontend/src/lib/linkedDevices/preferencePublisher.ts",
         "frontend/src/features/chat/LinkDeviceDialog.tsx",
         "frontend/src/features/chat/ChatApp.tsx",
-        "frontend/src/lib/linkedAppearance.test.ts",
-        "frontend/src/lib/linkedPreferencePublisher.test.ts"
+        "frontend/src/lib/linkedDevices/appearance.test.ts",
+        "frontend/src/lib/linkedDevices/preferencePublisher.test.ts"
       ],
       "min_score": 0.85,
       "scenario": "Review browser integration for linked theme and wallpaper preferences. Check initial pairing migration, remote application, per-device policy, owner lifecycle, and write feedback. Trace the supplied theme projection when checking whether a local value was explicitly saved.",

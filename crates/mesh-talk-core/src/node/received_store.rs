@@ -485,12 +485,14 @@ impl ReceivedStore {
             .map(decode)
             .transpose()
     }
+    #[track_caller]
     pub(crate) fn entry(&self, id: EventId) -> Result<Option<ReceivedEntry>, LogError> {
         self.repository
             .lookup(None, id.as_bytes())?
             .map(decode)
             .transpose()
     }
+    #[track_caller]
     pub(crate) fn entry_in(
         &self,
         conversation: &ConversationId,

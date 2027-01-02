@@ -23,7 +23,14 @@ for (const viewport of [
     await header.getByTestId("personal-devices-trigger").click();
     await expect(devices).toContainText("This device");
     await expect(devices).toContainText("No other linked devices yet");
+    const current = devices.locator(
+      'button[data-device-id="device_self_0001"]',
+    );
+    await expect(devices).not.toContainText("device_self_0001");
+    await current.click();
     await expect(devices).toContainText("device_self_0001");
+    await page.keyboard.press("Escape");
+    await expect(current).toBeFocused();
     const bounds = await devices.boundingBox();
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width);
@@ -115,6 +122,7 @@ test("older linked devices explain the file metadata limitation without enabling
     .getByRole("button", { name: "Link a device", exact: true })
     .click();
   const dialog = page.getByTestId("link-device-dialog");
+  await page.locator("#link-view-sync").click();
   await expect(
     dialog.getByText(
       "Upgrade this linked device to sync file information separately from file downloads.",
@@ -142,10 +150,42 @@ test("Message Yourself shows certified online and offline devices without exposi
     api.invoke = (command, args) => {
       if (command === "get_device_hostnames")
         return Promise.resolve({
-          device_self_0001: "Kingson-MacBook",
-          "linked-online-device": "Office-PC",
-          "previously-linked-device": "Offline-Laptop",
-          device_bob_2222: "Other-account-private-host",
+          phones: ["phone-test-0001", "phone-test-0002"],
+          revoked: [],
+          info: {
+            device_self_0001: {
+              client: "desktop",
+              platform: "macos",
+              systemVersion: "15.5",
+              version: "1.0.0",
+              channel: "stable",
+            },
+            "linked-online-device": {
+              client: "desktop",
+              platform: "windows",
+              systemVersion: "11 (26100)",
+              version: "1.0.0",
+              channel: "stable",
+            },
+            "phone-test-0001": {
+              client: "pwa",
+              platform: "iphone",
+              channel: "stable",
+              version: "1.0.0",
+            },
+            "phone-test-0002": {
+              client: "pwa",
+              platform: "iphone",
+              channel: "dev",
+              version: "1.0.0",
+            },
+          },
+          names: {
+            device_self_0001: "Kingson-MacBook",
+            "linked-online-device": "Office-PC",
+            "previously-linked-device": "Offline-Laptop",
+            device_bob_2222: "Other-account-private-host",
+          },
         });
       if (command === "get_device_sync_status")
         return Promise.resolve([
@@ -197,7 +237,10 @@ test("Message Yourself shows certified online and offline devices without exposi
   ).toContainText("Offline");
   await expect(
     panel.locator('[data-device-id="device_self_0001"]'),
-  ).toContainText("Kingson-MacBook · This device");
+  ).toContainText("Kingson-MacBook");
+  await expect(panel).toContainText("macOS 15.5");
+  await expect(panel).toContainText("Windows 11 · Desktop");
+  await expect(panel).toContainText("Development");
   await expect(
     panel.locator('[data-device-id="linked-online-device"]'),
   ).toContainText("Office-PC");
@@ -210,6 +253,12 @@ test("Message Yourself shows certified online and offline devices without exposi
   await page.screenshot({
     path: testInfo.outputPath("saved-devices-mixed.png"),
   });
+  const phone = panel.locator('button[data-device-id="phone-test-0002"]');
+  await phone.click();
+  await expect(panel).toContainText("PWA · 1.0.0 · Development");
+  await expect(panel).toContainText("phone-test-0002");
+  await page.keyboard.press("Escape");
+  await expect(phone).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
   await expect(trigger).toBeFocused();
@@ -288,6 +337,7 @@ for (const enabled of [false, true]) {
       const trigger = page.getByTestId("personal-devices-trigger");
       await trigger.click();
       const panel = page.getByTestId("personal-devices");
+      await panel.locator('button[data-device-id="remote-pc"]').click();
       await expect(panel).toContainText(
         enabled ? "No known route" : "Calls are off",
       );

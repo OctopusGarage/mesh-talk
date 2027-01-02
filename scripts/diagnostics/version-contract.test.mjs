@@ -42,6 +42,13 @@ function fixture(t) {
         '[[package]]\nname = "third-party"\nversion = "0.4.3"\nsource = "registry+example"\n',
       ].join("\n"),
   );
+  put(
+    "fuzz/Cargo.lock",
+    'version = 4\n\n[[package]]\nname = "mesh-talk-fuzz"\nversion = "0.0.0"\n\n' +
+      '[[package]]\nname = "mesh-talk-core"\nversion = "0.4.3"\n\n' +
+      '[[package]]\nname = "mesh-talk-protocol"\nversion = "0.4.3"\n\n' +
+      '[[package]]\nname = "mesh-talk-core"\nversion = "0.4.3"\nsource = "registry+example"\n',
+  );
   json("src-tauri/tauri.conf.json", {
     productName: "Mesh Talk",
     version: "0.4.3",
@@ -78,6 +85,11 @@ test("prepare updates only canonical and derived product metadata", async (t) =>
   assert.equal(checkVersions(f.root), "0.4.4");
   assert.match(f.read("Cargo.toml"), /unrelated = "0.4.3"/);
   assert.match(f.read("Cargo.lock"), /name = "third-party"\nversion = "0.4.3"/);
+  const fuzz = f.read("fuzz/Cargo.lock");
+  assert.match(fuzz, /name = "mesh-talk-fuzz"\nversion = "0.0.0"/);
+  assert.match(fuzz, /name = "mesh-talk-core"\nversion = "0.4.4"/);
+  assert.match(fuzz, /name = "mesh-talk-protocol"\nversion = "0.4.4"/);
+  assert.match(fuzz, /version = "0.4.3"\nsource = "registry\+example"/);
   assert.equal(f.read("history.md"), "Released 0.4.3 remains immutable.\n");
   assert.equal(JSON.parse(f.read("package.json")).version, "0.4.4");
   for (const file of [
@@ -129,6 +141,25 @@ test("prepare rejects invalid or backward targets before writing", async (t) => 
     assert.throws(() => prepareVersion(value, f.root), /version|target/i);
     assert.equal(f.read("Cargo.toml"), before);
   }
+});
+
+test("the detached lock rejects stale, missing and duplicate local versions before writing", async (t) => {
+  const { checkVersions, prepareVersion, syncVersions } = await owner();
+  const f = fixture(t);
+  syncVersions(f.root);
+  const file = "fuzz/Cargo.lock";
+  const lock = f.read(file);
+  f.put(file, lock.replace("0.4.3", "0.4.2"));
+  assert.throws(() => checkVersions(f.root), /fuzz\/Cargo.lock/);
+  syncVersions(f.root);
+  assert.equal(f.read(file), lock);
+  for (const bad of [lock.replace("mesh-talk-protocol", "other"), lock + '\n[[package]]\nname = "mesh-talk-core"\nversion = "0.4.3"\n']) {
+    f.put(file, bad);
+    assert.throws(() => prepareVersion("0.4.4", f.root), /local fuzz\/Cargo.lock/);
+    assert.match(f.read("Cargo.toml"), /version = "0.4.3"/);
+  }
+  const maintenance = readFileSync(new URL("../../.github/workflows/release-maintenance.yml", import.meta.url), "utf8");
+  assert.match(maintenance.split("add-paths: |")[1], /^ +fuzz\/Cargo\.lock$/m);
 });
 
 test("all Rust crates must inherit the canonical target and lock records must be local", async (t) => {

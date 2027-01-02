@@ -24,6 +24,13 @@ pub(crate) use work_clock::WorkStamp;
 mod page_observation;
 pub(crate) use page_observation::snapshot as observe_page_writes;
 
+#[cfg(test)]
+pub(crate) fn cache_misses_for_test(c: &Connection, work: impl FnOnce()) -> u64 {
+    let sample = page_observation::CacheSample::read(c).unwrap();
+    work();
+    sample.delta(c).unwrap().1
+}
+
 // Part of the on-disk key format; prevents SQLCipher raw-key syntax bypass.
 const PASSPHRASE_DOMAIN: &str = "mesh-talk:profile-indexed-database:v1:";
 const APPLICATION_ID: i64 = 0x4d544442;
@@ -219,6 +226,7 @@ pub(crate) struct EncryptedDatabase {
     path: PathBuf,
     faulted: AtomicBool,
     source_epoch: AtomicU64,
+    session_progress_epoch: AtomicU64,
     source_changes: tokio::sync::watch::Sender<u64>,
     maintenance_changes: tokio::sync::watch::Sender<u64>,
     write_observer: Option<Mutex<observation::Observer>>,
@@ -356,6 +364,7 @@ impl EncryptedDatabase {
             path,
             faulted: AtomicBool::new(false),
             source_epoch: AtomicU64::new(0),
+            session_progress_epoch: AtomicU64::new(0),
             source_changes: tokio::sync::watch::channel(0).0,
             maintenance_changes: tokio::sync::watch::channel(0).0,
             write_observer,
@@ -555,6 +564,20 @@ impl EncryptedDatabase {
         self.source_epoch.load(Ordering::Acquire)
     }
 
+    /// Cheap rejection of stale evidence on this owner. A matching writer
+    /// epoch cannot validate MAIN or exclude an in-flight commit. Callers
+    /// must still compare committed_source_on under the connection guard.
+    pub(crate) fn source_advanced_since(&self, observed: CommittedSource) -> bool {
+        self.source_epoch() != observed.epoch
+    }
+
+    /// Only for coalescing an early notification on this leased owner.
+    /// Check the writer fence without waiting or calling SQLite. A regular
+    /// turn still observes MAIN, including changes outside the source tables.
+    pub(crate) fn unchanged_source_for_wake(&self, observed: CommittedSource) -> bool {
+        self.with_source_epoch(observed.epoch, || ()).is_some()
+    }
+
     /// Order a bounded, storage-free handoff against source commits. A busy,
     /// retired or changed owner must retry rather than publish an old snapshot.
     pub(crate) fn with_source_epoch<T>(
@@ -591,6 +614,10 @@ impl EncryptedDatabase {
             return Err(invalid("database connection faulted; reopen required"));
         }
         let measurement = waiting.map(super::work_summary::Measurement::acquired);
+        let cache_before = measurement
+            .as_ref()
+            .filter(|m| m.observe_pager())
+            .and_then(|_| page_observation::CacheSample::read(&connection));
         #[cfg(test)]
         observations::READ_GUARDS.set(observations::READ_GUARDS.get() + 1);
         let before = connection.total_changes();
@@ -600,7 +627,10 @@ impl EncryptedDatabase {
         if changed {
             self.source_epoch.fetch_add(1, Ordering::Release);
         }
-        let release = measurement.as_ref().map(|_| std::time::Instant::now());
+        let cache = cache_before.and_then(|before| before.delta(&connection));
+        let release = measurement
+            .as_ref()
+            .map(super::work_summary::Measurement::releasing);
         drop(connection);
         // Legacy read closures can perform auto-committed writes, even before
         // returning an error. Conservatively invalidate rather than lose them.
@@ -609,10 +639,25 @@ impl EncryptedDatabase {
                 .send_modify(|revision| *revision = revision.wrapping_add(1));
         }
         if let (Some(measurement), Some(release)) = (measurement, release) {
-            measurement.finish(rows, (!changed).then_some(0), None, release);
+            measurement.finish(rows, (!changed).then_some(0), None, release, cache, changed);
         }
         result
     }
+    /// Read two values under one connection guard. Only a successful first
+    /// read permits the optional lookup. A failed lookup remains distinct from
+    /// a miss and still faults the connection on a fatal database error.
+    #[track_caller]
+    pub(crate) fn read_with_optional<T, U>(
+        &self,
+        required: impl FnOnce(&Connection) -> Result<T, LogError>,
+        optional: impl FnOnce(&Connection) -> Result<U, LogError>,
+    ) -> Result<(T, Result<U, LogError>), LogError> {
+        self.read(|c| {
+            let value = required(c)?;
+            Ok((value, self.checked_operation(optional(c))))
+        })
+    }
+
     /// Runtime-only MAIN file version, including this connection's writes but
     /// excluding unrelated TEMP work. Compare only within this open owner and a
     /// finite hint lifetime. Unsupported backends supply no unchanged evidence.
@@ -717,15 +762,103 @@ impl EncryptedDatabase {
     ) -> Result<T, LogError> {
         self.transaction_with_purpose(Some(selection_work::Purpose::Selection), operation)
     }
-    /// Optional protocol checkpoints/wrapper hints and their bounded usage only.
-    /// These do not change consent authority, source history or current custody.
-    /// Writes outside explicitly allowed hint tables and usage columns are denied.
+    /// Only for suppressing a repeated TEMP hint write on this open owner.
+    /// MAIN pager counters cannot see another session changing TEMP rows.
+    pub(crate) fn session_progress_stamp(&self) -> Option<(u64, u64)> {
+        let hints = self.session_progress_epoch.load(Ordering::Acquire);
+        let source = self.source_epoch();
+        (!self.requires_reopen() && hints != u64::MAX && source != u64::MAX)
+            .then_some((hints, source))
+    }
+
+    /// Only TEMP receive progress and its usage count. Durable checkpoint
+    /// commits cannot change either table and keep exact comparisons warm.
     #[track_caller]
-    pub(crate) fn transport_hint_transaction<T>(
+    pub(crate) fn session_progress_transaction<T>(
         &self,
         operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
     ) -> Result<T, LogError> {
-        self.transaction_with_purpose(Some(selection_work::Purpose::TransportHint), operation)
+        self.transaction_with_purpose(Some(selection_work::Purpose::SessionProgress), operation)
+    }
+
+    /// One keyed wrapper write, including any FIFO victims. The mapping
+    /// owner must forget every affected key before installing the new stamp.
+    #[track_caller]
+    pub(crate) fn wrapper_mapping_transaction<T>(
+        &self,
+        wrapper_revision: &mut Option<MainWriteStamp>,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        self.commit_mailbox_hint(
+            selection_work::Purpose::WrapperMapping,
+            wrapper_revision,
+            operation,
+        )
+    }
+
+    /// Append-only retained bindings and their usage fields. No wrapper writes.
+    #[track_caller]
+    pub(crate) fn retained_hint_transaction<T>(
+        &self,
+        wrapper_revision: &mut Option<MainWriteStamp>,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        self.commit_mailbox_hint(
+            selection_work::Purpose::RetainedHint,
+            wrapper_revision,
+            operation,
+        )
+    }
+
+    /// Direct checkpoint writes cannot change any wrapper mapping.
+    #[track_caller]
+    pub(crate) fn mailbox_checkpoint_transaction<T>(
+        &self,
+        wrapper_revision: &mut Option<MainWriteStamp>,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        self.commit_mailbox_hint(
+            selection_work::Purpose::MailboxCheckpoint,
+            wrapper_revision,
+            operation,
+        )
+    }
+
+    // The same leased connection observes both sides of this commit. An
+    // earlier write, an unavailable stamp or a failed commit cannot teach
+    // the reader that an unrelated mapping is still current.
+    #[track_caller]
+    fn commit_mailbox_hint<T>(
+        &self,
+        purpose: selection_work::Purpose,
+        wrapper_revision: &mut Option<MainWriteStamp>,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        let (value, before, after) = self.commit_with_stamps(Some(purpose), operation)?;
+        *wrapper_revision = match (*wrapper_revision, before) {
+            (Some(old), Some(prior)) if old.unchanged_since(&prior) => after,
+            _ => None,
+        };
+        Ok(value)
+    }
+    /// Checkpoint only the next discovery position. Signed decisions and
+    /// file bindings still advance the ordinary work and source clocks.
+    #[track_caller]
+    pub(crate) fn offer_scan_transaction<T>(
+        &self,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        self.transaction_with_purpose(Some(selection_work::Purpose::OfferScan), operation)
+    }
+    /// The encrypted filename inventory can change independently of consent,
+    /// transcript identity and membership. Media observers still get a fresh
+    /// source epoch and notification after each changed commit.
+    #[track_caller]
+    pub(crate) fn media_locator_transaction<T>(
+        &self,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        self.transaction_with_purpose(Some(selection_work::Purpose::MediaLocator), operation)
     }
     /// Only derived reaction pages and decoded facts. Reaction events, account
     /// ownership and schema changes must still publish ordinary source changes.
@@ -735,6 +868,26 @@ impl EncryptedDatabase {
         operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
     ) -> Result<T, LogError> {
         self.transaction_with_purpose(Some(selection_work::Purpose::ReactionQuery), operation)
+    }
+    /// A source commit, even when only the consent offer comparison survives.
+    #[track_caller]
+    pub(crate) fn profile_publication(
+        &self,
+        publication: crate::eventlog::repository::ProfilePublication<'_>,
+    ) -> Result<crate::eventlog::AppendOutcome, LogError> {
+        self.transaction_with_purpose(Some(selection_work::Purpose::ProfilePublication), |tx| {
+            publication.apply(tx)
+        })
+    }
+
+    /// Intermediate profile scan progress has a local continuation. It cannot
+    /// publish a source revision, alter request eligibility or remove events.
+    #[track_caller]
+    pub(crate) fn profile_scan_transaction<T>(
+        &self,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        self.transaction_with_purpose(Some(selection_work::Purpose::ProfileScan), operation)
     }
     /// Channel queue scheduling only; source, account and generation tables
     /// remain ordinary conservative work fences. This never grants authority.
@@ -751,6 +904,16 @@ impl EncryptedDatabase {
         purpose: Option<selection_work::Purpose>,
         operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
     ) -> Result<T, LogError> {
+        self.commit_with_stamps(purpose, operation)
+            .map(|(value, _, _)| value)
+    }
+
+    #[track_caller]
+    fn commit_with_stamps<T>(
+        &self,
+        purpose: Option<selection_work::Purpose>,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<(T, Option<MainWriteStamp>, Option<MainWriteStamp>), LogError> {
         let waiting = super::work_summary::Measurement::begin();
         let mut connection = self
             .connection
@@ -760,14 +923,19 @@ impl EncryptedDatabase {
             return Err(invalid("database connection faulted; reopen required"));
         }
         let measurement = waiting.map(super::work_summary::Measurement::acquired);
+        let cache_before = measurement
+            .as_ref()
+            .filter(|m| m.observe_pager())
+            .and_then(|_| page_observation::CacheSample::read(&connection));
         let pages_before = measurement
             .as_ref()
             .and_then(|_| Self::pager_writes(&connection).ok().flatten());
         // Observe prior default writes before acknowledging this derived slice.
         // Both observations and the transaction share this exclusive guard.
+        let mut before = None;
         if purpose.is_some() {
-            let stamp = self.checked_operation(Self::main_write_stamp_on(&connection))?;
-            connection.observe_work(stamp);
+            before = self.checked_operation(Self::main_write_stamp_on(&connection))?;
+            connection.observe_work(before);
         }
         let work_guard = purpose
             .map(|purpose| selection_work::Guard::install(&connection, purpose))
@@ -784,17 +952,38 @@ impl EncryptedDatabase {
             Ok(value) => match tx.commit() {
                 Ok(()) => {
                     let commit = committing.map(|started| started.elapsed());
-                    if purpose.is_some() {
-                        let stamp =
-                            match self.checked_operation(Self::main_write_stamp_on(&connection)) {
-                                Ok(stamp) => stamp,
-                                Err(error) => {
-                                    connection.acknowledge_derived(None);
-                                    return Err(error);
-                                }
-                            };
-                        connection.acknowledge_derived(stamp);
+                    // Serialize invalidation with commit, before even the fallible
+                    // pager observation. A zero-row attempt keeps warm evidence.
+                    if matches!(purpose, Some(selection_work::Purpose::SessionProgress))
+                        && connection.total_changes() != changes_before
+                    {
+                        let epoch = self.session_progress_epoch.load(Ordering::Relaxed);
+                        self.session_progress_epoch
+                            .store(epoch.saturating_add(1), Ordering::Release);
                     }
+                    // A failed post-commit observation disables reuse. Deliver
+                    // any required source notification before reporting it.
+                    let mut after = None;
+                    let observation_error = if purpose.is_some() {
+                        let stamp = self.checked_operation(Self::main_write_stamp_on(&connection));
+                        let observed = stamp.as_ref().ok().copied().flatten();
+                        after = observed;
+                        if matches!(purpose, Some(selection_work::Purpose::ProfilePublication)) {
+                            if work_guard
+                                .as_ref()
+                                .is_some_and(selection_work::Guard::isolated_profile_append)
+                            {
+                                connection.observe_profile_append(observed);
+                            } else {
+                                connection.observe_work(observed);
+                            }
+                        } else {
+                            connection.acknowledge_derived(observed);
+                        }
+                        stamp.err()
+                    } else {
+                        None
+                    };
                     // Restore unrestricted default authority BEFORE unlocking or logging.
                     drop(work_guard);
 
@@ -808,19 +997,32 @@ impl EncryptedDatabase {
                         let after = Self::pager_writes(&connection).ok()??;
                         u64::try_from(after.checked_sub(before)?).ok()
                     });
-                    let source_changed = purpose.is_none() && rows != 0;
+                    let source_changed = rows != 0
+                        && matches!(
+                            purpose,
+                            None | Some(
+                                selection_work::Purpose::MediaLocator
+                                    | selection_work::Purpose::ProfilePublication
+                            )
+                        );
                     if source_changed {
                         self.source_epoch.fetch_add(1, Ordering::Release);
                     }
                     // Observation/logging never retain the durable connection owner.
-                    let release = measurement.as_ref().map(|_| std::time::Instant::now());
+                    let cache = cache_before.and_then(|before| before.delta(&connection));
+                    let release = measurement
+                        .as_ref()
+                        .map(super::work_summary::Measurement::releasing);
                     drop(connection);
                     if source_changed {
                         self.source_changes
                             .send_modify(|revision| *revision = revision.wrapping_add(1));
                     }
                     if let (Some(measurement), Some(release)) = (measurement, release) {
-                        measurement.finish(rows, pages, commit, release);
+                        measurement.finish(rows, pages, commit, release, cache, source_changed);
+                    }
+                    if let Some(error) = observation_error {
+                        return Err(error);
                     }
                     if let Some(observer) = &self.write_observer
                         && let Some(snapshot) = observation::record(
@@ -847,7 +1049,7 @@ impl EncryptedDatabase {
                             );
                         }
                     }
-                    Ok(value)
+                    Ok((value, before, after))
                 }
                 Err(error) => {
                     self.faulted.store(true, Ordering::Release);
@@ -1133,25 +1335,120 @@ mod tests {
         assert!(db.work_hint_stamp().is_err());
     }
     #[test]
+    fn mailbox_checkpoint_rejects_wrapper_writes_and_retries_after_rollback() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = selection_fixture(&directory);
+        db.transaction(|c| {
+            c.execute_batch(
+                "CREATE TABLE opaque_checkpoints(key TEXT PRIMARY KEY,value TEXT);
+                CREATE TABLE opaque_wrapper_ids(key TEXT PRIMARY KEY,value TEXT);
+                INSERT INTO opaque_wrapper_ids VALUES ('id','first');",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        const REPLACE: &str = "UPDATE opaque_wrapper_ids SET value=?1";
+        db.read(|c| {
+            c.prepare_cached(REPLACE)?.execute(["first"])?;
+            Ok(())
+        })
+        .unwrap();
+        let mut revision = db.main_write_stamp().unwrap();
+        assert!(
+            db.mailbox_checkpoint_transaction(&mut revision, |tx| {
+                tx.execute(
+                    "INSERT INTO opaque_checkpoints VALUES ('mailbox','cursor')",
+                    [],
+                )?;
+                tx.prepare_cached(REPLACE)?.execute(["wrong"])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        db.read(|c| {
+            assert_eq!(
+                c.query_row("SELECT count(*) FROM opaque_checkpoints", [], |r| r
+                    .get::<_, i64>(0))?,
+                0
+            );
+            c.execute_batch(
+                "CREATE TEMP TRIGGER remove_receipt AFTER INSERT ON opaque_checkpoints
+                BEGIN DELETE FROM opaque_checkpoints; END",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            db.mailbox_checkpoint_transaction(&mut revision, |tx| {
+                tx.execute(
+                    "INSERT INTO opaque_checkpoints VALUES ('mailbox','retry')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .is_err()
+        );
+        db.read(|c| {
+            assert_eq!(
+                c.query_row("SELECT value FROM opaque_wrapper_ids", [], |r| r
+                    .get::<_, String>(0))?,
+                "first"
+            );
+            c.execute_batch(
+                "DROP TRIGGER remove_receipt;
+                CREATE TEMP TABLE opaque_checkpoints(key TEXT, value TEXT)",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            db.mailbox_checkpoint_transaction(&mut revision, |tx| {
+                tx.execute(
+                    "INSERT INTO opaque_checkpoints VALUES ('shadow','invalid')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .is_err()
+        );
+        db.mailbox_checkpoint_transaction(&mut revision, |tx| {
+            tx.execute(
+                "INSERT INTO main.opaque_checkpoints VALUES ('mailbox','retry')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn transport_hint_work_has_a_closed_table_boundary_and_preserves_authority_fences() {
         let directory = tempfile::tempdir().unwrap();
         let db = selection_fixture(&directory);
         db.transaction(|c| {
-            c.execute_batch("CREATE TABLE opaque_checkpoints(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE opaque_wrapper_ids(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE opaque_checkpoint_usage(bucket TEXT PRIMARY KEY,records INTEGER,bytes INTEGER)")?;
+            c.execute_batch("CREATE TABLE opaque_checkpoints(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE opaque_wrapper_ids(key TEXT PRIMARY KEY,value TEXT); CREATE TABLE opaque_checkpoint_usage(bucket TEXT PRIMARY KEY,records INTEGER,bytes INTEGER); CREATE TABLE opaque_publication_prefixes(key TEXT PRIMARY KEY,value TEXT)")?;
             Ok(())
         }).unwrap();
         let before = db.work_hint_stamp().unwrap().unwrap();
         let raw = db.main_write_stamp().unwrap().unwrap();
-        db.transport_hint_transaction(|c| {
+        db.mailbox_checkpoint_transaction(&mut None, |c| {
             c.execute(
                 "INSERT INTO opaque_checkpoints VALUES('mailbox','cursor')",
                 [],
             )?;
-            c.execute("INSERT INTO opaque_wrapper_ids VALUES('inner','outer')", [])?;
+            c.execute(
+                "INSERT INTO opaque_publication_prefixes VALUES('mailbox','ranks')",
+                [],
+            )?;
             c.execute(
                 "INSERT INTO opaque_checkpoint_usage VALUES('checkpoint',1,12)",
                 [],
             )?;
+            Ok(())
+        })
+        .unwrap();
+        db.wrapper_mapping_transaction(&mut None, |c| {
+            c.execute("INSERT INTO opaque_wrapper_ids VALUES('inner','outer')", [])?;
             Ok(())
         })
         .unwrap();
@@ -1160,13 +1457,20 @@ mod tests {
         // Neither closed purpose may acquire the other's table authority.
         assert!(
             db.selection_work_transaction(|c| {
+                c.execute("DELETE FROM opaque_publication_prefixes", [])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(
+            db.selection_work_transaction(|c| {
                 c.execute("DELETE FROM opaque_checkpoints", [])?;
                 Ok(())
             })
             .is_err()
         );
         assert!(
-            db.transport_hint_transaction(|c| {
+            db.mailbox_checkpoint_transaction(&mut None, |c| {
                 c.execute(
                     "INSERT INTO participant_sync_progress VALUES(1,'forbidden')",
                     [],
@@ -1183,7 +1487,7 @@ mod tests {
         })
         .unwrap();
         assert!(
-            db.transport_hint_transaction(|c| {
+            db.mailbox_checkpoint_transaction(&mut None, |c| {
                 c.execute("UPDATE opaque_checkpoints SET value='uncommitted'", [])?;
                 c.prepare_cached("UPDATE messages SET body=?1")?
                     .execute(["forbidden"])?;
@@ -1204,7 +1508,7 @@ mod tests {
             Ok(())
         }).unwrap();
         assert!(
-            db.transport_hint_transaction(|c| {
+            db.mailbox_checkpoint_transaction(&mut None, |c| {
                 c.execute("UPDATE opaque_checkpoints SET value='forbidden'", [])?;
                 Ok(())
             })
@@ -1217,7 +1521,7 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        db.transport_hint_transaction(|c| {
+        db.wrapper_mapping_transaction(&mut None, |c| {
             c.execute("DELETE FROM opaque_wrapper_ids", [])?;
             Ok(())
         })
@@ -1225,6 +1529,213 @@ mod tests {
         assert_ne!(db.work_hint_stamp().unwrap(), Some(prior));
         assert_eq!(body(&db), "real change");
     }
+    #[test]
+    fn wrapper_and_retention_writers_reject_cross_table_and_indirect_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = selection_fixture(&directory);
+        db.transaction(|tx| {
+            tx.execute_batch(
+                "CREATE TABLE opaque_wrapper_ids(key TEXT PRIMARY KEY,value TEXT);
+                 CREATE TABLE opaque_retained_hints(id INTEGER);
+                 CREATE TABLE opaque_hint_owner(identity TEXT, records INTEGER, bytes INTEGER);
+                 CREATE TABLE opaque_checkpoint_usage(bucket TEXT, records INTEGER, bytes INTEGER);
+                 INSERT INTO opaque_wrapper_ids VALUES('target','before'),('other','unchanged');
+                 INSERT INTO opaque_hint_owner VALUES('owner',0,0);
+                 INSERT INTO opaque_checkpoint_usage VALUES('wrapper',0,0);",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let mut revision = db.main_write_stamp().unwrap();
+        for sql in [
+            "INSERT INTO opaque_retained_hints VALUES(1)",
+            "UPDATE opaque_hint_owner SET bytes=1",
+            "UPDATE opaque_wrapper_ids SET key='moved' WHERE key='target'",
+            "UPDATE opaque_checkpoint_usage SET bucket='changed'",
+            "UPDATE messages SET body='changed'",
+        ] {
+            assert!(
+                db.wrapper_mapping_transaction(&mut revision, |tx| {
+                    tx.prepare_cached(sql)?.execute([])?;
+                    Ok(())
+                })
+                .is_err(),
+                "{sql}"
+            );
+        }
+        for sql in [
+            "UPDATE opaque_wrapper_ids SET value='forbidden'",
+            "DELETE FROM opaque_retained_hints",
+            "UPDATE opaque_checkpoint_usage SET records=1",
+            "UPDATE messages SET body='changed'",
+        ] {
+            assert!(
+                db.retained_hint_transaction(&mut revision, |tx| {
+                    tx.prepare_cached(sql)?.execute([])?;
+                    Ok(())
+                })
+                .is_err(),
+                "{sql}"
+            );
+        }
+        db.transaction(|tx| {
+            tx.execute_batch(
+                "CREATE TRIGGER rewrite_another AFTER UPDATE ON opaque_wrapper_ids
+                 BEGIN UPDATE opaque_wrapper_ids SET value='side effect' WHERE key='other'; END;
+                 CREATE TEMP TRIGGER rewrite_retained AFTER INSERT ON main.opaque_retained_hints
+                 BEGIN UPDATE opaque_wrapper_ids SET value='side effect' WHERE key='other'; END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            db.wrapper_mapping_transaction(&mut revision, |tx| {
+                tx.execute(
+                    "UPDATE opaque_wrapper_ids SET value='after' WHERE key='target'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(
+            db.retained_hint_transaction(&mut revision, |tx| {
+                tx.execute("INSERT INTO opaque_retained_hints VALUES(1)", [])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        db.transaction(|tx| {
+            tx.execute_batch(
+                "DROP TRIGGER rewrite_another;
+                 DROP TRIGGER rewrite_retained;
+                 CREATE TEMP TABLE opaque_wrapper_ids(key TEXT, value TEXT);
+                 CREATE TEMP TABLE opaque_retained_hints(id INTEGER);",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            db.wrapper_mapping_transaction(&mut revision, |tx| {
+                tx.execute("INSERT INTO opaque_wrapper_ids VALUES('temp','shadow')", [])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(
+            db.retained_hint_transaction(&mut revision, |tx| {
+                tx.execute("INSERT INTO opaque_retained_hints VALUES(1)", [])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        db.read(|c| {
+            let changed: i64 = c.query_row(
+                "SELECT (SELECT count(*) FROM main.opaque_retained_hints)
+                     + (SELECT count(*) FROM main.opaque_wrapper_ids WHERE value NOT IN ('before','unchanged'))",
+                [], |row| row.get(0)
+            )?;
+            assert_eq!(changed, 0);
+            Ok(())
+        }).unwrap();
+    }
+
+    #[test]
+    fn session_progress_has_a_private_temp_write_clock() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = selection_fixture(&directory);
+        db.transaction(|c| {
+            c.execute_batch(
+                "CREATE TABLE opaque_checkpoints(value INTEGER);
+                 CREATE TEMP TABLE scratch(value INTEGER);
+                 CREATE TEMP TABLE opaque_runtime_session_hints(value INTEGER);
+                 CREATE TEMP TABLE opaque_runtime_session_usage(records INTEGER);
+                 INSERT INTO opaque_runtime_session_hints VALUES(1);
+                 INSERT INTO opaque_runtime_session_usage VALUES(1);",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let source = db.work_hint_stamp().unwrap().unwrap();
+        let initial = db.session_progress_stamp().unwrap();
+        const CHANGE: &str = "UPDATE temp.opaque_runtime_session_hints SET value=?1";
+        db.session_progress_transaction(|c| {
+            c.prepare_cached(CHANGE)?.execute([2])?;
+            c.execute("UPDATE temp.opaque_runtime_session_usage SET records=2", [])?;
+            Ok(())
+        })
+        .unwrap();
+        let warm = db.session_progress_stamp().unwrap();
+        assert_ne!(warm, initial);
+        db.mailbox_checkpoint_transaction(&mut None, |c| {
+            c.execute("INSERT INTO opaque_checkpoints VALUES(1)", [])?;
+            Ok(())
+        })
+        .unwrap();
+        db.session_progress_transaction(|c| {
+            c.execute("DELETE FROM temp.opaque_runtime_session_hints WHERE 0", [])?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(db.session_progress_stamp(), Some(warm));
+        assert_eq!(db.work_hint_stamp().unwrap(), Some(source));
+        assert!(
+            db.mailbox_checkpoint_transaction(&mut None, |c| {
+                c.prepare_cached(CHANGE)?.execute([3])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(
+            db.selection_work_transaction(|c| {
+                c.execute("DELETE FROM temp.opaque_runtime_session_usage", [])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        for forbidden in ["DELETE FROM opaque_checkpoints", "DELETE FROM temp.scratch"] {
+            assert!(
+                db.session_progress_transaction(|c| {
+                    c.execute(CHANGE, [4])?;
+                    c.execute(forbidden, [])?;
+                    Ok(())
+                })
+                .is_err()
+            );
+        }
+        assert_eq!(db.session_progress_stamp(), Some(warm));
+        db.transaction(|c| {
+            c.execute_batch(
+                "CREATE TEMP TRIGGER cross_clock AFTER UPDATE ON main.opaque_checkpoints
+                 BEGIN DELETE FROM opaque_runtime_session_hints; END",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            db.mailbox_checkpoint_transaction(&mut None, |c| {
+                c.execute("UPDATE opaque_checkpoints SET value=2", [])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        let before = db.session_progress_stamp().unwrap();
+        db.transaction(|c| {
+            assert_eq!(
+                c.query_row(
+                    "SELECT value FROM temp.opaque_runtime_session_hints",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                2
+            );
+            c.execute(CHANGE, [5])?;
+            Ok(())
+        })
+        .unwrap();
+        assert_ne!(db.session_progress_stamp(), Some(before));
+    }
+
     #[test]
     fn retained_transport_hints_preserve_work_stamp_and_cannot_change_identity() {
         let directory = tempfile::tempdir().unwrap();
@@ -1239,7 +1750,7 @@ mod tests {
         })
         .unwrap();
         let stamp = db.work_hint_stamp().unwrap();
-        db.transport_hint_transaction(|c| {
+        db.retained_hint_transaction(&mut None, |c| {
             c.execute("INSERT INTO opaque_retained_hints VALUES(1)", [])?;
             c.execute("UPDATE opaque_hint_owner SET records=1,bytes=64", [])?;
             Ok(())
@@ -1247,7 +1758,7 @@ mod tests {
         .unwrap();
         assert_eq!(db.work_hint_stamp().unwrap(), stamp);
         assert!(
-            db.transport_hint_transaction(|c| {
+            db.retained_hint_transaction(&mut None, |c| {
                 c.execute("UPDATE opaque_hint_owner SET identity='replacement'", [])?;
                 Ok(())
             })
@@ -1291,7 +1802,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            db.transport_hint_transaction(|c| {
+            db.mailbox_checkpoint_transaction(&mut None, |c| {
                 c.execute("DELETE FROM channel_runtime_work", [])?;
                 Ok(())
             })
@@ -1337,6 +1848,81 @@ mod tests {
         .unwrap();
         db.channel_scheduling_transaction(|_| Ok(())).unwrap();
         assert_ne!(db.work_hint_stamp().unwrap(), prior);
+    }
+
+    #[test]
+    fn media_locator_guard_preserves_source_wakes_and_rejects_unrelated_writes() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = selection_fixture(&directory);
+        db.transaction(|c| {
+            c.execute_batch(
+                "CREATE TABLE media_namespaces(id INTEGER PRIMARY KEY,owner TEXT,entries INTEGER,revision INTEGER);
+                 INSERT INTO media_namespaces VALUES(1,'owner',0,0);
+                 CREATE TABLE media_files(id INTEGER PRIMARY KEY,legacy INTEGER);
+                 CREATE TRIGGER mutate AFTER INSERT ON media_files
+                 BEGIN UPDATE media_namespaces SET revision=100; END;
+                 CREATE TEMP TABLE unrelated(id INTEGER);",
+            )?;
+            c.prepare_cached("UPDATE messages SET body=?1")?.execute([SECRET])?;
+            Ok(())
+        }).unwrap();
+        let baseline = db.work_hint_stamp().unwrap().unwrap();
+        let epoch = db.source_epoch();
+        let changes = db.subscribe_source_changes();
+        for sql in [
+            "INSERT INTO media_files VALUES(1,0)",
+            "UPDATE media_namespaces SET owner='other'",
+            "DELETE FROM media_namespaces",
+            "INSERT INTO participant_sync_progress VALUES(1,'forbidden')",
+            "INSERT INTO temp.unrelated VALUES(1)",
+        ] {
+            assert!(
+                db.media_locator_transaction(|c| {
+                    c.execute("UPDATE media_namespaces SET entries=1", [])?;
+                    c.execute(sql, [])?;
+                    Ok(())
+                })
+                .is_err(),
+                "{sql}"
+            );
+        }
+        assert!(
+            db.media_locator_transaction(|c| {
+                c.prepare_cached("UPDATE messages SET body=?1")?
+                    .execute(["forbidden"])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(body(&db), SECRET);
+        assert!(!changes.has_changed().unwrap());
+        assert_eq!(db.source_epoch(), epoch);
+        db.media_locator_transaction(|c| {
+            assert_eq!(
+                c.execute(
+                    "UPDATE media_namespaces SET revision=1 WHERE entries=0 AND revision=0",
+                    []
+                )?,
+                1
+            );
+            Ok(())
+        })
+        .unwrap();
+        assert!(changes.has_changed().unwrap());
+        assert_eq!(db.source_epoch(), epoch + 1);
+        assert_eq!(db.work_hint_stamp().unwrap(), Some(baseline));
+        // A subsequent locator update cannot absorb a preceding business change.
+        db.transaction(|c| {
+            c.execute("UPDATE messages SET body='changed'", [])?;
+            Ok(())
+        })
+        .unwrap();
+        db.media_locator_transaction(|c| {
+            c.execute("UPDATE media_namespaces SET revision=2", [])?;
+            Ok(())
+        })
+        .unwrap();
+        assert_ne!(db.work_hint_stamp().unwrap(), Some(baseline));
     }
 
     #[test]
@@ -1540,6 +2126,7 @@ mod tests {
         let db = selection_fixture(&root);
         let mut changes = db.subscribe_source_changes();
         let before = db.source_epoch();
+        let committed = db.read(|c| db.committed_source_on(c)).unwrap().unwrap();
         db.read(|c| Ok(c.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0))?))
             .unwrap();
         db.transaction(|_| Ok(())).unwrap();
@@ -1558,12 +2145,17 @@ mod tests {
         .unwrap();
         assert!(!changes.has_changed().unwrap());
         assert_eq!(db.with_source_epoch(before, || "current"), Some("current"));
+        assert!(!db.source_advanced_since(committed));
+        assert!(db.unchanged_source_for_wake(committed));
         db.transaction(|tx| {
             tx.execute("INSERT INTO messages VALUES ('committed')", [])?;
             assert_eq!(db.with_source_epoch(before, || "stale"), None);
+            assert!(!db.unchanged_source_for_wake(committed));
             Ok(())
         })
         .unwrap();
+        assert!(db.source_advanced_since(committed));
+        assert!(!db.unchanged_source_for_wake(committed));
         assert_eq!(db.with_source_epoch(before, || "stale"), None);
         assert_eq!(
             db.with_source_epoch(db.source_epoch(), || "current"),
@@ -1571,12 +2163,17 @@ mod tests {
         );
         assert!(changes.has_changed().unwrap());
         let _ = *changes.borrow_and_update();
+        let committed = db.read(|c| db.committed_source_on(c)).unwrap().unwrap();
         db.read(|c| {
             c.execute("UPDATE messages SET body='read closure write'", [])?;
             Ok(())
         })
         .unwrap();
         assert!(changes.has_changed().unwrap());
+        assert!(!db.unchanged_source_for_wake(committed));
+        let committed = db.read(|c| db.committed_source_on(c)).unwrap().unwrap();
+        db.faulted.store(true, Ordering::Release);
+        assert!(!db.unchanged_source_for_wake(committed));
     }
 
     #[test]
@@ -2405,6 +3002,38 @@ mod tests {
         assert!(EncryptedDatabase::open(&path, PASSWORD, b"").is_err());
         assert!(!path.exists());
     }
+    #[test]
+    fn optional_read_keeps_failure_and_connection_fault_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = create(&dir.path().join("profile.db"));
+        let required = db.read_with_optional::<(), ()>(
+            |_| Err(LogError::StaleCursor),
+            |_| panic!("lookup without authority"),
+        );
+        assert!(matches!(required, Err(LogError::StaleCursor)));
+        let (_, hint) = db
+            .read_with_optional::<_, ()>(|_| Ok(1), |_| Err(LogError::InvalidPageBudget))
+            .unwrap();
+        assert!(matches!(hint, Err(LogError::InvalidPageBudget)));
+        let (value, hint) = db
+            .read_with_optional::<_, ()>(
+                |_| Ok(2),
+                |_| {
+                    Err(context(
+                        "optional read",
+                        rusqlite::Error::SqliteFailure(
+                            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+                            None,
+                        ),
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(value, 2);
+        assert!(hint.is_err());
+        assert!(db.read(|_| Ok(())).is_err());
+    }
+
     #[test]
     fn fatal_query_corruption_faults_the_connection() {
         let dir = tempfile::tempdir().unwrap();

@@ -1,8 +1,15 @@
 # Use your identity on another device
 
-Link devices through Your devices so they share one account, login name and
-password. The kept account also supplies the nickname, avatar
-and bio. Update Mesh-Talk on both computers before linking.
+Open **More → Link a device** on the signed-in computer. Choose the device
+you want to add.
+
+- **Mobile & web** grants messaging access to a phone, tablet or browser.
+  Each has its own device keys. Your desktop login and password stay on the
+  computer. [Follow the QR steps](#connect-a-phone).
+- **Computers** switches the joining computer to the account you keep.
+  Both computers share that account’s login name and password. It also
+  supplies the nickname, avatar and bio. Update Mesh Talk on both computers
+  before linking. [Follow the computer steps](#open-device-linking).
 
 ## Name this device
 
@@ -13,28 +20,46 @@ your nickname and login unchanged. Only linked devices see your custom name
 by default. Enable sharing to let authorized contacts request it over a direct
 connection.
 
+Open **Devices** in **Message Yourself** and select a device to see its
+reported system and app versions or copy its full device ID. A short ID
+distinguishes devices with the same name. The development label identifies
+a development build, including Mesh Talk Dev on a phone. Older installations
+and some browsers supply fewer details. The last report can remain visible
+while a device is offline or its connection status is unknown.
+
 ## Open device linking
 
 Choose which account to keep before entering a code. The device displaying the
 code keeps its account. The device entering that code switches to that account.
 
-1. On the computer whose account you want to keep, open **More → Link a device → Keep this device’s account**, then choose **Show code for the other device**. Keep this dialog open.
-2. On a new computer, choose **Use an account from another device** from the sign-in screen. You do not need to create a temporary account. If already signed in, open **More → Link a device → Switch this device to another account**.
+1. On the computer whose account you want to keep, open **More → Link a device → Computers → Keep this device’s account**, then choose **Show code for the other device**. Keep this dialog open.
+2. On a new computer, choose **Use an account from another device** from the sign-in screen. You do not need to create a temporary account. If already signed in, open **More → Link a device → Computers → Switch this device to another account**.
 3. Select the computer showing the code. Review the source device and the current-to-target account IDs, then enter its code within two minutes.
 4. Confirm that **this joining device** will switch to the selected device’s account, then choose **Use …’s account on this device**. The source computer keeps its account, login name and password. Check login sync on the joining computer before relying on the shared login name and password. Once the shared login is active, its previous login no longer works. The kept computer shows its login name and nickname separately before issuing its code.
+
+Check the result on the joining computer. The source can still display a used
+code until you close the window or the timer ends. If **Finish account setup**
+appears, the joining computer has already saved its new account. Choose **Retry**
+to load it again without entering another code. If that fails, quit and reopen
+Mesh Talk and check the active account before trying to link again.
 
 If the source login name already belongs to another local user on the joining
 computer, linking fails without replacing that user. Resolve the name conflict
 before trying again; Mesh-Talk does not merge local users or invent a new login.
 Login credentials are shared regardless of the optional synchronization choices.
 
-**Sync messages, profile and preferences** is selected for this linking flow. Before issuing a code,
-the source durably prepares its saved contact and appearance preferences; the
-joining computer does not publish blank local defaults over the source’s data.
-Both sides enable the five supported sync categories when using this option.
+Pairing keeps each computer’s current sync choices by default. On the joining
+computer, select the source first. Changing the source clears the code,
+account confirmation and optional sync selection. Select
+**Enable all sync categories** on a computer to turn on history, available
+attachments, profile, appearance and contacts there, including any categories
+you previously turned off. This change persists even after the code expires.
+Before issuing a code, the source prepares saved preferences for the selected
+categories. The joining computer does not publish blank local defaults over
+the source’s data.
 That explicit source choice is signed with the account login record, so an older
 linked installation can apply it once after updating. Later manual category
-changes remain respected. Turn the option off to retain explicit category choices.
+changes remain respected. Leave the option unchecked to keep your choices.
 Device-specific permissions, paths and settings remain local; this option does
 not promise synchronization of every installation setting or draft.
 
@@ -45,7 +70,7 @@ Treat a linking code as sensitive. Do not share it with someone who should not j
 ### If you lose a linked computer
 
 Linked computers share one account identity. You cannot revoke just one
-computer. On a trusted computer, open **Link a device** and review **Re-key**.
+computer. On a trusted computer, open **Link a device → Sync & security** and review **Re-key**.
 Confirming creates a new identity on that computer. Your contacts will see a
 new account. Link each trusted device again. Other computers retain the old
 identity and their existing copies. A native Android installation linked
@@ -174,7 +199,7 @@ discovery covers local and LAN addresses, including `.local` names.
 After linking, tap **Linked · Review connections** to see the number of
 computers and suggested offices. Expand **Show addresses** to check the
 hosts. **Later** dismisses the prompt without disabling automatic routing.
-You can return through **Connection details**. Tap **Verify all node identities**
+You can return through **Settings → Connection settings**. Tap **Verify all node identities**
 to check each listed computer and office before choosing a chat. Review
 the result beside each address. **Verified** confirms a signed response.
 Opening a chat checks mailbox permissions separately. **Check connection**
@@ -184,7 +209,7 @@ Only install a certificate after checking its fingerprint.
 To find nearby LAN offices, refresh contacts while your computer is on the
 same network as the offices. The computer must allow post offices, and the
 offices must have their LAN HTTPS listeners enabled.
-Open **Connection details → LAN certificates** from the contact list to
+Open **Settings → Connection settings → LAN certificates** to
 review certificates shared by your computers and suggested LAN offices.
 Hosts sharing one root appear together. Compare each fingerprint with the
 computer or administrator before installing. Skip working connections.
@@ -209,24 +234,167 @@ checks that it can read the chat through the computer before switching back.
 If a computer may already have accepted a message, the phone retries
 through that same computer. It can use another computer for new requests.
 
+### Manage a post office on this device
+
+Open **Settings → Connection settings → Forwarding nodes**. Choose **Manage**
+next to the office address. The paired computer has its own device controls.
+The hosted release and preview both offer the same shared public office.
+A saved address, a connected listener and delivery to a recipient are separate
+states.
+
+- **Turn off on this device** pauses this route across chats. The address and
+  key stay saved. Choose **Turn on on this device** to resume.
+- **Delete from this device** removes the saved route across chats after you
+  confirm. The app remembers the office identity so a computer recommendation
+  cannot silently add it back. To reconnect, verify the address and signing key
+  again under **Post-office access** in a chat.
+- Chats and pending messages stay on this device. A pending message with no
+  other approved route waits. The office retains its existing copies under its
+  own storage policy. Account access and other devices are unchanged.
+
+If this office delivers your notifications and you want them to stop, turn
+them off in **Settings → Notifications** before removing the office.
+Changing a route does not cancel a server subscription or authorize another
+provider. A retired test provider must be replaced by enabling notifications
+again on an available public office.
+
 ### Connect a phone
 
+**Need the desktop app?** On your phone, choose **Need the desktop app?**
+Share the official download link with yourself or copy it and open it on
+your computer. If your computer can scan QR codes, it can also read the
+download code on your phone. In a desktop browser, choose **Download Mesh
+Talk for desktop**. Once linked, find the same link under **Settings →
+Get the desktop app**. The public download code cannot grant account access.
+
+Choose the installer for your computer. If the site cannot confirm support
+for phone pairing, try again later. Open the desktop app and sign in.
+Create an identity only if you are new. If you already have a signed-in
+computer, you can pair from it directly.
+
+Choose **Connect a phone** on the welcome screen or **More → Link a device
+→ Mobile & web**. If LAN phone access is off, review the settings, enable
+access and save. Fully quit Mesh Talk, reopen it, sign in and choose
+**Connect a phone** again. Keep both devices on the same trusted network.
+
 1. Open Mesh Talk where you plan to chat. For a Home Screen app, add it first and open its icon. Browser tabs and Home Screen apps can have independent device keys.
-2. On your computer, choose **Link a device → Link a phone** and verify your identity. Keep the code private. Choosing a contact here is optional.
-3. On the phone, tap **Scan computer code**, allow camera access and point it at your computer. Confirm the address, then tap **Link this phone**. The code works once within two minutes. A lost confirmation or expired code needs a fresh invitation.
-4. **Chats** opens after pairing. Tap a name to chat. A fresh launch opens Chats. Tap a conversation to continue. Expiring the code does not expire the binding. If you paired in Safari and open a separate Home Screen app, scan once inside that app. Clearing site storage removes its keys.
+2. On your computer, choose **Link a device → Mobile & web → Show QR code** and verify your identity. If several sites are enabled, select the one open on your phone above the QR. Keep the code private. Choosing a contact here is optional.
+3. On your phone or tablet, tap **Scan computer code**, allow camera access and point it at your computer. Confirm the address, then tap **Link this device**. The code works once within two minutes. A lost confirmation or expired code needs a fresh invitation.
+4. **Chats** opens after pairing. Tap a name to chat. An ordinary launch opens Chats. A recent notification can open its conversation after unlock as described below. Expiring the code does not expire the binding. If you paired in Safari and open a separate Home Screen app, scan once inside that app. Clearing site storage removes its keys.
+
+**Using the browser on the same computer**
+
+Open the web app in the browser profile you want to keep. In the signed-in
+desktop app choose **More → Link a device → Mobile & web → Show QR code** and select the same
+site as the browser. You can click the site name beside the QR code to open
+the public starting page in your default browser. The link leaves out the code.
+**Leave the QR window open until pairing finishes.**
+**Cancel pairing code** and closing the window both request cancellation,
+including any screenshots of the code. If cancellation fails, retry or wait
+until the code expires. If creating or cancelling a code stalls, close the
+dialog and check again later. If it still has not finished, save your work
+and make sure you have your password. Sign out of Mesh Talk on this computer
+and sign back in before requesting a new code.
+Capture just the QR code, including its white border.
+If you share your clipboard, use a capture tool that saves directly to a
+private local folder with sync turned off and choose **Choose a QR screenshot**.
+Delete the image when you finish. With a private clipboard, use
+**Control + Shift + Command + 4** on macOS or **Windows + Shift + S** on
+Windows. Return to the web app and paste the image with **Command + V** or
+**Ctrl + V**. You can also drop the image onto the page or use **Choose a QR screenshot** for a PNG or JPEG. The browser reads the image locally. Confirm the computer address
+and choose **Link this device** within two minutes. Keep the screenshot
+private, including clipboard history and synced screenshot folders.
+
+**Connection help** in **Mobile & web** lists browser and LAN checks.
+If the connection fails, open the computer address from the help panel
+in the same browser. Stop at any certificate warning. A 404 without a
+warning means HTTPS answered. Check local network access in the site
+settings and check the selected site on your desktop. If the address
+times out, keep Mesh Talk signed in and check the local network.
+**Test connection** checks the computer identity without using the code.
+After that check succeeds, confirm the link or use a new code if it expired.
+
+If pairing was declined after verification, keep your certificates.
+Generate a fresh code, leave its window open and paste the new screenshot.
+If a paired browser cannot load contacts, keep the pairing and select
+**Retry loading contacts**. The app also retries when the computer reconnects.
+
+If the browser needs the LAN certificate, open **First time? Set up the LAN
+certificate**. Compare the full root fingerprint with the one shown by the
+desktop app before downloading. Trusting a root can affect other sites.
+
+- On macOS, [Keychain Access](https://support.apple.com/guide/keychain-access/change-the-trust-settings-of-a-certificate-kyca11871/mac)
+  shows imported certificates and their separate trust settings.
+  Chrome and Edge skip Mac trust rules restricted to one hostname.
+  If Safari accepts the hostname but Chrome or Edge reports a certificate
+  warning, you can use Safari with a fresh code.
+- **Chrome on the Mac running the desktop app** can trust that computer's
+  individual server certificate. Check the hostname in the signed-in desktop app.
+  In Keychain Access select **login → File → Import Items**. Press
+  **Shift + Command + G** and enter `~/.mesh-talk/phone-tls/<hostname>/server.der`,
+  substituting the exact name including `.local`. Only use your own local file.
+  Check that the server certificate matches the hostname and is current.
+  Open it and select **Trust → Secure Sockets Layer (SSL) → Always Trust**.
+  Close and authenticate. Keep other policies unchanged. Repeat the check
+  after renewal. Never share the server key or directory.
+- On another Mac, only add a verified root to the login keychain if you
+  trust that issuer for HTTPS. Enabling **Always Trust** for SSL on the
+  root can apply to other sites. Skip the import if it is already there.
+- On Windows, open the certificate and choose **Install Certificate → Current
+  User**. Place it in **Trusted Root Certification Authorities** for the
+  [current user](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/local-machine-and-current-user-certificate-stores).
+
+Return to the web app and allow local network access if prompted.
+If you see **Test connection**, select it, check the computer name, then
+choose **Link this device**. In the LAN certificate guide, use **Connect
+after setup**. An expired code needs a new invitation. Keep the trusted
+certificate for the same gateway.
+
+On a wide tablet, choose a chat in the list on the left. The conversation
+opens alongside it. Narrowing the window keeps your current chat and draft.
+Tap a notification to open its chat after unlocking. When both devices
+and the post offices are up to date, delivery confirmations for new messages
+you send here update the chat silently. An older device can still trigger
+**New chat activity** for a confirmation. A test notification has no chat attached.
+On iPhone and iPad, the system may reopen the app without identifying
+the tapped alert. If only one chat has a fresh alert, returning to the
+Chats list within three minutes can open that chat, even from the Home
+Screen icon. With several new alerts, choose a chat from the list.
+
+In **Settings → Notifications**, turn on **Show sender** to see your private
+nickname for a contact, or their profile name when you have no nickname.
+It starts off on every device. People who can see your lock screen may see
+the name even when Mesh Talk is locked. Message text stays hidden.
+Switch it off to hide names on future alerts without disabling notifications.
+If a name is unavailable, you still get a private alert.
+
+**Contacts** shows verified people from the computer, including offline
+contacts with history and a usable signed identity. Hidden or deleted contacts
+are excluded from the desktop directory. **Chats** keeps the last local chat
+available separately. A saved list can be out of date while the desktop is
+unreachable. Refresh contacts after reconnecting.
+
+A private nickname belongs to your account. On an updated paired computer
+and phone, the contact list, search and chat title use the same nickname.
+Tap **…** in the chat to see the original profile name. Enter a **Private
+nickname** and tap **Save**, or clear the field and save to use the original
+name again. The computer must be reachable to confirm the change. If the
+nickname changed on another device, reopen the details to review it first.
+The other person never receives your nickname for them.
 
 ### First connection to a built-in LAN gateway
 
 If the browser already trusts your computer, continue linking. Otherwise,
 check that you are on the same Wi-Fi, local network access is allowed, and
 the address matches your computer. A network failure alone cannot diagnose
-a certificate problem.
+a certificate problem. If the connection fails only while an iPhone is
+connected by USB, try Wi-Fi without the cable. A USB link-local address can
+take precedence over Wi-Fi and the LAN listener rejects link-local endpoints.
 
 1. On the phone, expand **First time? Set up the LAN certificate**. Only use a code displayed by your own signed-in computer. Compare the full **root** SHA-256 fingerprint on both screens. No typing is needed. Stop on any mismatch.
 2. Tap **Download root certificate**. The phone creates `Mesh-Talk-Phone-CA.cer` locally from the QR. A trusted root can affect other sites on the device. Do not install an unexpected certificate.
 3. On iPhone or iPad, open the downloaded file if necessary, then [install the profile](https://support.apple.com/en-us/102400) and [enable trust](https://support.apple.com/en-us/102390) for this root. On Android, search Settings for **Install a certificate**, select **CA certificate** and choose the download. Menu names and browser support vary. You can change the platform shown in the guide.
-4. Return to the same page and tap **Connect after setup**. This verifies the computer and links the phone if the code is still valid. After two minutes, the computer retains the root fingerprint and hides the code. Choose **Link a phone** again and scan a fresh code. You do not need to reinstall an unchanged certificate.
+4. Return to the same page and tap **Connect after setup**. This verifies the computer and links the phone if the code is still valid. After two minutes, the computer retains the root fingerprint and hides the code. Choose **Show QR code** again and scan a fresh code. You do not need to reinstall an unchanged certificate.
 
 After installation, you may delete the downloaded certificate file. This leaves the installed profile intact. Remove the test root from the device when testing ends. If the browser
 cannot save or open the file, use a trusted transfer from the computer
@@ -234,8 +402,25 @@ and verify the root fingerprint again.
 
 ### Reading, sharing and offline launch
 
-Use browser zoom in a regular tab. The installed app keeps a steady page scale. Tap a message to select or copy its text. **Share app link**
-shares the public starting page and leaves out your private invitation. The installation QR on supported public sites opens the same address. Only a private code from your computer can authorize the phone.
+The installed app keeps the page steady when you pinch or double-tap.
+For magnification, use your device’s accessibility controls or open the app in a browser tab and pinch to zoom.
+Long-press a message or tap it and choose the three dots. Choose **Copy all** for the whole message or **Select text** to copy a passage. If the selection disappears, select the passage again or choose **Select all**.
+
+**Share Mesh Talk**
+
+Tap the share icon before pairing, or open **Settings → Share Mesh Talk**
+after pairing. Share or copy the home link. On the public and preview sites
+you can also choose **Share image** or **Download image**. If your browser
+cannot share files, send the downloaded PNG yourself. On iPhone, try holding
+the preview for save options. A download can go to Files.
+
+Use the camera to scan the picture on another screen. On the same phone,
+save the image and try holding the code in your photo library, or enter
+the address printed on the picture in a browser. Preview pictures open
+the preview site. Self-hosted sites offer their own home link.
+
+This picture opens the web app. To [connect a phone](#connect-a-phone),
+scan the separate private code on your own computer. Keep that code private.
 
 Choose **Settings → Language** to follow the system or use English or
 Simplified Chinese. The language changes in place. The System default option uses the first supported browser language. Chinese variants use Simplified Chinese and unsupported lists use English.
@@ -252,11 +437,13 @@ Open **Settings → Updates and offline access** to check manually.
 Finish editing and close other windows before tapping **Update now**.
 If offline setup fails, reconnect and choose **Repair offline launch online**.
 This checks the app files and preserves the device link. If startup stops at **Opening chats**, reconnect and tap **Repair online**.
-The independent `recover.html` page beside the app checks the active version
-and replaces missing or damaged files. Return to the app after verification.
-If that version is no longer available, close all windows and reopen online.
-Use the original installation to keep your local data. Finish drafts before closing all windows for
-an update. Offline launch alone does not guarantee message delivery.
+The repair page replaces missing or damaged files. If the installed version
+is unavailable, it checks for a complete update and reopens Mesh Talk.
+If prompted, finish edits in other Mesh Talk tabs or windows for the same
+site, close those windows and choose **Try again** on the repair page.
+Keep using the original browser profile or installed app. Clearing site
+data can remove your device link, drafts and messages. Offline launch alone
+does not guarantee message delivery.
 
 ### If the phone cannot connect
 
@@ -288,15 +475,44 @@ section.
 
 ### Configure a desktop gateway for the preview
 
-Open **More → Link a device → LAN phone access**. Check that your phone
-can resolve the suggested `.local` name. Enter the HTTPS origin of your
-trusted PWA installation without a path, select **Save**, then restart
-Mesh Talk. This enables port 8877 only for this local profile, account
-and computer. Reopen **Link a device → Link a phone** to show the code.
+Open **More → Link a device → Mobile & web → LAN phone access**. Check that your phone
+can resolve the suggested `.local` name. The production site is prefilled
+on first setup. **Preview PWA** adds the development site. **Add another site**
+accepts a trusted HTTPS origin or its `/mesh-talk/pwa/` installation URL.
+Only add sites whose publishers you trust across the entire origin. You can
+enable up to eight sites. The site selected above the QR code comes from
+the invitation. Check that it matches the site open on the device you're
+linking. If it differs, select the matching site before scanning or pasting.
+
+Choose **Save**, quit Mesh Talk completely, reopen it and sign in. The message
+by **Show QR code** indicates when a restart is pending. If the gateway is
+still unavailable, check the computer name and whether port 8877 is in use.
+The listener belongs to this local profile, account and computer.
+Reopen **Link a device → Mobile & web → Show QR code** to show the code. Switching the site
+above the QR preserves its original two-minute expiry. Each new installation
+needs its own fresh code. Both sites can use the same trusted LAN certificate
+when the computer name and root fingerprint are unchanged. Each installation
+keeps its own device keys, drafts and pending messages.
 **Turn off** takes effect on restart. It keeps the certificate and grants.
-To withdraw a specific grant while the gateway is running, compare its
-device ID with the phone, select **Remove**, then **Revoke phone gateway
-access**. Independent post offices have separate access rules.
+
+### Identify a device before revoking access
+
+**Web devices with access** lists authorizations for this account. A browser
+and a Home Screen app on the same phone can each have a different device ID.
+The name and system are the last details reported by that device. An older
+installation may have only a device ID.
+
+1. In the app or browser you want to check, open **Settings → My computer** and find **This device ID**.
+2. On the computer, open **Mobile & web → LAN phone access**. Choose **Review access** beside the matching entry. Compare the full device ID. Choose **Cancel** if you only wanted to check it.
+3. To stop that installation from using the desktop gateway, choose **Revoke access** and verify your identity. Other computers apply the change when they sync. Saved chats and independent post office permissions remain.
+
+**Sync with this computer** shows progress for the other devices this computer
+knows on your account. Its count can differ from the web access list.
+Expand **No sync connection** to inspect idle devices. They can still be
+online. Web apps can receive messages through a gateway or post office.
+Pending transfers and failures stay visible outside the collapsed lists.
+
+### Configure a gateway with a launcher
 
 Launcher settings take precedence, including incomplete overrides.
 Use a stable HTTPS app origin with the PWA at `/mesh-talk/pwa/`. Choose a separate HTTPS gateway origin. Use either the built-in LAN listener below or an HTTPS reverse proxy forwarding to the loopback port. Set the following environment variables for the desktop app before launching it.
@@ -312,12 +528,23 @@ address or restart is needed when DHCP changes the machine’s private IPv4
 address. Allow the port only on trusted LANs. For a reverse proxy, use its
 HTTPS origin with a regular DNS name or the default HTTPS port.
 
+On macOS you can leave the iPhone connected by USB for Web Inspector.
+When the hosted development PWA is enabled, the shared phone gateway uses
+the only eligible private LAN interface if there is one. This also applies
+to other allowed sites on the same listener. If several LANs are available
+the default listener stays unscoped. To select one, set
+`MESH_TALK_PWA_LAN_IP` to its current private IPv4 address in the development
+launcher. An invalid, missing-on-host or ambiguous address prevents startup.
+The address selects an interface at sign-in. DHCP renewals on that interface
+keep working. Restart the launcher to change interfaces or after updating an
+explicit address. Keep the original `.local` name and certificate.
+
 The app provisions one identity per local hostname under
 `phone-tls/<hostname>/` in the native data directory. On Windows, keep this directory in your private user profile with restricted permissions. For manual transfer, copy only
 `Mesh-Talk-Phone-CA.cer` from your own computer over a trusted channel.
 Never transfer the directory or server key. Verify the root fingerprint
 independently before enabling trust. The server fingerprint in the QR
-identifies a different certificate. Remove the profile when testing ends.
+identifies a different certificate. Remove the profile when you stop using that gateway.
 The signing key is discarded at issuance. Before the one-year expiry,
 stop the app, retire the old trust profile and move the hostname directory
 aside to provision a fresh identity on the next start. A partial identity
@@ -356,24 +583,31 @@ The account signing key and desktop login credentials stay on the native node.
 ### Send and receive text
 
 Open a recent conversation in **Chats**. To start another, tap the pencil
-beside the bottom tabs and search **Contacts** by name. Your computer supplies
+at the top right and search **Contacts** by profile name or nickname. Your computer supplies
 the contacts. If it is unreachable, the phone can reopen saved conversations.
 No device ID is needed. Inside a conversation, tap Back to show the tabs again.
 
 Open **Settings** to check forwarding nodes, view the paired computer or
-share the app link. To see the automatic route for a chat, open the connection
-bar inside that conversation.
+share the app link. Inside a conversation, tap **…** to view the profile,
+edit a nickname or **Check replies**.
 
-Search **Chats** by name or visible preview. Tap a greeting in an empty
+Search **Chats** by name or visible preview. Unsent text appears as a
+draft in the conversation preview. Reopen the conversation to keep writing. Tap a greeting in an empty
 chat to edit it before sending. In a conversation, tap the
 magnifying glass to search up to 32 recent messages. Use the arrows to move
 between matches. Close search and tap **Latest** to return to the bottom.
 
-Swipe left on a message to quote it, or tap it to copy it or choose **Quote reply**. The excerpt travels as
+Press and hold a message, or tap it and then tap **…**. Choose **Copy all**
+to copy the whole message. For just part of it, choose **Select text**,
+adjust the selection and tap **Copy selection**. If the phone blocks clipboard
+access, use **Copy** in the system menu. Open **Message details** to check
+the available timestamps.
+
+Swipe left on a message or choose **Quote reply**. The excerpt travels as
 plain text inside the encrypted message, so older clients can display it.
 Tap × to remove it before sending. Wait for the draft to save before closing. Sending a reply clears only the matching saved revision.
 
-Tap the strip under the contact name to see **Forwarding nodes**.
+For troubleshooting, tap **… → Connection settings** to see **Forwarding nodes**.
 **Current** shows the sending route. **Connected** means a node can signal
 changes. The time in milliseconds measures a heartbeat round trip.
 The network label estimates
@@ -384,8 +618,10 @@ separately under the name.
 Back closes the panel first, then returns to **Chats**.
 Find device IDs and the option to link again under **Devices and pairing**.
 
-Type a message and tap **Send**. **Sent to computer** means your paired
-computer accepted the message for delivery. **Delivered** confirms receipt.
+Type a message and tap **Send**. **Accepted by computer** means your computer
+accepted the message for forwarding. **Held by post office** means a post
+office stored it for pickup. In both cases, wait for **Delivered** to
+confirm receipt by the recipient.
 The other person replies in the usual conversation. Keep the chat open to
 check for replies. The chat shows the latest 32 messages. Tap **Earlier messages**
 when available to browse up to 256 older messages saved on this installation,
@@ -394,15 +630,16 @@ messages in this chat offline. Clear the field to browse again. This local windo
 Keep site data when freeing space. Clearing it removes the phone keys and
 local messages. A notification opens its conversation. Reloading an open chat keeps it visible.
 
-The phone keeps up to 256 pending messages. Open the original chat and keep
-it in the foreground after reconnecting. Mesh Talk retries saved messages
-automatically, including after a restart. If your gateway is still unreachable
-after several attempts, check its connection and tap **Retry** on the original
-message. While you wait to retry, the open chat still checks for replies
-when the connection and your access allow it. You can leave a new draft in the composer. Each retry reuses the
-saved message identifier. A denial or invalid response pauses automatic
-sending even after restart. For 403, check phone and contact permissions.
-After verifying access, tap **Retry** in that chat on the original route.
+This device keeps up to 256 pending messages. After reconnecting, open
+Mesh Talk and unlock it. It can retry pending messages across chats while
+the app is in the foreground, including after a restart. You can leave a new
+draft in the composer. If a message needs your attention, open its chat
+and tap **Retry** on the original message. Sending the text again creates
+a new message.
+
+A denial or invalid response pauses automatic sending even after restart.
+For 403, check device and contact permissions. After verifying access,
+tap **Retry** on the original message.
 
 To revoke a lost phone's messaging grant, enter
 `/pwa-revoke <full-phone-device-id>` on a gateway node with the current grant.
@@ -419,12 +656,12 @@ status while connected. You may still need to trust a LAN certificate.
 If you linked before automatic setup, tap **Verify all listed offices and
 route automatically** once to enable these checks.
 
-For offline custody, open **Connection details → Post-office access**.
+For offline custody, open **… → Connection settings → Post-office access**.
 While using an office, opening this section checks your paired computer for
 new suggestions without changing the route. If an office is missing, open
 Mesh Talk on that computer, join its Wi-Fi and tap **Refresh offices from my PC**.
 An unavailable computer leaves the last verified list in place.
-Tap the route under the contact name, then **Set up automatic routing** if offered. Review the addresses suggested by
+Tap **Set up automatic routing** if offered. Review the addresses suggested by
 your paired computer. Verify all listed offices at once or tap **Connect**
 beside one address. This checks access for this chat and can submit a LAN
 mailbox request. An unavailable office does not remove working backups.
@@ -436,14 +673,19 @@ If there is no suggestion, open **Add an office manually** for setup details.
 Share mailbox grant details only with a trusted operator. Hide the details
 when done. Closing the sheet also clears the displayed grant.
 
-Selecting a saved office identifies the target for manual transfers. Check
-the host under **Manual transfer** before depositing messages or checking
-replies. Automatic retries stay with the original office. After a lost response, retry at the original office first. After confirmed custody, **Deposit pending messages** can copy the same signed envelope to another office.
+After a network change, Mesh Talk can retry the same encrypted message at
+another office if you had approved it for this chat when you sent the
+message and it is still enabled and authorized. The message keeps its
+original ID so the recipient can discard duplicates, even if the first
+office stored a copy and its reply was lost.
 
-Mesh Talk remembers approved offices for this chat. It checks available
-routes automatically and can use another office if your computer goes
-offline. Pending transfers may keep the original route until confirmed.
-No manual switch is required.
+A message saved with only one approved office may need that office to
+reconnect. Selecting another office for a manual transfer does not change
+which offices can retry all your pending messages.
+
+For a manual copy, select a saved office, expand **Manual transfer** and
+check the host. After the original office confirms it has the message,
+**Deposit pending messages** can send the same signed copy to another office.
 
 While the chat is open, a compatible office can share your online status
 and the public account name last synced from your computer with its directory.
@@ -451,8 +693,8 @@ The private device name stays separate. If the phone has no saved account
 name after an update, it checks once with the paired computer while the
 office chat is open. Messages can still travel through the office while the
 computer is offline. After changing your account name, open
-a chat through **My PC** to refresh it. Putting the app in the background stops renewal. **Held by post office**
-means the office has a copy and delivery is still pending. If both people sent
+a chat through **My PC** to refresh it. Putting the app in the background stops renewal. An office can hold a
+copy while the message shows **Held by post office**. If both people sent
 before either received the first message, keep the chat open while it recovers.
 After an interruption, reopen the same app and chat. Keep the existing pairing
 and avoid sending the same text again.

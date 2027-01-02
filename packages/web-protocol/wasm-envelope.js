@@ -2,6 +2,7 @@
 export * from "./event.js";
 import { bytes } from "./event.js";
 import init, {
+  verify_participant, participant_reference, verify_availability_grant, verify_availability_lease, availability_reference, notes_writer,
   ratchet_header,
   ratchet_counters,
   ratchet_max_gap,
@@ -45,13 +46,17 @@ export async function ratchetProfile() {
 // stored row must not yield to network or WASM initialization.
 const outbox = Object.freeze({
   canSubmit(row, office, transfer = false) {
-    if (row.custody && !row.custody.office) return false;
+    if (!["office", "desktop"].includes(row.route) || (row.custody && !row.custody.office)) return false;
+    const alternate = row.route === "office" && !!office && office.key !== row.officeKey &&
+      !transfer && !row.custody && !row.desktop && !row.recoveryOffice && !row.requiresRetry &&
+      Array.isArray(row.officeSet) && row.officeSet.includes(row.officeKey) &&
+      row.officeSet.includes(office.key);
     return outbox_route_allowed(
-      row.route ?? "",
+      alternate ? "office-set" : row.route,
       row.officeKey ?? "",
       row.custody?.office ?? "",
       row.fallbackKey ?? "",
-      !!office && Array.isArray(row.alternates) && row.alternates.includes(office.key),
+      alternate || (!!office && Array.isArray(row.alternates) && row.alternates.includes(office.key)),
       office ? office.key ?? "" : undefined,
       transfer,
     );
@@ -139,4 +144,16 @@ export async function mailPageFits(items) {
     bytes += size;
   }
   return true;
+}
+
+export async function availabilityChecks() {
+  await initialized();
+  return {
+    notesWriter: notes_writer,
+    participant: verify_participant,
+    participantReference: participant_reference,
+    grant: verify_availability_grant,
+    lease: verify_availability_lease,
+    reference: availability_reference,
+  };
 }

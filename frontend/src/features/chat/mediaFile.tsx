@@ -14,7 +14,11 @@ import {
   Folder,
 } from "lucide-react";
 import { chat } from "@/lib/api";
-import { startRecoveryRefresh } from "@/lib/recoveryRefresh";
+import {
+  isRefreshVisible,
+  RECOVERY_REFRESH_MS,
+  startRecoveryRefresh,
+} from "@/lib/recoveryRefresh";
 import { subscribeSyncInvalidation } from "@/lib/syncInvalidation";
 import { isDirectoryAttachment } from "@/lib/directoryAttachment";
 import {
@@ -289,6 +293,8 @@ function observeMediaOwnership() {
 }
 if (import.meta.hot) import.meta.hot.dispose(() => stopMediaCleanup?.());
 
+const deferredMediaRead = Symbol("defer hidden media read");
+
 /** Serial durable-first reads use a short commit-race burst, then semantic/sparse recovery.
  * Cleanup prevents later fallback/blob creation; already-admitted native reads may finish. */
 export function useFileObjectUrl(
@@ -342,29 +348,42 @@ export function useFileObjectUrl(
     const ownership = { alive: true };
     let objectUrl: string | null = null;
     let releaseShared: (() => void) | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
     let inFlight = false;
     let dirty = false;
     let succeeded = false;
     let stopRecovery: (() => void) | undefined;
-    const clearRetry = () => {
-      if (timer !== undefined) clearTimeout(timer);
-      timer = undefined;
+    const stopWaiting = () => {
+      stopRecovery?.();
+      stopRecovery = undefined;
+    };
+    const waitForRead = (delay: number | null) => {
+      stopWaiting();
+      stopRecovery = startRecoveryRefresh(() => void read(), {
+        background: false,
+        intervalMs: delay === null ? null : () => delay,
+      });
     };
     const current = () =>
       alive && lease.current() && useChat.getState().runEpoch === run;
     const read = async () => {
       if (!current() || succeeded) return;
+      if (!isRefreshVisible()) {
+        if (!stopRecovery) waitForRead(null);
+        return;
+      }
       if (inFlight) {
         dirty = true;
         return;
       }
-      clearRetry();
+      stopWaiting();
       inFlight = true;
       dirty = false;
       try {
         const readBlob = async (admitted: () => boolean) => {
+          // Shared loads start in a microtask, and the fallback is a second
+          // native request. Either can cross a hide or minimize transition.
+          if (!isRefreshVisible()) throw deferredMediaRead;
           if (preview) {
             const bytes = await chat.readMediaPreview(fileConv);
             return new Blob([bytes], { type: "image/png" });
@@ -374,6 +393,7 @@ export function useFileObjectUrl(
             bytes = await chat.readMedia(fileConv);
           } catch (error) {
             if (!admitted()) throw error;
+            if (!isRefreshVisible()) throw deferredMediaRead;
             bytes = await chat.readFile(fileConv);
           }
           if (!reuse && admitted()) onBytes.current?.(bytes);
@@ -397,24 +417,20 @@ export function useFileObjectUrl(
         }
         succeeded = true;
         dirty = false;
-        stopRecovery?.();
-        stopRecovery = undefined;
-        clearRetry();
+        stopWaiting();
       } catch (error) {
         releaseShared?.();
         releaseShared = undefined;
         if (!current()) return;
+        if (error === deferredMediaRead) {
+          dirty = false;
+          if (isRefreshVisible()) queueMicrotask(() => void read());
+          else waitForRead(null);
+          return;
+        }
         onReadError.current?.(error);
         if (preview || !current()) return;
-        // Activation stays prompt while failures retain only sparse lost-event recovery.
-        // Re-arm after a failure so the short burst cannot shorten the sparse interval.
-        stopRecovery?.();
-        stopRecovery = startRecoveryRefresh(() => void read());
-        if (failures < 3) {
-          const delay = 200 * 2 ** failures;
-          failures++;
-          timer = setTimeout(() => void read(), delay);
-        }
+        waitForRead(failures < 3 ? 200 * 2 ** failures++ : RECOVERY_REFRESH_MS);
       } finally {
         inFlight = false;
         if (dirty && !succeeded && current() && !preview) void read();
@@ -429,8 +445,7 @@ export function useFileObjectUrl(
     return () => {
       alive = false;
       ownership.alive = false;
-      clearRetry();
-      stopRecovery?.();
+      stopWaiting();
       unsubscribe?.();
       releaseShared?.();
       if (objectUrl) URL.revokeObjectURL(objectUrl);

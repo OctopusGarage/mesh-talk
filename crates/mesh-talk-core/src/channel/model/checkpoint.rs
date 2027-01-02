@@ -91,6 +91,7 @@ impl ChannelState {
             account_members: current.account_members,
             dissolved: current.dissolved,
             genesis_owner: current.genesis_owner,
+            established_digest: Default::default(),
             pending_invite: current.pending_invite,
             accepted_event_id: current.accepted_event_id,
             accepted_members: current.accepted_members,

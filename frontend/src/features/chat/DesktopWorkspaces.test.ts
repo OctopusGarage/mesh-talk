@@ -12,7 +12,8 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string) => k }),
 }));
 vi.mock("./nearby/useMomentDraft", () => ({ useMomentDraft: () => ({}) }));
-vi.mock("./useConversationPane", () => ({
+vi.mock("./useConversationPane", async (original) => ({
+  ...(await original<typeof import("./useConversationPane")>()),
   useConversationPane: () => ({
     layout: "closed",
     bounds: { min: 38, max: 62 },

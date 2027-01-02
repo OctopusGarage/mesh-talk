@@ -80,7 +80,7 @@ pub(super) fn validate_parent_view(
     ) -> Result<bool, LogError>,
 ) -> Result<(), LogError> {
     use crate::node::{Node, channel::ChannelBook};
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
     validate_bound(operation, request, witness, transaction)?;
     let DeliveryTransaction::ChannelOutgoing { events, .. } = transaction else {
         return Err(invalid("file outgoing batch missing"));
@@ -88,23 +88,8 @@ pub(super) fn validate_parent_view(
     let first = events
         .first()
         .ok_or_else(|| invalid("file outgoing effect missing"))?;
-    let mut ancestors = HashMap::new();
-    let mut pending = first.parents.clone();
-    let effects: HashSet<_> = events.iter().map(|event| event.id).collect();
-    while let Some(id) = pending.pop() {
-        if ancestors.contains_key(&id) {
-            continue;
-        }
-        let event = log
-            .get(&id)?
-            .ok_or_else(|| invalid("file causal parent missing"))?;
-        if event.conversation_id != operation.group || effects.contains(&id) {
-            return Err(invalid("invalid file causal parent"));
-        }
-        pending.extend(event.parents.iter().copied());
-        ancestors.insert(id, event);
-    }
-    let parents: Vec<_> = ancestors.values().collect();
+    let cut = log.collect_causal_parents(operation.group, &first.parents, events)?;
+    let parents: Vec<_> = cut.events.values().collect();
     let projection = ChannelBook::project_membership(operation.group, &parents);
     let mut source = Node::public_account_group_source(
         operation.group,
@@ -128,14 +113,7 @@ pub(super) fn validate_parent_view(
     {
         return Err(invalid("invalid original file causal allocation"));
     }
-    let mut heads: Vec<_> = ancestors.keys().copied().collect();
-    let referenced: HashSet<_> = parents
-        .iter()
-        .flat_map(|event| event.parents.iter().copied())
-        .collect();
-    heads.retain(|id| !referenced.contains(id));
-    heads.sort();
-    if heads != first.parents {
+    if cut.heads != first.parents {
         return Err(invalid("file causal frontier changed"));
     }
     if let Some(rotation) = events

@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { stepArea } from "./pr-feedback.mjs";
 import { archiveProfile } from "./windows-coverage.mjs";
+import {
+  allocationMessage, confirmedRunnerError, disconnectMessage, failedNextestCases, failedOnlyAt, isolatedMacArchiveLoss,
+  macArchive, macMatrix, macNativeGuard, readJobLog, unallocated,
+} from "./runner-recovery.mjs";
 
-const allocationMessage = "The job was not acquired by Runner of type hosted even after multiple attempts";
 const macShards = archiveProfile("macos-remaining").partitions;
 const macShardPattern = macShards.join("|");
 const responsePaths = new Map([["CI", ".github/workflows/ci.yml"], ["Sanitizers", ".github/workflows/sanitizers.yml"]]);
@@ -16,18 +20,59 @@ const label = (value) =>
     .replace(/[\\[\]<>&`*_]/g, (char) => `&#${char.charCodeAt(0)};`);
 
 const recoverable = new RegExp(
-  `^(macOS remaining archive|macOS remaining tests \\((?:${macShardPattern})\\/${macShards.length}\\)|Linux default tests \\([12]\\/2\\) \\/ execute|Linux ignored acceptance \\/ execute)$`,
+  `^(macOS remaining tests \\((?:${macShardPattern})\\/${macShards.length}\\)|Linux default tests \\([12]\\/2\\) \\/ execute|Linux ignored acceptance \\/ execute)$`,
 );
 
-const disconnectMessage = "The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error.";
 const windowsShards = archiveProfile("windows").partitions;
 const windowsTests = windowsShards.map(i => `windows / Windows workspace tests (${i}/${windowsShards.length})`);
 const asanBuild = "Build ASan test archive";
+const asanSmoke = "Prove actual AddressSanitizer instrumentation";
 
-function failedOnlyAt(job, stepName) {
-  if (job.conclusion !== "failure" || !Array.isArray(job.steps)) return false;
-  const errors = job.steps.filter(step => !["success", "skipped"].includes(step.conclusion));
-  return errors.length === 1 && errors[0].conclusion === "failure" && errors[0].name === stepName;
+// Only fixed advisory labels leave this function. Test output, including a
+// forged workflow command or a runner error, has no recovery authority.
+function testEvidence(run, job, steps, readLog) {
+  if (job.conclusion !== "failure") return;
+  const asan = run.name === "Sanitizers" && /^ASan core shard \([1-8]\/8\)$/.test(job.name);
+  const linux = run.name === "CI" && job.name.startsWith("Linux default tests ") && recoverable.test(job.name);
+  if (!asan && !linux) return;
+  const errors = steps.filter(step => step.conclusion === "failure");
+  if (asan && errors.some(step => step.name === asanSmoke))
+    return "ASan smoke control failed. Check both the clean and intentional error cases.";
+  const execution = errors.filter(step => step.name === (asan ? "Test serial ASan partition" : "Execute the exact archive cohort"));
+  if (!execution.length) return;
+  const [step] = execution;
+  const findings = new Set();
+  if (execution.length === 1 && positiveId(job.runner_id) && Date.parse(step.started_at) + 1000 < Date.parse(step.completed_at)) {
+    try {
+      for (const { name, stdout } of failedNextestCases(readLog(job.id), execution)) {
+        // The deliberate smoke failure is from a different harness, even if
+        // GitHub delivers a buffered line during the partition.
+        if (typeof stdout !== "string" || (asan && !name.startsWith("mesh-talk-core::mesh_talk_core$"))) continue;
+        if (asan && /^(?:==\d+==)?ERROR: LeakSanitizer: \S/m.test(stdout)) findings.add("LeakSanitizer report");
+        else if (asan && /^(?:==\d+==)?ERROR: AddressSanitizer: \S/m.test(stdout)) findings.add("AddressSanitizer report");
+        else if (/\bUnexpectedEof\b/.test(stdout)) findings.add("transport assertion (unexpected EOF)");
+        else if (/\bpeer socket capacity busy\b/.test(stdout)) findings.add("transport assertion (socket capacity)");
+        else if (/\b(?:panicked at|assertion failed)\b/.test(stdout)) findings.add("test assertion or panic");
+        else findings.add("unknown cause");
+      }
+    } catch { /* Retain job and step links even when the log is unavailable. */ }
+  }
+  const smokePassed = asan && job.steps.some(s => s.name === asanSmoke && s.conclusion === "success" &&
+    positiveId(s.number) && s.number < step.number);
+  return (smokePassed ? "The intentional ASan smoke check passed. " : "") +
+    "Advisory evidence — " + ([...findings].join(", ") || "unknown cause") + ". Inspect the failed step.";
+}
+
+function knownAllocation(run, job) {
+  if (run.name === "Sanitizers") return job.name === asanBuild;
+  return job.name === macArchive || job.name === "macOS native Host" || windowsTests.includes(job.name) || recoverable.test(job.name);
+}
+
+function providerConfirmed(pages, repository, job, expected, options) {
+  try {
+    const notes = pages(`repos/${repository}/check-runs/${job.id}/annotations`).flat();
+    return confirmedRunnerError(notes, expected, job, options);
+  } catch { return undefined; }
 }
 
 // A provider disconnect can leave one unfinished step. Never treat a completed
@@ -43,7 +88,6 @@ function interrupted(job, label, stepName) {
 
 function recoveryEvidence(run, job, jobs, other) {
   if (!Array.isArray(job.steps) || !["failure", "cancelled"].includes(job.conclusion)) return;
-  const unallocated = job.runner_id === 0 && job.runner_name === "" && job.steps.length === 0;
   const unique = (name, conclusion) => {
     const matches = jobs.filter(item => item.name === name);
     return matches.length === 1 && matches[0].conclusion === conclusion;
@@ -57,13 +101,25 @@ function recoveryEvidence(run, job, jobs, other) {
         shards[0].conclusion !== "skipped" || other.length !== 1 ||
         other[0].name !== "ASan + LeakSanitizer (core)" ||
         !failedOnlyAt(other[0], "Verify every actual shard and complete exact-source union")) return;
-    if (unallocated) return allocationMessage;
+    if (unallocated(job)) return allocationMessage;
     if (interrupted(job, "ubuntu-latest", "Compile and seal the ASan core archive once")) return disconnectMessage;
     return;
   }
+  if (job.name === macArchive)
+    return isolatedMacArchiveLoss(run, job, jobs, other) ? allocationMessage : undefined;
   if (job.name === "macOS native Host") {
-    if (unallocated && unique("scope", "success") && other.length === 1 &&
-        isDependentGuard(job, other[0], jobs)) return allocationMessage;
+    if (!unallocated(job) || !unique("scope", "success") || other.length !== 1) return;
+    if (isDependentGuard(job, other[0], jobs)) return allocationMessage;
+    // The inline PR has no archive allocations. Only recover a lost Host,
+    // never a failed native command, a partial matrix or an absent producer.
+    const peers = jobs.filter(item => item.name.startsWith("macOS remaining "));
+    if (job.labels?.length === 1 && job.labels[0] === "macos-latest" &&
+        unique("Linux native archive producer", "success") && unique("Shared workspace frontend", "success") &&
+        peers.length === 2 && unique(macArchive, "skipped") && unique(macMatrix, "skipped") &&
+        peers.every(item => item.runner_id === null && item.runner_name === null && item.steps?.length === 0) &&
+        unique("checks (macos-latest)", "failure") &&
+        failedOnlyAt(other[0], macNativeGuard))
+      return allocationMessage;
     return;
   }
   if (job.name === "Linux native archive producer") {
@@ -83,11 +139,11 @@ function recoveryEvidence(run, job, jobs, other) {
   if (windowsTests.includes(job.name)) {
     if (other.length || !unique("windows / Windows workspace build", "success") ||
         !windowsTests.every(name => name === job.name || unique(name, "success"))) return;
-    if (unallocated) return allocationMessage;
+    if (unallocated(job)) return allocationMessage;
     if (interrupted(job, "windows-latest", "Run validated serial shard and export partial coverage")) return disconnectMessage;
     return;
   }
-  if (unallocated && recoverable.test(job.name) &&
+  if (unallocated(job) && recoverable.test(job.name) &&
       (!other.length || (other.length === 1 && isDependentGuard(job, other[0], jobs)))) return allocationMessage;
 }
 
@@ -100,7 +156,7 @@ function isDependentGuard(lost, collector, jobs) {
   const siblings = mac
     ? [
         "macOS native Host",
-        "macOS remaining archive",
+        macArchive,
         ...macShards.map((shard) => `macOS remaining tests (${shard}/${macShards.length})`),
       ]
     : [
@@ -114,10 +170,39 @@ function isDependentGuard(lost, collector, jobs) {
     .every((name) => jobs.filter((job) => job.name === name && job.conclusion === "success").length === 1);
 }
 
-export function inspectPrFailure({ run, repository, server = "https://github.com", pages }) {
+// The source workflow alone cannot establish isolation. A different workflow
+// may have already executed a failing test on this very same candidate.
+function isolatedHead(pages, repository, run, failed, lines) {
+  try {
+    const inventory = pages(`repos/${repository}/commits/${run.head_sha}/check-runs?filter=all`);
+    const checks = inventory.flatMap(page => page.check_runs);
+    const byId = new Map(checks.map(check => [check.id, check]));
+    if (!inventory.length || byId.size !== checks.length || !inventory.every(page => page.total_count === checks.length) ||
+        !checks.every(check => positiveId(check.id) && check.head_sha === run.head_sha) ||
+        !failed.every(job => byId.get(job.id)?.conclusion === job.conclusion)) {
+      lines.push("", "Missing or inconsistent head check inventory. Inspect all workflows.");
+      return false;
+    }
+    const source = new Set(failed.map(job => job.id));
+    const blockers = checks.filter(check => check.status !== "completed" ||
+      (!source.has(check.id) && !["success", "neutral", "skipped"].includes(check.conclusion)));
+    if (blockers.length) {
+      lines.push("", "Other failed or unfinished checks prevent recovery:",
+        ...blockers.slice(0, 12).map(check => `- ${label(check.name)} (check ${check.id})`));
+      return false;
+    }
+    return true;
+  } catch {
+    lines.push("", "Head checks unavailable. Inspect all workflows.");
+    return false;
+  }
+}
+
+export function inspectPrFailure({ run, repository, server = "https://github.com", pages, readLog, advisoryOnly = false }) {
   assert.ok(
     run.event === "pull_request" &&
-      run.head_repository?.full_name === repository &&
+      (run.head_repository?.full_name === repository ||
+        (advisoryOnly === true && /^[\w.-]+\/[\w.-]+$/.test(run.head_repository?.full_name))) &&
       responsePaths.has(run.name) && responsePaths.get(run.name) === run.path &&
       run.status === "completed" &&
       run.run_attempt === 1 &&
@@ -147,39 +232,57 @@ export function inspectPrFailure({ run, repository, server = "https://github.com
   const failed = jobs
     .filter((job) => !["success", "skipped"].includes(job.conclusion))
     .sort((a, b) => String(a.completed_at).localeCompare(String(b.completed_at)) || a.id - b.id);
+  const candidates = failed.map(job => ({
+    job, expected: recoveryEvidence(run, job, jobs, failed.filter(item => item !== job)),
+  })).filter(candidate => candidate.expected);
   const url = `${server}/${repository}/actions/runs/${run.id}`;
+  let logsRead = 0, mixedReads = 0;
+  const boundedLog = id => {
+    if (!readLog || logsRead >= 8) return;
+    logsRead++;
+    return readLog(id);
+  };
   const lines = [`[Original ${label(run.name)} attempt](${url}/attempts/1) at \`${run.head_sha}\`.`, ""];
   for (const job of failed) {
     const jobUrl = `${url}/job/${job.id}`;
     const steps = (job.steps ?? []).filter((step) => unsuccessful.has(step.conclusion) && positiveId(step.number));
-    const links = steps.map((step) => `[${label(step.name)}](${jobUrl}#step:${step.number}:1)`);
-    lines.push(`- [${label(job.name)}](${jobUrl}) (${label(job.conclusion)})${links.length ? " — " + links.join(", ") : ""}`);
+    const links = steps.map((step) => `${stepArea(step.name)} [${label(step.name)}](${jobUrl}#step:${step.number}:1)`);
+    let observation = "";
+    if (unallocated(job)) {
+      observation = " — no runner or steps";
+      // Mixed failures are never retry candidates. Report provider evidence
+      // independently and leave the isolated recovery path below unchanged.
+      if (candidates.length !== 1 && failed.length > 1 && knownAllocation(run, job) && mixedReads < 4) {
+        mixedReads++;
+        observation += providerConfirmed(pages, repository, job, allocationMessage, { requireProviderPath: true })
+          ? ", GitHub confirmed allocation failure" : ", allocation unconfirmed";
+      }
+    }
+    lines.push(`- [${label(job.name)}](${jobUrl}) (${label(job.conclusion)})${observation}${links.length ? " — " + links.join(", ") : ""}`);
+    const evidence = testEvidence(run, job, steps, boundedLog);
+    if (evidence) lines.push("  - " + evidence);
   }
 
-  const candidates = failed.map(job => ({
-    job, expected: recoveryEvidence(run, job, jobs, failed.filter(item => item !== job)),
-  })).filter(candidate => candidate.expected);
   let rerunJob;
   if (candidates.length === 1) {
     const { job, expected } = candidates[0];
-    let notes = [];
-    try {
-      notes = pages(`repos/${repository}/check-runs/${job.id}/annotations`).flat();
-    } catch {
-      lines.push("", "GitHub annotations were unavailable. Inspect the original job.");
+    const confirmed = providerConfirmed(pages, repository, job, expected);
+    if (confirmed === undefined) lines.push("", "GitHub annotations were unavailable. Inspect the original job.");
+    if ((expected !== disconnectMessage || run.conclusion === "failure") && confirmed) {
+      lines.push("", `GitHub confirmed ${expected === allocationMessage ? "allocation failure" : "hosted runner disconnect"} for job ${job.id}.`);
+      if (isolatedHead(pages, repository, run, failed, lines)) {
+        if (advisoryOnly) {
+          lines.push("", `Read-only evidence. Maintainers may retry job ${job.id} with dependents once after verifying the current PR head and first attempt.`);
+          return { summary: lines.join("\n") + "\n" };
+        }
+        rerunJob = job.id;
+      }
     }
-    const errors = notes.filter((note) => note.annotation_level === "failure");
-    if (
-      errors.length === 1 &&
-      errors[0].message === expected &&
-      (expected !== disconnectMessage || (run.conclusion === "failure" && errors[0].path === ".github")) &&
-      notes.every((note) => ["failure", "notice"].includes(note.annotation_level))
-    ) rerunJob = job.id;
   }
   lines.push(
     "",
     rerunJob
-      ? "GitHub reported an isolated hosted runner interruption. Requesting one failed job and its dependents."
+      ? "An isolated hosted runner interruption qualifies for a live PR and workflow recheck."
       : "Operator review required. Automatic recovery requires a single eligible runner interruption and no independent failures.",
   );
   return { summary: lines.join("\n") + "\n", rerunJob };
@@ -191,12 +294,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const { summary, rerunJob } = inspectPrFailure({
       run,
       repository: process.env.GITHUB_REPOSITORY,
+      advisoryOnly: run.head_repository?.full_name !== process.env.GITHUB_REPOSITORY,
       server: process.env.GITHUB_SERVER_URL,
+      readLog: readJobLog,
       pages: (route) =>
         JSON.parse(
-          execFileSync("gh", ["api", "--paginate", "--slurp", `${route}?per_page=100`], {
+          execFileSync("gh", ["api", "--paginate", "--slurp", `${route}${route.includes("?") ? "&" : "?"}per_page=100`], {
             encoding: "utf8",
+            timeout: 30_000,
             maxBuffer: 16 * 1024 * 1024,
+            stdio: ["ignore", "pipe", "ignore"],
           }),
         ),
     });

@@ -797,6 +797,8 @@ export interface AttachmentReceivePolicy {
   global_auto: boolean;
   video_auto: boolean;
   contact_auto: boolean | null;
+  group_auto: boolean | null;
+  max_mib: number | null;
 }
 
 export interface ProfileReceivedEvent {

@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { URL as FileURL } from "node:url";
 import { ImageWaitSurface } from "../ReceiveProgress";
 import { Logo } from "@/components/Logo";
+import aurora from "@/assets/default-icons/aurora.png";
 import classic from "@/assets/default-icons/classic.png";
 import {
   loadAppIconTheme,
@@ -88,8 +89,8 @@ const defaults = {
 
 afterEach(() => {
   useAppBrand.setState({
-    desktop: null,
-    png: null,
+    desktopSrc: null,
+    brandSrc: null,
     text: null,
     imageWait: null,
   });
@@ -139,7 +140,9 @@ it("restores the preview from disk and sends an explicit reset followed by short
     expect(host.querySelector("img")?.getAttribute("src")).toBe(
       "data:image/png;base64,aW1hZ2U=",
     );
-    expect(useAppBrand.getState().png).toBe("aW1hZ2U=");
+    expect(useAppBrand.getState().brandSrc).toBe(
+      "data:image/png;base64,aW1hZ2U=",
+    );
     const click = (name: string) =>
       act(async () => {
         Array.from(host.querySelectorAll("button"))
@@ -152,7 +155,7 @@ it("restores the preview from disk and sends an explicit reset followed by short
       theme: {},
       shortcut: true,
     });
-    expect(useAppBrand.getState().png).toBeNull();
+    expect(useAppBrand.getState().brandSrc).toBeNull();
     expect(host.querySelector("img")?.getAttribute("src")).toBe(classic);
     await click("settings.appIconShortcut");
     expect(native.invoke).toHaveBeenNthCalledWith(
@@ -595,6 +598,40 @@ it("skips native icon loading for an unsupported platform", async () => {
   }
 });
 
+it("resolves built-in artwork locally and restores it after clearing a custom theme", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const preset = { ...defaults, defaultPreset: "aurora" };
+  native.invoke
+    .mockResolvedValueOnce(preset)
+    .mockResolvedValueOnce({ ...preset, customized: true, brandText: "Custom" })
+    .mockResolvedValueOnce(preset)
+    .mockResolvedValueOnce({ ...defaults, defaultPreset: "classic" });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const src = () => host.querySelector("img")?.getAttribute("src");
+  try {
+    await act(async () => root.render(createElement(Logo, { tile: true })));
+    await act(async () => {
+      await loadAppIconTheme();
+    });
+    expect(src()).toBe(aurora);
+    await act(async () => {
+      await loadAppIconTheme();
+    });
+    expect(src()).toBe(classic);
+    await act(async () => {
+      await loadAppIconTheme();
+    });
+    expect(src()).toBe(aurora);
+    await act(async () => {
+      await selectDefaultAppIcon("classic");
+    });
+    expect(src()).toBe(classic);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 it("discards a stale icon theme load after a newer selection updates the brand", async () => {
   let resolveStale!: (value: unknown) => void;
   native.invoke
@@ -620,7 +657,11 @@ it("discards a stale icon theme load after a newer selection updates the brand",
     brandText: "Stale Brand",
   });
   await pendingLoad;
-  expect(useAppBrand.getState().desktop).toBe("YXVyb3Jh");
-  expect(useAppBrand.getState().png).toBe("YXVyb3Jh");
+  expect(useAppBrand.getState().desktopSrc).toBe(
+    "data:image/png;base64,YXVyb3Jh",
+  );
+  expect(useAppBrand.getState().brandSrc).toBe(
+    "data:image/png;base64,YXVyb3Jh",
+  );
   expect(useAppBrand.getState().text).toBe("Aurora Brand");
 });
