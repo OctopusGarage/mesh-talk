@@ -59,6 +59,7 @@ fn same_endpoint(a: SocketAddr, b: SocketAddr) -> bool {
 
 /// Bind every operation to the authenticated account, observed network epoch,
 /// actual socket endpoints and signed listener port (inbound clients use ephemeral ports).
+#[derive(Clone)]
 pub(super) struct DirectLink {
     announce: Announce,
     account_id: String,
@@ -98,6 +99,10 @@ impl DirectLink {
         &self.announce.user_id
     }
 
+    pub(super) fn announcement(&self) -> &Announce {
+        &self.announce
+    }
+
     pub(super) fn certificate(&self) -> &crate::identity::account::DeviceCertificate {
         self.announce
             .account_cert
@@ -132,6 +137,7 @@ impl Node {
     pub fn set_direct_host_guard(&self, guard: impl Fn() -> bool + Send + Sync + 'static) {
         let _ = self.direct_host.set(Box::new(guard));
         self.forum_saved_changed.notify_one();
+        self.forum_catalog.discussion_changed.notify_one();
     }
 
     pub(super) fn direct_host_available(&self) -> bool {

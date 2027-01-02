@@ -477,7 +477,7 @@ export function NearbySavedPanel({
           >
             {t(unavailable ? "common.retry" : "nearby.checkCopy")}
           </Button>
-          {!unavailable && selected.post.carry && (
+          {selected.post.carry && (
             <Button
               disabled={busy || rechecking}
               onClick={async () => {

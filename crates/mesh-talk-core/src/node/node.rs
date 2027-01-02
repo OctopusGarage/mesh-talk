@@ -651,6 +651,7 @@ impl Node {
         let changed = self.optional_features.set(feature, enabled);
         if changed && matches!(feature, OptionalFeature::Forum) {
             self.forum_saved_changed.notify_one();
+            self.forum_catalog.discussion_changed.notify_one();
             if !enabled {
                 self.forum_catalog.sharing_restricted();
                 self.forum_catalog.clear_expected_authors();

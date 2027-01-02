@@ -17,6 +17,7 @@ pub const MAX_BODY_BYTES: usize = 8192;
 /// Cached post ID, revision and content digest for conditional status requests.
 pub type KnownRevision = ([u8; 16], u64, [u8; 32]);
 mod content;
+pub mod discussion;
 pub mod replica;
 pub use content::*;
 

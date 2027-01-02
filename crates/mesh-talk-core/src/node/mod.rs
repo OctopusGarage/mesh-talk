@@ -93,6 +93,7 @@ pub(crate) mod expiry_policy;
 pub use drive::{DriveAction, DriveEntry, DrivePage, DriveSource, ReplicaAction};
 pub(crate) mod favorites;
 mod forum;
+pub use forum::discussions::{DiscussionSession, DiscussionTurn};
 mod forum_catalog;
 mod forum_local;
 pub use forum_store::moments::{Moment, MomentBody};
@@ -100,6 +101,12 @@ mod forum_saved_sync;
 mod forum_store;
 pub use forum_store::ForumSharingScope;
 pub use forum_store::NearbyConflict;
+pub use forum_store::discussion::{
+    DiscussionChoices, DiscussionComment, DiscussionIntent, DiscussionPage, DiscussionParent,
+    DiscussionSnapshot, DiscussionState, PostSelection, RelayChange, RelayEntry, Retention,
+    SelectiveItem, SelectiveSnapshot,
+};
+pub use mesh_talk_protocol::forum::discussion;
 mod forwarding;
 pub use forum_local::{NearbyEntry, NearbyFavorite, NearbyPost, NearbyWorkspace};
 pub(crate) mod relay_call;
