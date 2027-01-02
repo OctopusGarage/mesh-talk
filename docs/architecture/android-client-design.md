@@ -1998,6 +1998,12 @@ grant membership. Resolve the current role separately from the device able
 to carry out a request. A member can wait for an authorized sibling without
 losing their role. Unknown authority and pending invitations expose no
 transcript. A former member can view retained history without a composer.
+Like desktop, display the complete member list from a certified sibling
+when this device has no local group roster. Count each accepted account
+once, excluding pending invitations, post offices and unbound devices.
+Require the current account and any known owner. Report a missing or
+partial list as unavailable. Display labels never authorize messages,
+management actions or voice sessions.
 
 Choose nearby accounts by their stable account IDs, one per account. Require
 a name and verify the entire selection before creating a group. Temporary

@@ -6106,6 +6106,12 @@ metadata, legacy decode and remount through the inline-media regressions.
 
 ### Fixtures that bypass production paths
 
+When the host schedules delivery after local admission, exercise that
+host entry point in recipient tests. Inserting a message directly into a
+durable queue can leave the test waiting for unrelated network activity.
+The Android [protected message test](../crates/mesh-talk-mobile-ffi/src/tests/linking/personal.rs)
+sends through the phone session and checks both devices' protected rows.
+
 When a shared dialog has multiple entry points, exercise each distinct
 toolbar route through the real host. A test mounting the dialog directly
 can pass while a special conversation skips it. The Android

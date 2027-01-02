@@ -225,7 +225,7 @@
             "reference": "docs/architecture/android-client-design.md#device-loss"
           },
           {
-            "name": "Respect the account group role independently of signer availability. Verify invitation targets before admission and retire the exact draft only after the local operation is accepted.",
+            "name": "Respect the account group role independently of signer availability. Withhold a roster missing the current account or a known owner. Verify invitation targets before admission and retire the exact draft only after the local operation is accepted.",
             "reference": "docs/architecture/android-client-design.md#use-one-group-membership-across-devices"
           },
           {

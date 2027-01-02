@@ -5,8 +5,9 @@ use super::*;
 use crate::MobileSession;
 use mesh_talk_core::{
     eventlog::ConversationId,
-    node::{AccountGroupExecution, AccountGroupRole, ChannelSummary},
+    node::{AccountGroupExecution, AccountGroupRole, ChannelSummary, GroupInventoryMember},
 };
+use std::collections::BTreeSet;
 
 mod creation;
 mod metadata;
@@ -189,29 +190,54 @@ pub struct GroupMember {
     pub self_account: bool,
 }
 
+fn shared_member_labels(
+    members: &[GroupInventoryMember],
+    complete: bool,
+) -> Result<BTreeSet<String>> {
+    if !complete {
+        return Err(MobileError::Unavailable);
+    }
+    Ok(members
+        .iter()
+        .filter(|m| !m.pending && !m.post_office)
+        .filter_map(|m| m.account_id.clone())
+        .collect())
+}
+
+fn validate_member_accounts(bound: &BTreeSet<String>, me: &str, owner: Option<&str>) -> Result<()> {
+    if bound.len() > 256 || !bound.contains(me) || owner.is_some_and(|id| !bound.contains(id)) {
+        return Err(MobileError::Unavailable);
+    }
+    Ok(())
+}
+
 #[uniffi::export]
 impl MobileSession {
     pub fn group_candidates(&self, first: Option<String>) -> Result<Inbox> {
         self.access(|s, _| s.people(true, first, None))
     }
 
-    /// A device without a verified account binding is never an account target.
+    /// Display only. A sibling's directory never confers membership or signing authority.
     pub fn group_members(&self, group: String) -> Result<Vec<GroupMember>> {
         self.access(|s, _| {
             let id = s.active_group(&group)?;
-            let owner = s.node.channel_owner_account_id(id).or_else(|| {
-                s.node
-                    .channel_shared_reference(id)
-                    .and_then(|r| r.owner_account_id.clone())
-            });
             let me = s.node.account_id();
-            let (bound, _) = s
-                .node
-                .channel_member_account_sets(id)
-                .map_err(unavailable)?;
-            if bound.len() > 256 {
-                return Err(MobileError::Unavailable);
-            }
+            // A linked participant can have account authority without a local
+            // device roster. Keep the owner and labels from the same source.
+            let (owner, bound) = if let Some(reference) = s.node.channel_shared_reference(id) {
+                let labels = shared_member_labels(
+                    &reference.members,
+                    reference.members_complete && !reference.dissolved,
+                )?;
+                (reference.owner_account_id, labels)
+            } else {
+                let (accounts, _) = s
+                    .node
+                    .channel_member_account_sets(id)
+                    .map_err(unavailable)?;
+                (s.node.channel_owner_account_id(id), accounts)
+            };
+            validate_member_accounts(&bound, &me, owner.as_deref())?;
             Ok(bound
                 .into_iter()
                 .map(|account| GroupMember {
@@ -333,5 +359,52 @@ impl MobileSession {
             };
             s.save_conversation_draft(&source, key, text, reply_to, protection)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_complete_sibling_directory_displays_each_accepted_account_once() {
+        use mesh_talk_core::identity::device::DeviceIdentity;
+        let label = |account: Option<&str>, pending, post_office| GroupInventoryMember {
+            public: DeviceIdentity::generate().public(),
+            account_id: account.map(str::to_owned),
+            name: None,
+            pending,
+            post_office,
+        };
+        let members = [
+            label(Some("owner"), false, false),
+            label(Some("owner"), false, false),
+            label(Some("pending"), true, false),
+            label(Some("office"), false, true),
+            label(None, false, false),
+        ];
+        assert!(shared_member_labels(&members, false).is_err());
+        assert_eq!(
+            shared_member_labels(&members, true).unwrap(),
+            BTreeSet::from(["owner".to_owned()])
+        );
+    }
+
+    #[test]
+    fn incomplete_active_rosters_are_unavailable_instead_of_empty() {
+        let mut accounts = BTreeSet::new();
+        let check = |ids: &BTreeSet<String>| validate_member_accounts(ids, "me", Some("owner"));
+        assert!(matches!(check(&accounts), Err(MobileError::Unavailable)));
+        accounts.insert("owner".to_owned());
+        assert!(matches!(check(&accounts), Err(MobileError::Unavailable)));
+        accounts.clear();
+        accounts.insert("me".to_owned());
+        assert!(matches!(check(&accounts), Err(MobileError::Unavailable)));
+        validate_member_accounts(&accounts, "me", None).unwrap();
+        validate_member_accounts(&accounts, "me", Some("me")).unwrap();
+        accounts.insert("owner".to_owned());
+        check(&accounts).unwrap();
+        accounts.extend((0..255).map(|i| i.to_string()));
+        assert!(matches!(check(&accounts), Err(MobileError::Unavailable)));
     }
 }

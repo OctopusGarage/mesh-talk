@@ -24,7 +24,6 @@ pub(super) fn observe(observer: &MobileSession, peer: &MobileSession) {
 #[test]
 fn protected_rows_require_fresh_proof_for_the_exact_message_and_never_fill_a_preview() {
     use crate::chat::Protection;
-    use mesh_talk_core::node::MessageProtection;
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     let sender = create(&a, "Sender");
@@ -41,25 +40,25 @@ fn protected_rows_require_fresh_proof_for_the_exact_message_and_never_fill_a_pre
     visible(&reader);
     observe(&sender, &reader);
     observe(&reader, &sender);
-    let send = |mode| {
+    sender.set_text_expiry(peer.clone(), Some(300_000)).unwrap();
+    // Exercise the host's accepted-message delivery task as well as local admission.
+    let send = |mode, nonce: &str| {
+        let deadline = sender
+            .access(|s, _| Ok(s.node.expiry_now() + 300_000))
+            .unwrap();
         sender
-            .access(|s, runtime| {
-                let id = runtime
-                    .block_on(s.node.enqueue_protected_to_account_expiring_if(
-                        &peer,
-                        b"visible once",
-                        None,
-                        Some(s.node.expiry_now() + 300_000),
-                        mode,
-                        |commit| commit(),
-                    ))
-                    .unwrap();
-                Ok(hex::encode(id.as_bytes()))
-            })
+            .send_protected(
+                peer.clone(),
+                "visible once".into(),
+                None,
+                nonce.repeat(32),
+                Some(deadline),
+                mode,
+            )
             .unwrap()
     };
-    let tap = send(MessageProtection::Click);
-    let locked = send(MessageProtection::Authenticate);
+    let tap = send(Protection::Click, "ea");
+    let locked = send(Protection::Authenticate, "eb");
     wait_for(|| reader.history(own.clone(), 4).unwrap().len() == 2);
     for (phone, source) in [(&reader, &own), (&sender, &peer)] {
         let rows = phone.history(source.clone(), 4).unwrap();
@@ -106,27 +105,18 @@ fn protected_rows_require_fresh_proof_for_the_exact_message_and_never_fill_a_pre
         );
     }
     let bytes = b"\x89PNG\r\n\x1a\nprivate image bytes";
-    let path = a.path().join("not-a-preview.png");
-    std::fs::write(&path, bytes).unwrap();
-    let image = sender
-        .access(|s, rt| {
-            let (id, _) = rt
-                .block_on(
-                    s.node
-                        .enqueue_protected_file_to_account_progress_expiring_if(
-                            &peer,
-                            &path,
-                            mesh_talk_core::file::FileKind::Media,
-                            |_| {},
-                            None,
-                            MessageProtection::Click,
-                            |commit| commit(),
-                        ),
-                )
-                .unwrap();
-            Ok(hex::encode(id.as_bytes()))
-        })
+    let upload = sender
+        .begin_protected_image(peer.clone(), "not-a-preview.png".into(), Protection::Click)
         .unwrap();
+    upload.write_chunk(bytes.to_vec()).unwrap();
+    assert!(sender.submit_file(upload).unwrap().is_none());
+    let image = sender
+        .history(peer.clone(), 4)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id != locked && row.id != tap)
+        .unwrap()
+        .id;
     wait_for(|| {
         reader
             .reveal_message(own.clone(), image.clone(), None)
