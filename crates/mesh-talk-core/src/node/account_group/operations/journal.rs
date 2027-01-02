@@ -7,7 +7,10 @@ use crate::{
     storage::record_log::EncryptedRecordLog,
 };
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 const MAX_ENTRIES: usize = 100_000;
 const MAX_LIVE: usize = 64 * 1024 * 1024;
@@ -121,8 +124,14 @@ pub(super) struct Entry {
     pub cancel: bool,
     pub sequence: u64,
 }
+#[cfg(test)]
+thread_local! {
+    static TERMINAL_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 impl Entry {
     pub fn terminal(&self) -> bool {
+        #[cfg(test)]
+        TERMINAL_CHECKS.with(|checks| checks.set(checks.get() + 1));
         matches!(
             self.status.phase,
             AccountGroupOperationPhase::Committed
@@ -170,6 +179,12 @@ struct Record {
 pub(in crate::node) struct OperationJournal {
     file: EncryptedRecordLog<Vec<u8>>,
     pub(super) entries: BTreeMap<AccountGroupOperationId, Entry>,
+    // Derived from installed entries, including replay. Lookups and file
+    // preparations reserve capacity separately and cannot execute as intents.
+    pending_ids: BTreeSet<AccountGroupOperationId>,
+    // A committed leave can still owe local history cleanup. It must never
+    // re-enter the executor queue or consume a pending admission slot.
+    committed_leave_ids: BTreeSet<AccountGroupOperationId>,
     pub(super) lookups: BTreeMap<AccountGroupOperationId, Lookup>,
     pub(super) legacy_plans: BTreeMap<AccountGroupOperationId, LegacyLeavePlan>,
     pub(super) legacy_children: BTreeMap<AccountGroupOperationId, OperationReference>,
@@ -243,6 +258,23 @@ impl OperationJournal {
         selected
     }
 
+    /// Stable ID order for both local execution and remote source selection.
+    pub(super) fn pending_entries(&self) -> impl Iterator<Item = &Entry> {
+        // A new journal may contain only pending work. Walk it in key
+        // order directly instead of looking up every entry a second time.
+        let mut all = (self.pending_ids.len() == self.entries.len()).then(|| self.entries.values());
+        let mut ids = self.pending_ids.iter();
+        std::iter::from_fn(move || match &mut all {
+            Some(entries) => entries.next(),
+            None => ids.next().map(|id| &self.entries[id]),
+        })
+    }
+
+    pub(super) fn pending_list_candidates(&self) -> impl Iterator<Item = &Entry> {
+        self.pending_entries()
+            .chain(self.committed_leave_ids.iter().map(|id| &self.entries[id]))
+    }
+
     /// Select a bounded source execution turn without changing durable status.
     pub(super) fn take_source_ready(
         &mut self,
@@ -252,37 +284,24 @@ impl OperationJournal {
         if limit == 0 {
             return Vec::new();
         }
-        // Only pending IDs are collected (bounded by MAX_PENDING), and only
-        // this turn's entries are cloned. Retained terminal history is skipped.
-        let ids: Vec<_> = self
-            .entries
-            .iter()
-            .filter(|(_, entry)| entry.reference.executor.device == *source && !entry.terminal())
-            .map(|(id, _)| *id)
+        let pending: Vec<_> = self
+            .pending_entries()
+            .filter(|entry| entry.reference.executor.device == *source)
             .collect();
-        if ids.is_empty() {
+        if pending.is_empty() {
             return Vec::new();
         }
-        let start = self
-            .source_ready_after
-            .map_or(0, |after| ids.partition_point(|id| *id <= after));
-        let ready: Vec<_> = (0..limit.min(ids.len()))
-            .map(|offset| {
-                let id = ids[(start + offset) % ids.len()];
-                self.entries
-                    .get(&id)
-                    .expect("selected pending entry")
-                    .clone()
-            })
+        let start = self.source_ready_after.map_or(0, |after| {
+            pending.partition_point(|entry| entry.reference.id <= after)
+        });
+        let ready: Vec<_> = (0..limit.min(pending.len()))
+            .map(|offset| pending[(start + offset) % pending.len()].clone())
             .collect();
         self.source_ready_after = ready.last().map(|entry| entry.reference.id);
         ready
     }
     fn pending_count(&self) -> usize {
-        self.entries
-            .values()
-            .filter(|entry| !entry.terminal())
-            .count()
+        self.pending_ids.len()
             + self.lookups.len()
             + self
                 .file_preparations
@@ -573,6 +592,8 @@ impl OperationJournal {
         let mut journal = Self {
             file,
             entries: BTreeMap::new(),
+            pending_ids: BTreeSet::new(),
+            committed_leave_ids: BTreeSet::new(),
             lookups: BTreeMap::new(),
             legacy_plans: BTreeMap::new(),
             legacy_children: BTreeMap::new(),
@@ -853,6 +874,17 @@ impl OperationJournal {
                 }
                 self.fanout_order.insert(entry.sequence, group);
             }
+        }
+        if entry.terminal() {
+            self.pending_ids.remove(&entry.reference.id);
+            // Terminal outcomes are immutable, including across compaction.
+            if entry.status.phase == AccountGroupOperationPhase::Committed
+                && entry.status.kind == AccountGroupOperationKind::LeaveAccount
+            {
+                self.committed_leave_ids.insert(entry.reference.id);
+            }
+        } else {
+            self.pending_ids.insert(entry.reference.id);
         }
         self.entries.insert(entry.reference.id, entry);
         Ok(())
@@ -1234,14 +1266,13 @@ impl OperationJournal {
         self.validate(&entry)?;
         let old = self.entries.get(&entry.reference.id);
         let old_lookup = self.lookups.get(&entry.reference.id);
-        let pending = self.pending_count();
         if old.is_none()
             && old_lookup.is_none()
             && (self.entries.len() + self.lookups.len() + self.file_preparations.len()
                 >= MAX_ENTRIES
                 || !entry.terminal()
-                    && pending >= MAX_PENDING
-                    && !self.file_preparations.contains_key(&entry.reference.id))
+                    && !self.file_preparations.contains_key(&entry.reference.id)
+                    && self.pending_count() >= MAX_PENDING)
         {
             return Err(invalid());
         }
@@ -1527,18 +1558,21 @@ impl Node {
         &self,
         after: u64,
         limit: usize,
-    ) -> Vec<(u64, ConversationId)> {
+    ) -> (Vec<(u64, ConversationId)>, bool) {
         use std::ops::Bound::{Excluded, Unbounded};
         let journal = self
             .group_operations
             .lock()
             .expect("group operation journal mutex");
-        journal
-            .fanout_order
-            .range((Excluded(after), Unbounded))
+        let mut rows = journal.fanout_order.range((Excluded(after), Unbounded));
+        let page = rows
+            .by_ref()
             .take(limit.clamp(1, 128))
             .map(|(sequence, group)| (*sequence, ConversationId::new(*group)))
-            .collect()
+            .collect();
+        // Check the next key under the same guard without retaining another
+        // group or scheduling a speculative scan after an exact final page.
+        (page, rows.next().is_some())
     }
     /// Exact public Message identity selected from committed source intents,
     /// never from unrelated history or a caller's logical operation identifier.
@@ -1682,6 +1716,8 @@ mod tests {
             roll_forward: false,
         };
         let mut journal = node.group_operations.lock().unwrap();
+        assert!(journal.legacy_pair_valid(&parent.reference, &first.reference));
+        assert!(!journal.legacy_pair_valid(&parent.reference, &parent.reference));
         journal.put(parent).unwrap();
         let before = (journal.sequence, journal.records, journal.live);
         journal.file.fail_appends_for_test(true).unwrap();
@@ -1694,6 +1730,7 @@ mod tests {
         assert_eq!((journal.sequence, journal.records, journal.live), before);
         assert!(journal.legacy_plans.is_empty() && journal.legacy_children.is_empty());
         assert!(!journal.entries.contains_key(&first.reference.id));
+        assert_eq!(journal.pending_count(), 1);
         journal.live_limit = journal.live + journal.size(&first).unwrap();
         assert!(
             journal
@@ -1710,6 +1747,7 @@ mod tests {
                 && journal.entries.contains_key(&second.reference.id)
         );
         assert_eq!(journal.legacy_children.len(), 2);
+        assert_eq!(journal.pending_count(), 3);
     }
     #[test]
     fn legacy_plan_retries_only_effect_free_retired_leg_and_compacts_all_original_links() {
@@ -1776,6 +1814,10 @@ mod tests {
         assert!(reopened.legacy_children[&child.reference.id].same(&next.parent));
         assert!(reopened.legacy_children[&retry.reference.id].same(&next.parent));
         assert!(reopened.entries[&child.reference.id].terminal());
+        assert_eq!(
+            reopened.pending_ids,
+            BTreeSet::from([next.parent.id, retry.reference.id])
+        );
     }
     #[test]
     fn legacy_child_link_and_placeholder_survive_reopen_without_downgrading_source_progress() {
@@ -1833,6 +1875,110 @@ mod tests {
         assert!(reopened.legacy_children[&child.reference.id].same(&parent));
         assert!(reopened.entries[&child.reference.id].source);
     }
+    #[test]
+    fn source_selection_skips_terminal_history_after_failure_compaction_and_restart() {
+        let (dir, node, account, local, effect) = fixture();
+        let group = local.reference.group;
+        let peer = DeviceIdentity::generate().public();
+        let mut remote = legacy_entry(&node, group, peer.clone(), false);
+        let expected = std::collections::HashMap::from([(
+            (peer.ed25519_pub, peer.x25519_pub),
+            BTreeSet::from([remote.reference.id]),
+        )]);
+        {
+            let mut journal = node.group_operations.lock().unwrap();
+            for _ in 0..8 {
+                let mut retired = legacy_entry(&node, group, node.identity.public(), true);
+                retired.status.phase = AccountGroupOperationPhase::Cancelled;
+                retired.status.executions[0].phase = AccountGroupOperationPhase::Cancelled;
+                journal.put(retired).unwrap();
+            }
+            journal.put(local.clone()).unwrap();
+            journal.put(remote.clone()).unwrap();
+            journal.file.fail_appends_for_test(true).unwrap();
+            remote.status.phase = AccountGroupOperationPhase::Cancelled;
+            remote.status.executions[0].phase = AccountGroupOperationPhase::Cancelled;
+            assert!(journal.put(remote.clone()).is_err());
+            journal.file.fail_appends_for_test(false).unwrap();
+            journal
+                .test_file_preparation_pressure(MAX_LIVE, true)
+                .unwrap();
+        }
+        let check = |node: &Node| {
+            TERMINAL_CHECKS.set(0);
+            assert_eq!(node.pending_account_operation_source_requests(), expected);
+            let mut journal = node.group_operations.lock().unwrap();
+            assert_eq!(journal.pending_count(), 2);
+            assert_eq!(journal.pending_list_candidates().count(), 2);
+            let ready = journal.take_source_ready(&node.identity.public(), 8);
+            assert_eq!(ready.len(), 1);
+            assert_eq!(ready[0].reference.id, local.reference.id);
+            assert_eq!(
+                TERMINAL_CHECKS.get(),
+                0,
+                "selection must not reclassify retained operations"
+            );
+        };
+        check(&node);
+        let secrets = node.identity.secret_bytes();
+        drop(node);
+        let node = open(
+            dir.path(),
+            &account,
+            DeviceIdentity::from_secret_bytes(secrets.0, secrets.1),
+        );
+        check(&node);
+        node.group_operations.lock().unwrap().put(remote).unwrap();
+        assert!(node.pending_account_operation_source_requests().is_empty());
+        let mut journal = node.group_operations.lock().unwrap();
+        assert_eq!(journal.pending_count(), 1);
+        journal.complete(&local.reference, &[effect]).unwrap();
+        TERMINAL_CHECKS.set(0);
+        assert_eq!(journal.pending_count(), 0);
+        assert_eq!(journal.pending_list_candidates().count(), 0);
+        drop(journal);
+        let query = AccountGroupOperationQuery {
+            group: Some(group),
+            after: None,
+            pending_only: true,
+            limit: 64,
+        };
+        assert!(
+            node.list_account_group_operations(&account.account_id(), query.clone())
+                .unwrap()
+                .is_empty()
+        );
+        let all = node
+            .list_account_group_operations(
+                &account.account_id(),
+                AccountGroupOperationQuery {
+                    pending_only: false,
+                    ..query.clone()
+                },
+            )
+            .unwrap();
+        assert_eq!(all.len(), 10);
+        let page = node
+            .list_account_group_operations(
+                &account.account_id(),
+                AccountGroupOperationQuery {
+                    pending_only: false,
+                    after: Some(all[3].id),
+                    limit: 2,
+                    ..query
+                },
+            )
+            .unwrap();
+        assert_eq!(page, all[4..6]);
+        let mut journal = node.group_operations.lock().unwrap();
+        assert!(
+            journal
+                .take_source_ready(&node.identity.public(), 8)
+                .is_empty()
+        );
+        assert_eq!(TERMINAL_CHECKS.get(), 0);
+    }
+
     #[test]
     fn source_ready_turns_reach_ninth_pending_without_rewriting_status_or_foreign_work() {
         use std::collections::{BTreeMap, BTreeSet};
@@ -2221,6 +2367,105 @@ mod tests {
         );
     }
     #[test]
+    fn legacy_leave_projection_skips_unlinked_history_and_preserves_both_windows() {
+        use super::super::{
+            legacy_leave::{CHILD_LOOKUPS, LINKS_EXAMINED},
+            legacy_wire::LegacyOperationFrame,
+        };
+        let (_dir, node, account, template, _) = fixture();
+        let group = template.reference.group;
+        let own = node.identity.public();
+        let cancel = |entry: &mut Entry| {
+            entry.status.phase = AccountGroupOperationPhase::Cancelled;
+            entry.status.executions[0].phase = AccountGroupOperationPhase::Cancelled;
+        };
+        let project = |links: usize, lookups: usize| {
+            LINKS_EXAMINED.set(0);
+            CHILD_LOOKUPS.set(0);
+            let projection = node.legacy_leave_projection(group);
+            assert_eq!(LINKS_EXAMINED.get(), links);
+            assert_eq!(CHILD_LOOKUPS.get(), lookups);
+            projection
+        };
+        {
+            let mut journal = node.group_operations.lock().unwrap();
+            for _ in 0..8 {
+                let mut unrelated = legacy_entry(&node, group, own.clone(), true);
+                cancel(&mut unrelated);
+                journal.put(unrelated).unwrap();
+            }
+        }
+        let empty = project(0, 0);
+        assert!(empty.requests.is_empty() && empty.results.is_empty());
+
+        let parent = legacy_entry(&node, group, own.clone(), false).reference;
+        let mut requests = Vec::new();
+        let mut results = Vec::new();
+        {
+            let mut journal = node.group_operations.lock().unwrap();
+            let other = new_channel_id();
+            journal
+                .put_legacy_child(
+                    legacy_entry(&node, other, own.clone(), false).reference,
+                    legacy_entry(&node, other, own.clone(), false),
+                )
+                .unwrap();
+            for index in 0..26 {
+                let mut child = legacy_entry(&node, group, own.clone(), false);
+                child.cancel = index == 0;
+                journal
+                    .put_legacy_child(parent.clone(), child.clone())
+                    .unwrap();
+                if index < 9 {
+                    requests.push(child.reference.id);
+                } else {
+                    child.source = true;
+                    cancel(&mut child);
+                    results.push(child.reference.id);
+                    journal.put(child).unwrap();
+                }
+            }
+        }
+        requests.reverse();
+        results.reverse();
+        results.truncate(16);
+        for counter in [0, 1] {
+            node.operation_queries
+                .lock()
+                .unwrap()
+                .insert(parent.id, (counter, std::time::Instant::now()));
+            let projection = project(27, 26);
+            assert_eq!(
+                projection
+                    .results
+                    .iter()
+                    .map(|leg| leg.result.reference.id)
+                    .collect::<Vec<_>>(),
+                results
+            );
+            assert_eq!(
+                projection
+                    .requests
+                    .iter()
+                    .map(|leg| leg.request.reference.id)
+                    .collect::<Vec<_>>(),
+                &requests[..8]
+            );
+            assert_eq!(projection.requests[0].request.cancel, counter == 1);
+            assert!(projection.requests.iter().all(|leg| {
+                leg.parent.id == parent.id
+                    && leg.request.nonce == node.operation_query_nonce(parent.id)
+            }));
+            if counter == 1 {
+                let bytes = LegacyOperationFrame::new(&node, group, 1, projection).encode();
+                let key = account.public().ed25519_pub;
+                assert!(LegacyOperationFrame::decode(&bytes, &key).is_some());
+            }
+            requests.rotate_left(8);
+        }
+    }
+
+    #[test]
     fn group_publication_lanes_reach_every_retained_group_independently() {
         let (_dir, node, _account, _template, _) = fixture();
         let groups: Vec<_> = (0u16..129)
@@ -2358,7 +2603,8 @@ mod tests {
                 .complete(&accepted.reference, std::slice::from_ref(&effect))
                 .unwrap();
         }
-        let first = node.account_group_fanout_page(0, 128);
+        let (first, more) = node.account_group_fanout_page(0, 1);
+        assert!(!more, "a full terminal page does not require a refill");
         assert_eq!(first.len(), 1);
         assert!(first[0].0 > 0);
         assert_eq!(node.account_group_fanout_sequence(group), Some(first[0].0));
@@ -2396,7 +2642,8 @@ mod tests {
             journal.put(next.clone()).unwrap();
             journal.complete(&next.reference, &[next_effect]).unwrap();
         }
-        let later = node.account_group_fanout_page(0, 128);
+        let (later, more) = node.account_group_fanout_page(0, 128);
+        assert!(!more);
         assert_eq!(
             later.len(),
             1,
@@ -2583,6 +2830,12 @@ mod tests {
             .unwrap()
             .complete(&accepted.reference, std::slice::from_ref(&effect))
             .unwrap();
+        // A committed rename still requires a live publication decision.
+        assert!(
+            node.operation_publication_input(accepted.reference.group)
+                .unwrap()
+                .is_none()
+        );
         let device = node.identity.public();
         drop(node);
         let mut journal =
@@ -2730,17 +2983,17 @@ mod tests {
             &account,
             DeviceIdentity::from_secret_bytes(secrets.0, secrets.1),
         );
-        let fanout = restarted.account_group_fanout_page(0, 128);
+        let (fanout, more) = restarted.account_group_fanout_page(0, 128);
+        assert!(!more);
         assert_eq!(
             fanout.len(),
             1,
             "bootstrap recovery must retain one durable source group for public fanout"
         );
         assert_eq!(fanout[0].1, group);
-        assert!(
-            restarted
-                .account_group_fanout_page(fanout[0].0, 128)
-                .is_empty()
+        assert_eq!(
+            restarted.account_group_fanout_page(fanout[0].0, 128),
+            (vec![], false)
         );
         assert!(
             restarted

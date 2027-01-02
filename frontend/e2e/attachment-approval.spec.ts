@@ -137,6 +137,13 @@ test("global and per-contact automatic receive controls persist their selection"
   await expect(global).toHaveValue("ask");
   await global.selectOption("auto");
   await expect(global).toHaveValue("auto");
+  const limit = page.getByTestId("attachment-auto-limit");
+  await expect(limit).toHaveValue("all");
+  await limit.click();
+  await page
+    .getByRole("menuitemradio", { name: "50 MiB", exact: true })
+    .click();
+  await expect(limit).toHaveValue("50");
   await page.keyboard.press("Escape");
   await openBobDm(page);
   await page.getByTestId("conversation-more").click();
@@ -148,6 +155,39 @@ test("global and per-contact automatic receive controls persist their selection"
   await page.getByTestId("contact-settings-trigger").click();
   await page.getByTestId("contact-settings-trigger").click();
   await expect(contact).toHaveValue("ask");
+});
+
+test("group reception is independent of private chats and supports keyboard selection", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.getByTestId("conversation-row-chan_team_dddd4444").click();
+  await page.getByTestId("conversation-more").click();
+  await expect(page.getByTestId("contact-settings-trigger")).toHaveCount(0);
+  const trigger = page.getByTestId("group-settings-receive-trigger");
+  await trigger.click();
+  const group = page.getByTestId("group-attachment-receive");
+  await expect(group).toHaveValue("inherit");
+  await group.click();
+  await expect(
+    page.getByRole("menuitemradio", { checked: true }),
+  ).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    page.getByRole("menuitemradio", {
+      name: "Ask before receiving",
+      exact: true,
+      checked: false,
+    }),
+  ).toBeFocused();
+  await expect(group).toHaveValue("inherit");
+  await page.keyboard.press("Enter");
+  await expect(group).toHaveValue("ask");
+  await trigger.click();
+  await trigger.click();
+  await expect(group).toHaveValue("ask");
+  await group.selectOption("inherit");
+  await expect(group).toHaveValue("inherit");
 });
 
 test("manual video policy keeps pending videos accessible in Received files", async ({

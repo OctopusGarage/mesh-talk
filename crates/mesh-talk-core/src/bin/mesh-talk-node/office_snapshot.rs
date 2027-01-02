@@ -648,6 +648,16 @@ mod tests {
             verify_snapshot(envelope.as_bytes(), &expected).unwrap().0,
             json!({"cursor":42,"retainedEnvelopes":0,"ciphertextBytes":0}),
         );
+        let mut snapshot = verify_snapshot(envelope.as_bytes(), &expected).unwrap().1;
+        let pair = ("17".repeat(32), format!("4d544633{}", "00".repeat(28)));
+        snapshot.state.grants.push(pair.clone());
+        snapshot.state.bridges.push(pair.clone());
+        snapshot.state.paired_access.push(pair.clone());
+        validate_and_restore(snapshot, &expected).unwrap();
+        let mut unbridged = verify_snapshot(envelope.as_bytes(), &expected).unwrap().1;
+        unbridged.state.grants.push(pair.clone());
+        unbridged.state.paired_access.push(pair);
+        assert!(validate_and_restore(unbridged, &expected).is_err());
         let tampered = json!({"payload":format!("{payload} "),"signature":signature}).to_string();
         assert!(verify_snapshot(tampered.as_bytes(), &expected).is_err());
         expected.account = "42".repeat(32);

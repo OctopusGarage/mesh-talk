@@ -8,15 +8,8 @@ import { shortId } from "@/lib/format";
 import { ArrowLeft } from "lucide-react";
 import { useAuth } from "@/store/auth";
 import { PostSummary } from "./PostSummary";
+import { postTags } from "./postPresentation";
 
-// Only use tags visible in the signed preview. Never fetch bodies to build a row.
-function tags(preview: string) {
-  return [
-    ...new Set(
-      preview.match(/(?<!\S)#[\p{L}\p{N}_-]{1,24}(?![\p{L}\p{N}_-])/gu),
-    ),
-  ].slice(0, 3);
-}
 export function ForumPostList({
   posts,
   selected,
@@ -42,7 +35,7 @@ export function ForumPostList({
   return (
     <ul className="divide-y">
       {posts.map((p) => {
-        const chips = tags(p.preview);
+        const chips = postTags(p.preview);
         return (
           <li
             key={p.author + ":" + p.id}

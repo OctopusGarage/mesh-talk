@@ -233,6 +233,7 @@ fn commit_export_is_topological_even_when_canonical_root_priority_disagrees() {
 }
 #[test]
 fn network_cursor_binding_and_budget_preflight_precede_body_fetch() {
+    use crate::eventlog::repository::tests::body_header_runs;
     let (_dir, repository) = repo();
     let signer = DeviceIdentity::generate();
     let first = event(&signer, 1, vec![], 1, EventKind::Message);
@@ -280,17 +281,49 @@ fn network_cursor_binding_and_budget_preflight_precede_body_fetch() {
     let mut budget = export_budget();
     budget.events = 1;
     budget.examined = 8;
+    let before = body_header_runs(&repository);
     let page = repository
         .export_page(&view, &HashSet::new(), None, budget)
         .unwrap();
     assert_eq!(page.events, [first]);
     assert!(page.next.is_some());
     assert_eq!(
+        body_header_runs(&repository) - before,
+        1,
+        "one header per exported event"
+    );
+    assert_eq!(
         repository
             .body_fetches
             .load(std::sync::atomic::Ordering::Relaxed),
         1
     );
+    // When row two cannot fit, leave it unread and resume at exactly that row.
+    for limit in [
+        ExportPageBudget {
+            events: 2,
+            encoded_bytes: page.encoded_bytes,
+            ..budget
+        },
+        ExportPageBudget {
+            events: 2,
+            allocated_bytes: page.allocated_bytes,
+            ..budget
+        },
+    ] {
+        let before = repository.body_read_counts();
+        let prefix = repository
+            .export_page(&view, &HashSet::new(), None, limit)
+            .unwrap();
+        assert_eq!(prefix.events, page.events);
+        assert_eq!(prefix.examined, 1);
+        assert_eq!(repository.body_read_counts().0 - before.0, 1);
+        let tail = repository
+            .export_page(&view, &HashSet::new(), Some(&prefix.next.unwrap()), budget)
+            .unwrap();
+        assert_eq!(tail.events.as_slice(), std::slice::from_ref(&second));
+        assert!(tail.next.is_none());
+    }
 }
 #[test]
 fn physical_profile_leaf_removal_invalidates_open_network_view() {
@@ -537,6 +570,10 @@ fn first_capability_append_invalidates_captured_network_view() {
         repository
             .append(&event(&signer, 2, vec![root.id], 2, kind))
             .unwrap();
+        // A fresh history binding can cover retirement, never protocol upgrades.
+        repository
+            .history_sync_binding(&root.conversation_id)
+            .unwrap();
         assert!(
             matches!(repository.validate_view(&view), Err(LogError::StaleCursor)),
             "{kind:?}: current protocol requirement must invalidate old-view handoff"
@@ -583,12 +620,15 @@ fn first_capability_append_invalidates_captured_network_view() {
 
 #[test]
 fn history_stamp_reuses_only_current_conversation_binding() {
+    use crate::storage::database::observations::READ_GUARDS;
     use std::sync::atomic::Ordering;
     let (_dir, repo) = repo();
     let signer = DeviceIdentity::generate();
     let root = event(&signer, 1, vec![], 1, EventKind::Message);
     let conv = root.conversation_id;
+    let empty = repo.open_view(&conv).unwrap();
     let absent = repo.history_sync_binding(&conv).unwrap();
+    assert!(repo.changed_history_view(&empty).unwrap().is_none());
     repo.append(&root).unwrap();
     let before = repo.scope_queries.load(Ordering::Relaxed);
     let active = repo.history_sync_binding(&conv).unwrap();
@@ -601,6 +641,15 @@ fn history_stamp_reuses_only_current_conversation_binding() {
         1,
         "unchanged history stamp repeatedly queried retirement metadata"
     );
+    let reads = READ_GUARDS.get();
+    let (view, _) = repo.changed_history_view(&empty).unwrap().unwrap();
+    assert_eq!(READ_GUARDS.get() - reads, 1);
+    assert_eq!(view.history_binding, active);
+    let before = repo.scope_queries.load(Ordering::Relaxed);
+    for _ in 0..16 {
+        assert!(repo.changed_history_view(&view).unwrap().is_none());
+    }
+    assert_eq!(repo.scope_queries.load(Ordering::Relaxed), before);
     assert_ne!(
         repo.history_sync_binding(&ConversationId::new([8; 32]))
             .unwrap(),
@@ -609,6 +658,10 @@ fn history_stamp_reuses_only_current_conversation_binding() {
     repo.begin_retirement(&conv).unwrap();
     let retiring = repo.history_sync_binding(&conv).unwrap();
     assert_ne!(retiring, active);
+    assert!(matches!(
+        repo.changed_history_view(&view),
+        Err(LogError::ConversationRetiring)
+    ));
     repo.database
         .transaction(|c| {
             c.execute("DELETE FROM event_retirement_jobs", [])?;
@@ -616,8 +669,80 @@ fn history_stamp_reuses_only_current_conversation_binding() {
         })
         .unwrap();
     assert!(matches!(
+        repo.changed_history_view(&view),
+        Err(LogError::CorruptFile(_))
+    ));
+    assert!(matches!(
         repo.history_sync_binding(&conv),
         Err(LogError::CorruptFile(_))
+    ));
+}
+
+#[test]
+fn network_validation_reuses_only_the_current_history_scope() {
+    use std::sync::atomic::Ordering;
+    let (_dir, repo) = repo();
+    let signer = DeviceIdentity::generate();
+    let root = event(&signer, 1, vec![], 1, EventKind::Message);
+    let conv = root.conversation_id;
+    repo.append(&root).unwrap();
+    let view = repo.open_view(&conv).unwrap();
+    repo.validate_view(&view).unwrap();
+
+    // An unrelated append invalidates the view's previous source evidence.
+    let other = ConversationId::new([2; 32]);
+    repo.append(&Event::new(
+        &signer,
+        other,
+        1,
+        vec![],
+        1,
+        1,
+        EventKind::Message,
+        vec![7],
+    ))
+    .unwrap();
+    let other_view = repo.open_view(&other).unwrap();
+    let queries = || repo.scope_queries.load(Ordering::Relaxed);
+    let before = queries();
+    let binding = repo.history_sync_binding(&conv).unwrap();
+    assert_eq!(binding, view.history_binding);
+    repo.validate_view(&view).unwrap();
+    assert_eq!(repo.history_sync_binding(&conv).unwrap(), binding);
+    assert_eq!(queries() - before, 1, "checkout should read the scope once");
+
+    let before = queries();
+    repo.validate_view(&other_view).unwrap();
+    assert_eq!(
+        queries() - before,
+        1,
+        "a different scope needs its own check"
+    );
+
+    let fresh = repo.open_view(&conv).unwrap();
+    let busy = repo.history_binding.lock().unwrap();
+    let before = queries();
+    repo.validate_view(&fresh).unwrap();
+    assert_eq!(queries() - before, 1, "busy hints must fall back to SQL");
+    drop(busy);
+
+    // Uncommitted changes must override both the binding and view caches.
+    let result = repo.database.transaction(|c| {
+        c.execute(
+            "UPDATE event_conversations SET destructive_epoch=destructive_epoch+1",
+            [],
+        )?;
+        repo.validate_committed_view_on(c, &view, None)
+    });
+    assert!(matches!(result, Err(LogError::StaleCursor)));
+    repo.validate_view(&view).unwrap();
+
+    repo.drop_conversation(&conv).unwrap();
+    repo.append(&root).unwrap();
+    assert_ne!(repo.history_sync_binding(&conv).unwrap(), binding);
+    assert!(matches!(
+        repo.validate_view(&view),
+        Err(LogError::StaleCursor)
     ));
 }
 
@@ -657,6 +782,9 @@ fn network_validation_preserves_retirement_corruption_and_stale_precedence() {
     repository.append(&root).unwrap();
     let mut view = repository.open_view(&root.conversation_id).unwrap();
     repository.begin_retirement(&root.conversation_id).unwrap();
+    repository
+        .history_sync_binding(&root.conversation_id)
+        .unwrap();
     assert!(matches!(
         repository.validate_view(&view),
         Err(LogError::StaleCursor)
@@ -724,6 +852,10 @@ fn range_have_extension_rebinds_commit_boundary_and_rejects_cross_domain_or_scop
     let second = event(&signer, 2, vec![first.id], 2, EventKind::Message);
     repository.append(&second).unwrap();
     let current = repository.open_view(&first.conversation_id).unwrap();
+    assert!(matches!(
+        old.extend_have_cursor(&current.have_end_cursor()),
+        Err(LogError::StaleCursor)
+    ));
     let cursor = current.extend_have_cursor(&marker).unwrap();
     let page = repository
         .have_page(

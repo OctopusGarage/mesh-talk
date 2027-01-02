@@ -74,6 +74,9 @@ libc = "0.2"
 # which silently fails to render in a bundled .app. We add display() to actually paint it.
 # objc2 0.6 is already in the tree via tao, so this reuses the compiled crate (no new version).
 [target.'cfg(target_os = "macos")'.dependencies]
+# Use the updater's existing codecs to stage the exact verified archive for local signing.
+flate2 = "1"
+tar = "0.4"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSImage", "NSPasteboard"] }
 block2 = "0.6"
@@ -97,7 +100,7 @@ raw-window-handle = "0.6"
 global-hotkey = "0.8.0"
 ashpd = { version = "0.14.0", default-features = false, features = ["tokio", "screenshot"] }
 url = "2.5"
-zbus = { version = "6.9.0", default-features = false, features = ["tokio", "proxy", "service"] }
+zbus = { version = "6.12.0", default-features = false, features = ["tokio", "proxy", "service"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

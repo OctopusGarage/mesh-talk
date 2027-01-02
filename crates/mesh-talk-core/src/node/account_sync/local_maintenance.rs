@@ -31,14 +31,14 @@ pub(super) struct LocalMaintenance {
 struct PublicationInput([u8; 32]);
 impl PublicationInput {
     fn capture(node: &Node) -> Result<Self, crate::eventlog::LogError> {
-        node.group_projection_revision().map(Self)
+        node.group_publication_revision().map(Self)
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CustodyInput {
-    // None only after an entire journal revision has signed heads. No
-    // projection can supply a missing mapping until the journal changes.
+    // A cold pass covers imported rows. Online changes have already
+    // published a signed head, so only legacy changes can reopen that pass.
     projection: Option<[u8; 32]>,
     journal: u64,
 }
@@ -58,7 +58,7 @@ impl CustodyInput {
             .channel_custody
             .lock()
             .expect("custody mutex")
-            .revision();
+            .migration_revision();
         let covered =
             completed.is_some_and(|prior| prior.journal == journal && prior.projection.is_none());
         let projection = if covered {
@@ -157,6 +157,7 @@ pub(super) struct LocalMaintenanceTurn {
     pub more_inventory: bool,
     pub fanout_after: u64,
     pub fanout: Vec<(u64, ConversationId)>,
+    pub fanout_more: bool,
     pub affected: Vec<(ConversationId, u64)>,
     pub data: Option<AccountGroupDataWorkTurn>,
 }
@@ -236,6 +237,20 @@ impl LocalMaintenance {
                 return (false, false);
             }
         };
+        // Successful nonempty pages return false. Omit failed and terminal reads.
+        if !done {
+            use crate::storage::work_summary::{Activity, activity};
+            activity(
+                match self.custody_pass.as_ref().expect("selected custody work") {
+                    CustodyPass::Repair => Activity::CustodyRepairPage,
+                    CustodyPass::Migration {
+                        projection_only: true,
+                        ..
+                    } => Activity::CustodyGapPage,
+                    CustodyPass::Migration { .. } => Activity::CustodyMigrationPage,
+                },
+            );
+        }
         if let Some(CustodyPass::Migration {
             selected,
             projection_only,
@@ -326,7 +341,7 @@ impl LocalMaintenance {
                 .then(|| std::time::Instant::now() + Duration::from_secs(5));
         }
         let affected = node.maintain_account_group_operation_effects();
-        let fanout = node.account_group_fanout_page(fanout_cursor, fanout::CAPACITY);
+        let (fanout, fanout_more) = node.account_group_fanout_page(fanout_cursor, fanout::CAPACITY);
         let affected = affected
             .into_iter()
             .filter_map(|group| {
@@ -400,6 +415,7 @@ impl LocalMaintenance {
             more_inventory,
             fanout_after: fanout_cursor,
             fanout,
+            fanout_more,
             affected,
             data,
         }
@@ -444,31 +460,6 @@ impl LocalMaintenance {
             reserved.push(job);
         }
         reserved
-    }
-}
-
-/// The parent may have returned overflow ownership to an earlier durable row
-/// while this scan ran. Observing its bounded snapshot cannot erase that rewind.
-pub(super) fn observe_fanout_turn(
-    queue: &mut fanout::FanoutQueue,
-    cursor: &mut u64,
-    started_after: u64,
-    page: Vec<(u64, ConversationId)>,
-    affected: Vec<(ConversationId, u64)>,
-) {
-    let advance = *cursor == started_after;
-    for (sequence, group) in page {
-        if !queue.observe(group, sequence) {
-            break;
-        }
-        if advance {
-            *cursor = sequence;
-        }
-    }
-    for (group, sequence) in affected {
-        if !queue.observe(group, sequence) {
-            *cursor = (*cursor).min(sequence.saturating_sub(1));
-        }
     }
 }
 
@@ -657,7 +648,7 @@ mod tests {
             let idle = idle.clone();
             let observed = observed.clone();
             move |_, phase| {
-                if phase.starts_with("operation_owner phase=legacy_publication_end ") {
+                if phase == "account_local_work_begin" {
                     turns.fetch_add(1, Ordering::AcqRel);
                 }
                 if let Some(state) = phase.strip_prefix("account_owner_local_state idle=") {
@@ -729,6 +720,39 @@ mod tests {
             );
         }
 
+        // A relay can introduce an already reachable device. The office
+        // address cannot be used to pull a document or an operation asset.
+        let introduced = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&introduced, &Account::generate(), "member", 21214);
+        let next_observation = observed.load(Ordering::Acquire) + 1;
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&proof, address, &node.user_id());
+        drive_to_idle(&mut owner, &idle, &observed, next_observation).await;
+        let prior = turns.load(Ordering::Acquire);
+        assert!(prior > before);
+        for port in 22000..22006 {
+            let next_observation = observed.load(Ordering::Acquire) + 1;
+            assert!(
+                node.roster
+                    .lock()
+                    .unwrap()
+                    .update_relayed(
+                        &proof,
+                        std::net::SocketAddr::new(address, port),
+                        &node.user_id()
+                    )
+                    .accepted()
+            );
+            drive_to_idle(&mut owner, &idle, &observed, next_observation).await;
+        }
+        assert_eq!(
+            turns.load(Ordering::Acquire) - prior,
+            0,
+            "introducing offices restarted local account maintenance"
+        );
+
         let moved = Announce::new(&peer, "Unrelated online peer", 21213);
         let next_observation = observed.load(Ordering::Acquire) + 1;
         node.roster
@@ -738,7 +762,7 @@ mod tests {
         drive_to_idle(&mut owner, &idle, &observed, next_observation).await;
         let moved_turns = turns.load(Ordering::Acquire);
         assert!(
-            moved_turns > before,
+            moved_turns > prior,
             "an authenticated endpoint change must still admit local recovery"
         );
         let renamed = Announce::new(&peer, "Changed signed name", 21213);
@@ -899,7 +923,7 @@ mod tests {
     async fn migrated_custody_ignores_projection_churn_but_repairs_and_follows_missing_history() {
         use crate::eventlog::{Author, Event, EventKind};
         use crate::node::account_documents::AccountDocumentDomain;
-        let (_directory, node, channel, _) = custody_fixture().await;
+        let (_directory, node, channel, live) = custody_fixture().await;
         let mut state = settle_publication(&node, LocalMaintenance::default()).await;
         let builds = node.custody_certificate_builds();
         let bodies = || node.account_documents.lock().unwrap().body_read_count();
@@ -942,9 +966,32 @@ mod tests {
             .unwrap()
             .confirm(event, &node.user_id())
             .unwrap();
+        // An intervening signed write cannot acknowledge this legacy gap.
+        assert!(
+            node.publish_and_record_channel_custody(
+                channel,
+                live,
+                &node.identity.public(),
+                false,
+                false
+            )
+            .unwrap()
+        );
         assert_eq!(state.maintain_custody(&node), (true, false));
         assert_eq!(state.maintain_custody(&node), (false, true));
         assert!(node.account_document_meta(&key).is_none());
+        // A holder report cannot supply the missing event. The append below can.
+        assert!(
+            node.publish_and_record_channel_custody(
+                channel,
+                live,
+                &node.identity.public(),
+                true,
+                false
+            )
+            .unwrap()
+        );
+        assert_eq!(state.maintain_custody(&node), (false, false));
         let before = node.custody_certificate_builds();
         node.log.lock().unwrap().append_durable(pending).unwrap();
         assert_eq!(state.maintain_custody(&node), (true, false));
@@ -956,6 +1003,113 @@ mod tests {
             "only the newly mapped event needs a witness"
         );
         assert_eq!(state.maintain_custody(&node), (false, false));
+    }
+
+    #[tokio::test]
+    async fn published_custody_updates_refresh_live_readers_without_restarting_migration() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let (_directory, node, channel, event) = custody_fixture().await;
+        let mut state = settle_publication(&node, LocalMaintenance::default()).await;
+        let holder = node.identity.public();
+        let publish =
+            |held| node.publish_and_record_channel_custody(channel, event, &holder, held, false);
+        let revision = || node.channel_custody.lock().unwrap().revision();
+        let bodies = || node.account_documents.lock().unwrap().body_read_count();
+        let repair = state.custody_repair_at;
+        let settled = state.custody_input.unwrap();
+        assert!(settled.projection.is_none());
+        let initial = revision();
+        node.account_documents
+            .lock()
+            .unwrap()
+            .fail_index_for_test(true);
+        assert!(publish(false).is_err());
+        assert_eq!(revision(), initial);
+        node.account_documents
+            .lock()
+            .unwrap()
+            .fail_index_for_test(false);
+        // Fail after publishing the signed revocation. A retry must be able
+        // to complete just the journal change without a migration sweep.
+        node.storage
+            .database()
+            .transaction(|c| {
+                c.execute_batch(
+                    "CREATE TEMP TRIGGER fail_custody_record
+                BEFORE UPDATE ON channel_custody_observations
+                BEGIN SELECT RAISE(ABORT,'failed journal write'); END;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(publish(false).is_err());
+        let key = AccountDocumentKey::ChannelCustody {
+            channel: hex::encode(channel.as_bytes()),
+            event: hex::encode(event.as_bytes()),
+            holder: node.user_id(),
+        };
+        assert!(node.account_document_meta(&key).unwrap().tombstone);
+        assert_eq!(revision(), initial);
+        assert!(
+            node.channel_custody
+                .lock()
+                .unwrap()
+                .peers(event)
+                .unwrap()
+                .contains(&node.user_id())
+        );
+        assert_eq!(state.maintain_custody(&node), (false, false));
+        node.storage
+            .database()
+            .transaction(|c| {
+                c.execute_batch("DROP TRIGGER fail_custody_record")?;
+                Ok(())
+            })
+            .unwrap();
+        for index in 0..16 {
+            let held = index % 2 != 0;
+            assert!(publish(held).unwrap());
+            assert_eq!(revision(), initial + index + 1);
+            assert_eq!(
+                node.channel_custody
+                    .lock()
+                    .unwrap()
+                    .peers(event)
+                    .unwrap()
+                    .contains(&node.user_id()),
+                held
+            );
+            let before = (
+                bodies(),
+                node.custody_certificate_builds(),
+                READ_GUARDS.get(),
+            );
+            assert_eq!(state.maintain_custody(&node), (false, false));
+            assert_eq!(state.custody_input, Some(settled));
+            assert_eq!(state.custody_repair_at, repair);
+            assert_eq!(
+                (
+                    bodies(),
+                    node.custody_certificate_builds(),
+                    READ_GUARDS.get()
+                ),
+                before
+            );
+            let turn = state.run(node.clone(), 0, false);
+            assert_eq!(bodies(), before.0, "holder report reopened group documents");
+            assert!(!turn.more_inventory);
+            state = turn.state;
+        }
+        // A repeated live confirmation still verifies its own body.
+        let before = bodies();
+        assert!(!publish(true).unwrap());
+        assert_eq!(revision(), initial + 16);
+        assert!(bodies() > before);
+        // A new maintenance owner still examines the imported journal.
+        let before = bodies();
+        let mut cold = LocalMaintenance::default();
+        assert_eq!(cold.maintain_custody(&node), (true, false));
+        assert!(bodies() > before);
     }
 
     #[tokio::test]
@@ -1115,6 +1269,17 @@ mod tests {
         }
         node.await_channel_metadata(channel).await.unwrap();
         let mut state = settle_publication(&node, LocalMaintenance::default()).await;
+        // The 65 separate heads all point to the same encrypted holder body.
+        // Every nonempty page must still verify it, including the last row.
+        let mut probe = None;
+        let reads = || node.account_documents.lock().unwrap().body_read_count();
+        for _ in 0..3 {
+            let before = (reads(), node.custody_certificate_builds());
+            assert!(!node.migrate_channel_custody(&mut probe).unwrap());
+            assert_eq!(reads() - before.0, 1);
+            assert_eq!(node.custody_certificate_builds() - before.1, 1);
+        }
+        assert!(node.migrate_channel_custody(&mut probe).unwrap());
         let before = node.custody_certificate_builds();
         state.custody_repair_at = Some(std::time::Instant::now());
         let turn = state.run(node.clone(), 0, false);
@@ -1274,6 +1439,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn private_device_and_personal_changes_leave_group_publication_asleep() {
+        use crate::node::account_documents::AccountDocumentDomain as Domain;
+        let (_directory, source, _sibling) = super::super::selection_tests::sibling_nodes();
+        for index in 0..3 {
+            source
+                .create_channel(&format!("Local group {index}"), vec![])
+                .await
+                .unwrap();
+        }
+        let mut state = settle_publication(&source, LocalMaintenance::default()).await;
+        let repair = state.publication_repair_at;
+        let bodies = || source.account_documents.lock().unwrap().body_read_count();
+        let mut extra = Vec::new();
+        for domain in [
+            Domain::DeviceHostname,
+            Domain::DeviceInfo,
+            Domain::CallHistory,
+            Domain::RecallAgreement,
+            Domain::CustomizationPack,
+            Domain::AvatarOverride,
+        ] {
+            let updates = *source.account_document_updates.borrow();
+            if domain == Domain::DeviceHostname {
+                source.set_device_hostname(Some("Local desktop")).unwrap();
+            } else {
+                source.documents_changed_domain(Some(domain));
+            }
+            assert_ne!(updates, *source.account_document_updates.borrow());
+            let before = bodies();
+            let turn = state.run(source.clone(), 0, false);
+            extra.push(bodies() - before);
+            assert!(!turn.more_inventory);
+            state = turn.state;
+        }
+        eprintln!("private document changes, extra group body reads={extra:?}");
+        assert_eq!(extra, [0; 6]);
+        assert_eq!(state.publication_repair_at, repair);
+
+        // Unknown document changes still require a full publication check.
+        source.documents_changed_domain(None);
+        let before = bodies();
+        state = settle_publication(&source, state).await;
+        assert!(bodies() > before);
+        state.publication_repair_at = Some(std::time::Instant::now());
+        let before = bodies();
+        let _ = state.run(source.clone(), 0, false);
+        assert!(bodies() > before);
+    }
+
+    #[tokio::test]
     async fn unchanged_local_publication_reads_no_document_bodies_after_settle() {
         let (_directory, source, _receiver) = super::super::selection_tests::sibling_nodes();
         for index in 0..3 {
@@ -1295,11 +1510,31 @@ mod tests {
             before,
             "an unchanged routine local turn must select before reading document blobs"
         );
+
+        use crate::node::account_documents::AccountDocumentDomain;
+        let mut state = turn.state;
+        let repair = state.publication_repair_at;
+        for domain in [
+            AccountDocumentDomain::ReadReceipt,
+            AccountDocumentDomain::Draft,
+            AccountDocumentDomain::PrivateNote,
+        ] {
+            source.documents_changed_domain(Some(domain));
+            let turn = state.run(source.clone(), 0, false);
+            assert_eq!(
+                source.account_documents.lock().unwrap().body_read_count(),
+                before,
+                "{domain:?} reopened settled group documents"
+            );
+            assert!(!turn.more_inventory);
+            state = turn.state;
+            assert_eq!(state.publication_repair_at, repair);
+        }
     }
 
     #[tokio::test]
     async fn local_publication_tracks_profiles_proofs_documents_policy_and_newer_dirty_work() {
-        use crate::node::account_documents::GroupInventoryReference;
+        use crate::node::account_documents::{AccountDocumentDomain, GroupInventoryReference};
         let (_directory, source, sibling) = super::super::selection_tests::sibling_nodes();
         let group = source
             .create_channel("Publication inputs", vec![])
@@ -1351,9 +1586,7 @@ mod tests {
             before
         );
 
-        source
-            .set_device_hostname(Some("Changed document input"))
-            .unwrap();
+        source.documents_changed_domain(Some(AccountDocumentDomain::GroupControl));
         let before = source.account_documents.lock().unwrap().body_read_count();
         state = settle_publication(&source, state).await;
         assert!(source.account_documents.lock().unwrap().body_read_count() > before);
@@ -1366,14 +1599,12 @@ mod tests {
 
         // Hold the actual inventory profile read after input selection. A newer
         // durable commit inside the turn must retain a follow-up without a tick.
-        source
-            .set_device_hostname(Some("Start a selected turn"))
-            .unwrap();
+        source.documents_changed_domain(Some(AccountDocumentDomain::GroupInventory));
         *source.profile_read_hook.lock().unwrap() = Some(Box::new({
             let source = source.clone();
             move || {
                 source
-                    .set_device_hostname(Some("Committed during selected turn"))
+                    .set_profile_display_name("Committed during selected turn")
                     .unwrap();
             }
         }));
@@ -1477,7 +1708,7 @@ mod tests {
         }
         let state = settle_publication(&source, LocalMaintenance::default()).await;
         source
-            .set_device_hostname(Some("Start a bounded publication cycle"))
+            .set_profile_display_name("Start a bounded publication cycle")
             .unwrap();
         let selected = PublicationInput::capture(&source).ok();
         let first = state.run(source.clone(), 0, false);
@@ -2204,17 +2435,26 @@ mod tests {
         // Overflow returned an earlier revision to the durable source, then an
         // existing fanout freed one queue slot before the scan result arrived.
         let mut cursor = 12;
-        assert!(queue.start_next().is_some());
-        observe_fanout_turn(
-            &mut queue,
+        let first = queue.start_next().unwrap();
+        assert!(!queue.finished(first));
+        queue.observe_page(
             &mut cursor,
             started_after,
             vec![(501, ConversationId::new([250; 32]))],
+            false,
             vec![],
         );
         assert_eq!(
             cursor, 12,
             "a stale completed scan cannot skip the returned durable prefix"
         );
+        assert!(!queue.needs_refill(), "wait for room in the full queue");
+        let second = queue.start_next().unwrap();
+        assert!(!queue.needs_refill(), "running work can still return");
+        assert!(!queue.finished(second));
+        while let Some(group) = queue.start_next() {
+            assert!(!queue.finished(group));
+        }
+        assert!(queue.needs_refill(), "the rewound scan must run again");
     }
 }

@@ -128,11 +128,57 @@ struct Capability {
     pending: VecDeque<ConversationId>,
     binding_poll_at: Instant,
     binding_failed: bool,
-    binding_channel: Option<ConversationId>,
-    binding_after: Option<String>,
-    binding_cursor: usize,
+    binding: BindingRotation,
     binding_turn: bool,
 }
+
+impl Capability {
+    fn has_ready_continuation(&self, now: Instant) -> bool {
+        // A failed Groups page retains its cursor. The existing poll deadline
+        // wakes it, while already received channels and bindings may advance.
+        self.supported
+            && (!self.pending.is_empty()
+                || (self.after.is_some() && now >= self.poll_at)
+                || self.binding.has_more())
+    }
+}
+
+// A position in the visible ID order, never a grant. Only the current
+// group's continuation may carry a device cursor across turns.
+enum BindingRotation {
+    First,
+    Resume(ConversationId, Option<String>),
+    After(ConversationId),
+}
+
+impl BindingRotation {
+    fn has_more(&self) -> bool {
+        matches!(self, Self::Resume(_, Some(_)))
+    }
+
+    fn select(
+        &self,
+        ids: &[ConversationId],
+        mut eligible: impl FnMut(ConversationId) -> Result<bool, LogError>,
+    ) -> Result<Option<(ConversationId, Option<String>)>, LogError> {
+        let start = match self {
+            Self::First => 0,
+            Self::Resume(id, _) => ids.partition_point(|next| next.as_bytes() < id.as_bytes()),
+            Self::After(id) => ids.partition_point(|next| next.as_bytes() <= id.as_bytes()),
+        };
+        for &id in ids[start..].iter().chain(&ids[..start]) {
+            if eligible(id)? {
+                let after = match self {
+                    Self::Resume(previous, after) if *previous == id => after.clone(),
+                    _ => None,
+                };
+                return Ok(Some((id, after)));
+            }
+        }
+        Ok(None)
+    }
+}
+
 // A scheduling hint for one rotation. No document bodies, authority or
 // completion evidence survive here. An interrupted turn drops the hint.
 struct LocalRotation {
@@ -140,6 +186,14 @@ struct LocalRotation {
     expires: Instant,
     remaining: usize,
     ids: Vec<ConversationId>,
+}
+
+// Participant endpoints wake candidate selection. Only the routes of admitted
+// capabilities participate in successful inventory and group comparisons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MaintenanceInput {
+    candidates: [u8; 32],
+    inventory: [u8; 32],
 }
 
 #[derive(Default)]
@@ -152,8 +206,8 @@ pub(super) struct ChannelAccountMaintenance {
     local_list_reads: usize,
     #[cfg(test)]
     distribution_reads: usize,
-    input: Option<[u8; 32]>,
-    observed_input: Option<[u8; 32]>,
+    input: Option<MaintenanceInput>,
+    observed_input: Option<MaintenanceInput>,
     run_at: Option<Instant>,
     settled: BTreeMap<[u8; 32], ([u8; 32], Option<Instant>)>,
     peers: BTreeMap<String, Capability>,
@@ -169,6 +223,18 @@ struct MaintenanceCommit {
 }
 
 impl ChannelAccountMaintenance {
+    fn participant_endpoints(peer: &PeerRecord) -> Vec<SocketAddr> {
+        let mut routes: Vec<_> = peer
+            .routes
+            .iter()
+            .map(|route| route.addr)
+            .chain([peer.addr])
+            .collect();
+        routes.sort_unstable();
+        routes.dedup();
+        routes
+    }
+
     pub(super) fn deadline(&self) -> Instant {
         self.run_at.unwrap_or_else(Instant::now)
     }
@@ -177,9 +243,16 @@ impl ChannelAccountMaintenance {
     // authority, privacy and source fences. Capture before work, so mutations
     // during a turn cannot be acknowledged by that turn's completion.
     // Watch generations and last-seen timestamps are deliberately excluded.
-    async fn input(&self, node: &Arc<Node>) -> Result<[u8; 32], LogError> {
+    async fn input(&self, node: &Arc<Node>) -> Result<MaintenanceInput, LogError> {
+        self.input_from_revision(node, node.observe_account_channel_revision().await?)
+    }
+
+    fn input_from_revision(
+        &self,
+        node: &Node,
+        revision: [u8; 32],
+    ) -> Result<MaintenanceInput, LogError> {
         use sha2::{Digest, Sha256};
-        let revision = node.observe_account_channel_revision().await?;
         let consent = node
             .channel_migration
             .lock()
@@ -193,19 +266,12 @@ impl ChannelAccountMaintenance {
             .expect("roster lock")
             .peer_records()
             .map(|peer| {
-                let mut routes: Vec<_> = peer
-                    .routes
-                    .iter()
-                    .map(|route| route.addr)
-                    .chain([peer.addr])
-                    .collect();
-                routes.sort_unstable();
-                routes.dedup();
+                // A live office shadows a cached participant of the same ID,
+                // but account_maintenance_peers never dials the office.
                 (
                     peer.public.clone(),
                     peer.account_id.clone(),
-                    peer.post_office,
-                    routes,
+                    (!peer.post_office).then(|| Self::participant_endpoints(peer)),
                 )
             })
             .collect();
@@ -220,6 +286,8 @@ impl ChannelAccountMaintenance {
             .as_ref()
             .map(|state| state.routes.scheduling_digest())
             .unwrap_or_default();
+        let candidates = bincode::serialize(&(routes, cached))
+            .map_err(|error| LogError::Serialization(error.to_string()))?;
         let capabilities: Vec<_> = self
             .peers
             .iter()
@@ -227,6 +295,7 @@ impl ChannelAccountMaintenance {
                 (
                     id,
                     &value.public,
+                    &value.routes,
                     value.generation,
                     value.supported,
                     value.supported && Instant::now() < value.probe_at,
@@ -238,13 +307,14 @@ impl ChannelAccountMaintenance {
         let bytes = bincode::serialize(&(
             revision,
             consent,
-            routes,
-            cached,
             capabilities,
             node.sibling_availability_revision(),
         ))
         .map_err(|error| LogError::Serialization(error.to_string()))?;
-        Ok(Sha256::digest(bytes).into())
+        Ok(MaintenanceInput {
+            candidates: Sha256::digest(candidates).into(),
+            inventory: Sha256::digest(bytes).into(),
+        })
     }
 
     fn next_deadline(&self, own_account: &str) -> Instant {
@@ -257,10 +327,7 @@ impl ChannelAccountMaintenance {
                 if value.account_hint.as_deref() == Some(own_account) {
                     deadline = deadline.min(value.poll_at);
                 }
-                if !value.pending.is_empty()
-                    || value.after.is_some()
-                    || value.binding_after.is_some()
-                {
+                if value.has_ready_continuation(now) {
                     deadline = deadline.min(now + Duration::from_secs(3));
                 }
             }
@@ -274,14 +341,7 @@ impl ChannelAccountMaintenance {
     }
 
     fn capability(&mut self, peer: &PeerRecord, generation: u64) -> &mut Capability {
-        let mut routes: Vec<_> = peer
-            .routes
-            .iter()
-            .map(|route| route.addr)
-            .chain([peer.addr])
-            .collect();
-        routes.sort_unstable();
-        routes.dedup();
+        let routes = Self::participant_endpoints(peer);
         let key = peer.public.user_id();
         if !self.peers.contains_key(&key) && self.peers.len() >= MAX_PEERS {
             self.peers.pop_first();
@@ -300,9 +360,7 @@ impl ChannelAccountMaintenance {
             pending: VecDeque::new(),
             binding_poll_at: Instant::now(),
             binding_failed: false,
-            binding_channel: None,
-            binding_after: None,
-            binding_cursor: 0,
+            binding: BindingRotation::First,
             binding_turn: true,
         });
         if value.public != peer.public
@@ -324,9 +382,7 @@ impl ChannelAccountMaintenance {
                 pending: VecDeque::new(),
                 binding_poll_at: Instant::now(),
                 binding_failed: false,
-                binding_channel: None,
-                binding_after: None,
-                binding_cursor: 0,
+                binding: BindingRotation::First,
                 binding_turn: true,
             };
         }
@@ -354,11 +410,11 @@ impl Node {
                 .lock()
                 .expect("channel membership commit lock");
             let roots =
-                self.list_channels()?
+                self.listed_channel_ids()?
                     .into_iter()
-                    .try_fold(Vec::new(), |mut roots, row| {
-                        if let Some(root) = self.legacy_owner_root(row.id)? {
-                            roots.push((row.id, root));
+                    .try_fold(Vec::new(), |mut roots, id| {
+                        if let Some(root) = self.legacy_owner_root(id)? {
+                            roots.push((id, root));
                         }
                         Ok::<_, LogError>(roots)
                     })?;
@@ -419,15 +475,25 @@ impl Node {
         // unchanged notifications must still respect the owner's retry wait.
         // Explicit drivers and event-only recovery have no timer to advance
         // retained work, so their existing progress contract stays independent.
-        if timed_recovery && Instant::now() < work.deadline() {
-            let input = work.input(self).await.ok();
-            if let Some(selected) = input {
+        if timed_recovery && work.observed_input.is_some() && Instant::now() < work.deadline() {
+            let input = self
+                .observe_account_channel_wake_revision()
+                .await
+                .and_then(|revision| work.input_from_revision(self, revision));
+            // The serial repair owner may have been busy past the deadline.
+            // Due turns and completion checks always use the full observation.
+            if let Ok(selected) = input
+                && Instant::now() < work.deadline()
+            {
                 if Some(selected) == work.observed_input {
                     return;
                 }
                 // No work or wait separates the early check from admission.
                 // The completion check below still takes a fresh observation.
-                self.maintain_selected_account_channels(work, Some(selected))
+                // Even an unfinished cycle can have an outstanding retry.
+                // Qualify changed routes without spending that retry early.
+                let parked = work.observed_input;
+                self.maintain_selected_account_channels(work, Some(selected), parked)
                     .await;
                 return;
             }
@@ -440,14 +506,17 @@ impl Node {
         work: &mut ChannelAccountMaintenance,
     ) {
         let selected_input = work.input(self).await.ok();
-        self.maintain_selected_account_channels(work, selected_input)
+        // Explicit and event-only turns must advance unfinished work.
+        let settled = work.input;
+        self.maintain_selected_account_channels(work, selected_input, settled)
             .await;
     }
 
     async fn maintain_selected_account_channels(
         self: &Arc<Self>,
         work: &mut ChannelAccountMaintenance,
-        selected_input: Option<[u8; 32]>,
+        selected_input: Option<MaintenanceInput>,
+        parked: Option<MaintenanceInput>,
     ) {
         if selected_input.is_some()
             && work.input == selected_input
@@ -457,9 +526,8 @@ impl Node {
         }
         // New semantic inputs invalidate successful inventory comparisons, but
         // ordinary notifications and independent changes never erase failures.
-        if selected_input.is_some()
-            && work.observed_input.is_some()
-            && work.observed_input != selected_input
+        if let (Some(previous), Some(selected)) = (work.observed_input, selected_input)
+            && previous.inventory != selected.inventory
         {
             let now = Instant::now();
             for value in work.peers.values_mut().filter(|value| value.supported) {
@@ -475,36 +543,12 @@ impl Node {
             work.observed_input = selected_input;
         }
         // Capture before work. Mutations during this turn remain dirty.
-        let mut cycle_complete = false;
         let result: Result<(), NodeError> = async {
             #[cfg(test)]
             {
                 work.eligibility_reads += 1;
             }
-            let mut peers = self.routing_peers();
-            // Capability maintenance serves existing group relationships and siblings,
-            // not every discovery entry. Unrelated probes compete with ordinary DMs
-            // and must not initiate a pull connection before contact authorization.
-            peers.retain(|peer| !peer.post_office);
-            let account = self.account_id();
-            let mut unresolved: std::collections::HashSet<_> = peers
-                .iter()
-                .filter(|peer| peer.account_id.as_deref() != Some(account.as_str()))
-                .map(|peer| (peer.public.ed25519_pub, peer.public.x25519_pub))
-                .collect();
-            if !unresolved.is_empty() {
-                self.visit_shared_group_members(|members| {
-                    for member in members {
-                        unresolved.remove(&(member.ed25519_pub, member.x25519_pub));
-                    }
-                    unresolved.is_empty()
-                })?;
-                peers.retain(|peer| {
-                    !unresolved.contains(&(peer.public.ed25519_pub, peer.public.x25519_pub))
-                        || peer.account_id.as_deref() == Some(account.as_str())
-                        || self.group_departure_peer(&peer.public)
-                });
-            }
+            let mut peers = self.account_maintenance_peers()?;
             work.peers
                 .retain(|_, value| peers.iter().any(|peer| peer.public == value.public));
             peers.sort_unstable_by_key(|peer| peer.public.user_id());
@@ -513,6 +557,23 @@ impl Node {
             let generation = self.privacy.generation.load(Ordering::Acquire);
             for peer in &peers {
                 work.capability(peer, generation);
+            }
+            // Verify both observations after eligibility, including peer
+            // removal and endpoint replacement. A route-only wake may keep
+            // the original deadline, but must never postpone a due turn.
+            if let (Some(previous), Some(selected)) = (parked, selected_input)
+                && previous.inventory == selected.inventory
+                && peers.len() <= MAX_PEERS
+                && Instant::now() < work.deadline()
+                && work.input(self).await.ok() == Some(selected)
+                && Instant::now() < work.deadline()
+            {
+                // The new routes were observed, but the group skipped by
+                // this wake still owns its original deadline and cursor.
+                if work.input.is_some() {
+                    work.input = Some(selected);
+                }
+                return Ok(());
             }
             if !peers.is_empty() {
                 let peer = &peers[work.peer_cursor % peers.len()];
@@ -615,8 +676,9 @@ impl Node {
                     }
                 }
             }
+            let selected_inventory = selected_input.map(|input| input.inventory);
             let rotation = work.local_rotation.take().filter(|hint| {
-                if Some(hint.input) != selected_input || Instant::now() >= hint.expires {
+                if Some(hint.input) != selected_inventory || Instant::now() >= hint.expires {
                     return false;
                 }
                 // Imported and temporary groups need their live visibility check.
@@ -638,12 +700,12 @@ impl Node {
                     (ids, remaining, Instant::now() + Duration::from_secs(30))
                 }
             };
-            cycle_complete = ids.is_empty();
+            let mut cycle_complete = ids.is_empty();
             if !ids.is_empty() {
                 let channel = ids[work.channel_cursor % ids.len()];
                 work.channel_cursor = work.channel_cursor.wrapping_add(1);
                 let ready = self.maintain_one_account_channel(channel, work).await;
-                let completed_input = work.input(self).await.ok();
+                let completed_input = work.input(self).await.ok().map(|input| input.inventory);
                 let now = Instant::now();
                 cycle_complete = ready
                     && completed_input.is_some()
@@ -661,7 +723,7 @@ impl Node {
                 } else if !cycle_complete
                     && remaining > 0
                     && ids.len() <= MAX_MIGRATIONS
-                    && let Some(input) = selected_input
+                    && let Some(input) = selected_inventory
                     && completed_input == Some(input)
                     && now < expires
                 {
@@ -674,29 +736,28 @@ impl Node {
                 }
             }
 
+            work.run_at = Some(
+                if cycle_complete
+                    && selected_input.is_some()
+                    && work.input(self).await.ok() == selected_input
+                    && !work
+                        .peers
+                        .values()
+                        .any(|peer| peer.has_ready_continuation(Instant::now()))
+                {
+                    work.input = selected_input;
+                    work.next_deadline(&self.account_id())
+                } else {
+                    work.input = None;
+                    Instant::now() + Duration::from_secs(3)
+                },
+            );
             Ok(())
         }
         .await;
-        work.run_at = Some(
-            if result.is_ok()
-                && cycle_complete
-                && selected_input.is_some()
-                && work.input(self).await.ok() == selected_input
-                && !work.peers.values().any(|peer| {
-                    peer.supported
-                        && (!peer.pending.is_empty()
-                            || peer.after.is_some()
-                            || peer.binding_after.is_some())
-                })
-            {
-                work.input = selected_input;
-                work.next_deadline(&self.account_id())
-            } else {
-                work.input = None;
-                Instant::now() + Duration::from_secs(3)
-            },
-        );
         if let Err(error) = result {
+            work.input = None;
+            work.run_at = Some(Instant::now() + Duration::from_secs(3));
             log::warn!("maintain_account_channels deferred after storage failure: {error}");
         }
     }
@@ -708,12 +769,7 @@ impl Node {
         {
             work.local_list_reads += 1;
         }
-        // list_channels returns byte-ordered IDs, including archived groups.
-        let ids: Vec<_> = self
-            .list_channels()?
-            .into_iter()
-            .map(|row| row.id)
-            .collect();
+        let ids = self.listed_channel_ids()?;
         work.settled
             .retain(|id, _| ids.binary_search_by(|item| item.as_bytes().cmp(id)).is_ok());
         Ok(ids)
@@ -734,30 +790,17 @@ impl Node {
         let Some(proof) = work.proof.as_ref() else {
             return Ok(false);
         };
-        let mut groups = Vec::new();
-        for row in self.list_channels()? {
-            if self.binding_transition_group_member(row.id, &peer.public, proof)? {
-                groups.push(row.id);
-            }
-        }
-        groups.sort_unstable_by_key(|id| *id.as_bytes());
-        if groups.is_empty() {
+        let Some((channel, requested_after)) =
+            work.binding.select(&self.listed_channel_ids()?, |id| {
+                self.binding_transition_group_member(id, &peer.public, proof)
+            })?
+        else {
             work.binding_failed = false;
             work.binding_poll_at = Instant::now() + REFRESH;
-            work.binding_channel = None;
-            work.binding_after = None;
+            work.binding = BindingRotation::First;
             return Ok(false);
-        }
-        if work
-            .binding_channel
-            .is_none_or(|channel| !groups.contains(&channel))
-        {
-            work.binding_channel = Some(groups[work.binding_cursor % groups.len()]);
-            work.binding_after = None;
-        }
-        let channel = work.binding_channel.expect("selected shared group");
+        };
         work.binding_turn = false;
-        let requested_after = work.binding_after.clone();
         match self
             .query_account_groups(
                 peer,
@@ -779,18 +822,17 @@ impl Node {
                 for patch in patches {
                     let _ = self.apply_relayed_account_transition(&patch, channel);
                 }
-                work.binding_after = next;
-                if work.binding_after.is_none() {
-                    work.binding_channel = None;
-                    work.binding_cursor = work.binding_cursor.wrapping_add(1);
+                if next.is_some() {
+                    work.binding = BindingRotation::Resume(channel, next);
+                } else {
+                    work.binding = BindingRotation::After(channel);
                     work.binding_poll_at = Instant::now() + REFRESH;
                 }
             }
             _ => {
                 // Older Capability1 peers may close on the additive request.
                 // Keep their existing group migration and route support enabled.
-                work.binding_channel = None;
-                work.binding_after = None;
+                work.binding = BindingRotation::Resume(channel, None);
                 work.binding_failed = true;
                 work.binding_poll_at = Instant::now() + RETRY;
             }
@@ -817,7 +859,7 @@ impl Node {
                 return false;
             }
         }
-        let selected_input = work.input(self).await.ok();
+        let selected_input = work.input(self).await.ok().map(|input| input.inventory);
         if let Some(input) = selected_input
             && work
                 .settled
@@ -1259,12 +1301,7 @@ impl Node {
                 Err(error) => return Err(error.into()),
             }
             let next = self.account_group_projection(channel)?;
-            if next.authority.current_event() != Some(authority)
-                || !next
-                    .authority
-                    .grants()
-                    .iter()
-                    .any(|candidate| candidate.id() == Some(grant))
+            if !grant_still_current(&next.authority, authority, grant)
                 || !next.state.as_ref().is_some_and(|current| {
                     current.epoch() == state.epoch()
                         && current.is_accepted_member(&recipient.user_id())
@@ -1289,6 +1326,18 @@ impl Node {
         Ok(changed)
     }
 }
+fn grant_still_current(
+    authority: &super::channel_account_authority::AccountAuthority,
+    event: crate::eventlog::EventId,
+    grant: super::channel_account_authority::AccountGrantId,
+) -> bool {
+    authority.current_event() == Some(event)
+        && authority
+            .grants()
+            .iter()
+            .any(|candidate| candidate.id() == Some(grant))
+}
+
 fn snapshot_needed(
     value: &ReceiveDistribution,
     recipient: &PublicIdentity,
@@ -1817,6 +1866,55 @@ mod tests {
         );
     }
 
+    #[derive(Debug, Default)]
+    struct LateKeyPreparation {
+        source: crate::node::test_support::StartupDocumentPages,
+        target: crate::node::test_support::StartupDocumentPages,
+        history: crate::node::test_support::ChannelHistorySweep,
+    }
+
+    impl LateKeyPreparation {
+        fn observe_target(&mut self, event: &str, record: &str) {
+            self.target.observe(event);
+            self.history.observe(event, record);
+        }
+
+        fn ready(&self, revision: u64) -> bool {
+            self.source.ready()
+                && self.target.ready()
+                && self.history.included(revision) == Some(true)
+        }
+    }
+
+    #[test]
+    fn late_keys_require_both_startup_directions_and_the_matching_history_sweep() {
+        let mut setup = LateKeyPreparation::default();
+        let control = "page_end outcome=ok scope=Control completed=true pending=false after=false deferred=false";
+        let directory = control.replace("Control", "Directory");
+        let record = "channel=a event=b";
+        let sweep = "history_sweep_committed revision=2";
+        for phase in [
+            control,
+            &directory,
+            sweep,
+            "history_channel_committed revision=2 channel=a event=b",
+            "history_sweep_committed revision=1",
+        ] {
+            setup.observe_target(phase, record);
+        }
+        setup.source.observe(control);
+        setup.source.observe(&directory);
+        assert!(
+            !setup.ready(2),
+            "an early or stale sweep cannot cover the record"
+        );
+        setup.observe_target(sweep, record);
+        assert!(setup.ready(2));
+        setup.source = Default::default();
+        setup.observe_target(control, record);
+        assert!(!setup.ready(2), "target pages cannot qualify the source");
+    }
+
     #[tokio::test]
     async fn late_initial_receive_keys_repair_an_already_present_message_through_history() {
         use bincode::Options;
@@ -1926,12 +2024,27 @@ mod tests {
         assert!(absent);
         // This is the ordinary account history worker, without channel recovery:
         // the source's first ReceiveKeys publication remains deliberately pending.
+        let old_message = source
+            .channel_history(channel, 20)
+            .unwrap()
+            .into_iter()
+            .find(|row| row.text == b"before inheritance")
+            .unwrap()
+            .id;
+        let revision = target.device_sync_policy_snapshot().1;
+        let initial_record = format!("channel={channel_id} event={}", old_message.to_hex());
+        let preparation = Arc::new(Mutex::new(LateKeyPreparation::default()));
+        let source_startup = preparation.clone();
+        let target_startup = preparation.clone();
         let wake_ready = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let observed_wake = Arc::clone(&wake_ready);
         let sibling = target.identity.public();
         let trace = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let source_trace = Arc::clone(&trace);
         *source.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, event| {
+            if peer == sibling {
+                source_startup.lock().unwrap().source.observe(&event);
+            }
             if peer == sibling && event.starts_with("wake_send_ack revision=") {
                 observed_wake.store(true, Ordering::Release);
             }
@@ -1945,7 +2058,14 @@ mod tests {
             trace.push_back(format!("source {event}"));
         }));
         let target_trace = Arc::clone(&trace);
-        *target.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, event| {
+        let sender = source.identity.public();
+        *target.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, event| {
+            if peer == sender {
+                target_startup
+                    .lock()
+                    .unwrap()
+                    .observe_target(&event, &initial_record);
+            }
             if !event.starts_with("history_") && !event.starts_with("wake_") {
                 return;
             }
@@ -1980,11 +2100,15 @@ mod tests {
         .expect("the real source hint owner must complete its first authenticated sweep");
         let old_history = tokio::time::timeout(Duration::from_secs(8), async {
             loop {
-                if target
-                    .channel_history(channel, 20)
-                    .unwrap()
-                    .iter()
-                    .any(|row| row.text == b"before inheritance")
+                // Plaintext becomes visible during import. Wait for the same
+                // sweep and both mandatory document passes to finish before
+                // a second publication competes for the cold peer sockets.
+                if preparation.lock().unwrap().ready(revision)
+                    && target
+                        .channel_history(channel, 20)
+                        .unwrap()
+                        .iter()
+                        .any(|row| row.id == old_message && row.text == b"before inheritance")
                 {
                     break;
                 }
@@ -2005,15 +2129,11 @@ mod tests {
                     .await
                     .expect("history fixture owners must retire after abort");
             }
-            panic!("initial real history must arrive");
+            panic!(
+                "initial real history must settle: {:?}",
+                preparation.lock().unwrap()
+            );
         }
-        let old_message = source
-            .channel_history(channel, 20)
-            .unwrap()
-            .into_iter()
-            .find(|row| row.text == b"before inheritance")
-            .unwrap()
-            .id;
         let held = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let release = Arc::new(tokio::sync::Semaphore::new(0));
         let held_hook = Arc::clone(&held);
@@ -2350,6 +2470,17 @@ mod tests {
             .repository()
             .unwrap()
             .body_read_counts();
+        let authority = &projection.authority;
+        let current = authority.current_event().unwrap();
+        let mut grant = authority.grants()[0].id().unwrap();
+        assert!(grant_still_current(authority, current, grant));
+        assert!(!grant_still_current(
+            authority,
+            crate::eventlog::EventId::new([0; 32]),
+            grant
+        ));
+        grant.incarnation[0] ^= 1;
+        assert!(!grant_still_current(authority, current, grant));
         for _ in 0..3 {
             assert!(
                 !source
@@ -2587,6 +2718,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn account_maintenance_rejects_inflight_legacy_invitation_after_migration() {
+        let group = Group::new().await;
+        let owner = &group.nodes[0];
+        let target = &group.nodes[3];
+        let channel = owner
+            .create_channel_invited("legacy invitation", vec![])
+            .await
+            .unwrap();
+        assert!(owner.channel_owner_account_id(channel).is_none());
+        let result = owner
+            .add_channel_member_if(channel, target.identity.public(), |commit| {
+                // The caller holds the policy read guard. Let maintenance win
+                // the membership lock after preparation and before commit.
+                {
+                    let _membership = owner.channel_membership_commit.lock().unwrap();
+                    owner.commit_account_maintenance(
+                        channel,
+                        &mut ChannelAccountMaintenance::default(),
+                    )?;
+                }
+                commit()
+            })
+            .await;
+        assert!(matches!(
+            result,
+            Err(NodeError::Channel(reason)) if reason == "group authority changed; retry the account invitation"
+        ));
+        let migrated = owner.account_group_projection(channel).unwrap();
+        let account = target.account.public().ed25519_pub;
+        assert!(migrated.authority.current_event().is_some());
+        assert!(migrated.invited.is_empty());
+        assert!(migrated.authority.account_grant(&account).is_none());
+
+        // Only a fresh invitation can verify the target against account authority.
+        owner
+            .add_channel_member(channel, target.identity.public())
+            .await
+            .unwrap();
+        let invited = owner.account_group_projection(channel).unwrap();
+        assert_eq!(invited.invited.len(), 1);
+        assert!(invited.authority.account_grant(&account).unwrap().pending);
+    }
+
+    #[tokio::test]
     async fn account_maintenance_pending_tail_keeps_the_accepted_control_fanout() {
         let group = Group::new().await;
         let node = &group.nodes[0];
@@ -2770,6 +2945,252 @@ mod tests {
         assert_quiet(node, channel, &mut work);
     }
 
+    fn add_route(node: &Node, peer: &Node) {
+        let mut roster = node.roster.lock().unwrap();
+        let proof = roster
+            .announcement(&peer.identity.public())
+            .unwrap()
+            .clone();
+        roster.update(
+            &proof,
+            IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)),
+            &node.user_id(),
+        );
+    }
+
+    #[tokio::test]
+    async fn account_maintenance_ignores_only_relay_address_changes() {
+        use crate::node::test_support::node_with_files;
+        let dir = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let office = Announce::new_post_office_with_account(&device, &account, "relay", 47475);
+        let (node, _, _) = node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &office,
+        );
+        // A non-member makes eligibility visit every local group.
+        let other = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "other",
+            47476,
+        );
+        let update = |proof: &Announce, ip| {
+            node.roster.lock().unwrap().update(
+                proof,
+                Ipv4Addr::new(127, 0, 0, ip).into(),
+                &node.user_id(),
+            );
+        };
+        update(&office, 1);
+        update(&other, 1);
+        for _ in 0..3 {
+            let id = node.create_channel("local", Vec::new()).await.unwrap();
+            node.await_channel_metadata(id).await.unwrap();
+        }
+        let mut work = ChannelAccountMaintenance::default();
+        node.maintain_account_channels(&mut work).await;
+        let scheduled = work.input(&node).await.unwrap();
+        let deadline = Instant::now() + REFRESH;
+        work.observed_input = Some(scheduled);
+        work.input = Some(scheduled);
+        work.run_at = Some(deadline);
+        let before = work.eligibility_reads;
+        let reads = || node.channel_checkpoints.state_hydrations();
+        let start = reads();
+        for ip in 2..=5 {
+            update(&office, ip);
+            node.maintain_account_channels_after_wake(&mut work, true)
+                .await;
+        }
+        assert_eq!((work.eligibility_reads - before, reads() - start), (0, 0));
+        assert_eq!(work.input, Some(scheduled));
+        assert_eq!(work.run_at, Some(deadline));
+
+        // An ordinary route and removal of a live shadow both require a new pass.
+        update(&other, 2);
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert_eq!((work.eligibility_reads - before, reads() - start), (1, 3));
+        node.roster.lock().unwrap().forget(&office.public());
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert_eq!(work.eligibility_reads - before, 2);
+    }
+
+    #[test]
+    fn binding_rotation_checks_only_until_a_live_member_and_scopes_the_page_cursor() {
+        let ids: Vec<_> = (0..128).map(|i| ConversationId::new([i; 32])).collect();
+        let mut checked = Vec::new();
+        let first = BindingRotation::First
+            .select(&ids, |id| {
+                checked.push(id);
+                Ok(true)
+            })
+            .unwrap();
+        assert_eq!(first, Some((ids[0], None)));
+        assert_eq!(checked, [ids[0]]);
+        let rotation = BindingRotation::Resume(ids[30], Some("device".into()));
+        assert!(rotation.has_more());
+        assert_eq!(
+            rotation.select(&ids, |_| Ok(true)).unwrap(),
+            Some((ids[30], Some("device".into())))
+        );
+        // Removal between pages, including a disappearing ID, cannot
+        // transfer a cursor into a different group's device list.
+        checked.clear();
+        assert_eq!(
+            rotation
+                .select(&ids, |id| {
+                    checked.push(id);
+                    Ok(id == ids[32])
+                })
+                .unwrap(),
+            Some((ids[32], None))
+        );
+        assert_eq!(checked, ids[30..=32]);
+        assert_eq!(
+            rotation.select(&ids[31..], |_| Ok(true)).unwrap(),
+            Some((ids[31], None))
+        );
+        let retry = BindingRotation::Resume(ids[30], None);
+        assert!(!retry.has_more());
+        assert_eq!(
+            retry.select(&ids, |_| Ok(true)).unwrap(),
+            Some((ids[30], None))
+        );
+        let after = BindingRotation::After(ids[127]);
+        assert_eq!(after.select(&ids, |_| Ok(true)).unwrap(), first);
+        assert_eq!(after.select(&[], |_| unreachable!()).unwrap(), None);
+        let after = BindingRotation::After(ids[30]);
+        assert_eq!(
+            after.select(&ids, |_| Ok(true)).unwrap(),
+            Some((ids[31], None))
+        );
+        checked.clear();
+        assert_eq!(
+            after
+                .select(&ids, |id| {
+                    checked.push(id);
+                    Ok(false)
+                })
+                .unwrap(),
+            None
+        );
+        assert_eq!(checked.len(), ids.len());
+        assert_eq!(checked[..97], ids[31..]);
+        assert_eq!(checked[97..], ids[..31]);
+        assert!(matches!(
+            after.select(&ids, |_| Err(LogError::StaleCursor)),
+            Err(LogError::StaleCursor)
+        ));
+    }
+
+    #[tokio::test]
+    async fn deferred_account_maintenance_requalifies_routes_without_settling_or_sliding() {
+        let group = Group::new().await;
+        let node = &group.nodes[1];
+        let sibling = &group.nodes[2];
+        let peer = node.routing_peer(&sibling.user_id()).unwrap();
+        let mut work = ChannelAccountMaintenance::default();
+        let deadline = Instant::now() + REFRESH;
+        let value = work.capability(&peer, node.privacy.generation.load(Ordering::Acquire));
+        value.supported = true;
+        value.probe_at = deadline;
+        value.poll_at = deadline;
+        value.binding_poll_at = deadline;
+        work.observed_input = Some(work.input(node).await.unwrap());
+        work.run_at = Some(deadline);
+
+        add_route(node, &group.nodes[3]);
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert_eq!((work.eligibility_reads, work.local_list_reads), (1, 0));
+        assert_eq!(work.observed_input, Some(work.input(node).await.unwrap()));
+        assert!(
+            work.input.is_none(),
+            "a deferred cycle cannot acknowledge work"
+        );
+        assert_eq!(work.run_at, Some(deadline));
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert_eq!(
+            work.eligibility_reads, 1,
+            "the same notification was already qualified"
+        );
+
+        add_route(node, sibling);
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert!(
+            work.local_list_reads > 0,
+            "a changed sibling must trigger work"
+        );
+        let reads = work.local_list_reads;
+        work.input = None;
+        work.run_at = Some(Instant::now());
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert!(work.local_list_reads > reads, "a due retry was postponed");
+    }
+
+    #[tokio::test]
+    async fn account_maintenance_unrelated_route_preserves_successful_inventory_deadlines() {
+        let group = Group::new().await;
+        let node = &group.nodes[1];
+        let sibling = &group.nodes[2];
+        let peer = node.routing_peer(&sibling.user_id()).unwrap();
+        let mut work = ChannelAccountMaintenance::default();
+        let generation = node.privacy.generation.load(Ordering::Acquire);
+        let deadline = Instant::now() + REFRESH;
+        let value = work.capability(&peer, generation);
+        value.supported = true;
+        value.probe_at = deadline;
+        value.poll_at = deadline;
+        value.binding_poll_at = deadline;
+        let before = work.input(node).await.unwrap();
+        work.observed_input = Some(before);
+        work.input = Some(before);
+        work.run_at = Some(deadline);
+
+        add_route(node, &group.nodes[3]);
+        let changed = work.input(node).await.unwrap();
+        assert_ne!(before.candidates, changed.candidates);
+        assert_eq!(before.inventory, changed.inventory);
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert_eq!(
+            work.eligibility_reads, 1,
+            "new addresses still need qualification"
+        );
+        assert_eq!(work.local_list_reads, 0);
+        assert_eq!(work.input, Some(changed));
+        assert_eq!(work.run_at, Some(deadline));
+        let retained = &work.peers[&sibling.user_id()];
+        assert_eq!(
+            (retained.poll_at, retained.binding_poll_at),
+            (deadline, deadline)
+        );
+        assert!(retained.binding_turn);
+
+        // The same change on an admitted sibling must reset its capability.
+        add_route(node, sibling);
+        node.maintain_account_channels_after_wake(&mut work, true)
+            .await;
+        assert_eq!(work.eligibility_reads, 2);
+        assert!(work.local_list_reads > 0);
+        assert!(
+            work.peers[&sibling.user_id()]
+                .routes
+                .iter()
+                .any(|route| { route.ip() == IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)) })
+        );
+        assert_ne!(work.input(node).await.unwrap().inventory, changed.inventory);
+    }
+
     #[tokio::test]
     async fn unchanged_channel_maintenance_does_not_rehydrate_projection_or_distributions() {
         let group = Group::new().await;
@@ -2822,6 +3243,38 @@ mod tests {
             hydrations,
             "measure all published projection hydration, not only commit calls"
         );
+        use crate::node::account_documents::AccountDocumentDomain;
+        let lists = work.local_list_reads;
+        let parked = work.deadline();
+        let custody = node.observe_channel_custody_revision().await.unwrap();
+        let display = node.group_projection_revision().unwrap();
+        for _ in 0..8 {
+            node.documents_changed_domain(Some(AccountDocumentDomain::ChannelCustody));
+            node.maintain_account_channels_after_wake(&mut work, true)
+                .await;
+        }
+        assert_eq!(
+            work.local_list_reads, lists,
+            "holder reports relisted groups"
+        );
+        assert_eq!(work.deadline(), parked);
+        assert_eq!(work.input(node).await.unwrap(), scheduled);
+        assert_ne!(
+            node.observe_channel_custody_revision().await.unwrap(),
+            custody
+        );
+        assert_ne!(node.group_projection_revision().unwrap(), display);
+
+        add_route(node, &group.nodes[3]);
+        node.maintain_account_channels(&mut work).await;
+        assert_eq!(work.local_list_reads, lists);
+        work.run_at = Some(Instant::now());
+        node.maintain_account_channels(&mut work).await;
+        assert!(
+            work.local_list_reads > lists,
+            "due repair must still inspect the roster"
+        );
+        assert_eq!((work.projection_reads, work.distribution_reads), before);
         node.append_event(channel, EventKind::Message, vec![0; 64])
             .unwrap();
         assert!(node.maintain_one_account_channel(channel, &mut work).await);
@@ -2829,6 +3282,19 @@ mod tests {
             work.projection_reads > before.0,
             "source changes must invalidate scheduling evidence"
         );
+        for domain in [
+            Some(AccountDocumentDomain::GroupInventory),
+            Some(AccountDocumentDomain::GroupControl),
+            None,
+        ] {
+            let prior = work.input(node).await.unwrap();
+            node.documents_changed_domain(domain);
+            assert_ne!(work.input(node).await.unwrap(), prior);
+            assert_eq!(
+                node.observe_account_channel_wake_revision().await.unwrap(),
+                node.observe_account_channel_revision().await.unwrap()
+            );
+        }
     }
 
     #[tokio::test]
@@ -2857,6 +3323,70 @@ mod tests {
         assert!(
             work.deadline().saturating_duration_since(Instant::now()) >= Duration::from_secs(50)
         );
+    }
+
+    #[tokio::test]
+    async fn failed_sibling_page_parks_its_cursor_until_the_retry_is_due() {
+        let group = Group::new().await;
+        let node = &group.nodes[1];
+        let channel = node
+            .create_channel("paged inventory", vec![])
+            .await
+            .unwrap();
+        node.await_channel_metadata(channel).await.unwrap();
+        let peer = node.routing_peer(&group.nodes[2].user_id()).unwrap();
+        let mut work = ChannelAccountMaintenance::default();
+        let value = work.capability(&peer, node.privacy.generation.load(Ordering::Acquire));
+        let (_, proof) = node
+            .query_account_groups_verified(&peer, AccountGroupRequest::Capability)
+            .await
+            .unwrap();
+        value.proof = Some(proof);
+        // Keep the independent binding lane on its own later deadline
+        // even if the first local channel publication changes the input.
+        value.binding_failed = true;
+        value.supported = true;
+        value.probe_at = Instant::now() + REFRESH;
+        value.binding_poll_at = value.probe_at;
+        // The previous page was consumed. Its continuation failed, so the
+        // cursor must survive but no sibling exchange is due yet.
+        value.after = Some(channel);
+        value.poll_failed = true;
+        let retry = Instant::now() + RETRY;
+        value.poll_at = retry;
+        // Allow local publication to converge independently of the page.
+        for _ in 0..3 {
+            node.maintain_account_channels(&mut work).await;
+        }
+        let before = work.eligibility_reads;
+        let reads = || node.channel_checkpoints.state_hydrations();
+        let start = reads();
+        for _ in 0..4 {
+            node.maintain_account_channels(&mut work).await;
+        }
+        let scans = work.eligibility_reads - before;
+        let states = reads() - start;
+        assert_eq!((scans, states), (0, 0), "a failed page cannot run yet");
+        assert_eq!(work.deadline(), retry);
+        let value = work.peers.get_mut(&peer.public.user_id()).unwrap();
+        assert_eq!(value.after, Some(channel));
+        assert!(value.poll_failed && value.pending.is_empty());
+        let now = Instant::now();
+        assert!(!value.has_ready_continuation(now));
+        assert!(value.has_ready_continuation(retry));
+        value.pending.push_back(channel);
+        assert!(value.has_ready_continuation(now));
+        value.pending.clear();
+        value.binding = BindingRotation::Resume(channel, Some("next".to_owned()));
+        assert!(value.has_ready_continuation(now));
+        value.binding = BindingRotation::First;
+        // Make both deadlines due together without a wall-clock sleep.
+        value.poll_at = Instant::now();
+        work.run_at = Some(value.poll_at);
+        node.maintain_account_channels(&mut work).await;
+        assert!(work.eligibility_reads > before);
+        let value = &work.peers[&peer.public.user_id()];
+        assert!(!value.poll_failed && value.after.is_none());
     }
 
     #[tokio::test]
@@ -3086,17 +3616,57 @@ mod tests {
             let proof = peer.signed_announce("cached member", address.port());
             state.proofs.record(&proof).unwrap();
             state.routes.record(&proof.public(), address.ip()).unwrap();
+            for octet in 2..=8 {
+                state
+                    .routes
+                    .record(
+                        &proof.public(),
+                        std::net::Ipv4Addr::new(127, 0, 0, octet).into(),
+                    )
+                    .unwrap();
+            }
         }
-        let before = node.channel_checkpoints.state_hydrations();
+        let reads = || node.channel_checkpoints.state_hydrations();
+        let before = reads();
+        let cached = node.routing_peers();
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached[0].public, peer.identity.public());
+        assert_eq!(cached[0].addr, address);
+        let per_device = reads() - before;
         assert!(
-            node.cached_routing_peers()
-                .iter()
-                .any(|candidate| candidate.public == peer.identity.public()),
-            "fixture must exercise a genuine cached shared-group grant"
+            per_device > 0,
+            "cached fallback needs genuine group authority"
         );
-        assert!(
-            node.channel_checkpoints.state_hydrations() > before,
-            "negative control must show filtered routing hydrates authority"
+        let before = reads();
+        assert!(node.group_member(&peer.identity.public()).unwrap());
+        assert_eq!(
+            reads() - before,
+            per_device,
+            "one membership decision per device"
+        );
+
+        let live = peer.signed_announce("live member", address.port());
+        let live_ip = "127.0.0.9".parse().unwrap();
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&live, live_ip, &node.user_id());
+        let before = reads();
+        let merged = node.routing_peers();
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].addr.ip(), live_ip);
+        assert_eq!(
+            reads(),
+            before,
+            "a shadowed cache entry cannot require a checkpoint"
+        );
+        node.roster.lock().unwrap().forget(&peer.identity.public());
+        let before = reads();
+        assert_eq!(node.routing_peer(&peer.user_id()).unwrap().addr, address);
+        assert_eq!(
+            reads() - before,
+            per_device,
+            "fallback must recheck authority"
         );
         let counts = (
             node.channel_checkpoints.projection_hydrations(),
@@ -3115,6 +3685,89 @@ mod tests {
             counts,
             "a scheduling stamp must not authorize raw cached hints"
         );
+    }
+
+    #[tokio::test]
+    async fn account_maintenance_resolves_live_and_cached_members_in_one_pass() {
+        let group = Group::new().await;
+        let node = &group.nodes[0];
+        let first = &group.nodes[1];
+        let second = &group.nodes[3];
+        let channel = node
+            .create_channel(
+                "shared routes",
+                vec![first.identity.public(), second.identity.public()],
+            )
+            .await
+            .unwrap();
+        node.await_channel_metadata(channel).await.unwrap();
+        node.configure_privacy(
+            &group._dir.path().join("0"),
+            "pw",
+            &node.signed_announce("owner", 1),
+            Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
+        )
+        .unwrap();
+        node.set_invisible(true).await.unwrap();
+        *node.roster.lock().unwrap() = Roster::default();
+        {
+            let mut state = node.privacy.state.write().unwrap();
+            let state = state.as_mut().unwrap();
+            for peer in [first, second] {
+                let proof = peer.signed_announce("cached member", 47475);
+                state.proofs.record(&proof).unwrap();
+                state
+                    .routes
+                    .record(&proof.public(), Ipv4Addr::LOCALHOST.into())
+                    .unwrap();
+            }
+        }
+        assert!(!node.known_account_allowed(&first.identity.public()));
+        assert!(!node.known_account_allowed(&second.identity.public()));
+        let reads = || node.channel_checkpoints.state_hydrations();
+        let before = reads();
+        let peers = node.account_maintenance_peers().unwrap();
+        assert_eq!(reads() - before, 1, "share the signed membership read");
+        assert_eq!(peers.len(), 2);
+        for peer in [first, second] {
+            assert!(peers.iter().any(|p| p.public == peer.identity.public()));
+        }
+
+        // The live relay shadows its old cached route. The unrelated device
+        // shares an account with first but has no group grant of its own.
+        let relay = Announce::new_post_office_with_account(
+            &second.identity,
+            &second.account,
+            "relay",
+            47476,
+        );
+        let other = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &first.account,
+            "non-member",
+            47477,
+        );
+        {
+            let mut roster = node.roster.lock().unwrap();
+            for proof in [&relay, &other] {
+                roster.update(proof, Ipv4Addr::LOCALHOST.into(), &node.user_id());
+            }
+        }
+        let before = reads();
+        let peers = node.account_maintenance_peers().unwrap();
+        assert_eq!(reads() - before, 1);
+        assert_eq!(peers.len(), 1);
+        assert_eq!(peers[0].public, first.identity.public());
+
+        node.roster
+            .lock()
+            .unwrap()
+            .forget(&second.identity.public());
+        let before = reads();
+        let peers = node.account_maintenance_peers().unwrap();
+        assert_eq!(reads() - before, 1);
+        assert_eq!(peers.len(), 2, "check the fallback again after eviction");
+        assert!(peers.iter().any(|p| p.public == second.identity.public()));
     }
 
     #[tokio::test]

@@ -307,7 +307,14 @@ test("caller hints cannot manufacture docs success", async (t) => {
   assert.equal((await resolve({ ...f, expectedFull: "true" })).full, true);
   for (const expectedFull of ["", "invalid"])
     await assert.rejects(resolve({ ...f, expectedFull }));
-  await assert.rejects(resolve({ ...f, upstreamResult: "failure" }));
+  for (const upstreamResult of ["failure", "cancelled", "skipped", ""]) {
+    for (const expectedFull of ["auto", "true", "false", ""]) {
+      await assert.rejects(
+        resolve({ ...f, expectedFull, upstreamResult }),
+        /Upstream scope did not succeed/,
+      );
+    }
+  }
   f.env.GITHUB_EVENT_NAME = "push";
   await assert.rejects(resolve({ ...f, expectedFull: "false" }));
 });
@@ -336,14 +343,20 @@ test("CLI publishes only after a valid decision", async (t) => {
     /N\/A.*product tests not executed/i,
   );
   await rm(output);
-  result = spawnSync(
-    process.execPath,
-    [modulePath, "--upstream-result", "failure"],
-    { cwd: f.root, env, encoding: "utf8" },
-  );
-  assert.notEqual(result.status, 0);
-  await assert.rejects(readFile(output));
-  assert.equal(result.stdout, "");
+  for (const args of [
+    ["--upstream-result", "failure"],
+    ["--expected-full", "", "--upstream-result", "cancelled"],
+  ]) {
+    result = spawnSync(process.execPath, [modulePath, ...args], {
+      cwd: f.root,
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes("Upstream scope did not succeed: " + args.at(-1)));
+    await assert.rejects(readFile(output));
+    assert.equal(result.stdout, "");
+  }
 });
 test("raw parser rejects truncation, malformed and rename records", async () => {
   const { parseRawDiff, isProseChange } = await import("../ci/docs-scope.mjs");
@@ -595,7 +608,7 @@ async function versionFixture(t, mutate, increment = 1) {
     await mutate?.(root);
   }, async root => {
     for (const file of [
-      "Cargo.toml", "Cargo.lock", "package.json", "package-lock.json",
+      "Cargo.toml", "Cargo.lock", "fuzz/Cargo.lock", "package.json", "package-lock.json",
       "frontend/package.json", "frontend/package-lock.json", "src-tauri/tauri.conf.json",
       ...rustPackages.map(pkg => `${pkg.directory}/Cargo.toml`),
     ]) {
@@ -630,6 +643,7 @@ test("version scope rejects mixed changes, lock drift, scripts, features and lar
   for (const mutate of [
     append("Cargo.toml", '\n[profile.test.package.example]\nopt-level = 1\n'),
     append("Cargo.lock", '\n[[package]]\nname = "extra"\nversion = "1.0.0"\n'),
+    append("fuzz/Cargo.lock", '\n[[package]]\nname = "extra"\nversion = "1.0.0"\n'),
     append("package-lock.json", " "),
     async root => {
       const file = path.join(root, "package.json");
@@ -639,6 +653,7 @@ test("version scope rejects mixed changes, lock drift, scripts, features and lar
     },
     root => writeFile(path.join(root, "docs/story.md"), "mixed"),
     root => git(root, "restore", "--source=HEAD", "Cargo.lock"),
+    root => git(root, "restore", "--source=HEAD", "fuzz/Cargo.lock"),
     root => {
       git(root, "config", "core.filemode", "false");
       git(root, "update-index", "--chmod=+x", "Cargo.toml");
@@ -729,7 +744,69 @@ test("switching a draft to ready cannot turn quick feedback into protected accep
         GITHUB_EVENT_PATH: payload, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary },
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(await readFile(output, "utf8"), "full=true\nprofile=full\nmacos_required=false\nmacos_remaining_required=false\n");
+    assert.equal(await readFile(output, "utf8"), "full=true\nprofile=full\nmacos_required=false\nmacos_remaining_required=false\n" + (draft ? "" : "native_profile=native\nmacos_inline=false\n"));
     assert.equal((await readFile(summary, "utf8")).includes("Draft feedback only"), draft);
+  }
+});
+
+test("only exact, same-repository UI source deltas can omit Windows workspace execution", async t => {
+  const f = await fixture(t, async root => {
+    await mkdir(path.join(root, "frontend/src"));
+    await writeFile(path.join(root, "frontend/src/App.tsx"), "export const value = 1;\n");
+  });
+  assert.equal((await resolve(f)).nativeProfile, "web");
+  assert.equal((await resolve(f)).full, true);
+  const scoped = () => resolve({ ...f, expectedFull: "windows-web" });
+  assert.equal((await scoped()).full, false);
+  f.event.pull_request.head.repo.full_name = "outside/fork";
+  assert.equal((await resolve(f)).nativeProfile, "native");
+  await assert.rejects(scoped(), /Windows web-only/);
+  f.event.pull_request.head.repo.full_name = "owner/repo";
+  f.event.pull_request.base.ref = "dev";
+  await assert.rejects(scoped(), /Windows web-only/);
+  f.event.pull_request.base.ref = "main";
+  f.event.pull_request.draft = true;
+  await assert.rejects(scoped(), /Windows web-only/);
+  for (const file of ["frontend/src/assets/default-icons/icon.png", "frontend/src/assets/default-icons/icons.ts", "src-tauri/src/tray.rs", "crates/core/src/lib.rs", "Cargo.lock"]) {
+    const other = await gitEntryFixture(t, file);
+    assert.equal((await resolve(other)).nativeProfile, "native");
+    assert.equal((await resolve(other)).macos.native, true);
+    await assert.rejects(resolve({ ...other, expectedFull: "windows-web" }), /Windows web-only/);
+  }
+  await assert.rejects(resolve({ env: { GITHUB_EVENT_NAME: "push" }, expectedFull: "windows-web" }), /Windows web-only/);
+});
+
+test("full workspace runs schedule one native Mac and independently recheck the execution obligation", async t => {
+  const f = await gitEntryFixture(t, "crates/mesh-talk-core/src/lib.rs");
+  const payload = path.join(f.root, "event.json");
+  const output = path.join(f.root, "output");
+  for (const repo of ["owner/repo", "outside/fork"]) {
+    f.event.pull_request.head.repo.full_name = repo;
+    await writeFile(payload, JSON.stringify(f.event));
+    for (const mode of ["auto", "true"]) {
+      await writeFile(output, "");
+      const result = spawnSync(process.execPath, [modulePath, "--expected-full", mode], { cwd: f.root,
+        encoding: "utf8", env: { ...process.env, ...f.env, GITHUB_EVENT_PATH: payload, GITHUB_OUTPUT: output } });
+      assert.equal(result.status, 0, result.stderr);
+      const receipt = await readFile(output, "utf8");
+      assert.equal(receipt.includes("native_profile=native\n"), true);
+      assert.equal(receipt.includes("macos_inline=true\n"), true);
+      if (mode === "auto") assert.ok(receipt.includes("macos_required=true\nmacos_remaining_required=false\n"));
+    }
+  }
+});
+
+test("main and scheduled jobs require both native cohorts on the same Mac", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "native-scope-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const event of ["push", "schedule", "workflow_dispatch"]) {
+    const output = path.join(dir, event);
+    const result = spawnSync(process.execPath, [modulePath, "--expected-full", "auto"], {
+      cwd: dir, encoding: "utf8", env: { ...process.env, GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: output },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const values = await readFile(output, "utf8");
+    for (const entry of ["native_profile=native", "macos_inline=true", "macos_required=true", "macos_remaining_required=false"])
+      assert.ok(values.split("\n").includes(entry), event + " " + values);
   }
 });

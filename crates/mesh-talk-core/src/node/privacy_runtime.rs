@@ -1,9 +1,15 @@
 //! Serialized durable privacy decisions and authenticated disclosure boundaries.
+use super::channel::checkpoint::{MembershipPage, MembershipQuery};
 use super::peer_directory::PeerDirectory;
+use super::route_timing::poll_before;
+use super::session_pool::{
+    AuthenticationAdmission, AuthenticationPriority, DialFailure, HistoricalPacing,
+};
 use super::*;
 use crate::discovery::{Announce, visibility::DiscoveryVisibility};
 use crate::eventlog::LogError;
 use crate::identity::device::PublicIdentity;
+use crate::storage::work_summary::{ProofWriter, ProofWrites};
 use crate::transport::{SecureChannel, TransportError, VerifiedPeer};
 use std::{
     io,
@@ -19,7 +25,8 @@ use tokio::net::TcpStream;
 /// Captured before operation guards, so even a later error/cancellation retires
 /// those guards before publishing an actual policy-generation dependency change.
 pub(super) struct ProfilePolicyWake<'a> {
-    generation: &'a AtomicU64,
+    generation: &'a PrivacyGeneration,
+    discussion_changed: &'a tokio::sync::Notify,
     before: u64,
     wake: crate::storage::database::MaintenanceWake,
 }
@@ -27,13 +34,38 @@ impl Drop for ProfilePolicyWake<'_> {
     fn drop(&mut self) {
         if self.generation.load(Ordering::Acquire) != self.before {
             self.wake.notify();
+            self.discussion_changed.notify_one();
         }
     }
 }
 
 struct ProfileFactWake {
     changed: bool,
+    writer: ProofWriter,
+    proofs: ProofWrites,
     wake: Option<crate::storage::database::MaintenanceWake>,
+}
+impl ProfileFactWake {
+    fn record(&mut self, directory: &mut PeerDirectory, proof: &Announce) -> io::Result<()> {
+        use super::privacy_routes::RouteChange;
+        let before = directory.revision();
+        directory.record(proof)?;
+        if directory.revision() != before {
+            self.changed = true;
+            // Under the same writer guard only this commit can have advanced
+            // the journal. A role or binding transition deliberately leaves a gap.
+            match directory
+                .changes()
+                .changes_since(before)
+                .and_then(|mut changes| changes.next().map(|(_, kind)| *kind))
+            {
+                Some(RouteChange::Display) => self.proofs.display += 1,
+                Some(RouteChange::Port) => self.proofs.port += 1,
+                Some(RouteChange::NewRoute) | None => self.proofs.other += 1,
+            }
+        }
+        Ok(())
+    }
 }
 impl Drop for ProfileFactWake {
     fn drop(&mut self) {
@@ -42,6 +74,7 @@ impl Drop for ProfileFactWake {
         {
             wake.notify();
         }
+        self.proofs.observe(self.writer);
     }
 }
 
@@ -74,10 +107,35 @@ pub(in crate::node) struct StoredManifestScope {
     pub(in crate::node) author: crate::eventlog::Author,
     pub(in crate::node) event: crate::eventlog::EventId,
 }
+/// Keep the atomic revision as the admission fence. The sole account-access
+/// worker also needs a coalesced wake, including changes during its exchange.
+/// No writer can advance the revision without notifying that worker.
+#[derive(Default)]
+pub(super) struct PrivacyGeneration {
+    value: AtomicU64,
+    access_changed: tokio::sync::Notify,
+}
+
+impl PrivacyGeneration {
+    pub(super) fn load(&self, order: Ordering) -> u64 {
+        self.value.load(order)
+    }
+
+    pub(super) fn fetch_add(&self, amount: u64, order: Ordering) -> u64 {
+        let previous = self.value.fetch_add(amount, order);
+        self.access_changed.notify_one();
+        previous
+    }
+
+    pub(super) async fn access_changed(&self) {
+        self.access_changed.notified().await;
+    }
+}
+
 pub(in crate::node) struct PrivacyControl {
     pub state: RwLock<Option<PrivacyState>>,
     pub gate: Arc<tokio::sync::RwLock<()>>,
-    pub generation: AtomicU64,
+    pub generation: PrivacyGeneration,
     pub projection_revision: AtomicU64,
     pub route_probe_cursor: AtomicU64,
     pub route_probe_work: Arc<tokio::sync::Notify>,
@@ -90,7 +148,7 @@ impl Default for PrivacyControl {
         Self {
             state: RwLock::default(),
             gate: Arc::default(),
-            generation: AtomicU64::default(),
+            generation: PrivacyGeneration::default(),
             projection_revision: AtomicU64::default(),
             route_probe_cursor: AtomicU64::default(),
             route_probe_work: Arc::default(),
@@ -131,16 +189,31 @@ enum ConnectBudget {
 }
 
 impl DialPurpose<'_> {
+    fn pacing(
+        self,
+        priority: AuthenticationPriority,
+        admission: AuthenticationAdmission,
+    ) -> HistoricalPacing {
+        if matches!(self, Self::Ordinary | Self::ScheduledProbe)
+            && priority == AuthenticationPriority::Ordinary
+            && matches!(admission, AuthenticationAdmission::Backpressure)
+        {
+            HistoricalPacing::Speculative
+        } else {
+            HistoricalPacing::Standard
+        }
+    }
+
     fn connect_budget(
         self,
         historical: bool,
-        pacing: super::session_pool::HistoricalPacing,
+        pacing: HistoricalPacing,
         short_retry: impl FnOnce() -> bool,
     ) -> ConnectBudget {
         if historical && self == Self::ScheduledProbe {
             ConnectBudget::HistoricalProbe
         } else if !historical
-            && pacing == super::session_pool::HistoricalPacing::Speculative
+            && pacing == HistoricalPacing::Speculative
             && matches!(self, Self::Ordinary | Self::ScheduledProbe)
             && short_retry()
         {
@@ -148,6 +221,34 @@ impl DialPurpose<'_> {
         } else {
             ConnectBudget::Adaptive
         }
+    }
+}
+
+const SLOW_AUTHENTICATION: Duration = Duration::from_secs(2);
+
+fn should_pause_slow_route(
+    error: &TransportError,
+    elapsed: Duration,
+    tcp_ready: Option<Duration>,
+    historical: bool,
+    pacing: HistoricalPacing,
+) -> bool {
+    if elapsed < SLOW_AUTHENTICATION || historical || pacing != HistoricalPacing::Speculative {
+        return false;
+    }
+    match error {
+        TransportError::Io(error) => match error.kind() {
+            io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::TimedOut
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::UnexpectedEof => true,
+            // Only a failed TCP connect can qualify a route as unreachable.
+            io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable => {
+                tcp_ready.is_none()
+            }
+            _ => false,
+        },
+        _ => super::session_pool::remote_dial_timed_out(error),
     }
 }
 
@@ -163,15 +264,18 @@ impl ConnectBudget {
             Self::HistoricalProbe => super::transport::HANDSHAKE_TIMEOUT * 4 / 5,
             Self::SlowRetry => Duration::from_secs(4),
         };
-        tokio::time::timeout(limit, connect).await.map_err(|_| {
-            use crate::storage::work_summary::{Activity, activity};
-            activity(if self == Self::HistoricalProbe {
-                Activity::HistoricalConnectExpired
-            } else {
-                Activity::SlowRetryExpired
-            });
-            io::Error::from(io::ErrorKind::TimedOut)
-        })?
+        let until = tokio::time::Instant::now() + limit;
+        poll_before(until, std::pin::pin!(connect))
+            .await
+            .ok_or_else(|| {
+                use crate::storage::work_summary::{Activity, activity};
+                activity(if self == Self::HistoricalProbe {
+                    Activity::HistoricalConnectExpired
+                } else {
+                    Activity::SlowRetryExpired
+                });
+                io::Error::from(io::ErrorKind::TimedOut)
+            })?
     }
 }
 
@@ -179,6 +283,7 @@ impl Node {
     pub(super) fn profile_policy_wake(&self) -> ProfilePolicyWake<'_> {
         ProfilePolicyWake {
             generation: &self.privacy.generation,
+            discussion_changed: &self.forum_catalog.discussion_changed,
             before: self.privacy.generation.load(Ordering::Acquire),
             wake: self.storage.database().maintenance_waker(),
         }
@@ -925,14 +1030,14 @@ impl Node {
         account.is_some_and(|a| a == self.account_id() || state.policy.allows(&a))
     }
     pub(in crate::node) fn group_member(&self, public: &PublicIdentity) -> Result<bool, LogError> {
-        self.visit_shared_group_members(|members| members.contains(public))
+        self.visit_shared_group_members(MembershipQuery::<()>::Device(public))
     }
 
     /// Visit each current local membership once, stopping when the caller has
     /// resolved every requested peer. A partial scan cannot prove absence.
-    pub(in crate::node) fn visit_shared_group_members(
+    pub(in crate::node) fn visit_shared_group_members<V: Copy>(
         &self,
-        mut resolved: impl FnMut(&[PublicIdentity]) -> bool,
+        mut targets: MembershipQuery<'_, V>,
     ) -> Result<bool, LogError> {
         let channel_ids = {
             let book = self.channels.lock().expect("channels lock not poisoned");
@@ -943,42 +1048,34 @@ impl Node {
         let mut budget = crate::eventlog::sync::network::PreparationBudget::default();
         let mut pending = false;
         let me = self.identity.public();
-        for id in channel_ids {
-            let mut query = || -> Result<Option<bool>, LogError> {
-                // Retain the existing append/decision fence, but release it
-                // before preparation acquires its own channel/log guards.
-                let log = self.log.lock().expect("log lock not poisoned");
-                match self.channel_checkpoints.current_state(id)? {
-                    Some(state) => Ok(Some(
-                        state.members().contains(&me) && resolved(state.members()),
-                    )),
-                    None => {
-                        // A published non-local state cannot grant membership.
-                        // An absent checkpoint for retained controls is pending.
-                        if self.channel_checkpoints.source_binding(id)?.is_some()
-                            || !log
-                                .repository()?
-                                .has_kind(&id, crate::eventlog::EventKind::MembershipChange)?
-                        {
-                            Ok(Some(false))
-                        } else {
-                            Ok(None)
-                        }
-                    }
+        let mut query = |ids: &[crate::eventlog::ConversationId]| {
+            let log = self.log.lock().expect("log lock not poisoned");
+            self.channel_checkpoints.visit_membership_page(
+                log.repository()?,
+                ids,
+                &me,
+                &mut targets,
+            )
+        };
+        let mut remaining = channel_ids.as_slice();
+        while !remaining.is_empty() {
+            let index = match query(remaining)? {
+                MembershipPage::Resolved => return Ok(true),
+                MembershipPage::Checked(count) => {
+                    remaining = &remaining[count..];
+                    continue;
                 }
+                MembershipPage::Prepare(index) => index,
             };
-            match query() {
-                Ok(Some(true)) => return Ok(true),
-                Ok(Some(false)) => continue,
-                Ok(None) | Err(LogError::StaleCursor) => {}
-                Err(error) => return Err(error),
-            }
+            // The page ends at the first stale source. Never replay already
+            // checked groups or let this repair reset the shared allowance.
+            let id = remaining[index];
+            remaining = &remaining[index + 1..];
             match self.prepare_channel_admission(id, &mut budget) {
-                Ok(()) => match query() {
-                    Ok(Some(true)) => return Ok(true),
-                    Ok(Some(false)) => {}
-                    Ok(None) | Err(LogError::StaleCursor) => pending = true,
-                    Err(error) => return Err(error),
+                Ok(()) => match query(std::slice::from_ref(&id))? {
+                    MembershipPage::Resolved => return Ok(true),
+                    MembershipPage::Checked(_) => {}
+                    MembershipPage::Prepare(_) => pending = true,
                 },
                 Err(LogError::StaleCursor) => pending = true,
                 Err(error) => return Err(error),
@@ -1018,7 +1115,7 @@ impl Node {
         &self,
         file: crate::eventlog::ConversationId,
     ) -> impl Iterator<Item = Result<ManifestScope, LogError>> + use<> {
-        let offers = self
+        let mut offers = self
             .files
             .lock()
             .expect("files lock")
@@ -1034,18 +1131,39 @@ impl Node {
         let withheld = self.withheld_file_scopes.lock().unwrap().contains(&file);
         #[cfg(not(test))]
         let withheld = false;
-        offers
-            .chain(self.manifest_scopes.scopes(file))
-            .filter(move |_| !withheld)
+        let mut sent = self.manifest_scopes.scopes(file);
+        let mut check_sent = false;
+        std::iter::from_fn(move || {
+            if let Some(scope) = offers.next() {
+                // A read error cannot prove absence. Preserve the fallible
+                // traversal for any caller that continues past the error.
+                check_sent = true;
+                return Some(scope);
+            }
+            // Even legacy sent scopes require an offer by this device in
+            // the same account and file. An empty all-author page rules
+            // them out for this traversal only.
+            if check_sent { sent.next() } else { None }
+        })
+        .filter(move |_| !withheld)
     }
     pub(in crate::node) fn has_file_scope(
         &self,
         file: crate::eventlog::ConversationId,
     ) -> Result<bool, LogError> {
-        self.manifest_scopes(file)
-            .next()
-            .transpose()
-            .map(|scope| scope.is_some())
+        self.file_scope_book(file)
+            .map_or(Ok(false), |book| book.has_offer(file))
+    }
+
+    pub(in crate::node) fn file_scope_book(
+        &self,
+        _file: crate::eventlog::ConversationId,
+    ) -> Option<super::filebook::indexed::IndexedFileBook> {
+        #[cfg(test)]
+        if self.withheld_file_scopes.lock().unwrap().contains(&_file) {
+            return None;
+        }
+        Some(self.files.lock().expect("files lock").clone())
     }
     pub(in crate::node) fn file_scope_revision(&self) -> Result<(u64, u64), LogError> {
         self.manifest_scopes
@@ -1071,17 +1189,20 @@ impl Node {
         author: crate::eventlog::Author,
         event: crate::eventlog::EventId,
     ) -> Result<(), LogError> {
-        self.manifest_scopes.insert(
+        // Journal recovery may replay an already committed scope. Invalidate
+        // network projections only when the durable scope revision advanced.
+        if self.manifest_scopes.insert(
             file,
             ManifestScope {
                 parent,
                 author,
                 event,
             },
-        )?;
-        self.privacy
-            .projection_revision
-            .fetch_add(1, Ordering::SeqCst);
+        )? {
+            self.privacy
+                .projection_revision
+                .fetch_add(1, Ordering::SeqCst);
+        }
         Ok(())
     }
     pub(in crate::node) fn update_presence(&self, own: &Announce) -> io::Result<()> {
@@ -1254,6 +1375,8 @@ impl Node {
         // failure wakes retry work only after those guards have retired.
         let mut proof_wake = ProfileFactWake {
             changed: false,
+            writer: ProofWriter::Peer,
+            proofs: ProofWrites::default(),
             wake: Some(self.storage.database().maintenance_waker()),
         };
         loop {
@@ -1274,12 +1397,9 @@ impl Node {
                 continue;
             }
             if announce.account_id().is_some() {
-                let revision = state.proofs.revision();
-                state
-                    .proofs
-                    .record(announce)
+                proof_wake
+                    .record(&mut state.proofs, announce)
                     .map_err(|_| TransportError::AdmissionDenied)?;
-                proof_wake.changed |= state.proofs.revision() != revision;
             }
             if direct || group_member.unwrap_or(false) {
                 let known_route = state.routes.contains(public, ip);
@@ -1363,6 +1483,8 @@ impl Node {
     ) -> io::Result<Vec<crate::discovery::PeerRecord>> {
         let mut dependency = ProfileFactWake {
             changed: false,
+            writer: ProofWriter::Snapshot,
+            proofs: ProofWrites::default(),
             wake: privacy
                 ._storage
                 .as_ref()
@@ -1398,10 +1520,7 @@ impl Node {
                 }
                 continue;
             }
-            let before = state.proofs.revision();
-            let recorded = state.proofs.record(&proof);
-            dependency.changed |= state.proofs.revision() != before;
-            if let Err(error) = recorded {
+            if let Err(error) = dependency.record(&mut state.proofs, &proof) {
                 // Rejected bindings are ineligible peers; failed persistence is
                 // an unavailable snapshot, never a successful empty roster.
                 if error.kind() != io::ErrorKind::InvalidData {
@@ -1650,7 +1769,7 @@ impl Node {
     }
 
     /// Explicit caller policy, independent of queue priority. RouteProgress is
-    /// selected by bounded delivery exchanges; general callers keep backpressure.
+    /// selected by bounded delivery and pairing. General callers keep backpressure.
     pub(in crate::node) async fn privacy_dial_with_admission(
         &self,
         addr: std::net::SocketAddr,
@@ -1667,8 +1786,26 @@ impl Node {
         .await
     }
 
-    /// Explicit call/pairing actions bypass only speculative-route admission;
-    /// privacy, pinned authentication and the shared TCP limit remain mandatory.
+    /// Pairing has no safe automatic replay after sending its one-time proof.
+    /// Wait for the existing handshake before opening a socket. This changes
+    /// neither queue priority nor the enclosing dial deadline.
+    pub(in crate::node) async fn privacy_dial_pairing(
+        &self,
+        addr: std::net::SocketAddr,
+        expected: &PublicIdentity,
+    ) -> Result<SecureChannel<TcpStream>, TransportError> {
+        self.privacy_dial_budgeted(
+            addr,
+            expected,
+            super::session_pool::AuthenticationPriority::Ordinary,
+            DialPurpose::Interactive,
+            super::session_pool::AuthenticationAdmission::RouteProgress,
+        )
+        .await
+    }
+
+    /// Explicit calls bypass only speculative-route admission.
+    /// Privacy, pinned authentication and the shared TCP limit remain mandatory.
     pub(in crate::node) async fn privacy_dial_interactive(
         &self,
         addr: std::net::SocketAddr,
@@ -1745,12 +1882,24 @@ impl Node {
         // One caller owns every route attempt and the disclosure lease. Keep
         // that lease across Noise identity disclosure, but never accumulate a
         // fresh full deadline for each capacity wait or candidate wave.
-        tokio::time::timeout(
-            super::route_timing::MAX_AUTHENTICATION_DEADLINE,
-            self.privacy_dial_inner(addr, expected, priority, purpose, admission),
+        let deadline =
+            tokio::time::Instant::now() + super::route_timing::MAX_AUTHENTICATION_DEADLINE;
+        let result = poll_before(
+            deadline,
+            std::pin::pin!(
+                self.privacy_dial_inner(addr, expected, priority, purpose, admission, deadline)
+            ),
         )
         .await
-        .map_err(|_| TransportError::Noise("dial deadline exceeded".into()))?
+        .unwrap_or_else(|| Err(DialFailure::DialDeadline.transport()));
+        if result
+            .as_ref()
+            .is_err_and(|error| DialFailure::classify(error) == Some(DialFailure::DialDeadline))
+        {
+            use crate::storage::work_summary::{Activity, activity};
+            activity(Activity::DialDeadline);
+        }
+        result
     }
 
     async fn privacy_dial_inner(
@@ -1760,6 +1909,7 @@ impl Node {
         priority: super::session_pool::AuthenticationPriority,
         purpose: DialPurpose<'_>,
         admission: super::session_pool::AuthenticationAdmission,
+        deadline: tokio::time::Instant,
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         #[cfg(test)]
         let mut timing = super::delivery_runtime::TestTiming::new("dial-own-presence");
@@ -1864,17 +2014,7 @@ impl Node {
         // Futures are owned here: returning/cancellation drops every loser.
         use futures_util::{StreamExt, stream::FuturesUnordered};
         let peer_account = announce.as_ref().and_then(Announce::account_id);
-        use super::session_pool::{
-            AuthenticationAdmission, AuthenticationPriority, HistoricalPacing,
-        };
-        let pacing = if matches!(purpose, DialPurpose::Ordinary | DialPurpose::ScheduledProbe)
-            && priority == AuthenticationPriority::Ordinary
-            && matches!(admission, AuthenticationAdmission::Backpressure)
-        {
-            HistoricalPacing::Speculative
-        } else {
-            HistoricalPacing::Standard
-        };
+        let pacing = purpose.pacing(priority, admission);
         let waiting_for_socket = super::session_pool::DialGauge::default();
         let attempt = |candidate| {
             let waiting_for_socket = &waiting_for_socket;
@@ -1890,7 +2030,7 @@ impl Node {
                         let now = std::time::Instant::now();
                         let network = *self.network_changes.borrow();
                         if self.sessions.slow_route_paused(&authentication_key, network, now) {
-                            return Err(super::session_pool::DialFailure::SlowRouteCooldown.transport());
+                            return Err(DialFailure::SlowRouteCooldown.transport());
                         }
                         if let Some(pause) = self.sessions.historical_probe_pause(&authentication_key, network, now)
                             && self.historical_route_candidate(candidate, expected, now)
@@ -1935,7 +2075,7 @@ impl Node {
                     if pacing == HistoricalPacing::Speculative
                         && self.sessions.slow_route_paused(&authentication_key, probe_epoch.1, now)
                     {
-                        return Err(super::session_pool::DialFailure::SlowRouteCooldown.transport());
+                        return Err(DialFailure::SlowRouteCooldown.transport());
                     }
                     let mut historical_attempt = if historical {
                         Some(self.sessions.historical_authentication(&authentication_key,
@@ -1978,11 +2118,10 @@ impl Node {
                     let mut tcp_ready = None;
                     let budget = self.sessions.authentication_timeout(expected, candidate);
                     let armed = started.elapsed();
-                    let outcome = tokio::time::timeout(
-                        budget,
-                        async {
-                            #[cfg(test)]
-                            self.trace_account_client(expected, || "dial_tcp_connect_begin".into());
+                    let until = (tokio::time::Instant::now() + budget).min(deadline);
+                    let outcome = poll_before(
+                        until,
+                        std::pin::pin!(async {
                             if !route_allowed(candidate) {
                                 return Err(TransportError::AdmissionDenied);
                             }
@@ -1991,6 +2130,12 @@ impl Node {
                                 let budget = purpose.connect_budget(historical, pacing, || {
                                     self.sessions.short_connect_retry(&authentication_key, probe_epoch.1, std::time::Instant::now())
                                 });
+                                // Synchronous policy checks can outlast the poll's budget.
+                                if tokio::time::Instant::now() >= until {
+                                    return Err(DialFailure::DialDeadline.transport());
+                                }
+                                #[cfg(test)]
+                                self.trace_account_client(expected, || "dial_tcp_connect_begin".into());
                                 let connection = budget.connect(TcpStream::connect(candidate)).await;
                                 if historical && purpose == DialPurpose::ScheduledProbe
                                     && connection.as_ref().is_err_and(|e| matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::TimedOut))
@@ -2031,6 +2176,9 @@ impl Node {
                                 return Err(TransportError::AdmissionDenied);
                             }
                             let publicly_visible = self.publicly_visible_at(stream.peer_addr()?);
+                            if tokio::time::Instant::now() >= until {
+                                return Err(DialFailure::DialDeadline.transport());
+                            }
                             #[cfg(test)]
                             self.trace_account_client(expected, || "dial_noise_begin".into());
                             let channel = SecureChannel::connect_with_transitions(
@@ -2046,14 +2194,20 @@ impl Node {
                                 crate::transport::diagnostics::record_message(|m| m.chat_authentication.observe(connected.elapsed()));
                             }
                             channel
-                        },
+                        }),
                     )
                     .await;
                     let returned = started.elapsed();
-                    let expired = outcome.is_err();
-                    let result = outcome.unwrap_or_else(|_| {
+                    // An aggregate expiry or a poll that ran across the
+                    // deadline is not evidence of a stalled remote route.
+                    let now = tokio::time::Instant::now();
+                    if now >= deadline || (outcome.is_some() && now >= until) {
+                        return Err(DialFailure::DialDeadline.transport());
+                    }
+                    let expired = outcome.is_none();
+                    let result = outcome.unwrap_or_else(|| {
                         self.sessions.authentication_timed_out(expected, candidate);
-                        Err(super::session_pool::DialFailure::RemoteTimeout.transport())
+                        Err(DialFailure::RemoteTimeout.transport())
                     });
 
                     if let Some(attempt) = &mut historical_attempt {
@@ -2077,15 +2231,14 @@ impl Node {
                         )
                     });
                     let elapsed = started.elapsed();
-                    if elapsed >= Duration::from_secs(2) {
+                    if let Err(error) = &result
+                        && should_pause_slow_route(error, elapsed, tcp_ready, historical, pacing)
+                    {
+                        self.sessions.note_slow_route(&authentication_key, probe_epoch.1, tcp_ready, std::time::Instant::now());
+                    }
+                    if elapsed >= SLOW_AUTHENTICATION {
                         if result.is_err() {
                             use crate::storage::work_summary::{Activity, activity};
-                            if !historical && pacing == HistoricalPacing::Speculative
-                                && (result.as_ref().is_err_and(super::session_pool::remote_dial_timed_out)
-                                    || matches!(&result, Err(TransportError::Io(e)) if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::TimedOut | io::ErrorKind::ConnectionReset | io::ErrorKind::UnexpectedEof)))
-                            {
-                                self.sessions.note_slow_route(&authentication_key, probe_epoch.1, std::time::Instant::now());
-                            }
                             activity(match (historical, tcp_ready.is_some()) {
                                 (true, true) => Activity::SlowCachedHandshake,
                                 (true, false) => Activity::SlowCachedConnect,
@@ -2124,6 +2277,10 @@ impl Node {
         let mut successful = None;
         let mut shared_pressure = None;
         while !attempts.is_empty() {
+            // One poll may admit more than one wave of immediately ready routes.
+            if tokio::time::Instant::now() >= deadline {
+                return Err(DialFailure::DialDeadline.transport());
+            }
             tokio::select! {
                 result = attempts.next() => {
                     let Some((candidate, result)) = result else { break };
@@ -2136,7 +2293,7 @@ impl Node {
                             // Changing routes cannot bypass the same exhausted pool.
                             // Let the other in-flight attempt finish, without starting
                             // a new wave or losing local backpressure on a later error.
-                            if super::session_pool::DialFailure::shared_budget_exhausted(&error) {
+                            if DialFailure::shared_budget_exhausted(&error) {
                                 shared_pressure = Some(error);
                                 continue;
                             }
@@ -2159,6 +2316,9 @@ impl Node {
             }
         }
         drop(attempts);
+        if tokio::time::Instant::now() >= deadline {
+            return Err(DialFailure::DialDeadline.transport());
+        }
         let requested_addr = addr;
         let (addr, mut channel, permits, elapsed) =
             successful.ok_or(shared_pressure.unwrap_or(last_error))?;
@@ -2246,9 +2406,9 @@ impl Node {
             format!("responder_noise_begin socket_ports={observer_socket_ports:?}")
         });
         let admission_error = std::sync::Mutex::new(None);
-        let channel_result = tokio::time::timeout(
-            super::route_timing::MAX_AUTHENTICATION_DEADLINE,
-            SecureChannel::accept_with_transitions(
+        let channel_result = poll_before(
+            tokio::time::Instant::now() + super::route_timing::MAX_AUTHENTICATION_DEADLINE,
+            std::pin::pin!(SecureChannel::accept_with_transitions(
                 stream,
                 &self.identity,
                 own.as_ref(),
@@ -2265,10 +2425,10 @@ impl Node {
                         false
                     }
                 },
-            ),
+            )),
         )
         .await
-        .map_err(|_| TransportError::Noise("accept timed out".into()));
+        .ok_or_else(|| TransportError::Noise("accept timed out".into()));
         if let Some(error) = admission_error.into_inner().expect("admission error lock") {
             return Err(TransportError::Io(io::Error::other(error)));
         }

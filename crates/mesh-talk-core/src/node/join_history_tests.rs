@@ -898,10 +898,16 @@ async fn join_history_round_trip_over_noise_loopback_preserves_silent_provenance
     )
     .await;
     let outcome = std::panic::AssertUnwindSafe(async {
+        // Both full hosts run maintenance. Establish account authority at
+        // creation so a legacy upgrade cannot race the later invitation.
         let channel = alice
-            .create_channel_invited("history", vec![])
+            .create_account_channel_invited_if("history", vec![], |commit| commit())
             .await
             .unwrap();
+        assert!(
+            alice.channel_owner_account_id(channel) == Some(alice.account_id()),
+            "the owner account must be established before seeding join history"
+        );
         alice
             .send_channel_message(channel, b"earlier over loopback")
             .await
@@ -976,6 +982,10 @@ async fn join_history_round_trip_over_noise_loopback_preserves_silent_provenance
                     .all(|row| !protected_ids.contains(&row.id))
             );
         }
+        assert_eq!(
+            bob.account_group_access(channel).unwrap().role,
+            crate::node::AccountGroupRole::Invited
+        );
         assert!(bob.channel_history(channel, 10).unwrap().is_empty());
         let phases = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let phase_started = std::time::Instant::now();
@@ -1986,6 +1996,23 @@ async fn join_history_retry_without_live_offers_reads_no_historical_bodies() {
         for _ in 0..3 {
             assert!(settle_history(&alice).is_empty());
         }
+        use crate::storage::database::observations::READ_GUARDS;
+        let baseline = READ_GUARDS.get();
+        alice.account_group_projection(channel).unwrap();
+        let projection_reads = READ_GUARDS.get() - baseline;
+        let before_projection = alice.channel_checkpoints.projection_hydrations();
+        let before_reads = READ_GUARDS.get();
+        assert!(alice.retry_join_history().unwrap().is_empty());
+        assert_eq!(
+            READ_GUARDS.get() - before_reads,
+            projection_reads + 1,
+            "one current projection and one checked history send lookup"
+        );
+        assert_eq!(
+            alice.channel_checkpoints.projection_hydrations() - before_projection,
+            1,
+            "a settled retry must validate the projection it just loaded"
+        );
         assert_eq!(
             alice
                 .log

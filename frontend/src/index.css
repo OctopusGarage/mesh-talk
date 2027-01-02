@@ -1341,9 +1341,10 @@ html[data-os="macos"] {
   max-width: min(100%, max(15rem, 100dvh - 14rem));
 }
 
-@media (min-width: 700px) and (max-height: 740px) {
+@media (min-width: 700px) {
   .phone-pairing {
-    max-width: 46rem;
+    max-width: 48rem;
+    column-gap: 1.5rem;
     grid-template-columns: minmax(0, 387px) minmax(15rem, 1fr);
     grid-template-rows: auto 1fr;
   }
@@ -1352,8 +1353,34 @@ html[data-os="macos"] {
     grid-row: 1 / span 2;
     align-self: start;
   }
+  .phone-pairing-code:has(> select + select) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .phone-pairing-code > svg {
+    grid-column: 1 / -1;
+    justify-self: center;
     max-width: min(100%, calc(100dvh - 8rem));
+  }
+  .phone-pairing > section {
+    align-items: stretch;
+    text-align: start;
+  }
+}
+
+@media (min-width: 700px) and (max-height: 580px) {
+  .phone-pairing {
+    row-gap: 0.5rem;
+    column-gap: 1rem;
+  }
+  .phone-pairing > section {
+    gap: 0.375rem;
+  }
+  .phone-pairing > section > div:has([data-testid="phone-root"]) {
+    padding: 0.5rem;
+  }
+  .phone-pairing > section > p {
+    line-height: 1.3;
   }
 }
 

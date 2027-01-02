@@ -15,6 +15,19 @@ thread_local! {
 const SUMMARY_LOOKUP: &str =
     "SELECT count,digest FROM participant_work.participant_sync_range_nodes
              WHERE view=?1 AND lane=?2 AND bits=?3 AND key=?4";
+// One live view row distinguishes a missing prefix or ID from retirement.
+// Never reuse membership or a digest across changes to a lane.
+const LIVE_SUMMARY: &str =
+    "SELECT n.count,n.digest,n.view FROM participant_work.participant_sync_views v
+     LEFT JOIN participant_work.participant_sync_range_nodes n
+       ON n.view=v.id AND n.lane=CAST(?2 AS BLOB) AND n.bits=CAST(?3 AS INTEGER)
+          AND n.key=CAST(?4 AS BLOB)
+     WHERE v.id=CAST(?1 AS BLOB) AND v.retired=0";
+const LIVE_CONTAINS: &str =
+    "SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_range_ids r
+                   WHERE r.view=v.id AND r.lane=CAST(?2 AS BLOB) AND r.id=CAST(?3 AS BLOB))
+     FROM participant_work.participant_sync_views v
+     WHERE v.id=CAST(?1 AS BLOB) AND v.retired=0";
 const BEFORE: &str = "SELECT id FROM participant_work.participant_sync_range_ids
                  WHERE view=?1 AND lane=?2 AND id<?3 ORDER BY id DESC LIMIT 1";
 const AFTER: &str = "SELECT id FROM participant_work.participant_sync_range_ids
@@ -125,18 +138,31 @@ impl SqlIndex {
             Err(LogError::StaleCursor)
         }
     }
-    fn summary_on(&self, c: &Connection, p: Prefix) -> Result<Summary, LogError> {
-        self.summary_with_edge(c, p, None)
+    fn live_summary_on(&self, c: &Connection, p: Prefix) -> Result<Summary, LogError> {
+        {
+            let mut stmt = c.prepare_cached(LIVE_SUMMARY)?;
+            let mut rows = stmt.query(params![
+                self.view.as_slice(),
+                self.lane.as_slice(),
+                p.bits(),
+                p.key().as_slice()
+            ])?;
+            let row = rows.next()?.ok_or(LogError::StaleCursor)?;
+            // The non-null key distinguishes a missing node from a bad count.
+            // A missing node can still describe a compressed path.
+            if !matches!(row.get_ref(2)?, rusqlite::types::ValueRef::Null) {
+                return Self::decode_summary(row);
+            }
+        }
+        self.compressed_summary(c, p, None)
     }
-    fn summary_with_edge(
+
+    fn compressed_summary(
         &self,
         c: &Connection,
         p: Prefix,
         known: Option<KnownEdge>,
     ) -> Result<Summary, LogError> {
-        if let Some(summary) = self.stored_summary(c, p)? {
-            return Ok(summary);
-        }
         let upper = inclusive_upper(p);
         // Reuse the two plans only. Range contents can change inside the
         // current transaction, so bind every boundary on every lookup.
@@ -199,6 +225,11 @@ impl SqlIndex {
     }
 
     #[cfg(test)]
+    pub(crate) fn take_live_runs(&self) -> Result<i32, LogError> {
+        self.take_runs([LIVE_SUMMARY, LIVE_CONTAINS])
+    }
+
+    #[cfg(test)]
     pub(crate) fn take_edge_runs(&self) -> Result<i32, LogError> {
         self.take_runs([FIRST, LAST])
     }
@@ -231,25 +262,24 @@ impl SqlIndex {
 
     fn stored_summary(&self, c: &Connection, prefix: Prefix) -> Result<Option<Summary>, LogError> {
         let mut lookup = c.prepare_cached(SUMMARY_LOOKUP)?;
-        let row: Option<(i64, Vec<u8>)> = lookup
-            .query_row(
-                params![
-                    self.view.as_slice(),
-                    self.lane.as_slice(),
-                    prefix.bits(),
-                    prefix.key().as_slice()
-                ],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        row.map(|(count, digest)| {
-            Ok(Summary {
-                count: usize::try_from(count).map_err(|_| LogError::StaleCursor)?,
-                digest: digest.try_into().map_err(|_| LogError::StaleCursor)?,
-            })
-        })
-        .transpose()
+        let mut rows = lookup.query(params![
+            self.view.as_slice(),
+            self.lane.as_slice(),
+            prefix.bits(),
+            prefix.key().as_slice()
+        ])?;
+        rows.next()?.map(Self::decode_summary).transpose()
     }
+
+    fn decode_summary(row: &rusqlite::Row<'_>) -> Result<Summary, LogError> {
+        let count: i64 = row.get(0)?;
+        let digest: Vec<u8> = row.get(1)?;
+        Ok(Summary {
+            count: usize::try_from(count).map_err(|_| LogError::StaleCursor)?,
+            digest: digest.try_into().map_err(|_| LogError::StaleCursor)?,
+        })
+    }
+
     /// Reuse a failed builder's namespace only after bounded retirement. A
     /// partial clear is never exposed as an authorized summary.
     pub(crate) fn clear_step(&mut self) -> Result<bool, LogError> {
@@ -301,7 +331,7 @@ impl SqlIndex {
     }
     fn insert_sorted_page(
         &self,
-        tx: &Connection,
+        tx: &rusqlite::Transaction<'_>,
         ids: &[[u8; 32]],
         mut computed: Option<&mut Vec<Singleton>>,
     ) -> Result<(), LogError> {
@@ -422,7 +452,12 @@ impl SqlIndex {
                             Some(KnownEdge::First(n))
                         }
                     });
-                    self.summary_with_edge(tx, children[usize::from(!right_child)], known)?
+                    // The transaction already validated the view before insertion.
+                    let sibling = children[usize::from(!right_child)];
+                    match self.stored_summary(tx, sibling)? {
+                        Some(summary) => summary,
+                        None => self.compressed_summary(tx, sibling, known)?,
+                    }
                 };
                 carry = if right_child {
                     index::combine(bits, sibling, carry)
@@ -445,7 +480,14 @@ impl SqlIndex {
             }
         }
         debug_assert!(pending.is_empty());
-        Ok(())
+
+        // This is the only writer for both range tables. Each distinct ID adds
+        // one ID row and one leaf. A compressed binary tree with n leaves has
+        // n - 1 branches, so only the first ID in an empty lane adds no branch.
+        // Replacing an ancestor does not grow the tree. Charge before commit
+        // so a missing or overflowing counter rolls back the entire page.
+        let added = 3 * page.len() - usize::from(self.revision == 0);
+        crate::eventlog::repository::selection::charge_selection_rows(tx, &self.view, added)
     }
     fn put(
         &self,
@@ -469,10 +511,40 @@ impl SqlIndex {
         view: [u8; 32],
         prefix: Prefix,
     ) -> Result<SummaryFrame, LogError> {
-        self.database.read(|c|{self.validate(c)?;let summary=self.summary_on(c,prefix)?;
-        let ids=if summary.count<=32 {let upper=inclusive_upper(prefix);let mut stmt=c.prepare_cached("SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 AND id>=?3 AND id<=?4 ORDER BY id LIMIT 32")?;let rows=stmt.query_map(params![self.view.as_slice(),self.lane.as_slice(),prefix.key().as_slice(),upper.as_slice()],|r|r.get::<_,Vec<u8>>(0))?;rows.map(|r|r.map_err(LogError::from).and_then(|v|v.try_into().map_err(|_|LogError::StaleCursor))).collect::<Result<Vec<_>,_>>()?}else{vec![]};
-        {let frame=SummaryFrame{scope,view,prefix,summary,singleton:(ids.len()==1).then(||ids[0]),leaves:if ids.len()>1 {ids}else{vec![]}};if !frame.valid_leaves(){return Err(LogError::StaleCursor);}Ok(frame)}
-    })
+        self.database.read(|c| {
+            let summary = self.live_summary_on(c, prefix)?;
+            let ids = if summary.count <= 32 {
+                let mut stmt = c.prepare_cached(
+                    "SELECT id FROM participant_work.participant_sync_range_ids
+                     WHERE view=?1 AND lane=?2 AND id>=?3 AND id<=?4 ORDER BY id LIMIT 32",
+                )?;
+                let rows = stmt.query_map(
+                    params![
+                        self.view.as_slice(),
+                        self.lane.as_slice(),
+                        prefix.key().as_slice(),
+                        inclusive_upper(prefix).as_slice()
+                    ],
+                    |r| r.get::<_, Vec<u8>>(0),
+                )?;
+                rows.map(|r| r?.try_into().map_err(|_| LogError::StaleCursor))
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                vec![]
+            };
+            let frame = SummaryFrame {
+                scope,
+                view,
+                prefix,
+                summary,
+                singleton: (ids.len() == 1).then(|| ids[0]),
+                leaves: if ids.len() > 1 { ids } else { vec![] },
+            };
+            if !frame.valid_leaves() {
+                return Err(LogError::StaleCursor);
+            }
+            Ok(frame)
+        })
     }
 }
 impl RangeRead for SqlIndex {
@@ -481,12 +553,17 @@ impl RangeRead for SqlIndex {
         self.revision
     }
     fn summary(&self, p: Prefix) -> Result<Summary, LogError> {
-        self.database.read(|c| {
-            self.validate(c)?;
-            self.summary_on(c, p)
-        })
+        self.database.read(|c| self.live_summary_on(c, p))
     }
     fn contains(&self, id: &[u8; 32]) -> Result<bool, LogError> {
-        self.database.read(|c|{self.validate(c)?;c.query_row("SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 AND id=?3)",params![self.view.as_slice(),self.lane.as_slice(),id.as_slice()],|r|r.get(0)).map_err(Into::into)})
+        self.database.read(|c| {
+            c.prepare_cached(LIVE_CONTAINS)?
+                .query_row(
+                    params![self.view.as_slice(), self.lane.as_slice(), id.as_slice()],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or(LogError::StaleCursor)
+        })
     }
 }

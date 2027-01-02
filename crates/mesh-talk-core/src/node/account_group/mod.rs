@@ -87,7 +87,8 @@ mod tests;
 
 #[cfg(test)]
 pub(in crate::node) use tests::{
-    ControlTestPages, FUNCTIONAL_ACCOUNT_CONVERGENCE_BUDGET, functional_account_convergence,
+    ColdReferencePair, ControlTestPages, FUNCTIONAL_ACCOUNT_CONVERGENCE_BUDGET,
+    advertise_configured_peer, functional_account_convergence,
 };
 
 pub(in crate::node) use access::{DirectoryView, RawViewCache};

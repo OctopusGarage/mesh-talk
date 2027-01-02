@@ -31,6 +31,15 @@ pub(super) enum Purpose {
     Ordinary,
     LegacyPreparation,
     History,
+    // A displaced publication can resume only on this exact SQL selection.
+    // Completed history remains shareable across offices for the same peer.
+    HistoryResume([u8; 16]),
+}
+
+impl Purpose {
+    pub(super) fn is_history(self) -> bool {
+        matches!(self, Self::History | Self::HistoryResume(_))
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]

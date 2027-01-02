@@ -1,4 +1,4 @@
-name: Windows workspace archive
+name: Windows workspace tests
 
 on:
   workflow_call:
@@ -12,10 +12,27 @@ on:
       full:
         type: string
         default: 'true'
+      linux_metadata:
+        type: string
+      linux_manifest:
+        type: string
+      verified_inventory:
+        type: string
+      linux_attempt:
+        type: string
       upstream_result:
         type: string
-        default: success
-      frontend_artifact:
+        required: true
+      verified:
+        type: string
+        required: true
+      rust:
+        type: string
+        required: true
+      producer_attempt:
+        type: string
+        required: true
+      archive_id:
         type: string
         required: true
       verified_source:
@@ -37,116 +54,11 @@ env:
   MESH_TALK_TEST_TIMING: ${{ inputs.diagnostic_timing && '1' || '0' }}
 
 jobs:
-  build:
-    if: ${{ !cancelled() }}
-    name: Windows workspace build
-    runs-on: ${{ (inputs.full || 'true') == 'true' && inputs.verified_source == '' && 'windows-latest' || 'ubuntu-latest' }}
-    timeout-minutes: 60
-    outputs:
-      verified: ${{ steps.accept.outputs.verified }}
-      rust: ${{ steps.compiler.outputs.rust }}
-      producer_attempt: ${{ steps.compiler.outputs.attempt }}
-      archive_id: ${{ steps.workspace_archive.outputs.artifact-id }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 2
-          ref: ${{ github.sha }}
-      - id: scope
-        uses: ./.github/actions/ci-scope
-        with:
-          full: ${{ (inputs.full || 'true') }}
-          upstream_result: ${{ inputs.upstream_result || 'success' }}
-      - name: Accept verified Windows execution and main coverage publication
-        id: accept
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source != '' }}
-        env:
-          SOURCE: ${{ inputs.verified_source }}
-        run: |
-          test "$GITHUB_EVENT_NAME" = push
-          test "$GITHUB_REF" = refs/heads/main
-          echo 'verified=true' >> "$GITHUB_OUTPUT"
-          printf 'Accepted Windows workspace evidence from %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
-      - name: Use runner-owned native temporary storage
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        shell: pwsh
-        run: |
-          Write-Host "Native temporary storage: $([IO.Path]::GetTempPath()) -> $env:RUNNER_TEMP"
-          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
-          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
-      - name: Validate Windows native build dependencies
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        run: node scripts/ci/windows-native-deps.mjs
-      - uses: dtolnay/rust-toolchain@stable
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        with:
-          components: clippy, llvm-tools-preview
-      - name: Pin producer compiler for consumers
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        id: compiler
-        run: |
-          rustc --version | awk '{print "rust=" $2}' >> "$GITHUB_OUTPUT"
-          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-      - uses: Swatinem/rust-cache@v2
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        env:
-          CARGO_TERM_COLOR: always
-          RUST_TEST_THREADS: ''
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          workspaces: . -> target
-          shared-key: workspace-checks-checks
-          cache-on-failure: true
-      - uses: taiki-e/install-action@v2.90.3
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        with:
-          tool: cargo-nextest@0.9.150,cargo-llvm-cov@0.9.1
-          fallback: none
-      - name: Validate archive and coverage contracts
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        # Native environment probes and real Cargo fixtures belong to this
-        # serial owner, outside the parallel portable diagnostic suite.
-        run: node --test --test-concurrency=1 scripts/ci/windows-native-deps.test.mjs scripts/ci/backend-coverage.test.mjs scripts/ci/rust-profile.test.mjs scripts/ci/windows-coverage-cli.test.mjs scripts/diagnostics/windows-coverage.test.mjs
-      - name: Require workspace frontend artifact ID
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        shell: bash
-        env:
-          ARTIFACT: ${{ inputs.frontend_artifact }}
-        run: '[[ "$ARTIFACT" =~ ^[1-9][0-9]*$ ]]'
-      - name: Restore workspace frontend
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        uses: actions/download-artifact@v8
-        with:
-          artifact-ids: ${{ inputs.frontend_artifact }}
-          merge-multiple: true
-          path: frontend/dist
-      # Linux static-quality remains the single owner of clippy/build/doctest
-      # assertions. Keep the Windows producer focused on the sealed archive so
-      # partitioned Windows tests can start as soon as their artifact is ready.
-      - name: Build one instrumented workspace archive
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        run: |
-          eval "$(cargo llvm-cov show-env --sh)"
-          node scripts/ci/windows-coverage.mjs produce "$RUNNER_TEMP/windows-workspace-archive"
-      - name: Upload sealed workspace archive
-        id: workspace_archive
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: windows-workspace-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/windows-workspace-archive/
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 3
-
   tests:
-    if: ${{ !cancelled() && (inputs.full != 'true' || needs.build.result == 'success') }}
+    # A missing scope output cannot authorize a reduced eight-job matrix.
+    if: ${{ !cancelled() }}
     name: Windows workspace tests (${{ matrix.shard }}/8)
-    needs: build
-    runs-on: ${{ (inputs.full || 'true') == 'true' && inputs.verified_source == '' && 'windows-latest' || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.upstream_result == 'success' && inputs.full != 'false' && inputs.full != 'windows-web' && inputs.verified_source == '' && 'windows-latest' || 'ubuntu-latest' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -169,17 +81,28 @@ jobs:
         uses: ./.github/actions/ci-scope
         with:
           full: ${{ (inputs.full || 'true') }}
-          upstream_result: ${{ inputs.upstream_result || 'success' }}
+          upstream_result: ${{ inputs.upstream_result || 'failure' }}
       - name: Accept verified Windows execution and main coverage publication
         if: ${{ inputs.verified_source != '' }}
         env:
-          VERIFIED: ${{ needs.build.outputs.verified }}
+          VERIFIED: ${{ inputs.verified }}
           SOURCE: ${{ inputs.verified_source }}
         run: |
           test "$VERIFIED" = true
           test "$GITHUB_EVENT_NAME" = push
           test "$GITHUB_REF" = refs/heads/main
           printf 'Accepted Windows workspace evidence from %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
+      - name: Require the Windows producer identity before installing or downloading
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
+        env:
+          RUST_VERSION: ${{ inputs.rust }}
+          WINDOWS_ARCHIVE: ${{ inputs.archive_id }}
+          PRODUCER_ATTEMPT: ${{ inputs.producer_attempt }}
+        run: |
+          [[ "$RUST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          [[ "$WINDOWS_ARCHIVE" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$PRODUCER_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          (( PRODUCER_ATTEMPT <= GITHUB_RUN_ATTEMPT ))
       - name: Use runner-owned native temporary storage
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         shell: pwsh
@@ -191,7 +114,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         with:
-          toolchain: ${{ needs.build.outputs.rust }}
+          toolchain: ${{ inputs.rust }}
           components: llvm-tools-preview
       - uses: taiki-e/install-action@v2.90.3
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
@@ -203,19 +126,35 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         with:
           # A shard-only rerun retains its producer's original artifact ID.
-          artifact-ids: ${{ needs.build.outputs.archive_id }}
+          artifact-ids: ${{ inputs.archive_id }}
           path: ${{ runner.temp }}/windows-workspace-archive
+      - name: Restore the Linux inventory for native tests
+        if: steps.scope.outputs.full == 'true' && !inputs.diagnostic_timing && inputs.verified_source == '' && inputs.linux_metadata != ''
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ inputs.linux_metadata }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/linux-metadata
       - name: Run validated serial shard and export partial coverage
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         env:
-          RUSTUP_TOOLCHAIN: ${{ needs.build.outputs.rust }}
-          MESH_WINDOWS_PRODUCER_ATTEMPT: ${{ needs.build.outputs.producer_attempt }}
+          RUSTUP_TOOLCHAIN: ${{ inputs.rust }}
+          NATIVE_PROFILE: ${{ steps.scope.outputs.native_profile }}
+          LINUX_PRODUCER_ATTEMPT: ${{ inputs.linux_attempt }}
+          VERIFIED_LINUX_INVENTORY_SHA: ${{ inputs.verified_inventory }}
+          LINUX_MANIFEST_SHA: ${{ inputs.linux_manifest }}
+          MESH_WINDOWS_PRODUCER_ATTEMPT: ${{ inputs.producer_attempt }}
           CARGO_NET_OFFLINE: 'true'
           # Collect every selected case so one failure does not hide later defects.
           MESH_WINDOWS_FAIL_FAST: '0'
         run: |
           eval "$(cargo llvm-cov show-env --sh)"
-          node scripts/ci/windows-coverage.mjs consume "${{ matrix.shard }}" "$RUNNER_TEMP/windows-workspace-archive" "$RUNNER_TEMP/windows-workspace-results"
+          if [ "$MESH_TALK_TEST_TIMING" != 1 ]; then
+            test "$NATIVE_PROFILE" = native
+            node scripts/ci/native-workspace.mjs windows "$RUNNER_TEMP/linux-metadata" "$RUNNER_TEMP/windows-workspace-results" "$RUNNER_TEMP/windows-workspace-archive" "${{ matrix.shard }}"
+          else
+            node scripts/ci/windows-coverage.mjs consume "${{ matrix.shard }}" "$RUNNER_TEMP/windows-workspace-archive" "$RUNNER_TEMP/windows-workspace-results"
+          fi
       - name: Preserve inventory, execution receipt and coverage
         id: results
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' && (always()) }}

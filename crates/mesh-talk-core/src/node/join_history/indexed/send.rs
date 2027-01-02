@@ -22,12 +22,6 @@ struct ReleasePlan {
     ready: bool,
 }
 impl IndexedView<'_> {
-    fn cached_send(&self, stamp: i64) -> Result<Option<bool>, LogError> {
-        self.checkpoints.profile().database().read(|c| {
-            self.checkpoints.check_source_on(c,&self.source)?;
-            c.query_row("SELECT ready FROM channel_history_send_scan WHERE job=?1 AND channel=?2 AND stamp=?3",params![self.source.job.as_slice(),self.source.channel.as_bytes().as_slice(),stamp],|r|r.get(0)).optional().map_err(Into::into)
-        })
-    }
     fn finish_send(&self, stamp: i64, ready: bool) -> Result<(), LogError> {
         self.checkpoints.profile().database().transaction(|c| {
             self.checkpoints.check_source_on(c,&self.source)?;
@@ -46,24 +40,21 @@ impl Node {
         let (source, selected) = {
             let mut work = self.join_history_work.lock().expect("history retry lock");
             let log = self.log.lock().expect("log lock");
-            let source = self
-                .channel_checkpoints
-                .source_binding(channel)?
-                .ok_or(LogError::StaleCursor)?;
-            let view = IndexedView::new(
-                &self.channel_checkpoints,
-                log.repository()?,
-                &self.identity,
-                source,
-            );
-            let stamp = self.channel_checkpoints.control_stamp(&source)?;
-            if let Some(ready) = view.cached_send(stamp)? {
+            let repository = log.repository()?;
+            let (source, stamp, ready) = self.channel_checkpoints.history_send_status(channel)?;
+            if let Some(ready) = ready {
                 return Ok(ReleasePlan {
                     source,
                     payload: None,
                     ready,
                 });
             }
+            let view = IndexedView::new(
+                &self.channel_checkpoints,
+                repository,
+                &self.identity,
+                source,
+            );
             if work
                 .send
                 .get(&channel)
@@ -301,7 +292,7 @@ impl Node {
         let Some(current) = projection.state.as_ref() else {
             return Ok((Vec::new(), more));
         };
-        if current.is_dissolved() || !self.channel_identity_is_current(current)? {
+        if current.is_dissolved() || !self.channel_identity_is_current_in(current, &projection) {
             return Ok((Vec::new(), more));
         }
         let plan = self.plan_join_history_release(channel, projection)?;

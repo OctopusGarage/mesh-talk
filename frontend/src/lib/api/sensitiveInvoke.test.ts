@@ -1,12 +1,22 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const invoke = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke,
+  Channel: class {
+    onmessage: (authorized: boolean) => void;
+    constructor(handler: () => void) {
+      this.onmessage = handler;
+    }
+  },
+}));
 import {
   invokeSensitive,
   registerSensitiveVerification,
 } from "./sensitiveInvoke";
 
+import { auth } from "./auth";
+import { chat } from "./chat";
 import { linkedInput } from "./calls";
 
 const required = {
@@ -141,4 +151,111 @@ it("preserves the host capture generation across local password verification", a
     ["authorize_linked_input", args],
     ["authorize_linked_input", { ...args, password: "local-only" }],
   ]);
+});
+
+it("binds a new receipt channel to the verified retry without cloning the callback", async () => {
+  const consumed = vi.fn();
+  unregister = registerSensitiveVerification(async () => ({
+    password: "secret",
+    current: () => true,
+  }));
+  invoke.mockRejectedValueOnce(required).mockResolvedValueOnce("invitation");
+  await invokeSensitive("start_linking", { syncAll: false }, consumed);
+  const [initial, retry] = invoke.mock.calls.map(([, args]) => args);
+  expect(initial).not.toHaveProperty("password");
+  expect(retry).toMatchObject({ syncAll: false, password: "secret" });
+  expect(initial.onInvitationEnd).not.toBe(retry.onInvitationEnd);
+  expect(consumed).not.toHaveBeenCalled();
+  retry.onInvitationEnd.onmessage(true);
+  expect(consumed).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])(
+  "answers the verified preparation request once (ready %s)",
+  async (ready) => {
+    const failure = new Error("snapshot unavailable");
+    const prepare = vi.fn(async () => {
+      if (!ready) throw failure;
+    });
+    unregister = registerSensitiveVerification(async () => ({
+      password: "local",
+      current: () => true,
+    }));
+    invoke
+      .mockRejectedValueOnce(required)
+      .mockImplementationOnce(async (_, args) => {
+        await invoke.mock.calls[0][1].onPrepare.onmessage(1);
+        expect(prepare).not.toHaveBeenCalled();
+        await args.onPrepare.onmessage(2);
+        if (!ready) throw new Error("host refused");
+        return "issued";
+      })
+      .mockResolvedValueOnce(true);
+    const result = invokeSensitive(
+      "start_linking",
+      { syncAll: true },
+      vi.fn(),
+      prepare,
+    );
+    if (ready) await expect(result).resolves.toBe("issued");
+    else await expect(result).rejects.toBe(failure);
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(invoke).toHaveBeenCalledTimes(3);
+    expect(invoke).toHaveBeenLastCalledWith("finish_linking_preparation", {
+      request: 2,
+      ready,
+    });
+  },
+);
+
+it("keeps enrollment reminders scoped to the login and preserves withdrawal results", async () => {
+  invoke
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(undefined);
+  await expect(auth.enrollmentRegistrationNotice("owner", false)).resolves.toBe(
+    true,
+  );
+  await expect(chat.stopLinking()).resolves.toBe(false);
+  await expect(chat.stopLinking()).resolves.toBeUndefined();
+  expect(invoke.mock.calls).toEqual([
+    ["enrollment_registration_notice", { owner: "owner", dismiss: false }],
+    ["stop_linking"],
+    ["stop_linking"],
+  ]);
+});
+
+it("propagates a lost preparation acknowledgement to the issuer", async () => {
+  const failure = new Error("acknowledgement failed");
+  invoke
+    .mockImplementationOnce(async (_, args) => {
+      await args.onPrepare.onmessage(1);
+      throw new Error("host closed");
+    })
+    .mockRejectedValueOnce(failure);
+  await expect(chat.startLinking(true, vi.fn(), async () => {})).rejects.toBe(
+    failure,
+  );
+  expect(invoke).toHaveBeenLastCalledWith("finish_linking_preparation", {
+    request: 1,
+    ready: true,
+  });
+});
+
+it("never acknowledges a snapshot that finished after its pairing request closed", async () => {
+  let release!: () => void;
+  const snapshot = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let pending!: Promise<void>;
+  invoke.mockImplementationOnce(async (_, args) => {
+    pending = args.onPrepare.onmessage(2);
+    throw new Error("retired");
+  });
+  await expect(
+    chat.startLinking(true, vi.fn(), () => snapshot),
+  ).rejects.toThrow("retired");
+  release();
+  await pending;
+  expect(invoke).toHaveBeenCalledOnce();
 });

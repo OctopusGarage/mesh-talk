@@ -147,13 +147,16 @@
     },
     {
       "id": "desktop-nearby-posts",
-      "paths": ["src-tauri/src/chat_commands/nearby.rs"],
+      "paths": ["src-tauri/src/chat_commands/nearby.rs", "src-tauri/src/chat_commands/nearby/", "src-tauri/src/runtime_bootstrap.rs"],
       "rust": [
         {
           "package": "mesh-talk",
           "filters": [
             "registered_moments_are_private_and_owner_scoped",
             "registered_nearby_posts_keep_local_edits_owner_scoped",
+            "packaged_forum_acceptance_requires_an_explicit_development_build",
+            "registered_discussion_binds_view_consent_and_exact_write_intents",
+            "selective_desktop_payloads_require_exact_choices_and_lossless_versions",
             "replacing_or_closing_a_board_cancels_only_its_readers"
           ]
         }
@@ -162,6 +165,14 @@
         "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
         "guide": "docs/architecture/communication-channels.md#nearby-posts",
         "invariants": [
+          {
+            "name": "Require explicit opt-in for packaged development discussions and exclude published builds. Bind selective discussion reads, manual turns and changes to the unlocked board. Reject vote commands and stale choices. Preserve exact retries and local Stop after closure.",
+            "reference": "docs/architecture/forum-selective-relay.md#desktop-relay-controls"
+          },
+          {
+            "name": "Only a live board may submit a reviewed reader ticket. Saving and selecting the revision commit together. Stop remains available from private saves after cache eviction.",
+            "reference": "docs/architecture/communication-channels.md#optional-redistribution"
+          },
           {
             "name": "A device may serve a synchronized original only while hosting and its network scope permit it. Private reading markers and saved drafts stay local.",
             "reference": "docs/architecture/communication-channels.md#nearby-posts"
@@ -606,6 +617,7 @@
     {
       "id": "desktop-private-device-hostnames",
       "paths": [
+        "src-tauri/src/runtime_bootstrap/device_info.rs",
         "src-tauri/src/runtime_bootstrap/publication.rs",
         "src-tauri/src/runtime_bootstrap.rs",
         "src-tauri/src/chat_commands/sync.rs",
@@ -617,6 +629,7 @@
         {
           "package": "mesh-talk",
           "filters": [
+            "runtime_bootstrap::device_info::tests::",
             "chat_commands::sync::tests::sync_commands_read_and_update_the_managed_node",
             "owner_commands::tests::registered_commands_queued_behind_lifecycle_lock_reject_same_owner_new_generation",
             "owner_commands::tests::registered_account_controls_reject_generic_writes_and_removals"
@@ -625,7 +638,7 @@
       ],
       "consumers": ["frontend-private-device-hostnames"],
       "capability": {
-        "summary": "Display OS hostnames only within the same account through encrypted certified-sibling device synchronization.",
+        "summary": "Show device names, systems and client builds from the private account directory. Keep presence, phone access and remote control independent of display metadata.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
           {
@@ -941,11 +954,15 @@
     },
     {
       "id": "desktop-search",
-      "paths": ["src-tauri/src/owner_commands/search.rs"],
+      "paths": [
+        "src-tauri/src/owner_commands/search.rs",
+        "src-tauri/src/owner_commands/search/follow_ups.rs"
+      ],
       "rust": [
         {
           "package": "mesh-talk",
           "filters": [
+            "follow_ups",
             "owner_commands::tests::registered_search_recent_and_exact_context_shapes",
             "owner_commands::tests::registered_search_validates_inputs_and_explicit_owner",
             "owner_commands::tests::registered_search_caps_hits_and_context_serialized_bytes",
@@ -955,11 +972,15 @@
         }
       ],
       "frontend": ["src/lib/api.test.ts"],
-      "consumers": ["desktop-session", "frontend-chat", "frontend-owner"],
+      "consumers": ["desktop-session", "frontend-chat", "frontend-owner", "frontend-follow-ups"],
       "capability": {
         "summary": "Serve exact owner-scoped recent search and bounded read-only message context with validated reference namespaces and explicit coverage.",
         "guide": "docs/ARCHITECTURE.md#recent-search-references",
         "invariants": [
+          {
+            "name": "Local follow-ups persist only distinct exact references and check source access before preview or capture.",
+            "reference": "docs/ARCHITECTURE.md#recent-search-references"
+          },
           {
             "name": "Queued or replaced owners and locked apps cannot publish search or context; malformed references never select an approximate message",
             "reference": "docs/ARCHITECTURE.md#recent-search-references"
@@ -1135,7 +1156,7 @@
             "reference": "docs/help/topics/first-run.md#keep-access-to-your-account"
           },
           {
-            "name": "Signed account nicknames project into persisted desktop and frontend state only for the current installed session; old completed markers without a signed card repair the already-bound profile, while a pending adoption never publishes its unrelated previous local nickname across restart",
+            "name": "Signed account nicknames project into persisted desktop and frontend state only for the current installed session. Only a periodic repair with aligned runtime and session names may skip the unchanged profile body. A racing commit remains pending for full verification. Old completed markers without a signed card repair the already-bound profile, while a pending adoption never publishes its unrelated previous local nickname across restart",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
@@ -1533,6 +1554,7 @@
             "tray::",
             "window_geometry::",
             "window_visibility::tests::",
+            "runtime_bootstrap::tests::roster_watch_",
             "desktop_exit::tests::",
             "exit_waits_for_profile_work_and_fences_subsequent_installation",
             "app_lock::tests::locked_commands_allow_only_unlock_and_preferences"
@@ -1621,7 +1643,10 @@
     {
       "id": "desktop-updates",
       "consumers": ["frontend-updates"],
+      "node": ["scripts/diagnostics/permission-signing.test.mjs"],
       "paths": [
+        "src-tauri/macos/PermissionSigning.m",
+        "scripts/diagnostics/permission-signing.test.mjs",
         "src-tauri/src/updates.rs",
         ".github/release-notes.md",
         "src-tauri/src/updates/",
@@ -1646,6 +1671,10 @@
         "summary": "Discover explicit update channels and verify device-matching downloads, with version-bound signed native installation and restart when supported.",
         "guide": "docs/updates.md",
         "invariants": [
+          {
+            "name": "Local signing pins the running Mac certificate. Verify original signed bytes and full version, allow only expected code, preserve entitlements and mutual designated requirements, and atomically swap only after validation. A missing identity never triggers an ad hoc fallback. A cached original executable still requires the signed base digest.",
+            "reference": "docs/updates.md#local-macos-signing"
+          },
           {
             "name": "Stable is the default and rejects drafts and all prereleases. Nightly accepts only published canonical Nightly identities or Stable; use standard SemVer ordering for BASE-dev, BASE-nightly.RUN.ATTEMPT and tagged BASE, preserving OS/architecture and never silently downgrading.",
             "reference": "docs/updates.md"
@@ -1923,11 +1952,18 @@
             "runtime_bootstrap::tests::",
             "app_lock::tests::",
             "recovery::tests::",
-            "device_enrollment::tests::"
+            "device_enrollment::tests::",
+            "invitation_channel_distinguishes_authorization_from_invalidation",
+            "invitation_preparation_is_scoped_single_use_and_fails_closed"
           ]
         }
       ],
-      "frontend": ["src/features/chat/LinkDeviceDialog.test.ts"],
+      "frontend": [
+        "src/features/chat/LinkDeviceDialog.test.ts",
+        "src/features/auth/DeviceEnrollmentDialog.test.ts",
+        "src/features/chat/LocalSessionActions.test.ts",
+        "src/store/auth.test.ts"
+      ],
       "consumers": [
         "desktop-session",
         "desktop-app-lock",
@@ -1938,6 +1974,10 @@
         "summary": "Apply unified account login credentials only to the exact live desktop session and preserve private storage keys.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
+          {
+            "name": "After verification, wait for a single WebView-scoped preparation reply before desktop issuance. Forward one authorization bit only to the originating invitation channel. Dropped invitations invalidate the code without reporting success. Withdrawal reports whether the host removed the pending invitation.",
+            "reference": "docs/architecture/event-driven-design.md#event-catalog-and-registration"
+          },
           {
             "name": "Explicit source selection shares account login name and password; nickname remains a separate public account profile field",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
@@ -1951,7 +1991,7 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "Signed-out enrollment creates only a device identity until source proof validates; shared credentials and the verified account profile publish together through the recovery journal with login namespace and generation guards",
+            "name": "Signed-out enrollment creates only a device identity until source proof validates; shared credentials and the verified account profile publish together through the recovery journal with login namespace and generation guards. A rescan retires source tickets immediately, including on failure. Commit verifies the selected ticket and retires enrollment even if sign-in fails. A unique returning profile consumes a verified code and authenticates the encrypted local binding and account keystore without publishing a new user. Preserve device identity, second-factor enforcement and sync choices. An unconfirmed registration reminder survives factor cancellation, expiry and ordinary sign-in until confirmation or owner dismissal. Recheck under the namespace lock. Cancellation acknowledges only removal of the matching unpublished ticket. Only a confirmed name collision without a matching account reports a local login conflict.",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
@@ -2008,6 +2048,10 @@
           {
             "name": "Native reception observation parks on the existing change signal when idle. Incomplete eight-receipt pages continue from their own cursor at the one-second limit without requiring new traffic.",
             "reference": "docs/performance-requirements.md#design-and-review-rules"
+          },
+          {
+            "name": "Scoped roster hints stay in the host while the main window is hidden, including an in-flight batch. Activation reads current state and durable wakes remain independent.",
+            "reference": "docs/architecture/scheduled-work.md#desktop-identity-recovery"
           },
           {
             "name": "ACK-qualified fixed invalidation domains preserve newer pending changes; committed receipt-only wakes do not create global state, roster-only hints avoid unrelated payload reloads and legacy consumers retain full repair.",

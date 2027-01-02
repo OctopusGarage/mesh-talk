@@ -25,9 +25,55 @@ struct Readers {
     expected_authors: VecDeque<String>,
 }
 
+type StreamPeer = ([u8; 32], [u8; 32]);
+const MAX_SCAN_POSITIONS: usize = 1024;
+
+// Evict before inserting so the first overflow cannot double the deque's
+// backing allocation for the rest of the session.
+fn remember_scan<T>(scans: &mut VecDeque<(StreamPeer, T)>, key: StreamPeer, scan: T) {
+    scans.retain(|(k, _)| *k != key);
+    if scans.len() == MAX_SCAN_POSITIONS {
+        scans.pop_back();
+    }
+    scans.push_front((key, scan));
+}
+
+#[derive(Clone, Copy, Default)]
+pub(in crate::node) struct RelayScan {
+    pub epoch: u64,
+    pub privacy: u64,
+    pub network: u64,
+    pub kind: mesh_talk_protocol::forum::discussion::selective::relay::Kind,
+    pub after: Option<[u8; 32]>,
+    // Hints for this scan only. Neither is evidence of peer possession.
+    pub dense: bool,
+    pub saw_removal: bool,
+    pub finished: Option<[u8; 16]>,
+}
+
+/// Disposable scheduling only. An interrupted sweep can always restart
+/// from the first actor and the receiver's durable, verified prefixes.
+#[derive(Clone, Copy, Default)]
+pub(super) struct ActorScan {
+    pub after: Option<[u8; 32]>,
+    pub revisit: bool,
+    pub finished: Option<[u8; 16]>,
+}
+
+#[cfg(test)]
+pub(super) type ObservedDiscussionTurn = (Option<super::DiscussionTurn>, bool);
+
 pub(super) struct ForumCatalog {
+    actor_scans: Mutex<VecDeque<(StreamPeer, ActorScan)>>,
+    relay_scans: Mutex<VecDeque<(StreamPeer, RelayScan)>>,
     generation: AtomicU64,
     sharing_epoch: AtomicU64,
+    pub(super) discussion_epoch: AtomicU64,
+    pub(super) discussion_changed: Notify,
+    #[cfg(test)]
+    pub(super) discussion_turns:
+        std::sync::OnceLock<tokio::sync::mpsc::Sender<ObservedDiscussionTurn>>,
+    pub(super) authorization: std::sync::OnceLock<Option<tokio::sync::watch::Receiver<()>>>,
     readers: Mutex<Readers>,
     changed: Notify,
     hints: broadcast::Sender<String>,
@@ -36,8 +82,15 @@ pub(super) struct ForumCatalog {
 impl Default for ForumCatalog {
     fn default() -> Self {
         Self {
+            actor_scans: Mutex::default(),
+            relay_scans: Mutex::default(),
             generation: AtomicU64::new(0),
             sharing_epoch: AtomicU64::new(0),
+            discussion_epoch: AtomicU64::new(0),
+            discussion_changed: Notify::new(),
+            #[cfg(test)]
+            discussion_turns: Default::default(),
+            authorization: Default::default(),
             readers: Mutex::default(),
             changed: Notify::new(),
             hints: broadcast::channel(MAX_PEERS).0,
@@ -46,6 +99,34 @@ impl Default for ForumCatalog {
 }
 
 impl ForumCatalog {
+    pub(super) fn relay_scan(&self, key: StreamPeer) -> Option<RelayScan> {
+        self.relay_scans
+            .lock()
+            .expect("relay scans")
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| *v)
+    }
+
+    pub(super) fn advance_relay(&self, key: StreamPeer, scan: RelayScan) {
+        let mut scans = self.relay_scans.lock().expect("relay scans");
+        remember_scan(&mut scans, key, scan);
+    }
+
+    pub(super) fn actor_scan(&self, key: StreamPeer) -> ActorScan {
+        self.actor_scans
+            .lock()
+            .expect("discussion scans")
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| *v)
+            .unwrap_or_default()
+    }
+    pub(super) fn advance_actors(&self, key: StreamPeer, scan: ActorScan) {
+        let mut scans = self.actor_scans.lock().expect("discussion scans");
+        remember_scan(&mut scans, key, scan);
+    }
+
     pub(super) fn sharing_epoch(&self) -> u64 {
         self.sharing_epoch.load(Ordering::Acquire)
     }
@@ -188,5 +269,48 @@ impl Node {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selective_scan_churn_evicts_without_growing_or_losing_recent_progress() {
+        let catalog = ForumCatalog::default();
+        let key = |i: usize| {
+            let mut device = [0u8; 32];
+            device[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            (device, [9; 32])
+        };
+        let capacity = || catalog.relay_scans.lock().unwrap().capacity();
+        assert_eq!(capacity(), 0);
+        for i in 0..MAX_SCAN_POSITIONS {
+            catalog.advance_relay(key(i), RelayScan::default());
+        }
+        let slots = capacity();
+        for i in MAX_SCAN_POSITIONS..(3 * MAX_SCAN_POSITIONS) {
+            catalog.advance_relay(
+                key(0),
+                RelayScan {
+                    epoch: i as u64,
+                    ..Default::default()
+                },
+            );
+            catalog.advance_relay(key(i), RelayScan::default());
+        }
+        assert_eq!(
+            catalog.relay_scans.lock().unwrap().len(),
+            MAX_SCAN_POSITIONS
+        );
+        assert!(catalog.relay_scan(key(1)).is_none());
+        assert_eq!(
+            catalog.relay_scan(key(0)).unwrap().epoch,
+            (3 * MAX_SCAN_POSITIONS - 1) as u64
+        );
+        assert_eq!(capacity(), slots);
+        let bytes = slots * size_of::<(StreamPeer, RelayScan)>();
+        println!("forum_r5 phase=positions slots={slots} capacity_bytes={bytes}");
     }
 }

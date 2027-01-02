@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { chat } from "@/lib/api/chat";
 import {
   RECOVERY_REFRESH_MS,
+  isRefreshVisible,
+  subscribeRefreshActivation,
   scheduleRefreshDeadline,
 } from "@/lib/recoveryRefresh";
 import { useChat, type ChatMessage } from "@/store/chat";
@@ -14,8 +16,15 @@ import { useSettings } from "@/store/settings";
 // settlement releases a slot. Rows leaving the viewport withdraw queued work.
 const waiting = new Set<() => Promise<void>>();
 let running = 0;
+let stopResume: (() => void) | undefined;
 function drain() {
+  // A row can stay intersecting when the WebView is hidden or minimized.
+  // Only a queue with an available slot needs a shared activation listener.
   while (running < 2 && waiting.size) {
+    if (!isRefreshVisible()) {
+      stopResume ??= subscribeRefreshActivation(drain, { background: false });
+      return;
+    }
     const read = waiting.values().next().value!;
     waiting.delete(read);
     running++;
@@ -24,6 +33,8 @@ function drain() {
       drain();
     });
   }
+  stopResume?.();
+  stopResume = undefined;
 }
 
 /** One visible sidebar excerpt, never a transcript or a read receipt. */
@@ -88,7 +99,7 @@ export function useContactPreview(
     drain();
     return () => {
       live = false;
-      waiting.delete(read);
+      if (waiting.delete(read) && !waiting.size) drain();
     };
   }, [scope, owner, account, runtime, visible, ledger, deleted]);
   const message = result?.scope === scope ? result.message : undefined;

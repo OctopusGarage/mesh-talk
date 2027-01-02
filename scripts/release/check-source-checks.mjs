@@ -12,7 +12,7 @@ export function pendingSourceChecks(
   checks,
   openAlerts,
   { repo, sha, runs, branch = "main" } = {},
-  { allowUnsuccessful = false } = {},
+  { allowUnsuccessful = false, expiredBefore } = {},
 ) {
   assert.ok(Array.isArray(openAlerts) && openAlerts.length === 0, "main has unresolved code scanning alerts");
   assert.match(repo ?? "", /^[\w.-]+\/[\w.-]+$/, "source repository is required");
@@ -41,6 +41,12 @@ export function pendingSourceChecks(
       && Number.isSafeInteger(latest.check_suite_id) && latest.check_suite_id > 0, "invalid source workflow identity");
     if (latest.conclusion !== "success") {
       if (allowUnsuccessful) {
+        // An old terminal push has already had a full window for recovery.
+        // A newer pending attempt above still gets its normal opportunity.
+        const updated = Date.parse(latest.updated_at);
+        if (Number.isFinite(updated) && updated <= expiredBefore) {
+          throw new Error(`Required source workflow ${path} ended with ${latest.conclusion} before the recovery window (run ${latest.id}, attempt ${latest.run_attempt})`);
+        }
         pending.push(...names);
         continue;
       }
@@ -68,10 +74,13 @@ export function requireSourceChecks(checks, openAlerts, provenance) {
 
 // Only Nightly preflight waits. Final publication and Stable callers remain strict.
 export async function waitForSourceChecks(readState, { timeoutMs = 4 * 60 * 60 * 1000, intervalMs = 60_000, now = Date.now, sleep: pause = sleep, log = console.log } = {}) {
-  const deadline = now() + timeoutMs;
+  const started = now();
+  const deadline = started + timeoutMs;
   for (;;) {
     const state = await readState();
-    const pending = pendingSourceChecks(state.checks, state.openAlerts, state, { allowUnsuccessful: true });
+    const pending = pendingSourceChecks(state.checks, state.openAlerts, state, {
+      allowUnsuccessful: true, expiredBefore: started - timeoutMs,
+    });
     if (pending.length === 0) return;
     const remaining = deadline - now();
     assert.ok(remaining > 0, `Timed out waiting for required source checks: ${pending.join(", ")}`);

@@ -14,6 +14,101 @@ impl RetirementProgress {
     }
 }
 impl EventRepository {
+    /// Remove one independent relay envelope while keeping the other heads
+    /// available. Never use this for a participant log or a graph with edges.
+    /// The caller owns the transaction, oldest selection and relay indexes.
+    pub(crate) fn evict_relay_head_on(
+        &self,
+        c: &Connection,
+        scope: &ConversationId,
+        id: &EventId,
+    ) -> Result<RetirementProgress, LogError> {
+        self.require_retirement_connection_on(c)?;
+        if self.domain != crate::storage::profile::context::RELAY_EVENTS {
+            return Err(LogError::StaleCursor);
+        }
+        let domain = self.domain.0.as_slice();
+        let conv = scope.as_bytes().as_slice();
+        let key = id.as_bytes().as_slice();
+        let h = self
+            .header_on(c, id)?
+            .ok_or_else(|| corrupt("missing relay head"))?;
+        let charge = self
+            .conversation_charge_on(c, scope)?
+            .ok_or_else(|| corrupt("missing relay scope"))?;
+        if charge.retiring
+            || charge.count < 2
+            || h.kind != EventKind::Message
+            || h.conversation != *scope
+            || h.parent_count != 0
+            || h.stored_bytes != h.encoded_bytes
+            || c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM retained_event_parents WHERE domain=?1 AND parent=?2)
+                OR EXISTS(SELECT 1 FROM retained_event_parents WHERE domain=?1 AND child=?2)",
+                params![domain, key],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Err(corrupt("not an independent relay head"));
+        }
+        let total = self.domain_charge_on(c)?;
+        let cost = estimated_cost(h.ciphertext_bytes, 0)? as u64;
+        let source = c.query_row(
+            "SELECT source_revision FROM event_domains WHERE domain=?1",
+            [domain],
+            |row| row.get(0),
+        )?;
+        let author = h.author.ed25519_pub();
+        let author = author.as_slice();
+        if c.execute(
+            "DELETE FROM event_heads WHERE domain=?1 AND conversation=?2 AND id=?3",
+            params![domain, conv, key],
+        )? != 1
+            || c.execute(
+                "DELETE FROM retained_events WHERE domain=?1 AND id=?2",
+                params![domain, key],
+            )? != 1
+        {
+            return Err(corrupt("relay head changed"));
+        }
+        // Both maxima are index seeks. An opaque envelope's sequence is
+        // random and a quiet message can have a different Lamport value.
+        let seq: Option<Vec<u8>> = c.query_row(
+            "SELECT MAX(seq) FROM retained_events WHERE domain=?1 AND conversation=?2 AND author=?3",
+            params![domain,conv,author], |r| r.get(0))?;
+        if let Some(seq) = seq {
+            c.execute("UPDATE event_author_max SET max_seq=?4 WHERE domain=?1 AND conversation=?2 AND author=?3",
+                params![domain,conv,author,seq])?;
+        } else {
+            c.execute(
+                "DELETE FROM event_author_max WHERE domain=?1 AND conversation=?2 AND author=?3",
+                params![domain, conv, author],
+            )?;
+        }
+        c.execute("UPDATE event_conversations SET revision=?3,destructive_epoch=?4,event_count=?5,
+            stored_bytes=?6,estimated_bytes=?7,fingerprint_revision=NULL,fingerprint=NULL,
+            max_lamport=(SELECT MAX(lamport) FROM retained_events WHERE domain=?1 AND conversation=?2)
+            WHERE domain=?1 AND conversation=?2",
+            params![domain,conv,advance(charge.revision)?,advance(charge.destructive_epoch)?,
+                minus(charge.count,1)?,minus(charge.stored_bytes,h.stored_bytes as u64)?,
+                minus(charge.estimated_bytes,cost)?])?;
+        c.execute("UPDATE event_domains SET source_revision=?2,event_count=?3,estimated_bytes=?4 WHERE domain=?1",
+            params![domain,advance(source)?,minus(total.event_count,1)?,minus(total.estimated_bytes,cost)?])?;
+        self.invalidate_retired_views_on(c, scope)?;
+        let work_bytes = h.stored_bytes + AUX_BYTES + VERTEX_BYTES;
+        Ok(RetirementProgress {
+            complete: true,
+            auxiliary: 1,
+            vertices: 1,
+            deleted_vertices: 1,
+            deleted_auxiliary: 1,
+            work_bytes,
+            reclaimed_estimate: cost,
+            deleted_body_bytes: h.stored_bytes as u64,
+            ..Default::default()
+        })
+    }
+
     /// Caller owns one short transaction and its commit timing. Checkpoints and
     /// mutations roll back together. Fixed authority probes are O(1) per unit.
     pub(crate) fn reclaim_retirement_on(

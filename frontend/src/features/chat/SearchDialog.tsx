@@ -1,3 +1,4 @@
+import type { PeerInfo } from "@/lib/types";
 import { formatShortcut } from "@/lib/screenshotShortcuts";
 import { isFindShortcut, looksLikeMac } from "@/lib/platform";
 import { preserveNewerFocusOnClose } from "@/components/ui/focus-restoration";
@@ -37,6 +38,8 @@ import { useContactPolicy } from "@/store/contactPolicy";
 import { visibleSearchHits } from "@/lib/contactVisibility";
 import { rosterProjection } from "@/lib/rosterProjection";
 
+const NO_PEERS: PeerInfo[] = [];
+
 function searchTarget(
   hit: ReferencedSearchHit,
   roster: ReturnType<typeof rosterProjection>,
@@ -49,7 +52,8 @@ function searchTarget(
 export function SearchDialog() {
   const { t } = useTranslation();
   const open = useChat((s) => s.open);
-  const peers = useChat((s) => s.peers);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const peers = useChat((s) => (dialogOpen ? s.peers : NO_PEERS));
   const channels = useChat((s) => s.channels);
   const roster = useMemo(() => rosterProjection(peers), [peers]);
   const ready = useChat((s) => s.ready);
@@ -57,7 +61,6 @@ export function SearchDialog() {
   const identityEpoch = useChat((s) => s.identityEpoch);
   const owner = useAuth((s) => s.user?.id);
   const generation = useAuth((s) => s.generation);
-  const [dialogOpen, setDialogOpen] = useState(false);
   const [query, setQuery] = useState("");
   const returnTo = useRef<HTMLElement | null>(null);
   const mac = looksLikeMac();
@@ -100,6 +103,8 @@ export function SearchDialog() {
     () => dialogOpen,
   );
   const liveResults = useMemo(() => {
+    // Exit can still render the portal after the roster subscription ends.
+    if (!dialogOpen) return [];
     const visible = new Set(channels?.map((c) => c.channel_id));
     return results.filter(
       (hit, i) =>
@@ -108,7 +113,7 @@ export function SearchDialog() {
           !isTemporaryId(hit.reference.target) ||
           visible.has(hit.reference.target)),
     );
-  }, [results, deadlines, clock, channels]);
+  }, [dialogOpen, results, deadlines, clock, channels]);
   const contacts = useContactPolicy((s) => s.contacts);
   const policyLoaded = useContactPolicy((s) => s.loaded);
   const isConcealed = useConcealmentLookup();

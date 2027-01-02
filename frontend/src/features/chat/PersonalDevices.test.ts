@@ -10,7 +10,11 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLanguage } from "@/lib/i18n";
-import { chat, type DeviceSyncStatus } from "@/lib/api/chat";
+import {
+  chat,
+  type DeviceDirectory,
+  type DeviceSyncStatus,
+} from "@/lib/api/chat";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import { usePresence } from "@/store/presence";
@@ -42,6 +46,29 @@ vi.mock("./SettingsDialog", () => ({
 vi.mock("./LinkDeviceDialog", () => ({
   LinkDeviceDialog: () => createElement("button", null, "Link a device"),
 }));
+const directory = (names: Record<string, string> = {}): DeviceDirectory => ({
+  names,
+  info: {},
+  phones: [],
+  revoked: [],
+});
+async function detail(panel: HTMLElement, id: string) {
+  const row = panel.querySelector<HTMLButtonElement>(
+    `button[data-device-id="${id}"]`,
+  );
+  expect(row).toBeTruthy();
+  await act(async () => row!.click());
+  return panel.querySelector<HTMLElement>('[data-testid="device-details"]')!;
+}
+async function back(panel: HTMLElement) {
+  await act(async () =>
+    panel
+      .querySelector<HTMLButtonElement>(
+        '[data-testid="device-details"] button',
+      )!
+      .click(),
+  );
+}
 let host: HTMLDivElement;
 let root: Root;
 const status = (
@@ -74,7 +101,7 @@ beforeEach(() => {
     deviceHistory: undefined,
   });
   vi.spyOn(chat, "getDeviceSyncStatus").mockResolvedValue([]);
-  vi.spyOn(chat, "getDeviceHostnames").mockResolvedValue({});
+  vi.spyOn(chat, "getDeviceDirectory").mockResolvedValue(directory());
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -152,7 +179,8 @@ it("shows offline certified devices and uses device presence independently of sy
   await render();
   const panel = await open();
   expect(panel.textContent).toContain("Laptop");
-  expect(panel.textContent).toContain("old-device");
+  expect(panel.textContent).not.toContain("old-device");
+  expect(panel.querySelector('[data-device-id="old-device"]')).not.toBeNull();
   expect(panel.textContent).not.toContain("Other person");
   expect(
     panel.querySelector('[data-device-id="online-device"]')?.textContent,
@@ -185,6 +213,20 @@ it("shows offline certified devices and uses device presence independently of sy
         callsEnabled: true,
       }),
     );
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {},
+    });
+    await detail(panel, "online-device");
+    expect(panel.textContent).toContain(
+      "Screen capture is unavailable on this device.",
+    );
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getDisplayMedia: picker },
+    });
+    await act(async () => useSettings.setState({ callsEnabled: false }));
+    await act(async () => useSettings.setState({ callsEnabled: true }));
     const buttons = [...panel.querySelectorAll("button")].filter(
       (b) => b.textContent === "Prepare to share",
     );
@@ -204,14 +246,34 @@ it("shows offline certified devices and uses device presence independently of sy
     expect(picker).not.toHaveBeenCalled();
     await act(async () => useSettings.setState({ callsEnabled: false }));
     expect(document.body.textContent).toContain("Session ended");
+    expect(document.body.textContent).toContain(
+      "Calls are off on this computer",
+    );
     await act(async () => useSettings.setState({ callsEnabled: true }));
     expect(document.body.textContent).toContain("Session ended");
+    expect(document.body.textContent).not.toContain(
+      "Calls are off on this computer",
+    );
+    expect(picker).not.toHaveBeenCalled();
   } finally {
     await act(async () => useSettings.setState(original));
     if (previous) Object.defineProperty(navigator, "mediaDevices", previous);
     else Reflect.deleteProperty(navigator, "mediaDevices");
   }
 });
+it("does not present sync status as a computer when the grant inventory is unavailable", async () => {
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([
+    status("unknown-link", "disabled"),
+  ]);
+  vi.mocked(chat.getDeviceDirectory).mockRejectedValue(
+    new Error("unavailable"),
+  );
+  await render();
+  const panel = await open();
+  expect(panel.querySelector('[data-device-id="unknown-link"]')).toBeNull();
+  expect(panel.textContent).toContain("Could not load linked devices");
+});
+
 it("reports roster errors without claiming there are no other linked devices", async () => {
   vi.mocked(chat.getDeviceSyncStatus).mockRejectedValue(
     new Error("unavailable"),
@@ -234,6 +296,7 @@ it("retires a pending roster request when the account changes", async () => {
   );
   await act(async () => resolve([status("previous-owner-device")]));
   const panel = await open();
+  await detail(panel, "new-device");
   expect(panel.textContent).toContain("new-device");
   expect(panel.textContent).not.toContain("previous-owner-device");
 });
@@ -258,11 +321,13 @@ it("scopes linked-device status reads to the originating desktop owner", async (
 
 it("shows private hostnames for this device and offline linked devices", async () => {
   vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([status("old-device")]);
-  vi.mocked(chat.getDeviceHostnames).mockResolvedValue({
-    "this-device": "Kingson-MacBook",
-    "old-device": "Office-PC",
-    "unrelated-device": "Private-other-host",
-  });
+  vi.mocked(chat.getDeviceDirectory).mockResolvedValue(
+    directory({
+      "this-device": "Kingson-MacBook",
+      "old-device": "Office-PC",
+      "unrelated-device": "Private-other-host",
+    }),
+  );
   await render();
   const panel = await open();
   expect(
@@ -275,12 +340,12 @@ it("shows private hostnames for this device and offline linked devices", async (
     panel.querySelector('[data-device-id="old-device"]')?.textContent,
   ).toContain("Office-PC");
   expect(panel.textContent).not.toContain("Private-other-host");
-  expect(chat.getDeviceHostnames).toHaveBeenCalledWith("owner", "our-account");
+  expect(chat.getDeviceDirectory).toHaveBeenCalledWith("owner", "our-account");
 });
 
 it("discards a pending private hostname read after account replacement", async () => {
-  let resolve!: (value: Record<string, string>) => void;
-  vi.mocked(chat.getDeviceHostnames).mockReturnValueOnce(
+  let resolve!: (value: DeviceDirectory) => void;
+  vi.mocked(chat.getDeviceDirectory).mockReturnValueOnce(
     new Promise((done) => {
       resolve = done;
     }),
@@ -290,7 +355,7 @@ it("discards a pending private hostname read after account replacement", async (
     useChat.setState({ myAccountId: "new-account", myId: "new-device" }),
   );
   await act(async () =>
-    resolve({ "new-device": "Previous-account-private-host" }),
+    resolve(directory({ "new-device": "Previous-account-private-host" })),
   );
   const panel = await open();
   expect(panel.textContent).not.toContain("Previous-account-private-host");
@@ -302,7 +367,7 @@ it("pure sync status refreshes device status without rereading hostnames", async
   await render();
   await open();
   const statuses = vi.mocked(chat.getDeviceSyncStatus).mock.calls.length;
-  const names = vi.mocked(chat.getDeviceHostnames).mock.calls.length;
+  const names = vi.mocked(chat.getDeviceDirectory).mock.calls.length;
   await act(async () =>
     notifySyncInvalidation({
       owner: "owner",
@@ -311,7 +376,7 @@ it("pure sync status refreshes device status without rereading hostnames", async
     }),
   );
   expect(chat.getDeviceSyncStatus).toHaveBeenCalledTimes(statuses + 1);
-  expect(chat.getDeviceHostnames).toHaveBeenCalledTimes(names);
+  expect(chat.getDeviceDirectory).toHaveBeenCalledTimes(names);
   await act(async () =>
     notifySyncInvalidation({
       owner: "other",
@@ -325,7 +390,7 @@ it("pure sync status refreshes device status without rereading hostnames", async
       notifySyncInvalidation({ owner: "owner", kind: "state", scope }),
     );
   }
-  expect(chat.getDeviceHostnames).toHaveBeenCalledTimes(names + 2);
+  expect(chat.getDeviceDirectory).toHaveBeenCalledTimes(names + 2);
   expect(chat.getDeviceSyncStatus).toHaveBeenCalledTimes(statuses + 2);
 });
 
@@ -336,6 +401,7 @@ it("loads this device safety number only on demand", async () => {
   await render();
   const panel = await open();
   expect(safety).not.toHaveBeenCalled();
+  await detail(panel, "this-device");
   const trigger = Array.from(panel.querySelectorAll("button")).find(
     (b) => b.textContent === "View my safety number",
   );
@@ -354,6 +420,7 @@ it("can retry a failed safety-number read by reopening the disclosure", async ()
     .mockResolvedValueOnce({ grouped: "recovered", words: ["amber"] });
   await render();
   const panel = await open();
+  await detail(panel, "this-device");
   const trigger = Array.from(panel.querySelectorAll("button")).find(
     (b) => b.textContent === "View my safety number",
   )!;
@@ -479,23 +546,26 @@ it("allows a routed sibling without fresh presence and revalidates membership on
   try {
     await render();
     const panel = await open();
-    const row = (id: string) =>
-      panel.querySelector('[data-device-id="' + id + '"]')!;
-    const view = (id: string) =>
-      [...row(id).querySelectorAll("button")].find(
+    const view = () =>
+      [...panel.querySelectorAll("button")].find(
         (b) => b.textContent === "View screen",
       );
-    expect(row("relay").textContent).toContain("Offline");
-    expect(row("relay").textContent).toContain("2m ago");
-    expect(view("direct")).toBeDefined();
-    expect(row("relay").textContent).not.toContain("No known route");
-    expect(row("none").textContent).toContain("Online");
-    expect(row("none").textContent).toContain("No known route");
-    expect(row("wrong").textContent).toContain("No known route");
-    expect(view("none")).toBeUndefined();
-    expect(view("wrong")).toBeUndefined();
+    await detail(panel, "direct");
+    expect(view()).toBeDefined();
+    await back(panel);
+    for (const id of ["none", "wrong"]) {
+      const row = await detail(panel, id);
+      expect(row.textContent).toContain("Online");
+      expect(row.textContent).toContain("No known route");
+      expect(view()).toBeUndefined();
+      await back(panel);
+    }
+    const relay = await detail(panel, "relay");
+    expect(relay.textContent).toContain("Offline");
+    expect(relay.textContent).toContain("2m ago");
+    expect(relay.textContent).not.toContain("No known route");
     expect(ice).not.toHaveBeenCalled();
-    await act(async () => view("relay")!.click());
+    await act(async () => view()!.click());
     expect(document.body.textContent).toContain("Home PC");
     expect(ice).toHaveBeenCalledTimes(1);
     const retry = [...document.querySelectorAll("button")].find(
@@ -507,6 +577,32 @@ it("allows a routed sibling without fresh presence and revalidates membership on
     expect(
       vi.mocked(chat.getDeviceSyncStatus).mock.calls.length,
     ).toBeGreaterThan(before);
+    const { notifySyncInvalidation } = await import("@/lib/syncInvalidation");
+    const refresh = () =>
+      act(async () =>
+        notifySyncInvalidation({
+          owner: "owner",
+          kind: "state",
+          scope: "sync_status",
+        }),
+      );
+    await refresh();
+    expect(document.body.textContent).toContain(
+      "This device is no longer available",
+    );
+    vi.mocked(chat.getDeviceSyncStatus).mockRejectedValueOnce(
+      new Error("offline"),
+    );
+    await refresh();
+    expect(document.body.textContent).toContain(
+      "Could not confirm linked devices",
+    );
+    vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue(roster);
+    await refresh();
+    expect(document.body.textContent).toContain("Session ended");
+    expect(document.body.textContent).not.toContain(
+      "Could not confirm linked devices",
+    );
     expect(ice).toHaveBeenCalledTimes(1);
     expect(
       signal.mock.calls.some(([, payload]) => payload.includes('"offer"')),
@@ -564,6 +660,7 @@ it.each(["Windows NT 10.0", "X11; Linux x86_64"])(
         [...container.querySelectorAll("button")].find(
           (b) => b.textContent === "Remote control",
         )!;
+      await detail(panel, "host");
       await act(async () => control(panel).click());
       expect(document.body.textContent).toContain("Home Mac");
       expect(verify).not.toHaveBeenCalled();
@@ -631,6 +728,12 @@ it.each(["monitor", "retry"])(
           }),
         ),
       );
+      const localId = document.querySelector("[data-requester-id]")!;
+      await act(async () =>
+        localId.closest("details")!.querySelector("summary")!.click(),
+      );
+      expect(localId.textContent).toBe("this-device");
+      expect(localId.closest("details")!.open).toBe(true);
       await act(async () =>
         publish({ phase: "viewing", control: true, monitors: 2 }),
       );
@@ -645,6 +748,9 @@ it.each(["monitor", "retry"])(
         });
       } else {
         await act(async () => publish({ phase: "failed" }));
+        expect(document.body.textContent).not.toContain(
+          "Control allows clicks",
+        );
         await act(async () =>
           Array.from(document.querySelectorAll("button"))
             .find((button) => button.textContent === "Retry")!
@@ -728,6 +834,7 @@ async function checkViewerRetry(
   expect(track.stop).toHaveBeenCalledOnce();
   if (mode) {
     expect(document.body.textContent).toContain("Reconnecting");
+    expect(document.body.textContent).toContain("Retry now");
     if (mode === "hide")
       await act(async () => {
         document.dispatchEvent(new Event("visibilitychange"));
@@ -784,14 +891,64 @@ async function checkViewerRetry(
     return;
   }
   const retry = [...document.querySelectorAll("button")].find(
-    (b) => b.textContent === "Retry",
+    (b) => b.textContent === (failure === "disconnect" ? "Retry now" : "Retry"),
   )!;
   await act(async () => retry.click());
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(connection.addTransceiver).toHaveBeenCalledTimes(2);
   await size(640, 360);
   expect(document.body.textContent).not.toContain(message);
   expect(document.body.textContent).not.toContain("640 × 360");
 }
 
+it("offers only the local opt-in when remote viewing is off", async () => {
+  const original = useSettings.getState();
+  vi.stubGlobal("isTauri", true);
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([status("home")]);
+  const signal = vi.spyOn(calls, "signal");
+  useSettings.setState({
+    owner: "owner",
+    local: {
+      ...original.local,
+      features: { ...original.local.features, remoteControl: false },
+    },
+    callsEnabled: true,
+  });
+  try {
+    await render();
+    const panel = await open();
+    await detail(panel, "home");
+    expect(panel.textContent).toContain("Remote viewing is off");
+    expect(panel.textContent).not.toContain("View screen");
+    const lost = [...panel.querySelectorAll("summary")].find((item) =>
+      item.textContent?.includes("Lost or compromised device?"),
+    )!;
+    await act(async () => lost.click());
+    expect(lost.closest("details")!.textContent).toContain(
+      "You cannot revoke just one linked computer.",
+    );
+    expect(lost.closest("details")!.textContent).toContain(
+      "Sync & security → Re-key",
+    );
+    expect(panel.querySelector("[data-testid=confirm-rekey]")).toBeNull();
+    await act(async () =>
+      Array.from(panel.querySelectorAll("button"))
+        .find((b) => b.textContent === "Remote access settings")!
+        .click(),
+    );
+    expect(
+      document.querySelector(
+        '[data-settings="setting-early-access-remoteControl"]',
+      ),
+    ).toBeTruthy();
+    expect(signal).not.toHaveBeenCalled();
+    expect(useSettings.getState().local.features.remoteControl).toBe(false);
+  } finally {
+    await act(async () => useSettings.setState(original));
+  }
+});
 it("distinguishes local call settings, WebRTC support and a missing route without contacting a peer", async () => {
   const original = useSettings.getState();
   vi.stubGlobal("isTauri", true);
@@ -810,6 +967,7 @@ it("distinguishes local call settings, WebRTC support and a missing route withou
   try {
     await render();
     const panel = await open();
+    await detail(panel, "home");
     expect(panel.textContent).toContain("Remote access settings");
     expect(panel.textContent).toContain("Calls are off on this computer");
     expect(panel.textContent).not.toContain("No known route");
@@ -844,61 +1002,323 @@ it("distinguishes local call settings, WebRTC support and a missing route withou
   }
 });
 
-it("requires a host gesture to approve sharing and keeps the current display when a change is cancelled", async () => {
-  const platform = await import("@/lib/platform");
-  vi.spyOn(platform, "supportsLinkedInputHost").mockReturnValue(true);
-  let publish!: (state: ViewState) => void;
-  vi.spyOn(LinkedView.prototype, "start").mockImplementation(function (
-    this: LinkedView,
-  ) {
-    publish = (this as unknown as { update: typeof publish }).update;
-    return true;
-  });
-  const approve = vi.spyOn(LinkedView.prototype, "approve").mockResolvedValue();
-  const change = vi
-    .spyOn(LinkedView.prototype, "changeDisplay")
-    .mockResolvedValueOnce(false)
-    .mockResolvedValueOnce(true);
-  const pause = vi
-    .spyOn(LinkedView.prototype, "pauseInput")
-    .mockImplementation(() => {});
-  const close = vi
-    .spyOn(LinkedView.prototype, "close")
-    .mockImplementation(() => {});
-  const dismiss = vi.fn();
-  const click = async (name: string) =>
-    act(async () =>
-      Array.from(document.querySelectorAll("button"))
-        .find((b) => b.textContent === name)!
-        .click(),
+it.each(["host", "peer"])(
+  "requires a host gesture to approve sharing and keeps the current display when a change is cancelled until the %s ends the visit",
+  async (endedBy) => {
+    const platform = await import("@/lib/platform");
+    vi.spyOn(platform, "supportsLinkedInputHost").mockReturnValue(true);
+    let publish!: (state: ViewState) => void;
+    vi.spyOn(LinkedView.prototype, "start").mockImplementation(function (
+      this: LinkedView,
+    ) {
+      publish = (this as unknown as { update: typeof publish }).update;
+      return true;
+    });
+    const approve = vi
+      .spyOn(LinkedView.prototype, "approve")
+      .mockResolvedValue();
+    const change = vi
+      .spyOn(LinkedView.prototype, "changeDisplay")
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    const pause = vi
+      .spyOn(LinkedView.prototype, "pauseInput")
+      .mockImplementation(() => {});
+    const close = vi
+      .spyOn(LinkedView.prototype, "close")
+      .mockImplementation(() => {});
+    const dismiss = vi.fn();
+    const click = async (name: string) =>
+      act(async () =>
+        Array.from(document.querySelectorAll("button"))
+          .find((b) => b.textContent === name)!
+          .click(),
+      );
+    await act(async () =>
+      root.render(
+        createElement(LinkedViewDialog, {
+          owner: "owner",
+          peer: "viewer",
+          host: true,
+          allowed: true,
+          dismiss,
+        }),
+      ),
     );
-  await act(async () =>
-    root.render(
-      createElement(LinkedViewDialog, {
-        owner: "owner",
-        peer: "viewer",
-        host: true,
-        allowed: true,
-        dismiss,
-      }),
-    ),
+    act(() => publish({ phase: "approve", requested: true }));
+    expect(document.body.textContent).toContain("viewer wants to control");
+    expect(document.body.textContent).toContain("Check the full device ID");
+    expect(approve).not.toHaveBeenCalled();
+    [...document.querySelectorAll("button")]
+      .find((b) => b.textContent === "Allow keyboard and mouse")!
+      .focus();
+    await click("Allow keyboard and mouse");
+    expect(approve).toHaveBeenCalledWith(true);
+    act(() => publish({ phase: "connecting", choosingDisplay: true }));
+    expect(document.activeElement?.textContent).toBe("Cancel");
+    act(() => publish({ phase: "sharing", controlPending: true }));
+    expect(document.body.textContent).not.toContain("Check the full device ID");
+    expect(document.body.textContent).not.toContain("Sharing · View only");
+    expect(document.body.textContent).toContain("Switch to view only");
+    expect(document.body.textContent).not.toContain("Send clipboard");
+    act(() => publish({ phase: "sharing", control: true }));
+    await click("Switch to view only");
+    expect(pause).toHaveBeenCalledOnce();
+    act(() => publish({ phase: "sharing", canChangeDisplay: true }));
+    await click("Choose screen or window");
+    const warning = "The original display is still being shared.";
+    expect(document.body.textContent).toContain(warning);
+    expect(close).not.toHaveBeenCalled();
+    await click("Choose screen or window");
+    expect(change).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).not.toContain(warning);
+    if (endedBy === "peer") {
+      change.mockResolvedValueOnce(false);
+      await click("Choose screen or window");
+      expect(document.body.textContent).toContain(warning);
+      act(() => publish({ phase: "ended", endReason: "peerEnded" }));
+      expect(document.body.textContent).not.toContain(warning);
+      expect(document.body.textContent).toContain(
+        "The other computer ended the session.",
+      );
+      await click("Close");
+    } else await click("Stop sharing");
+    expect(close).toHaveBeenCalledOnce();
+    expect(dismiss).toHaveBeenCalledOnce();
+  },
+);
+
+it("keeps the Windows build in details and preserves names when reports are missing", async () => {
+  vi.mocked(chat.getDeviceDirectory).mockResolvedValue({
+    ...directory({ "this-device": "windows", old: "Study" }),
+    info: {
+      "this-device": {
+        platform: "windows",
+        client: "desktop",
+        channel: "nightly",
+        version: "1.2.3-nightly.42.1",
+        systemVersion: "11 (26100)",
+      },
+    },
+  });
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([status("old")]);
+  await render();
+  const panel = await open();
+  expect(panel.textContent?.match(/Windows 11/g)).toHaveLength(1);
+  expect(panel.textContent).not.toContain("26100");
+  expect(panel.textContent).toContain("Nightly");
+  const local = await detail(panel, "this-device");
+  expect(local.textContent).toContain("Windows 11 (26100)");
+  expect(local.textContent).toContain("1.2.3-nightly.42.1");
+  await back(panel);
+  const legacy = await detail(panel, "old");
+  expect(legacy.textContent).toContain("Study");
+  expect(legacy.textContent).not.toContain("Windows");
+  expect(legacy.textContent).not.toContain("Nightly");
+});
+
+it("separates channels, grant-only phones, duplicate names, revocations and live evidence", async () => {
+  const keys = ["phone-aaa111", "phone-bbb222"];
+  const info = {
+    platform: "iphone",
+    client: "pwa",
+    channel: "stable",
+    version: "1.2.3",
+    systemVersion: null,
+  } as const;
+  vi.mocked(chat.getDeviceDirectory).mockResolvedValue({
+    ...directory({ "this-device": "Federer" }),
+    phones: keys,
+    revoked: ["retired"],
+    info: {
+      "this-device": {
+        platform: "macos",
+        client: "desktop",
+        systemVersion: "15.5",
+        version: "1.0.0",
+        channel: "stable",
+      },
+      [keys[0]]: info,
+      [keys[1]]: { ...info, channel: "dev" },
+      orphan: { ...info, platform: "android" },
+    },
+  });
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([
+    status("retired"),
+    status(keys[0]),
+  ]);
+  await render();
+  const panel = await open();
+  expect(panel.textContent).toContain("macOS 15.5");
+  expect(panel.textContent).not.toContain("Android");
+  const ids = () =>
+    Array.from(panel.querySelectorAll("button[data-device-id]"), (el) =>
+      el.getAttribute("data-device-id"),
+    );
+  expect(ids()).toEqual(["this-device", ...keys]);
+  const rows = panel.querySelectorAll<HTMLButtonElement>(
+    "button[data-device-id]",
   );
-  act(() => publish({ phase: "approve", requested: true }));
-  expect(approve).not.toHaveBeenCalled();
-  await click("Allow keyboard and mouse");
-  expect(approve).toHaveBeenCalledWith(true);
-  act(() => publish({ phase: "sharing", control: true }));
-  await click("Switch to view only");
-  expect(pause).toHaveBeenCalledOnce();
-  act(() => publish({ phase: "sharing", canChangeDisplay: true }));
-  await click("Choose screen or window");
-  const warning = "The original display is still being shared.";
-  expect(document.body.textContent).toContain(warning);
-  expect(close).not.toHaveBeenCalled();
-  await click("Choose screen or window");
-  expect(change).toHaveBeenCalledTimes(2);
-  expect(document.body.textContent).not.toContain(warning);
-  await click("Stop sharing");
-  expect(close).toHaveBeenCalledOnce();
-  expect(dismiss).toHaveBeenCalledOnce();
+  rows[0].focus();
+  for (const [key, index] of [
+    ["ArrowDown", 1],
+    ["End", 2],
+    ["ArrowUp", 1],
+    ["Home", 0],
+  ] as const) {
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true }),
+    );
+    expect(document.activeElement).toBe(rows[index]);
+  }
+  expect(panel.textContent).toContain("Status unknown");
+  expect(panel.textContent).toContain("aaa111");
+  expect(panel.textContent).toContain("bbb222");
+  expect(panel.textContent).toContain("iOS · PWA");
+  expect(panel.textContent).toContain("Development");
+  expect(panel.textContent).not.toContain(keys[1]);
+  await act(async () =>
+    usePresence.setState({
+      map: {
+        "our-account": {
+          online: true,
+          last_seen_secs: 0,
+          devices: [
+            {
+              user_id: keys[1],
+              evidence: [
+                {
+                  source: "authenticated",
+                  last_seen_secs: 0,
+                  expires_in_secs: 30,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  expect(ids()).toEqual(["this-device", ...keys]);
+  expect(host.textContent).toContain("2 online");
+  const details = await detail(panel, keys[1]);
+  expect(details.textContent).toContain(keys[1]);
+  expect(details.textContent).toContain("PWA · 1.2.3 · Development");
+  expect(details.textContent).not.toContain("Remote access");
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal(
+    "navigator",
+    Object.assign(Object.create(navigator), { clipboard: { writeText } }),
+  );
+  await act(async () =>
+    details
+      .querySelector<HTMLButtonElement>('[aria-label="Copy · Device ID"]')!
+      .click(),
+  );
+  expect(writeText).toHaveBeenCalledWith(keys[1]);
+  await back(panel);
+  expect(document.activeElement).toBe(
+    panel.querySelector('[data-device-id="phone-bbb222"]'),
+  );
+});
+
+it("uses platform names for unnamed computers and tablets and keeps private names intact", async () => {
+  const desktop = {
+    client: "desktop",
+    channel: "stable",
+    version: "1.2.3",
+    systemVersion: null,
+  } as const;
+  vi.mocked(chat.getDeviceDirectory).mockResolvedValue({
+    ...directory({
+      ubuntu: "linux",
+      debian: "linux",
+      fedora: "linux",
+      laptop: "Kitchen",
+    }),
+    phones: ["tablet", "browser"],
+    info: {
+      "this-device": { ...desktop, platform: "macos" },
+      tablet: { ...desktop, client: "pwa", platform: "ipad" },
+      ubuntu: { ...desktop, platform: "ubuntu" },
+      debian: { ...desktop, platform: "debian" },
+      fedora: { ...desktop, platform: "fedora" },
+      laptop: { ...desktop, platform: "macos" },
+    },
+  });
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue(
+    ["ubuntu", "debian", "fedora", "laptop"].map((id) => status(id)),
+  );
+  await render();
+  const panel = await open();
+  for (const [id, label] of Object.entries({
+    "this-device": "Mac",
+    ubuntu: "Ubuntu",
+    debian: "Debian",
+    fedora: "Fedora",
+    tablet: "iPad",
+    browser: "PWA",
+    laptop: "Kitchen",
+  })) {
+    const row = panel.querySelector(`button[data-device-id="${id}"]`)!;
+    expect(row.querySelector("bdi")?.textContent).toBe(label);
+  }
+});
+
+it("lets Escape return to the selected device and leaves unrelated shortcuts to their owner", async () => {
+  vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([status("other")]);
+  await render();
+  const panel = await open();
+  const row = () =>
+    panel.querySelector<HTMLButtonElement>('button[data-device-id="other"]')!;
+  const list = panel.querySelector("ul")!;
+  const key = (target: Element, key: string, flags: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+      ...flags,
+    });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  row().focus();
+  expect(key(row(), "Home", { ctrlKey: true })).toBe(false);
+  expect(key(row(), "Home", { metaKey: true })).toBe(false);
+  expect(key(row(), "Home", { altKey: true })).toBe(false);
+  expect(key(row(), "Tab")).toBe(false);
+  expect(key(list, "Home")).toBe(false);
+  expect(document.activeElement).toBe(row());
+  list.scrollTop = 57;
+  const details = await detail(panel, "other");
+  expect(details.contains(document.activeElement)).toBe(true);
+  await act(async () => {
+    expect(key(document.activeElement!, "Escape")).toBe(true);
+  });
+  expect(panel.querySelector('[data-testid="device-details"]')).toBeNull();
+  expect(document.activeElement).toBe(row());
+  expect(panel.querySelector("ul")?.scrollTop).toBe(57);
+});
+
+it("returns focus to this device when the displayed web grant is revoked", async () => {
+  const { notifySyncInvalidation } = await import("@/lib/syncInvalidation");
+  vi.mocked(chat.getDeviceDirectory).mockResolvedValue({
+    ...directory(),
+    phones: ["tablet"],
+  });
+  await render();
+  const panel = await open();
+  const details = await detail(panel, "tablet");
+  vi.mocked(chat.getDeviceDirectory).mockResolvedValue({
+    ...directory(),
+    revoked: ["tablet"],
+  });
+  await act(async () => {
+    notifySyncInvalidation({ owner: "owner", kind: "state" });
+  });
+  expect(details.isConnected).toBe(false);
+  expect(panel.querySelector('[data-device-id="tablet"]')).toBeNull();
+  expect(document.activeElement).toBe(
+    panel.querySelector('button[data-device-id="this-device"]'),
+  );
 });

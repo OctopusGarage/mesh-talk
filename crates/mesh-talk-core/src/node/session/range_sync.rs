@@ -23,25 +23,40 @@ fn file_marker() -> [u8; 32] {
     Sha256::digest(b"mesh-talk-file-range-batch-v1-capability").into()
 }
 
-fn probe(bytes: &[u8]) -> Option<ConversationId> {
-    match decode(bytes).ok()? {
-        SyncWire::FpRequest(r)
-        | SyncWire::FpRequestV2(r)
+struct RangeProbe {
+    conversation: ConversationId,
+    ordered: bool,
+    file_batch: bool,
+}
+
+fn probe(bytes: &[u8]) -> Option<RangeProbe> {
+    if InboundFrame::classify(bytes) != InboundFrame::Fingerprint {
+        return None;
+    }
+    let (request, base) = match decode(bytes).ok()? {
+        SyncWire::FpRequest(r) => (r, true),
+        SyncWire::FpRequestV2(r)
         | SyncWire::FpRequestV3(r)
         | SyncWire::FpRequestV4(r)
-        | SyncWire::FpRequestV5(r)
-            if r.fingerprint == marker()
-                || r.fingerprint == file_marker()
-                || r.fingerprint
-                    == <[u8; 32]>::from(Sha256::digest(
-                        b"mesh-talk-range-profile-v1-capability",
-                    )) =>
-        {
-            Some(r.conversation)
-        }
-        _ => None,
+        | SyncWire::FpRequestV5(r) => (r, false),
+        _ => return None,
+    };
+    let ordered = request.fingerprint == marker();
+    let file_batch = !ordered && request.fingerprint == file_marker();
+    if !ordered
+        && !file_batch
+        && request.fingerprint
+            != <[u8; 32]>::from(Sha256::digest(b"mesh-talk-range-profile-v1-capability"))
+    {
+        return None;
     }
+    Some(RangeProbe {
+        conversation: request.conversation,
+        ordered: base && (ordered || file_batch),
+        file_batch: base && file_batch,
+    })
 }
+
 pub(in crate::node) struct Service<V> {
     view: Option<(ConversationId, V)>,
     token: Option<[u8; 32]>,
@@ -68,6 +83,10 @@ impl<V> Default for Service<V> {
     }
 }
 impl<V> Service<V> {
+    pub(super) fn has_view(&self) -> bool {
+        self.view.is_some()
+    }
+
     pub(in crate::node) fn retire<S: NetworkSyncStore<View = V>>(&mut self, store: &Mutex<S>) {
         if let Some((_, view)) = self.view.take() {
             drop(store.lock().expect("store lock").retain_range_view(view));
@@ -96,11 +115,12 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
     state: &mut Service<S::View>,
     bytes: &[u8],
 ) -> Result<Option<Served>, SessionError> {
-    if let Ok(SyncWire::DurableHaveRequest {
-        conversation,
-        event_id,
-    }) = decode(bytes)
-        && let Some((scope, view)) = &state.view
+    if let Some((scope, view)) = &state.view
+        && InboundFrame::classify(bytes) == InboundFrame::DurableHave
+        && let Ok(SyncWire::DurableHaveRequest {
+            conversation,
+            event_id,
+        }) = decode(bytes)
         && *scope == conversation
     {
         let stored = {
@@ -124,13 +144,11 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
             .await?;
         return Ok(Some(Served::Handled(conversation)));
     }
-    let open = probe(bytes);
-    if open.is_some() {
-        state.file_batch =
-            matches!(decode(bytes), Ok(SyncWire::FpRequest(r)) if r.fingerprint == file_marker());
-        state.ordered = state.file_batch
-            || matches!(decode(bytes), Ok(SyncWire::FpRequest(r)) if r.fingerprint == marker());
-    }
+    let open = probe(bytes).map(|request| {
+        state.file_batch = request.file_batch;
+        state.ordered = request.ordered;
+        request.conversation
+    });
     let batch_request = bytes.starts_with(b"MRT2");
     let range = batch_request
         || bytes.starts_with(b"MRT1")
@@ -259,8 +277,13 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
     let mut meter = mesh_talk_protocol::legacy_round::ExportMeter::default();
     let response = {
         let source = store.lock().expect("store lock");
-        source.validate_view(view)?;
-        let response = if open.is_some() || bytes.starts_with(b"MRB1") {
+        let preparing = open.is_some() || bytes.starts_with(b"MRB1");
+        // range_prepare owns the entry check for this synchronous turn.
+        // All responses still revalidate after encoding, before publication.
+        if !preparing {
+            source.validate_view(view)?;
+        }
+        let response = if preparing {
             match source.range_prepare(view) {
                 Err(error) if crate::eventlog::sync::range::is_index_capacity_error(&error) => {
                     [b"MRL1".as_slice(), conversation.as_bytes()].concat()
@@ -470,9 +493,13 @@ async fn receive_file_page<IO: AsyncRead + AsyncWrite + Unpin>(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::node) enum RequestPhase {
     Probe,
+    RemotePreparation,
     Forward,
     Finish,
     Reverse,
+    // These success-only labels never replace an in-flight failure phase.
+    LocalPreparation,
+    BothPending,
     Legacy,
 }
 
@@ -544,6 +571,7 @@ pub(super) async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWr
         return Ok(Turn::Limited(ApplyReport::default()));
     }
     if reply.len() == 36 && reply.starts_with(b"MRP1") && scope(&reply) == Some(conversation) {
+        *phase = RequestPhase::RemotePreparation;
         return Ok(Turn::More(ApplyReport::default()));
     }
     if reply.len() != 116 || !reply.starts_with(b"MRR1") || scope(&reply) != Some(conversation) {
@@ -572,25 +600,17 @@ pub(super) async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWr
         512 * 1024,
     )
     .await;
-    let ordered_active = {
-        let source = store.lock().expect("store lock");
-        match source.range_checkpoint(&view) {
-            Ok(checkpoint) => {
-                checkpoint.is_some_and(|checkpoint| checkpoint.ordered_cursor().is_some())
-            }
-            Err(crate::eventlog::LogError::StaleCursor) if matches!(&forward, Ok(Turn::More(report)) if report.applied > 0) =>
-            {
-                // Accepted controls can invalidate our own captured authority.
-                // Discard that derived view and requalify next turn; its
-                // accepted reception work must not become a socket failure.
-                drop(source);
-                drop(store.lock().expect("store lock").retain_range_view(view));
-                return forward;
-            }
-            Err(error) => return Err(error.into()),
+    let ordered_active = match store.lock().expect("store lock").finish_forward_range(view) {
+        Ok(ordered) => ordered,
+        Err(crate::eventlog::LogError::StaleCursor) if matches!(&forward, Ok(Turn::More(report)) if report.applied > 0) =>
+        {
+            // Accepted controls can invalidate our own captured authority.
+            // Discard that derived view and requalify next turn; its
+            // accepted reception work must not become a socket failure.
+            return forward;
         }
+        Err(error) => return Err(error.into()),
     };
-    drop(store.lock().expect("store lock").retain_range_view(view));
     let forward = forward?;
     let reverse_required = store.lock().expect("store lock").range_reverse_required();
     if !reverse_required || ordered_active {
@@ -640,6 +660,9 @@ pub(super) async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWr
                 .await?;
             if channel.recv().await? != [b"MRA1".as_slice(), conversation.as_bytes()].concat() {
                 return Err(SessionError::UnexpectedMessage);
+            }
+            if matches!(ready, RangeProgress::More) {
+                *phase = RequestPhase::LocalPreparation;
             }
             return Ok(match (ready, forward) {
                 (RangeProgress::Unsupported, Turn::Complete(report) | Turn::More(report)) => {
@@ -694,17 +717,30 @@ pub(super) async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWr
     }
     .await;
     service.retire(store);
-    let reverse = reverse?;
-    let result = match (forward, reverse) {
+    Ok(finish_reverse(forward, reverse?, phase))
+}
+
+// Only classify a validated reverse completion. An interrupted wait must
+// retain Reverse so its failure is never treated as an opening probe.
+fn finish_reverse(forward: Turn, reverse: u8, phase: &mut RequestPhase) -> Turn {
+    match (forward, reverse) {
         (Turn::Limited(report), _) | (Turn::Complete(report) | Turn::More(report), 2) => {
             Turn::Limited(report)
         }
         (Turn::Complete(report), 1) => Turn::Complete(report),
-        (Turn::Complete(report) | Turn::More(report), _) => Turn::More(report),
+        (Turn::Complete(report), _) => Turn::More(report),
+        (Turn::More(report), status) => {
+            *phase = if status == 1 {
+                RequestPhase::Forward
+            } else {
+                RequestPhase::BothPending
+            };
+            Turn::More(report)
+        }
         (Turn::Unsupported, _) => Turn::Unsupported,
-    };
-    Ok(result)
+    }
 }
+
 async fn request_ready<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin>(
     channel: &mut SecureChannel<IO>,
     store: &Mutex<S>,
@@ -726,37 +762,36 @@ async fn request_ready<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin>(
             RangeReceiverProgress::Unsupported => return Err(SessionError::ResourceUnavailable),
         }
     };
-    let mut checkpoint = store
-        .lock()
-        .expect("store lock")
-        .range_checkpoint(view)?
-        .map(Ok)
-        .unwrap_or_else(|| {
-            Checkpoint::for_reader(
-                *conversation.as_bytes(),
-                snapshot.token(),
-                snapshot.index(),
-                revision,
-            )
-        })?;
-    if !checkpoint.valid_reader_binding(
-        snapshot.index(),
-        *conversation.as_bytes(),
-        token,
-        snapshot.token(),
-        revision,
-    )? {
-        store.lock().expect("store lock").retain_range_checkpoint(
-            view,
-            Checkpoint::for_reader(
-                *conversation.as_bytes(),
-                snapshot.token(),
-                snapshot.index(),
-                revision,
-            )?,
-        )?;
-        return Ok(Turn::More(ApplyReport::default()));
-    }
+    let retained = store.lock().expect("store lock").range_checkpoint(view)?;
+    let fresh = || {
+        Checkpoint::for_reader(
+            *conversation.as_bytes(),
+            snapshot.token(),
+            snapshot.index(),
+            revision,
+        )
+    };
+    let mut checkpoint = if let Some(checkpoint) = retained {
+        if !checkpoint.valid_reader_binding(
+            snapshot.index(),
+            *conversation.as_bytes(),
+            token,
+            snapshot.token(),
+            revision,
+        )? {
+            let replacement = fresh()?;
+            store
+                .lock()
+                .expect("store lock")
+                .retain_range_checkpoint(view, replacement)?;
+            return Ok(Turn::More(ApplyReport::default()));
+        }
+        checkpoint
+    } else {
+        // Construction reads the live root and binds this snapshot. Replies
+        // still validate the reader again after each network wait.
+        fresh()?
+    };
 
     if let Some(after) = checkpoint.ordered_cursor() {
         if !allow_ordered {
@@ -968,17 +1003,18 @@ async fn request_ready<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin>(
         checkpoint.mark_unavailable(&unavailable);
         checkpoint.defer_missing(&deferred);
     }
+    let turn = if !checkpoint.has_pending() {
+        Turn::Complete(report)
+    } else if !checkpoint.has_unblocked_pending() {
+        Turn::Limited(report)
+    } else {
+        Turn::More(report)
+    };
     store
         .lock()
         .expect("store lock")
-        .retain_range_checkpoint(view, checkpoint.clone())?;
-    if !checkpoint.has_pending() {
-        Ok(Turn::Complete(report))
-    } else if !checkpoint.has_unblocked_pending() {
-        Ok(Turn::Limited(report))
-    } else {
-        Ok(Turn::More(report))
-    }
+        .retain_range_checkpoint(view, checkpoint)?;
+    Ok(turn)
 }
 
 /// An accepted batch can change principal controls. This is unfinished work,
@@ -1068,6 +1104,44 @@ fn validate_records(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_continuation_separates_forward_reverse_and_both_after_the_reply() {
+        use RequestPhase::*;
+        for (done, status, expected) in [
+            (true, 0, Reverse),
+            (false, 1, Forward),
+            (false, 0, BothPending),
+        ] {
+            let mut phase = Reverse;
+            let report = ApplyReport::default();
+            let forward = if done {
+                Turn::Complete(report)
+            } else {
+                Turn::More(report)
+            };
+            assert!(matches!(
+                finish_reverse(forward, status, &mut phase),
+                Turn::More(_)
+            ));
+            assert_eq!(phase, expected);
+        }
+        let mut phase = Reverse;
+        assert!(matches!(
+            finish_reverse(Turn::Complete(ApplyReport::default()), 1, &mut phase),
+            Turn::Complete(_)
+        ));
+        assert!(matches!(
+            finish_reverse(Turn::More(ApplyReport::default()), 2, &mut phase),
+            Turn::Limited(_)
+        ));
+        assert!(matches!(
+            finish_reverse(Turn::Limited(ApplyReport::default()), 0, &mut phase),
+            Turn::Limited(_)
+        ));
+        assert_eq!(phase, Reverse);
+    }
+
     fn event(seq: u64) -> crate::eventlog::Event {
         crate::eventlog::Event::new(
             &crate::identity::device::DeviceIdentity::generate(),
@@ -1197,6 +1271,38 @@ mod production_tests {
         identity::{account::Account, device::DeviceIdentity},
     };
     use std::sync::Arc;
+    #[test]
+    fn range_probe_preserves_versioned_capability_flags_and_strict_decoding() {
+        let conversation = ConversationId::new([4; 32]);
+        let legacy: [u8; 32] = Sha256::digest(b"mesh-talk-range-profile-v1-capability").into();
+        for fingerprint in [legacy, marker(), file_marker(), [0; 32]] {
+            let r = FpRequest {
+                conversation,
+                fingerprint,
+            };
+            for (base, wire) in [
+                (true, SyncWire::FpRequest(r.clone())),
+                (false, SyncWire::FpRequestV2(r.clone())),
+                (false, SyncWire::FpRequestV3(r.clone())),
+                (false, SyncWire::FpRequestV4(r.clone())),
+                (false, SyncWire::FpRequestV5(r)),
+            ] {
+                let mut bytes = encode(&wire).unwrap();
+                assert_eq!(InboundFrame::classify(&bytes), InboundFrame::Fingerprint);
+                if fingerprint == [0; 32] {
+                    assert!(probe(&bytes).is_none());
+                } else {
+                    let admitted = probe(&bytes).unwrap();
+                    assert_eq!(admitted.conversation, conversation);
+                    assert_eq!(admitted.ordered, base && fingerprint != legacy);
+                    assert_eq!(admitted.file_batch, base && fingerprint == file_marker());
+                }
+                bytes.push(0);
+                assert!(probe(&bytes).is_none());
+            }
+        }
+    }
+
     #[tokio::test]
     async fn file_batch_downgrades_to_range_and_rejects_invalid_fragment_lengths() {
         let dir = tempfile::tempdir().unwrap();
@@ -1313,6 +1419,57 @@ mod production_tests {
         }
         crate::node::test_support::settle_group_metadata(&right, group);
         (dirs, left, right, group)
+    }
+
+    #[tokio::test]
+    async fn range_continuation_checks_entry_once_and_rejects_policy_changes() {
+        let (_dirs, left, right, group) = group_pair().await;
+        let (a, b) = tokio::io::duplex(65536);
+        let expected = left.identity.public();
+        let (client, server) = tokio::join!(
+            SecureChannel::connect(a, &right.identity, Some(&expected)),
+            SecureChannel::accept(b, &left.identity),
+        );
+        let mut client = client.unwrap();
+        let mut server = server.unwrap();
+        let store = left.serve_sync_store(server.peer_identity());
+        let view = {
+            let mut source = store.lock().unwrap();
+            source.bind_session_peer(server.peer_identity());
+            let view = source.open_view(&group).unwrap();
+            assert!((0..64).any(|_| matches!(
+                source.range_prepare(&view).unwrap(),
+                RangeProgress::Ready { .. }
+            )));
+            view
+        };
+        let mut state = Service {
+            view: Some((group, view)),
+            ..Default::default()
+        };
+        let request = [b"MRB1".as_slice(), group.as_bytes()].concat();
+        let checks = || store.lock().unwrap().qualification_counts().1;
+        let before = checks();
+        serve(&mut server, &store, &mut state, &request)
+            .await
+            .unwrap()
+            .expect("handled continuation");
+        assert_eq!(
+            checks() - before,
+            3,
+            "entry, prepared root and encoded reply"
+        );
+        assert!(client.recv().await.unwrap().starts_with(b"MRR1"));
+
+        left.privacy
+            .generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let before = checks();
+        assert!(matches!(
+            serve(&mut server, &store, &mut state, &request).await,
+            Err(SessionError::Store(crate::eventlog::LogError::StaleCursor))
+        ));
+        assert_eq!(checks() - before, 1, "reject before touching the range");
     }
 
     #[tokio::test]
@@ -1929,10 +2086,15 @@ mod custody_readiness_tests {
                 request_durable_have(&mut client, conversation, id),
                 async move {
                     let bytes = server.recv().await?;
-                    match serve(&mut server, serving_store, range_state, &bytes).await? {
-                        Some(served) => Ok::<_, SessionError>(served),
-                        None => serve_wire_bytes_paged(&mut server, serving_store, &bytes).await,
-                    }
+                    let mut recent = recent_history::Service::default();
+                    serve_inbound_frame(
+                        &mut server,
+                        serving_store,
+                        range_state,
+                        &mut recent,
+                        &bytes,
+                    )
+                    .await
                 }
             )
         })

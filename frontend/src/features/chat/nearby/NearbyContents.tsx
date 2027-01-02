@@ -55,6 +55,9 @@ import {
   unavailablePost,
 } from "./postPresentation";
 import { ForumBody } from "./ForumBody";
+import { DiscussionPanel, DiscussionPermission } from "./DiscussionPanel";
+import { RelayManager } from "./RelayManager";
+import type { DiscussionScope } from "@/lib/api/nearby";
 import {
   ForumEditor,
   type ForumDraft,
@@ -106,6 +109,7 @@ export default function NearbyContents({
   const [pages, setPages] = useState<Record<string, number | null>>({});
   const [selected, setSelected] = useState<{
     post: NearbyPost;
+    signed_revision?: string;
     digest?: string | null;
     body: string;
     images?: string[];
@@ -126,6 +130,9 @@ export default function NearbyContents({
   useLayoutEffect(() => {
     activeDraft.current = draft;
   }, [draft]);
+  // Only membership affects the workspace guard. Keep text and images in the
+  // existing editor map and avoid rerendering the board on each keystroke.
+  const [mergeCount, setMergeCount] = useState(0);
   const [merges] = useState(
     () =>
       new Map<
@@ -139,6 +146,10 @@ export default function NearbyContents({
   );
   const lastDraft = useRef<string | null>(null);
   const [allowId, allow] = useState("");
+  const [discussion, setDiscussion] = useState<{
+    id: string;
+    scope: DiscussionScope;
+  } | null>(null);
   const [resumed, setResumed] = useState(false);
   const [deletionTarget, setDeleting] = useState<{
     draft: string;
@@ -185,6 +196,7 @@ export default function NearbyContents({
   const [failedEdit, setFailedEdit] = useState("");
   const [notice, setNotice] = useState("");
   const sharingPanel = useRef<HTMLDetailsElement>(null);
+  const [sharingOpen, setSharingOpen] = useState(false);
   const clearTrigger = useRef<HTMLButtonElement>(null);
   const [cacheBytes, setCacheBytes] = useState<number | null>(null);
   const clearConfirm = cacheBytes !== null;
@@ -501,8 +513,10 @@ export default function NearbyContents({
         keys.some(
           (id) => !Object.prototype.hasOwnProperty.call(previous.contacts, id),
         )
-      )
+      ) {
+        api.invalidateDiscussion(true);
         void reader.run(false);
+      }
     });
     const cancelPrivacy = usePrivacy.subscribe((state, previous) => {
       const a = state.snapshot,
@@ -516,8 +530,10 @@ export default function NearbyContents({
           a?.allowed_accounts.map((row) => row.id) ?? [],
           b?.allowed_accounts.map((row) => row.id) ?? [],
         )
-      )
+      ) {
+        api.invalidateDiscussion(true);
         void reader.run(false);
+      }
     });
     return () => {
       active = false;
@@ -668,9 +684,13 @@ export default function NearbyContents({
           body,
           body ? packed?.data : undefined,
           !!body && packed?.markdown,
+          board?.discussions && body && revision === 0 && discussion?.id === id
+            ? discussion.scope
+            : undefined,
         );
         if (!owner.current()) return;
-        if (!body) merges.delete(id);
+        if (!body && merges.delete(id)) setMergeCount(merges.size);
+        if (body && revision === 0) setDiscussion(null);
         // The write belongs to the runtime. A hidden reader cannot start new
         // operations, but its editor must still reflect the accepted write.
         if (body && !revision && allowId === id) {
@@ -760,6 +780,7 @@ export default function NearbyContents({
     post &&
     !post.stale &&
     selected.revision === post.revision &&
+    selected.signed_revision === post.signed_revision &&
     selected.digest === post.digest;
   const packed =
     draft &&
@@ -1002,6 +1023,11 @@ export default function NearbyContents({
   return (
     <section
       data-forum-surface
+      data-unsaved-workspace={
+        dirty || preparing || interruptedImage || mergeCount
+          ? "forum"
+          : undefined
+      }
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col"
       onKeyDown={(e) => {
@@ -1286,6 +1312,7 @@ export default function NearbyContents({
                         baseRevision={draft.revision}
                         disabled={preparing || busy}
                         drafts={merges}
+                        onDraftCountChange={setMergeCount}
                         id={draft.id}
                         initial={
                           packed && {
@@ -1388,6 +1415,19 @@ export default function NearbyContents({
                           </small>
                         </span>
                       </label>
+                    )}
+                    {!draft.revision && board?.discussions && (
+                      <DiscussionPermission
+                        disabled={busy || preparing || reviewing}
+                        scope={
+                          discussion?.id === draft.id
+                            ? discussion.scope
+                            : undefined
+                        }
+                        onChange={(scope) =>
+                          setDiscussion(scope ? { id: draft.id, scope } : null)
+                        }
+                      />
                     )}
                     {board && scope === "off" && !draft.revision && (
                       <p className="text-sm text-muted-foreground">
@@ -1545,6 +1585,13 @@ export default function NearbyContents({
                   </article>
 
                   <div className="flex flex-wrap gap-2">
+                    {!post.owned &&
+                      (post.stale || !currentBody) &&
+                      post.carry != null && (
+                        <p role="status" className="text-xs">
+                          {t("discussion.reviewRevision")}
+                        </p>
+                      )}
                     {post.carry != null && currentBody && (
                       <div className="basis-full border-t pt-3">
                         <label className="flex items-start gap-2 text-sm">
@@ -1556,17 +1603,17 @@ export default function NearbyContents({
                             onChange={(e) => {
                               const enabled = e.target.checked;
                               void act(async (c) => {
-                                if (enabled && !post.owned) {
-                                  await c.api.bookmark(post.device, post.id);
-                                  if (!c.current()) return;
-                                }
                                 await c.api.carry(
                                   post.device,
                                   post.id,
                                   post.revision,
                                   enabled,
+                                  post.carry_ticket,
                                 );
-                                if (c.current()) await c.snapshot();
+                                if (c.current()) {
+                                  c.api.invalidateDiscussion();
+                                  await c.snapshot();
+                                }
                               });
                             }}
                           />
@@ -1574,11 +1621,25 @@ export default function NearbyContents({
                             {t(
                               post.owned
                                 ? "workspace.permission"
-                                : "workspace.assist",
+                                : post.carry
+                                  ? "workspace.stop"
+                                  : "workspace.assist",
                             )}
                             <small className="block text-muted-foreground">
                               {t("workspace.warning")}
+                              {!post.owned && board?.discussions && (
+                                <> {t("discussion.grantHint")}</>
+                              )}
                             </small>
+                            {!post.owned && post.carry && (
+                              <small className="block">
+                                {t(
+                                  scope === "off"
+                                    ? "discussion.suspended"
+                                    : "discussion.relaying",
+                                )}
+                              </small>
+                            )}
                             {scope === "off" && (
                               <small className="block">{scopeLabel}</small>
                             )}
@@ -1591,6 +1652,7 @@ export default function NearbyContents({
                         key={post.id}
                         disabled={busy}
                         drafts={merges}
+                        onDraftCountChange={setMergeCount}
                         api={view.current.api}
                         id={post.id}
                         onResolved={() => {
@@ -1663,6 +1725,28 @@ export default function NearbyContents({
                         </>
                       ))}
                   </div>
+                  {connected &&
+                    board?.discussions &&
+                    post.author_key &&
+                    view.current && (
+                      <DiscussionPanel
+                        key={
+                          view.current.api.view +
+                          ":" +
+                          post.author_key +
+                          ":" +
+                          post.id
+                        }
+                        post={post}
+                        currentBody={!!currentBody}
+                        peers={board.peers}
+                        onPostChange={view.current.snapshot}
+                        api={view.current.api}
+                        current={view.current.current}
+                        sharing={scope}
+                        disabled={busy || withdraw}
+                      />
+                    )}
                 </>
               ) : null}
             </>
@@ -1832,6 +1916,7 @@ export default function NearbyContents({
               )}
               <details
                 ref={sharingPanel}
+                onToggle={(event) => setSharingOpen(event.currentTarget.open)}
                 key={screen}
                 className="group min-w-0 max-w-full rounded-lg open:w-full open:border open:bg-muted/20"
               >
@@ -1893,7 +1978,10 @@ export default function NearbyContents({
                           "off" | "lan" | "all_eligible";
                         void act(async (c) => {
                           await c.api.scope(scope);
-                          if (c.current()) await c.snapshot();
+                          if (c.current()) {
+                            c.api.invalidateDiscussion();
+                            await c.snapshot();
+                          }
                         });
                       }}
                     >
@@ -1907,6 +1995,18 @@ export default function NearbyContents({
                   <p className="text-xs leading-5 text-muted-foreground">
                     {t("nearby.audience")}
                   </p>
+                  {sharingOpen &&
+                    connected &&
+                    board.discussions &&
+                    view.current && (
+                      <RelayManager
+                        key={view.current.api.view}
+                        api={view.current.api}
+                        current={view.current.current}
+                        sharingOff={scope === "off"}
+                        disabled={busy}
+                      />
+                    )}
                   <div className="flex flex-wrap items-center gap-2">
                     {" "}
                     <Button

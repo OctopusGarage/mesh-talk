@@ -214,6 +214,31 @@ impl AccountGroupRequest {
     }
 }
 impl AccountGroupResponse {
+    // listed_channel_ids supplies distinct IDs in cursor order. Check one
+    // eligible successor to distinguish a full final page from a continuation.
+    fn group_page(
+        ids: &[ConversationId],
+        after: Option<ConversationId>,
+        mut eligible: impl FnMut(ConversationId) -> Result<bool, NodeError>,
+    ) -> Result<Self, NodeError> {
+        let start = after.map_or(0, |cursor| {
+            ids.partition_point(|id| id.as_bytes() <= cursor.as_bytes())
+        });
+        let mut channels = Vec::new();
+        let mut next = None;
+        for &id in &ids[start..] {
+            if !eligible(id)? {
+                continue;
+            }
+            if channels.len() == MAX_GROUPS {
+                next = channels.last().copied();
+                break;
+            }
+            channels.push(id);
+        }
+        Ok(Self::Groups { channels, next })
+    }
+
     pub(super) fn encode(&self) -> Vec<u8> {
         encode(RESPONSE_MAGIC, self)
     }
@@ -425,25 +450,39 @@ impl super::Node {
         peer: &PublicIdentity,
         proof: &Announce,
     ) -> Result<bool, LogError> {
+        Ok(self
+            .binding_transition_state(channel, peer, proof)?
+            .is_some())
+    }
+
+    // Qualify the requesting device and select patch recipients from the same
+    // current membership. A later page always acquires a fresh projection.
+    fn binding_transition_state(
+        &self,
+        channel: ConversationId,
+        peer: &PublicIdentity,
+        proof: &Announce,
+    ) -> Result<Option<crate::channel::ChannelState>, LogError> {
         if proof.public() != *peer || !proof.valid_presence() || proof.post_office {
-            return Ok(false);
+            return Ok(None);
         }
         let projection = self.account_group_projection(channel)?;
         let Some(state) = projection.state else {
-            return Ok(false);
+            return Ok(None);
         };
         let own = self.identity.public();
         let accepted = |public: &PublicIdentity| {
             state.is_accepted_member(&public.user_id()) && state.members().contains(public)
         };
-        Ok(!state.is_dissolved()
+        let authorized = !state.is_dissolved()
             && accepted(peer)
             && accepted(&own)
             && (projection.authority.current_event().is_none()
                 || (projection.authority.is_member(peer, proof)
                     && projection
                         .authority
-                        .is_member(&own, &self.own_group_proof()))))
+                        .is_member(&own, &self.own_group_proof())));
+        Ok(authorized.then_some(state))
     }
 
     fn binding_transition_page(
@@ -453,11 +492,7 @@ impl super::Node {
         proof: &Announce,
         after: Option<&str>,
     ) -> Result<Option<AccountGroupResponse>, LogError> {
-        if !self.binding_transition_group_member(channel, peer, proof)? {
-            return Ok(None);
-        }
-        let projection = self.account_group_projection(channel)?;
-        let Some(state) = projection.state else {
+        let Some(state) = self.binding_transition_state(channel, peer, proof)? else {
             return Ok(None);
         };
         let mut candidates = self.account_binding_patches();
@@ -509,9 +544,19 @@ impl super::Node {
         log: &crate::eventlog::persist::PersistentEventLog,
         channel: ConversationId,
     ) -> Result<super::channel::ChannelMembershipProjection, LogError> {
+        self.resolve_group_projection_with_log(log, channel, || {
+            self.channel_checkpoints.published_projection(channel)
+        })
+    }
+
+    pub(super) fn resolve_group_projection_with_log(
+        &self,
+        log: &crate::eventlog::persist::PersistentEventLog,
+        channel: ConversationId,
+        load: impl FnOnce() -> Result<Option<super::channel::ChannelMembershipProjection>, LogError>,
+    ) -> Result<super::channel::ChannelMembershipProjection, LogError> {
         let repository = log.repository()?;
-        let projection = self.channel_checkpoints.published_projection(channel);
-        let projection = match projection {
+        let projection = match load() {
             Ok(Some(projection)) => return Ok(projection),
             Ok(None)
                 if !repository
@@ -603,24 +648,12 @@ impl super::Node {
                         return Ok(());
                     }
                     let own_account = self.account.public().ed25519_pub;
-                    let mut channels = Vec::new();
-                    for row in self.list_channels()? {
-                        if after.is_some_and(|after| row.id.as_bytes() <= after.as_bytes()) {
-                            continue;
-                        }
-                        let projection = self.account_group_projection(row.id)?;
-                        if projection.authority.current_event().is_some()
+                    AccountGroupResponse::group_page(&self.listed_channel_ids()?, after, |id| {
+                        let projection = self.account_group_projection(id)?;
+                        Ok(projection.authority.current_event().is_some()
                             && (projection.authority.account_grant(&own_account).is_some()
-                                || projection.authority.has_revocation(&own_account)?)
-                        {
-                            channels.push(row.id);
-                        }
-                    }
-                    channels.sort_unstable_by_key(|channel| *channel.as_bytes());
-                    channels.truncate(MAX_GROUPS + 1);
-                    let next = (channels.len() > MAX_GROUPS).then(|| channels[MAX_GROUPS - 1]);
-                    channels.truncate(MAX_GROUPS);
-                    AccountGroupResponse::Groups { channels, next }
+                                || projection.authority.has_revocation(&own_account)?))
+                    })?
                 }
                 AccountGroupRequest::BindingTransitions {
                     channel: group,
@@ -664,6 +697,41 @@ mod tests {
         eventlog::EventKind,
         identity::{account::Account, device::DeviceIdentity},
     };
+
+    #[tokio::test]
+    async fn binding_transition_page_restores_one_current_projection_per_request() {
+        let directory = tempfile::tempdir().unwrap();
+        let node =
+            crate::node::account_documents::tests::node(directory.path(), &Account::generate());
+        let channel = node.create_channel("bindings", vec![]).await.unwrap();
+        let owner = node.identity.public();
+        let proof = node.own_group_proof();
+        let count = || node.channel_checkpoints.projection_hydrations();
+        for after in [None, Some("00000000000000000000000000000000")] {
+            let before = count();
+            assert!(
+                node.binding_transition_page(channel, &owner, &proof, after)
+                    .unwrap()
+                    .is_some()
+            );
+            assert_eq!(count() - before, 1);
+        }
+        let other = DeviceIdentity::generate();
+        let before = count();
+        assert!(
+            node.binding_transition_page(channel, &other.public(), &proof, None)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(count(), before, "mismatched proof must fail before storage");
+        let outsider = Announce::new_with_account(&other, &Account::generate(), "other", 1234);
+        assert!(
+            node.binding_transition_page(channel, &other.public(), &outsider, None)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(count() - before, 1);
+    }
 
     #[test]
     fn binding_transition_pages_reject_duplicate_unsorted_oversized_or_invalid_proofs() {
@@ -966,6 +1034,56 @@ mod tests {
                 .unwrap()
                 .seal_sender_message(b"removed account")
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn group_page_checks_only_to_the_first_eligible_successor_and_rechecks_on_resume() {
+        let ids: Vec<_> = (0..(2 * MAX_GROUPS + 2))
+            .map(|i| ConversationId::new([i as u8; 32]))
+            .collect();
+        let mut checked = Vec::new();
+        let AccountGroupResponse::Groups { channels, next } =
+            AccountGroupResponse::group_page(&ids, None, |id| {
+                checked.push(id);
+                Ok(id != ids[0] && id != ids[MAX_GROUPS + 1])
+            })
+            .unwrap()
+        else {
+            panic!("expected group page")
+        };
+        assert_eq!(channels, ids[1..=MAX_GROUPS]);
+        assert_eq!(next, Some(ids[MAX_GROUPS]));
+        assert_eq!(checked, ids[..=MAX_GROUPS + 2]);
+
+        // The skipped group becomes eligible and the former lookahead loses its grant.
+        checked.clear();
+        let AccountGroupResponse::Groups {
+            channels,
+            next: end,
+        } = AccountGroupResponse::group_page(&ids, next, |id| {
+            checked.push(id);
+            Ok(id != ids[MAX_GROUPS + 2])
+        })
+        .unwrap()
+        else {
+            panic!("expected group page")
+        };
+        assert_eq!(checked, ids[MAX_GROUPS + 1..]);
+        assert_eq!(channels.len(), MAX_GROUPS);
+        assert_eq!(channels[0], ids[MAX_GROUPS + 1]);
+        assert_eq!(channels[1..], ids[MAX_GROUPS + 3..]);
+        assert_eq!(end, None);
+
+        // Do not certify the end of a page if the lookahead could not be read.
+        assert!(
+            AccountGroupResponse::group_page(&ids, None, |id| {
+                if id == ids[MAX_GROUPS] {
+                    return Err(LogError::StaleCursor.into());
+                }
+                Ok(true)
+            })
+            .is_err()
         );
     }
 

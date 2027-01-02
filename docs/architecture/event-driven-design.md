@@ -36,7 +36,10 @@ shared adapter as a design seam until it has real callers and focused tests.
 | Message, file and receipt reception | Core commits reception and publishes a coalesced wake. The durable cursor defines observable progress. A receipt-only generation wakes the bounded desktop consumer without invalidating unrelated projections. | Core consumers use the [UI generation watch](../../crates/mesh-talk-core/src/node/ui_state.rs) for wakeup and the [receipt API](../../crates/mesh-talk-core/src/node/host_reception.rs) to read. Desktop uses [reception IPC](../../src-tauri/src/reception_host.rs) and the [chat owner](../../frontend/src/store/chat.ts) to page, persist and acknowledge. |
 | Attachment download demand | A private or group offer, explicit receive decision or cache repair has committed durable download work. Progress-only wakes carry no new demand. | The [receive scheduler](../../crates/mesh-talk-core/src/node/serving.rs) subscribes before claiming its page. A demand observation captures a ticket bound and retains the unexamined part of each ascending, bounded page. One queued small file can displace the newer bulk turn. The pass resumes that turn after its previous worker retires and only waits on its promotion deadline when a small file is queued and both slots are occupied by bulk work. The normal durable queue repairs missed signals. |
 | Runtime startup readiness | The Host installs an authenticated runtime and sends the existing scoped reception wake. | The [renderer boot owner](../../frontend/src/store/chat.ts) coalesces the wake for its active startup request and re-reads native identity. An earlier hint can accelerate the read. The repair timer covers missing hints, and current desktop identity still gates readiness. |
-| Account documents and sync status | Core tracks cumulative desktop revisions. Document changes and sync-status changes have distinct meanings. | Host subscribes through [runtime bootstrap](../../src-tauri/src/runtime_bootstrap.rs). Renderer features use [sync invalidation](../../frontend/src/lib/syncInvalidation.ts), scoped by owner. A status-only change refreshes status readers. Exact read receipts notify receipt observers through their own scope. The renderer groups exact identities by conversation before applying each bounded page or successfully published local batch. Repeated identities are deduplicated before application so replay does not rewrite the reception snapshot per receipt. General document and broad state events still wake receipt readers for recovery. After checking consent, the receipt reader compares the first page’s domain digest with its last complete stable scan before requesting further pages. Document readers use the document subscription and recover conservatively from unknown scope. |
+| Invitation consumption | [Core linking](../../crates/mesh-talk-core/src/node/linking.rs) registers the proven device and consumes that invitation. | After verification, accept one preparation reply from the issuing WebView before enabling sync or creating the desktop code. Create one local receipt with the code. The [desktop host](../../src-tauri/src/chat_commands/account.rs) forwards it only to the issuing command channel. Retire the QR for the same login, runtime, visit and issuance. A dropped sender permits regeneration without implying authorization. If withdrawal misses an already consumed invitation, its issuing channel still owns the result until expiry. The receiver owns sign-in status. |
+| Account documents and sync status | Core tracks cumulative desktop revisions. Document changes and sync-status changes have distinct meanings. | Host subscribes through [runtime bootstrap](../../src-tauri/src/runtime_bootstrap.rs). Renderer features use [sync invalidation](../../frontend/src/lib/syncInvalidation.ts), scoped by owner. A status-only change refreshes status readers. While the web access list is expanded, a document change also rechecks the gateway grant inventory. The directory can exclude revoked devices but cannot grant access. Exact read receipts notify receipt observers through their own scope. The renderer groups exact identities by conversation before applying each bounded page or successfully published local batch. Repeated identities are deduplicated before application so replay does not rewrite the reception snapshot per receipt. General document and broad state events still wake receipt readers for recovery. After checking consent, the receipt reader compares the first page’s domain digest with its last complete stable scan before requesting further pages. Document readers use the document subscription and recover conservatively from unknown scope. |
+| Discussion reader | A committed grant, action, late body, choice, conflict or withdrawal invalidates the open page and any open local management view. Privacy changes immediately clear both. | The board watch subscribes before sending its initial content-free signal. [Each visible projection](../../frontend/src/features/chat/nearby/useDiscussion.ts) folds wakes during a read into one pending refresh. Hidden pages defer work until activation. Closing management detaches its reader. |
+| Public discussion | Local publication, new evidence committed by an opted-in carrier, eligibility and route changes invalidate the last exchange selection. | The [participant queue](../../crates/mesh-talk-core/src/node/forum/discussions/sync.rs) coalesces wakes. Subscribe before reading consent. Only a committed prefix acknowledges a page. |
 | Roster, contact and channel changes | Core roster and channel owners publish scoped changes. Presence, contact eligibility and conversation membership have separate authorities. | Reuse the Core [watch APIs](../../crates/mesh-talk-core/src/node/ui_state.rs) and [channel change broadcast](../../crates/mesh-talk-core/src/node/channels.rs). Host handles channel receiver lag by invalidating state. Renderer consumers use existing chat and presence selectors or the matching invalidation. Periodic roster repair defers group member fan-out while presentation is hidden and retries on restoration. Explicit group and personal-state changes still reconcile. |
 | Transfer progress and delivery | Transfer progress is a latest observation for a transfer and direction. Delivery and read outcomes derive from their owning receipt state. | Reuse [Host event adapters](../../src-tauri/src/events.rs) and the [desktop reception gate](../../src-tauri/src/reception_host.rs). Update the matching transfer or message and coalesce progress under load. |
 | Network availability and cost | The platform adapter observes network cost. A change may permit previously blocked work. | Reuse the [native network-cost observer](../../src-tauri/src/network_cost/mod.rs). macOS uses native callbacks. Linux and Windows share a serial query owner with event-triggered repair and a sparse fallback. Protocol reconnect, discovery and recovery stay with their existing owners. |
@@ -71,6 +74,8 @@ Broad state covers delivery, and delivery covers private delivery. File and
 private delivery changes keep their auxiliary notifications and active DM
 reads without reloading the active group's custody or operation journal.
 Older or unknown notifications retain conservative reconciliation.
+The copy count display reads only the visible active channel. A native
+restore can refresh that display even without a WebView focus event.
 
 ## Register a new consumer
 
@@ -140,6 +145,30 @@ heartbeats and lease deadlines with their protocol owner. Keep new threads or
 periodic loops for cases where an existing component cannot meet the documented
 contract. Verify that an empty or unchanged result parks, real work wakes
 promptly, and failures retain bounded retry and recovery.
+
+The [live mailbox handoff](../network/post-office-federation.md#directed-live-handoff)
+uses the relay storage owner's post-commit notifications. A bounded
+broadcast carries exact IDs alongside the existing change watch. The
+federation loop directs participant appends towards exporters and committed
+upstream imports towards local participants. Account writers consume
+individual arrivals for their activated scopes. Bulk reconciliation
+publishes through the existing post-commit change watch. The writer
+checks mailbox stamps and resumes the ordinary export cursor. Upstream
+imports carry durable echo exclusions and skip urgent export.
+An inbound probe may continue along a bounded authenticated path within
+its handler. A federation replica never starts another search.
+The federation loop includes waiting offers in its existing earliest
+deadline. Reconsider them on route changes even before that deadline.
+A busy slot wakes on completion. A full dispatch queue may still consume
+a fresh arrival by replacing a pending hint under the
+[handoff rules](../network/post-office-federation.md#directed-live-handoff).
+Alternate oldest and newest eligible work on dispatch, with no extra
+wake or worker. Share a transport recovery deadline by
+neighbour and direction. A conclusive response clears the failure, while
+a negative result still excludes that hop for the current offer.
+No timer runs for an empty queue.
+Dropping the owner retires hints and outlet registrations. Lag falls
+back to the existing change watch and inventory repair.
 
 ## Schedule work by purpose
 

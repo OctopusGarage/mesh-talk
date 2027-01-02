@@ -24,6 +24,10 @@ struct Settings {
     url: String,
     office: PublicIdentity,
     peers: Vec<PublicIdentity>,
+    #[serde(default)]
+    peer_accounts: Vec<String>,
+    #[serde(default)]
+    prefer_direct: bool,
     send: bool,
     receive: bool,
 }
@@ -146,6 +150,7 @@ struct PublicMailbox {
     client: MailboxHttp,
     office: PublicIdentity,
     peers: Vec<Correspondent>,
+    prefer_direct: bool,
     send: bool,
     receive: bool,
     refresh: Notify,
@@ -162,6 +167,23 @@ impl PublicMailbox {
             self.refresh.notify_one();
         }
     }
+}
+
+/// Operator-owned public pins only. An environment override takes precedence.
+/// Ignore unreadable or malformed optional files without blocking login.
+pub(super) fn local_settings(base: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    let path = base.join("desktop-offices.json");
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut data = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(65537)
+        .read_to_string(&mut data)
+        .ok()?;
+    (data.len() <= 65536).then_some(data)
 }
 
 impl Node {
@@ -184,11 +206,42 @@ impl Node {
         let mut sockets = 0;
         let mut keys = std::collections::HashSet::new();
         let mut origins = std::collections::HashSet::new();
-        for config in configs {
+        for mut config in configs {
             if fixed_hex::<32>(&config.device)? != me.ed25519_pub
                 || fixed_hex::<32>(&config.account)? != self.account.public().ed25519_pub
             {
                 continue;
+            }
+            if !config.peer_accounts.is_empty() {
+                if config.peer_accounts.len() > 12
+                    || config
+                        .peer_accounts
+                        .iter()
+                        .any(|id| fixed_hex::<16>(id).is_err())
+                {
+                    return Err(invalid());
+                }
+                // Explicitly named accounts may include linked phone devices.
+                // Only signed bindings from the profile are eligible. Prefer
+                // explicit pins and keep startup selection deterministic.
+                let mut known = self.historical_dm_peers();
+                known.sort_unstable_by_key(|p| p.ed25519_pub);
+                for proof in known {
+                    if config.peers.len() >= 12 {
+                        break;
+                    }
+                    if proof
+                        .account_id()
+                        .as_ref()
+                        .is_some_and(|id| config.peer_accounts.contains(id))
+                        && !config
+                            .peers
+                            .iter()
+                            .any(|p| p.ed25519_pub == proof.ed25519_pub)
+                    {
+                        config.peers.push(proof.public());
+                    }
+                }
             }
             let origin =
                 crate::browser_gateway::https_origin(&config.url).map_err(|_| invalid())?;
@@ -221,6 +274,7 @@ impl Node {
                 office: config.office,
                 peers,
                 send: config.send,
+                prefer_direct: config.prefer_direct,
                 receive: config.receive,
                 refresh: Notify::new(),
                 policy: Notify::new(),
@@ -357,13 +411,37 @@ impl Node {
             .client
             .device_mailbox(&self.identity, cert, &d.device)
             .ok()?;
+        let peer = self.historical_identity_proof(&d.device.user_id())?;
+        let account = peer.account_id();
+        if peer.public() != d.device
+            || d.account
+                .as_ref()
+                .is_some_and(|id| Some(id) != account.as_ref())
+        {
+            return None;
+        }
         let expires = mailbox
+            .addressed_to(account.as_deref())
             .authorized_by(&allowed)
             .deposit(&d.event)
             .await
             .ok()?;
         self.observe_exact_relay_custody(d, &route.office, generation);
         Some(expires)
+    }
+
+    pub(super) fn prefers_public_mail(&self, destination: &DeliveryDestination) -> bool {
+        self.public_mailbox.get().is_some_and(|set| {
+            eligible(
+                &destination.event,
+                &self.identity.public(),
+                &destination.device,
+            ) && set.routes.iter().any(|route| {
+                route.prefer_direct
+                    && route.send
+                    && route.peers.iter().any(|p| p.peer == destination.device)
+            })
+        })
     }
 
     pub(super) fn public_mailbox_send_enabled(&self) -> bool {
@@ -738,6 +816,8 @@ mod tests {
             url: "https://office.example".into(),
             office: DeviceIdentity::generate().public(),
             peers: vec![peer.public()],
+            peer_accounts: vec![],
+            prefer_direct: false,
             send: false,
             receive: true,
         };

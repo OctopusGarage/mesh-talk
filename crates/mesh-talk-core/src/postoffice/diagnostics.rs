@@ -202,6 +202,12 @@ impl FederationSyncHealth {
         let class = match result {
             Ok(_) => return self.0.recovered("federation_sync"),
             Err(PreparationPending) => return,
+            // Preserve the boundary that returned backpressure. Inventory
+            // staging or a cold digest says nothing about mailbox headroom.
+            Err(Store(LogError::RelayCapacityUnavailable)) => "inventory_capacity",
+            Err(Session(SessionError::Store(LogError::RelayCapacityUnavailable))) => {
+                "mailbox_capacity"
+            }
             Err(Store(e) | Session(SessionError::Store(e))) => federation_store_class(e),
             Err(Session(SessionError::NoProgress)) => "no_progress",
             Err(Session(SessionError::ResourceUnavailable)) => "resource_unavailable",
@@ -254,7 +260,14 @@ mod tests {
                 "page_budget",
             ),
             (Store(LogError::RelayEventTooLarge), "event_too_large"),
-            (Store(LogError::RelayCapacityUnavailable), "capacity"),
+            (
+                Store(LogError::RelayCapacityUnavailable),
+                "inventory_capacity",
+            ),
+            (
+                Session(SessionError::Store(LogError::RelayCapacityUnavailable)),
+                "mailbox_capacity",
+            ),
             (
                 Session(SessionError::Store(LogError::ConversationRetiring)),
                 "conversation_retiring",

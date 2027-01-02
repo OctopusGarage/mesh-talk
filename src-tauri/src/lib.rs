@@ -415,7 +415,7 @@ pub fn run_tauri_configured(
                 }
             }
         })
-        .manage(crate::window_visibility::MainFocus::default())
+        .manage(crate::window_visibility::MainPresentation::default())
         .manage(crate::window_visibility::InitialPresentation::new(
             !std::env::args().any(|argument| argument == "--hidden"),
         ))
@@ -474,6 +474,12 @@ pub fn run_tauri_configured(
                 speech::open_speech_settings,
                 permissions::permission_guide_language,
                 permissions::device_permissions,
+                #[cfg(target_os = "macos")]
+                updates::native::permission_signing::permission_signing_status,
+                #[cfg(target_os = "macos")]
+                updates::native::permission_signing::change_permission_signing,
+                #[cfg(target_os = "macos")]
+                updates::native::permission_signing::restart_after_signing,
                 permissions::open_device_permission,
                 translation::conversation_translation,
                 translation::relay::configure_translation_relay,
@@ -500,6 +506,7 @@ pub fn run_tauri_configured(
                 device_enrollment::probe_device_enrollment,
                 device_enrollment::complete_device_enrollment,
                 device_enrollment::cancel_device_enrollment,
+                device_enrollment::enrollment_registration_notice,
                 crate::contact_policy::get_hidden_contacts,
                 crate::contact_policy::set_contact_hidden,
                 crate::contact_policy::set_contact_hidden_batch,
@@ -571,6 +578,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::send_to_account,
                 crate::chat_commands::account_history,
                 crate::chat_commands::start_linking,
+                crate::chat_commands::finish_linking_preparation,
                 crate::runtime_bootstrap::phone_tls::phone_gateway_settings,
                 crate::runtime_bootstrap::phone_tls::revoke_phone_access,
                 crate::chat_commands::start_phone_linking,
@@ -623,6 +631,8 @@ pub fn run_tauri_configured(
                 crate::chat_commands::attachment_receive_policy,
                 crate::chat_commands::set_attachment_global_auto,
                 crate::chat_commands::set_attachment_contact_auto,
+                crate::chat_commands::set_attachment_group_auto,
+                crate::chat_commands::set_attachment_auto_limit,
                 crate::chat_commands::decide_attachment,
                 crate::chat_commands::save_file_to_dir,
                 crate::chat_commands::downloads::download_projection,
@@ -642,6 +652,9 @@ pub fn run_tauri_configured(
                 crate::chat_commands::search,
                 crate::owner_commands::owner_search_recent,
                 crate::owner_commands::owner_search_context,
+                crate::owner_commands::owner_follow_ups,
+                crate::owner_commands::owner_set_follow_up,
+                crate::owner_commands::owner_follow_up_previews,
                 crate::owner_commands::owner_reaction_summaries,
                 crate::lan_review::owner_preview_lan_review,
                 crate::lan_review::owner_start_lan_review,
@@ -708,6 +721,8 @@ pub fn run_tauri_configured(
                 crate::chat_commands::moment_write,
                 crate::chat_commands::moment_refresh,
                 crate::chat_commands::nearby_board,
+                crate::chat_commands::nearby_discussion,
+                crate::chat_commands::nearby_relays,
                 crate::chat_commands::nearby_personal,
                 crate::chat_commands::nearby_close,
                 crate::chat_commands::nearby_refresh,

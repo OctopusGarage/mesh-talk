@@ -2173,6 +2173,112 @@ async fn account_history_capacity_backoff_retains_demand_without_periodic_repair
 }
 
 #[tokio::test]
+async fn fresh_preferences_survive_an_invalidated_history_export() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (_dir, source, receiver) = sibling_nodes();
+    for node in [&source, &receiver] {
+        node.set_device_sync_category(SyncCategory::Appearance, true)
+            .unwrap();
+    }
+    let theme = source
+        .set_account_preference(
+            SyncCategory::Appearance,
+            "theme".into(),
+            Some("light".into()),
+        )
+        .unwrap();
+    source
+        .set_device_sync_category(SyncCategory::Contacts, true)
+        .unwrap();
+    source
+        .set_account_preference(SyncCategory::Contacts, "hidden".into(), Some("true".into()))
+        .unwrap();
+    let own = source.account_id();
+    let conversation = account_conversation_id(&own, &own);
+    let erased = source
+        .enqueue_to_account(&own, b"erase before export", None)
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = sibling_peer(&receiver, &source, listener.local_addr().unwrap());
+    let exchange = async || {
+        let serve = async {
+            let (mut io, version, request) = accept_account_test_request(&listener, &source).await;
+            let AccountHistoryFrame::Request {
+                account_id,
+                cursor,
+                known_digest,
+                wanted,
+                ..
+            } = request
+            else {
+                panic!("expected a history request");
+            };
+            assert!(cursor.is_none() && known_digest == [0; 32]);
+            assert!(wanted.history && wanted.appearance && !wanted.contacts);
+            source
+                .serve_account_history(&mut io, version, &account_id, cursor, known_digest, wanted)
+                .await
+        };
+        tokio::join!(
+            receiver.pull_account_history_page(&peer, None, [0; 32]),
+            serve
+        )
+    };
+
+    // Invalidate the actual index between its first snapshot and revalidation.
+    // No timing assumption about concurrent deletion or the next retry is needed.
+    let snapshots = Arc::new(AtomicUsize::new(0));
+    *source.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let snapshots = snapshots.clone();
+        let source = Arc::downgrade(&source);
+        move |_, phase| {
+            if phase == "archive_policy_snapshot_begin"
+                && snapshots.fetch_add(1, Ordering::Relaxed) == 1
+            {
+                source
+                    .upgrade()
+                    .unwrap()
+                    .account_suppression
+                    .lock()
+                    .unwrap()
+                    .suppress(conversation, erased)
+                    .unwrap();
+            }
+        }
+    }));
+    let (interrupted, served) = tokio::time::timeout(Duration::from_secs(10), exchange())
+        .await
+        .unwrap();
+    *source.account_client_test_hook.lock().unwrap() = None;
+    assert_eq!(snapshots.load(Ordering::Relaxed), 2);
+    assert!(
+        !served
+            && matches!(
+                interrupted,
+                Err(NodeError::Session(SessionError::Transport(_)))
+            )
+    );
+    assert!(receiver.account_history(&own, 10).unwrap().is_empty());
+    assert!(
+        receiver
+            .account_preferences(SyncCategory::Contacts)
+            .is_empty()
+    );
+    assert!(
+        receiver.account_preferences(SyncCategory::Appearance) == [theme],
+        "authorized preferences must arrive before the interrupted archive retries"
+    );
+
+    let (retried, served) = tokio::time::timeout(Duration::from_secs(10), exchange())
+        .await
+        .unwrap();
+    assert!(served && retried.unwrap().0.is_none());
+    assert!(receiver.account_history(&own, 10).unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn preference_only_history_reclaims_one_peer_slot_before_writing() {
     let (_dir, source, receiver) = sibling_nodes();
     for node in [&source, &receiver] {
@@ -3238,18 +3344,76 @@ async fn idle_publication_pair(
             .clone()
             .run_inbound_connections_for_test(receiver_listener),
     );
+    // Admit the real startup Wake before cold pulls compete for the same
+    // sockets. Its pending demand is retained until the receiver starts.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let startup = source.account_wake_token_for_test();
+    let expected = receiver.identity.public();
+    let ack = format!("wake_send_ack revision={}", startup.1);
+    let ready = Arc::new(tokio::sync::Notify::new());
+    {
+        let mut hook = source.account_client_test_hook.lock().unwrap();
+        assert!(hook.is_none());
+        let ready = ready.clone();
+        *hook = Some(Arc::new(move |peer, phase| {
+            if peer == expected && phase == ack {
+                ready.notify_one();
+            }
+        }));
+    }
     servers.spawn(source.clone().run_account_wake_loop());
+    let result = tokio::time::timeout_at(deadline, ready.notified()).await;
+    *source.account_client_test_hook.lock().unwrap() = None;
+    result.expect("cold sibling setup must acknowledge the startup Wake");
+    assert!(receiver.received_wake_for_test(source, startup));
+
     servers.spawn(receiver.clone().run_account_history_loop_with_tick(None));
-    tokio::time::timeout(Duration::from_secs(30), async {
-        while !receiver.device_sync_status().iter().any(|status| {
-            status.phase == SyncPhase::UpToDate && status.document_phase == SyncPhase::UpToDate
-        }) {
+    let device = source.user_id();
+    let phases = || {
+        receiver
+            .device_sync_status()
+            .into_iter()
+            .find(|status| status.device_id == device)
+            .map(|status| (status.phase, status.document_phase))
+    };
+    tokio::time::timeout_at(deadline, async {
+        while phases() != Some((SyncPhase::UpToDate, SyncPhase::UpToDate)) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("cold sibling setup must settle before testing publication");
+    .unwrap_or_else(|_| panic!("cold sibling setup after Wake stalled at {:?}", phases()));
     servers
+}
+
+#[tokio::test]
+async fn idle_publication_pair_receives_startup_wake_before_cold_history() {
+    let (_dir, source, receiver) = sibling_nodes();
+    for node in [&source, &receiver] {
+        node.set_device_sync_category(SyncCategory::Appearance, true)
+            .unwrap();
+    }
+    let expected = source.identity.public();
+    let startup = format!(
+        "wake_received revision={}",
+        source.account_wake_token_for_test().1
+    );
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    *receiver.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let events = events.clone();
+        move |peer, phase| {
+            if peer == expected && (phase == startup || phase.starts_with("history_begin ")) {
+                let mut events = events.lock().unwrap();
+                if events.len() < 2 {
+                    events.push(if phase == startup { "wake" } else { "history" });
+                }
+            }
+        }
+    }));
+    let mut servers = idle_publication_pair(&source, &receiver).await;
+    servers.shutdown().await;
+    *receiver.account_client_test_hook.lock().unwrap() = None;
+    assert_eq!(*events.lock().unwrap(), ["wake", "history"]);
 }
 
 #[tokio::test]
@@ -3341,9 +3505,20 @@ async fn account_preference_local_edit_wakes_sibling_before_periodic_retry() {
 
 #[tokio::test]
 async fn account_wake_requires_exact_linked_noise_identity_and_deduplicates_revisions() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::net::TcpListener;
     let (dir, source, sibling) = sibling_nodes();
     let outsider = open_sibling(&dir.path().join("outsider"), &Account::generate());
+    let admitted = Arc::new(AtomicUsize::new(0));
+    *source.account_session_test_hook.lock().unwrap() = Some(Arc::new({
+        let expected = sibling.identity.public();
+        let admitted = admitted.clone();
+        move |peer, frame| {
+            assert!(peer == expected && matches!(frame, AccountHistoryFrame::Wake { .. }));
+            admitted.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async {})
+        }
+    }));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server_source = source.clone();
@@ -3400,6 +3575,7 @@ async fn account_wake_requires_exact_linked_noise_identity_and_deduplicates_revi
             index == 1,
             "only the first certified revision wakes a pull"
         );
+        assert_eq!(admitted.load(Ordering::Relaxed), index);
     }
     server.await.unwrap();
 }
@@ -4743,6 +4919,100 @@ async fn account_wake_reclaims_a_peer_slot_without_a_new_publication() {
     .await
     .expect("one matching release must suffice within the original exchange budget");
     assert!(receiver.received_wake_for_test(&source, expected));
+}
+
+#[tokio::test]
+async fn account_wake_gate_precedes_commit_and_ack_on_both_transports() {
+    for one_shot in [false, true] {
+        for revoke in [false, true] {
+            let (dir, source, receiver) = sibling_nodes();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let peer = sibling_peer(&source, &receiver, listener.local_addr().unwrap());
+            if one_shot {
+                // A recent rejected session probe selects a direct V2 Wake.
+                source
+                    .sessions
+                    .note_account_unsupported(source.peer_endpoint_key(peer.addr, &peer.public));
+            }
+            let expected = source.account_wake_token_for_test();
+            let sender = source.identity.public();
+            let (entered, held) = tokio::sync::oneshot::channel();
+            let (release, resume) = tokio::sync::oneshot::channel();
+            let gate = std::sync::Mutex::new(Some((entered, resume)));
+            *receiver.account_session_test_hook.lock().unwrap() =
+                Some(Arc::new(move |peer, frame| {
+                    assert!(peer == sender);
+                    assert!(matches!(
+                        frame,
+                        AccountHistoryFrame::Wake { epoch, revision, .. }
+                            if (epoch, revision) == expected
+                    ));
+                    let (entered, resume) = gate.lock().unwrap().take().expect("one gate per Wake");
+                    Box::pin(async move {
+                        entered.send(()).unwrap();
+                        resume.await.unwrap();
+                    })
+                }));
+            let serve = async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let channel = receiver.privacy_accept(stream).await.unwrap();
+                receiver.serve_connection(channel).await;
+            };
+            let send = async {
+                let mut channel = source
+                    .begin_account_exchange(
+                        &peer,
+                        AccountSyncVersion::V2,
+                        AccountHistoryFrame::Wake {
+                            account_id: source.account_id(),
+                            epoch: expected.0,
+                            revision: expected.1,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(channel.reusable(), !one_shot);
+                let reply = channel.recv();
+                tokio::pin!(reply);
+                tokio::select! {
+                    result = &mut reply => panic!("Wake bypassed the receiver gate (one_shot={one_shot}, reply={})", result.is_ok()),
+                    result = held => result.unwrap(),
+                }
+                assert!(!receiver.received_wake_for_test(&source, expected));
+                assert!(futures_util::poll!(&mut reply).is_pending());
+                if revoke {
+                    let empty = crate::node::account_devices::AccountDevices::open(
+                        &dir.path().join("unlinked.log"),
+                        "pw",
+                        &receiver.account_id(),
+                    )
+                    .unwrap();
+                    let _guard = receiver
+                        .privacy
+                        .gate
+                        .try_write()
+                        .expect("gate cannot retain privacy admission");
+                    *receiver.account_devices.lock().unwrap() = empty;
+                }
+                release.send(()).unwrap();
+                let result = reply.await;
+                if revoke {
+                    assert!(result.is_err(), "a retired sibling cannot receive an ack");
+                } else {
+                    assert!(matches!(
+                        AccountHistoryFrame::decode_versioned(&result.unwrap()),
+                        Some((AccountSyncVersion::V2, AccountHistoryFrame::WakeAck { epoch, revision }))
+                            if (epoch, revision) == expected
+                    ));
+                }
+                assert_eq!(receiver.received_wake_for_test(&source, expected), !revoke);
+            };
+            let exchange = async { tokio::join!(serve, send) };
+            tokio::time::timeout(Duration::from_secs(5), Box::pin(exchange))
+                .await
+                .expect("the original Wake and its receiver must retire together");
+        }
+    }
 }
 
 #[tokio::test]

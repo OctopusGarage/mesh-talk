@@ -157,9 +157,11 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
   evidence gap. Preserve native install, update and signature verification.
 
 - Before changing tests, fixtures, dependencies or workflows in ways that affect
-  CI cost or reliability, read [CI maintenance](docs/ci-maintenance.md). Reuse
-  existing owners, measure the affected cost, and preserve acceptance evidence;
-  keep required-check policy in its existing owner.
+  CI cost or reliability, follow the [CI runner selection rule](docs/ci-maintenance.md#choose-the-runner-for-each-check).
+  Run portable checks once on Ubuntu. Use Windows or macOS only for the
+  steps that require that OS, and explain why in the PR. Reuse existing jobs,
+  measure the cost and verify equivalent coverage before moving a check.
+  Keep required-check policy in its existing owner.
 - Before implementation, identify the existing decision owner, authoritative rule,
   observable acceptance criteria, affected consumers and required boundary evidence.
   Extend the owning implementation and `validation.json`; new business capabilities
@@ -203,6 +205,11 @@ Verify the candidate before replacing the installed app. If the user explicitly
 requests a backup, follow [macOS rollback handling](docs/development/build-retention.md#macos-rollback-copies).
 After a swap or rollback, verify that macOS resolves the bundle identifier to
 the installed app. Hidden directories can still expose old apps to Launch Services.
+
+For managed post-office updates, including direct executable swaps, follow
+the [indexed budget check](docs/network/post-office-federation.md#verify-the-indexed-office-budget).
+Preserve the running capacity unless intentionally changing it. Check the
+staged build before stopping the service and the fresh budget after restart.
 
 ## Commit & Pull Request Guidelines
 

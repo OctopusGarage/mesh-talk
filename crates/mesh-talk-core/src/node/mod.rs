@@ -23,7 +23,7 @@ pub use mesh_talk_protocol::forum::{
 };
 pub use peer_mailbox::PeerMailboxPolicy;
 mod enrollment;
-pub use enrollment::{DeviceEnrollment, EnrolledDevice, EnrollmentSource};
+pub use enrollment::{DeviceEnrollment, EnrolledDevice, EnrollmentReceipt, EnrollmentSource};
 mod account_access;
 mod account_group;
 pub use account_access::{
@@ -48,8 +48,9 @@ mod account_session;
 pub(crate) mod file_message_identity;
 pub use account_documents::{
     AccountDocument, AccountDocumentDomain, AccountDocumentKey, AccountDocumentMeta,
-    AccountDocumentPage, CallOutcome, CallSummary, ConversationPersonalState, DocumentConversation,
-    DocumentVersion, GroupInventoryMember, GroupInventoryReference,
+    AccountDocumentPage, CallOutcome, CallSummary, ConversationPersonalState, DeviceDirectory,
+    DeviceInfo, DocumentConversation, DocumentVersion, GroupInventoryMember,
+    GroupInventoryReference,
 };
 pub(crate) mod account_suppression;
 pub(crate) mod account_sync;
@@ -92,6 +93,7 @@ pub(crate) mod expiry_policy;
 pub use drive::{DriveAction, DriveEntry, DrivePage, DriveSource, ReplicaAction};
 pub(crate) mod favorites;
 mod forum;
+pub use forum::discussions::{DiscussionSession, DiscussionTurn};
 mod forum_catalog;
 mod forum_local;
 pub use forum_store::moments::{Moment, MomentBody};
@@ -99,6 +101,12 @@ mod forum_saved_sync;
 mod forum_store;
 pub use forum_store::ForumSharingScope;
 pub use forum_store::NearbyConflict;
+pub use forum_store::discussion::{
+    DiscussionChoices, DiscussionComment, DiscussionIntent, DiscussionPage, DiscussionParent,
+    DiscussionSnapshot, DiscussionState, PostSelection, RelayChange, RelayEntry, Retention,
+    SelectiveItem, SelectiveSnapshot,
+};
+pub use mesh_talk_protocol::forum::discussion;
 mod forwarding;
 pub use forum_local::{NearbyEntry, NearbyFavorite, NearbyPost, NearbyWorkspace};
 pub(crate) mod relay_call;
@@ -158,6 +166,7 @@ pub(crate) mod recall;
 mod temporary;
 pub use recall::policy::{RecallDecision, RecallPolicy};
 pub use temporary::{TemporaryChat, TemporaryChatInfo};
+mod receive_waits;
 pub(crate) mod received_log;
 pub(crate) mod recovered_sent_ids;
 pub(crate) mod recovery;

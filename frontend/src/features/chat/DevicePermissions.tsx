@@ -1,6 +1,7 @@
 import type { SettingsPageProps } from "./settings/loadSettingsPage";
 import { watchDevicePermissions } from "@/lib/events";
 import { NotificationPermissionHelp } from "./NotificationPermissionHelp";
+import { PermissionSigning } from "./PermissionSigning";
 import {
   useNotificationPermission,
   watchNotificationPermission,
@@ -435,6 +436,7 @@ export function PermissionsPage({ controller }: SettingsPageProps) {
         </SettingsSection>
       )}
       <SettingsSection>
+        {isMacOverlay() && isTauri() && <PermissionSigning />}
         <LaunchAtLogin controller={controller} permissions />
       </SettingsSection>
     </>

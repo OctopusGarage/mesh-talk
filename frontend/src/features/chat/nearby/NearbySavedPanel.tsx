@@ -420,6 +420,7 @@ export function NearbySavedPanel({
           : "nearby.cached";
   return (
     <section
+      data-unsaved-workspace={dirty ? "forum" : undefined}
       className="grid gap-3"
       onKeyDown={(e) => {
         if (
@@ -476,7 +477,7 @@ export function NearbySavedPanel({
           >
             {t(unavailable ? "common.retry" : "nearby.checkCopy")}
           </Button>
-          {!unavailable && selected.post.carry && (
+          {selected.post.carry && (
             <Button
               disabled={busy || rechecking}
               onClick={async () => {

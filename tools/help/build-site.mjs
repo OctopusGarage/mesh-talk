@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { cp, readdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { startupPage } from "./pwa-startup.mjs";
 import { publishBlog } from "./blog.mjs";
 import { publishLanding } from "./landing.mjs";
 import { basename, resolve, join, sep } from "node:path";
@@ -24,6 +25,7 @@ export async function buildPublicSite({
   bindings = join(root, "packages/web-protocol/generated"),
   out,
   url = "https://octopusgarage.github.io/mesh-talk/",
+  developmentPwa = false,
 } = {}) {
   if (!out) throw Error("Output directory required");
   const base = publicationBase(url, "Site");
@@ -71,9 +73,13 @@ export async function buildPublicSite({
   const pwa = join(destination, "pwa");
   // Keep classic scripts (shell and decoder worker) and ESM at their
   // installed URLs. Derive the precache from this build, never stale output.
-  const compiler = createRequire(import.meta.url).resolve("typescript/bin/tsc", {
-    paths: [import.meta.dirname, join(root, "frontend")],
-  });
+  // Pages installs tools/help alone. Browser and native fixtures install
+  // frontend without tools/help. Resolve the same locked tools in either case.
+  const require = createRequire(import.meta.url);
+  const resolveTool = (name) =>
+    require.resolve(name, { paths: [import.meta.dirname, join(root, "frontend")] });
+  const compiler = resolveTool("typescript/bin/tsc");
+  const { transform } = require(resolveTool("esbuild"));
   // Service workers run without DOM globals. Compile each environment
   // separately and include only the files emitted by these invocations.
   const emitted = [];
@@ -90,6 +96,14 @@ export async function buildPublicSite({
     emitted.push(...outputs);
   }
   const files = await readdir(join(source, "pwa"));
+  // Keep CSS line numbers and token boundaries. A continued string can
+  // contain significant indentation, so leave that stylesheet untouched.
+  for (const name of files.filter(name => name.endsWith(".css"))) {
+    const path = join(pwa, name);
+    const css = await readFile(path, "utf8");
+    if (!/\\[\r\n\f]/.test(css))
+      await writeFile(path, css.replace(/^[ \t]+/gm, ""));
+  }
   // Copy protocol modules directly into the installed scope before hashing.
   // Static files and TypeScript outputs may not shadow the package owner.
   for (const file of ["wire.js", "mailbox.js", "http.js", "office-request.js", "event.js", "envelope.js"]) {
@@ -114,19 +128,27 @@ export async function buildPublicSite({
     },
   );
   if (localized.includes('data-common=')) throw Error("Unresolved shared PWA label");
-  await writeFile(entry, localized);
+  const launch = await startupPage(root, pwa, localized, developmentPwa);
+  const channel = developmentPwa ? "dev" : "stable";
+  // Retain line breaks (including inline word boundaries) and raw text.
+  // Compact only indentation before markup, before computing integrity.
+  const shell = launch.html.replace(
+    /<(pre|textarea|script|style)\b[^>]*>[\s\S]*?<\/\1>|^[ \t]+(?=<)/gim,
+    (part, raw) => raw ? part : "",
+  );
+  await writeFile(entry, shell.replace("</head>",
+    `<meta name="mesh-talk-build" content="${channel}/${escapeHtml(data.version)}" />\n  </head>`));
+  files.push(...launch.icons);
   // Self-host the decoder and its license. No runtime CDN or frame uploads.
-  // Pages installs tools/help. The native E2E cohort installs frontend.
-  // Both lockfiles pin the same decoder already used by desktop QR reading.
-  const decoder = pathToFileURL(createRequire(import.meta.url).resolve("jsqr", {
-    paths: [import.meta.dirname, join(root, "frontend")],
-  }));
-  // The pinned classic decoder has no multiline strings. Preserve line
-  // boundaries, comments and license while saving 57 KiB of offline space.
-  const script = await readFile(decoder, "utf8");
-  if (script.includes("`") || /\\[\r\n\u2028\u2029]/.test(script))
-    throw Error("Review multiline literals before compacting a new QR decoder");
-  await writeFile(join(pwa, "jsqr.js"), script.replace(/^[ \t]+/gm, ""));
+  const decoder = pathToFileURL(resolveTool("jsqr"));
+  // Keep jsQR a classic script in the page and scanner worker. Compact the
+  // decoder before hashing, leaving its license in the offline installation.
+  const { code } = await transform(await readFile(decoder, "utf8"), {
+    minify: true,
+    legalComments: "inline",
+    target: "es2022",
+  });
+  await writeFile(join(pwa, "jsqr.js"), code);
   await cp(new URL("../LICENSE", decoder), join(pwa, "jsqr-license.txt"));
   const hash = createHash("sha256");
   const integrity = {};
@@ -138,7 +160,18 @@ export async function buildPublicSite({
     // Remove indentation only when it cannot be part of a multiline
     // string. Preserve line boundaries for automatic semicolon insertion.
     const output = await readFile(path, "utf8");
-    if (!output.includes("`") && !/\\[\r\n\u2028\u2029]/.test(output))
+    // Compact the UI and office modules with the existing ES parser.
+    // Keep import URLs, exported names and serialized property names intact.
+    if ([
+      "app.js", "install.js", "share-card.js", "notifications.js", "notification-preview.js", "routes.js",
+      "office.js", "office-access.js", "connection.js", "directory.js", "outbox.js",
+    ].includes(name)) {
+      const { code } = await transform(output, {
+        minifyWhitespace: true, minifyIdentifiers: true,
+        legalComments: "inline", target: "es2022",
+      });
+      await writeFile(path, code);
+    } else if (!output.includes("`") && !/\\[\r\n\u2028\u2029]/.test(output))
       await writeFile(path, output.replace(/^[ \t]+/gm, ""));
     files.push(name);
   }
@@ -255,10 +288,11 @@ if (
       (!args[urlIndex + 1] || args[urlIndex + 1].startsWith("--")))
   )
     throw Error(
-      "Usage: node tools/help/build-site.mjs --out <directory> [--url <https-directory-url>]",
+      "Usage: node tools/help/build-site.mjs --out <directory> [--url <https-directory-url>] [--pwa-dev]",
     );
   await buildPublicSite({
     out: args[outIndex + 1],
     url: urlIndex >= 0 ? args[urlIndex + 1] : undefined,
+    developmentPwa: args.includes("--pwa-dev"),
   });
 }

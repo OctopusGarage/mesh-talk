@@ -57,7 +57,12 @@ export function startChatExpiry(ports: {
   const monotonicStart = performance.now();
   let stopped = false;
   let refreshQueued = false;
-  let cancelDeadline: (() => void) | undefined;
+  let wake:
+    { deadline: number; checkAt: number; cancel: () => void } | undefined;
+  const disarm = () => {
+    wake?.cancel();
+    wake = undefined;
+  };
   const now = () =>
     Math.max(
       ports.get().expiryNow,
@@ -89,16 +94,19 @@ export function startChatExpiry(ports: {
         take(visibleUntil(message, policy));
     return next;
   };
-  const schedule = () => {
-    cancelDeadline?.();
-    cancelDeadline = undefined;
-    if (stopped || !ports.current()) return;
-    const deadline = nextDeadline();
-    if (deadline === Infinity) return;
+  const arm = (deadline: number, at: number) => {
+    if (deadline === Infinity) return disarm();
+    const delay = Math.min(5 * 60_000, deadline - at);
+    const checkAt = performance.now() + delay;
+    // Unrelated publications must not postpone a clock check. A forward
+    // wall-clock adjustment can still bring the same deadline closer.
+    if (delay > 0 && wake?.deadline === deadline && wake.checkAt <= checkAt)
+      return;
+    disarm();
     // A state publication can run before an already-due timer. Do not defer
     // retirement to another timer tick after cancelling that deadline. A
     // microtask keeps store updates out of the current subscriber dispatch.
-    if (deadline <= now()) {
+    if (delay <= 0) {
       if (!refreshQueued) {
         refreshQueued = true;
         queueMicrotask(() => {
@@ -108,16 +116,27 @@ export function startChatExpiry(ports: {
       }
       return;
     }
-    // A sparse clock check only while expiring content exists also bounds wall-clock jumps.
-    cancelDeadline = scheduleRefreshDeadline(
-      Math.min(5 * 60_000, deadline - now()),
-      refresh,
-    );
+    const cancel = scheduleRefreshDeadline(delay, () => {
+      wake = undefined;
+      if (stopped || !ports.current()) return;
+      // State and policy changes reschedule independently. An early clock
+      // check needs only the absolute deadline. Recheck live rows when due.
+      const checkedAt = now();
+      if (checkedAt < deadline) arm(deadline, checkedAt);
+      else refresh();
+    });
+    wake = { deadline, checkAt, cancel };
+  };
+  const schedule = () => {
+    if (stopped || !ports.current()) return disarm();
+    arm(nextDeadline(), now());
   };
   const refresh = () => {
     if (stopped || !ports.current()) return;
+    const deadline = nextDeadline();
     const at = now();
-    if (nextDeadline() <= at) ports.expire(at);
+    if (deadline > at) return arm(deadline, at);
+    ports.expire(at);
     schedule();
   };
   schedule();
@@ -126,7 +145,7 @@ export function startChatExpiry(ports: {
     refresh,
     stop: () => {
       stopped = true;
-      cancelDeadline?.();
+      disarm();
     },
   };
 }

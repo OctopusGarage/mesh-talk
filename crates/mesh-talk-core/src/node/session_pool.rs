@@ -49,6 +49,12 @@ pub(super) fn is_live_chat() -> bool {
         .unwrap_or(false)
 }
 
+/// Keep an expired deadline visible to work that must yield at the end of
+/// the initiating request, even if it first runs after priority has lapsed.
+pub(super) fn live_chat_deadline() -> Option<Instant> {
+    LIVE_CHAT.try_with(|deadline| *deadline).ok().flatten()
+}
+
 const MAX_CONFERENCE_CONTROLS: usize = 16;
 pub(super) const MAX_WATCH_CONNECTIONS: usize = 4;
 pub(super) const MAX_DIRECTION_CONNECTIONS: usize = MAX_TCP_CONNECTIONS - INCOMING;
@@ -83,6 +89,7 @@ pub(in crate::node) enum AuthenticationAdmission {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::node) enum SessionProtocol {
     Directory(u64),
+    Mailbox,
     Sync,
     Account,
 }
@@ -157,8 +164,33 @@ type HistoricalAuthenticationRetries =
 
 // Up to four five-minute cohorts can still inform the twenty-minute pause.
 const HISTORICAL_HINTS: usize = 1024;
+const SLOW_ROUTE_PAUSE: Duration = Duration::from_secs(60);
 const SLOW_ROUTE_MEMORY: Duration = Duration::from_secs(120);
+const SLOW_CONNECT_MAX_PAUSE: Duration = Duration::from_secs(300);
 const HISTORICAL_REPAIR: Duration = Duration::from_secs(300);
+
+/// Keep the streak through the scheduled pause and allow a full minute
+/// for the next eligible caller. An observation cannot renew the hint.
+fn recent_slow_failures(
+    retries: &HistoricalAuthenticationRetries,
+    route: &HistoricalRouteKey,
+    generations: &(u64, u64),
+    now: Instant,
+) -> u32 {
+    let Some((failures, last)) = retries.failure_history(route, generations) else {
+        return 0;
+    };
+    let age = now.saturating_duration_since(last);
+    if age < SLOW_ROUTE_MEMORY
+        || retries
+            .remaining(route, generations, last)
+            .is_some_and(|pause| age < pause + SLOW_ROUTE_PAUSE)
+    {
+        failures
+    } else {
+        0
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum HistoricalPacing {
@@ -446,7 +478,7 @@ impl Default for SessionPool {
             ),
             slow_routes: Mutex::new(HistoricalAuthenticationRetries::with_failure_bounds(
                 Duration::from_secs(3),
-                Duration::from_secs(60),
+                SLOW_ROUTE_PAUSE,
             )),
             slow_authentication_diagnostics: Mutex::new(SlowAuthenticationDiagnostics::default()),
             common: Arc::new(Semaphore::new(SHARED_TCP)),
@@ -475,6 +507,10 @@ impl Default for SessionPool {
 }
 
 impl SessionPool {
+    fn is_reserved(&self, permit: &OwnedSemaphorePermit) -> bool {
+        Arc::ptr_eq(permit.semaphore(), &self.send) || Arc::ptr_eq(permit.semaphore(), &self.mail)
+    }
+
     // Called only after global admission. Never wait on another peer while
     // holding a slot. Drop the ledger guard before touching the idle pool.
     pub(super) fn peer_socket(
@@ -576,28 +612,36 @@ impl SessionPool {
         network: u64,
         now: Instant,
     ) -> bool {
-        self.slow_routes
-            .lock()
-            .unwrap()
-            .failure_history(&historical_route_key(key), &(key.generation, network))
-            .is_some_and(|(count, last)| {
-                count >= 2
-                    && !count.is_multiple_of(4)
-                    && now.saturating_duration_since(last) < SLOW_ROUTE_MEMORY
-            })
+        let count = recent_slow_failures(
+            &self.slow_routes.lock().unwrap(),
+            &historical_route_key(key),
+            &(key.generation, network),
+            now,
+        );
+        count >= 2 && !count.is_multiple_of(4)
     }
 
-    pub(super) fn note_slow_route(&self, key: &PeerEndpointKey, network: u64, now: Instant) {
+    pub(super) fn note_slow_route(
+        &self,
+        key: &PeerEndpointKey,
+        network: u64,
+        tcp_ready: Option<Duration>,
+        now: Instant,
+    ) {
         let mut retries = self.slow_routes.lock().unwrap();
         let route = historical_route_key(key);
         let generations = (key.generation, network);
-        if retries
-            .failure_history(&route, &generations)
-            .is_some_and(|(_, last)| now.saturating_duration_since(last) >= SLOW_ROUTE_MEMORY)
-        {
+        let prior = recent_slow_failures(&retries, &route, &generations, now);
+        if prior == 0 {
             retries.forget(&route);
         }
-        retries.finished(route, generations, false, now);
+        // Preserve the first seven attempts through the one-minute pause.
+        // A reachable TCP listener keeps the shorter handshake recovery.
+        if tcp_ready.is_none() && prior >= 7 {
+            retries.failed_with_ceiling(route, generations, SLOW_CONNECT_MAX_PAUSE, now);
+        } else {
+            retries.finished(route, generations, false, now);
+        }
     }
 
     pub(super) fn historical_probe_deferred(
@@ -1433,6 +1477,7 @@ pub(in crate::node) enum DialFailure {
     HistoricalCooldown,
     SlowRouteCooldown,
     Watch,
+    DialDeadline,
     RemoteTimeout,
 }
 
@@ -1446,6 +1491,7 @@ impl DialFailure {
             Self::SlowRouteCooldown => "slow route retry deferred",
             Self::HistoricalCooldown => "historical route retry deferred",
             Self::Watch => "mailbox watch capacity busy",
+            Self::DialDeadline => "dial deadline exceeded",
             Self::RemoteTimeout => "dial timed out",
         }
     }
@@ -1467,7 +1513,7 @@ impl DialFailure {
         )
     }
 
-    fn classify(error: &TransportError) -> Option<Self> {
+    pub(super) fn classify(error: &TransportError) -> Option<Self> {
         let TransportError::Noise(message) = error else {
             return None;
         };
@@ -1479,6 +1525,7 @@ impl DialFailure {
             Self::HistoricalCooldown,
             Self::SlowRouteCooldown,
             Self::Watch,
+            Self::DialDeadline,
             Self::RemoteTimeout,
         ]
         .into_iter()
@@ -1538,13 +1585,43 @@ impl SyncExchange {
         node: &Node,
         peer: &crate::discovery::roster::PeerRecord,
     ) -> Result<(SecureChannel<TcpStream>, SyncOrigin), TransportError> {
+        self.dial_for(
+            node,
+            peer,
+            SessionProtocol::Sync,
+            AuthenticationAdmission::Backpressure,
+        )
+        .await
+    }
+
+    pub(in crate::node) async fn dial_mailbox(
+        &mut self,
+        node: &Node,
+        peer: &crate::discovery::roster::PeerRecord,
+    ) -> Result<(SecureChannel<TcpStream>, SyncOrigin), TransportError> {
+        self.dial_for(
+            node,
+            peer,
+            SessionProtocol::Mailbox,
+            AuthenticationAdmission::Mailbox,
+        )
+        .await
+    }
+
+    async fn dial_for(
+        &mut self,
+        node: &Node,
+        peer: &crate::discovery::roster::PeerRecord,
+        protocol: SessionProtocol,
+        admission: AuthenticationAdmission,
+    ) -> Result<(SecureChannel<TcpStream>, SyncOrigin), TransportError> {
         if std::mem::take(&mut self.retry_pending) {
             return node
-                .privacy_dial(peer.addr, &peer.public)
+                .privacy_dial_with_admission(peer.addr, &peer.public, admission)
                 .await
                 .map(|ch| (ch, SyncOrigin::Replacement));
         }
-        node.privacy_sync_dial_with_reuse(peer.addr, &peer.public)
+        node.privacy_dial_or_reuse(protocol, peer.addr, &peer.public, admission)
             .await
             .map(|(ch, reused)| {
                 (
@@ -1585,7 +1662,9 @@ impl Node {
         let certified = identity_only
             && !matches!(protocol, SessionProtocol::Directory(_))
             && self.certified_sibling(public);
-        if protocol == SessionProtocol::Sync && certified {
+        let generic_or_mailbox =
+            matches!(protocol, SessionProtocol::Sync | SessionProtocol::Mailbox);
+        if generic_or_mailbox && certified {
             return false;
         }
         let matches = |latest: &crate::discovery::Announce| {
@@ -1595,6 +1674,9 @@ impl Node {
                         && match protocol {
                             SessionProtocol::Directory(_) => {
                                 latest.post_office && latest.valid_presence()
+                            }
+                            SessionProtocol::Mailbox => {
+                                latest.post_office && latest.account_cert.is_none()
                             }
                             SessionProtocol::Sync => {
                                 !latest.post_office && latest.account_id().is_none()
@@ -1621,6 +1703,16 @@ impl Node {
             .expect("roster mutex not poisoned")
             .announcement(public)
             .cloned();
+        // The dedicated office listener authenticates only its device. A
+        // completed drain can keep that socket exclusively for another drain
+        // while the same signed office role is still present in the roster.
+        if protocol == SessionProtocol::Mailbox
+            && latest
+                .as_ref()
+                .is_none_or(|a| !a.post_office || !a.valid_presence())
+        {
+            return false;
+        }
         if latest.as_ref().is_some_and(|latest| !matches(latest)) {
             return false;
         }
@@ -1632,8 +1724,8 @@ impl Node {
         state.as_ref().is_none_or(|state| {
             // Generic identity-only Noise cannot stand in for a retained account pin,
             // including a pairing certificate with no cached announcement.
-            if protocol == SessionProtocol::Sync
-                && channel.peer_announcement().is_none()
+            if generic_or_mailbox
+                && identity_only
                 && (state.proofs.account_for(public).is_some()
                     || latest
                         .as_ref()
@@ -1703,8 +1795,19 @@ impl Node {
         expected: &PublicIdentity,
         admission: AuthenticationAdmission,
     ) -> Result<(SecureChannel<TcpStream>, bool), TransportError> {
+        self.privacy_dial_or_reuse(SessionProtocol::Sync, addr, expected, admission)
+            .await
+    }
+
+    async fn privacy_dial_or_reuse(
+        &self,
+        protocol: SessionProtocol,
+        addr: SocketAddr,
+        expected: &PublicIdentity,
+        admission: AuthenticationAdmission,
+    ) -> Result<(SecureChannel<TcpStream>, bool), TransportError> {
         if let Some(channel) = self
-            .checkout_reusable_channel(SessionProtocol::Sync, addr, expected)
+            .checkout_reusable_channel(protocol, addr, expected)
             .await?
         {
             return Ok((channel, true));
@@ -1854,17 +1957,26 @@ impl Node {
         // Keep at most one idle channel per exact identity/route. Do not keep
         // the final outbound slot idle while other work is awaiting capacity.
         // A reserved connection must never become an ordinary warm lease.
-        if channel.reception_capacity().iter().any(|p| {
-            Arc::ptr_eq(p.semaphore(), &self.sessions.send)
-                || Arc::ptr_eq(p.semaphore(), &self.sessions.mail)
-        }) || self.sessions.common.available_permits() == 0
+        if channel
+            .reception_capacity()
+            .iter()
+            .any(|p| self.sessions.is_reserved(p))
+            || self.sessions.common.available_permits() == 0
             || self.sessions.outbound.available_permits() == 0
             || self.sessions.total.available_permits() == 0
         {
             return;
         }
         idle.retain(|entry| {
-            !(entry.protocol == protocol
+            // Sync and mailbox callers have distinct admission evidence but
+            // share one idle socket slot per route.
+            let same_slot = entry.protocol == protocol
+                || matches!(
+                    (entry.protocol, protocol),
+                    (SessionProtocol::Sync, SessionProtocol::Mailbox)
+                        | (SessionProtocol::Mailbox, SessionProtocol::Sync)
+                );
+            !(same_slot
                 && entry.address == address
                 && entry.channel.peer_identity() == channel.peer_identity())
         });
@@ -2069,6 +2181,14 @@ mod tests {
             pool.live_outbound().await.unwrap(),
             pool.mail_outbound().await.unwrap(),
         ];
+        assert!(
+            held.iter()
+                .flatten()
+                .all(|permit| !pool.is_reserved(permit))
+        );
+        for permits in &direct {
+            assert_eq!(permits.iter().filter(|p| pool.is_reserved(p)).count(), 1);
+        }
         let relay = pool.phone_outbound().await.unwrap();
         let mail = pool.mail_outbound().await.unwrap();
         assert_eq!(start, tokio::time::Instant::now());
@@ -2561,7 +2681,7 @@ mod tests {
         let key = authentication_key(1);
         let mut now = Instant::now();
         for short in [false, true, true, false, true] {
-            pool.note_slow_route(&key, 2, now);
+            pool.note_slow_route(&key, 2, None, now);
             now += Duration::from_secs(20);
             assert_eq!(pool.short_connect_retry(&key, 2, now), short);
             assert!(!pool.short_connect_retry(&key, 3, now));
@@ -2574,9 +2694,9 @@ mod tests {
         }
         now += SLOW_ROUTE_MEMORY;
         assert!(!pool.short_connect_retry(&key, 2, now));
-        pool.note_slow_route(&key, 2, now);
+        pool.note_slow_route(&key, 2, None, now);
         assert!(!pool.short_connect_retry(&key, 2, now));
-        pool.note_slow_route(&key, 2, now);
+        pool.note_slow_route(&key, 2, None, now);
         assert!(pool.short_connect_retry(&key, 2, now));
         pool.authentication_succeeded(&key.identity, key.address, Duration::from_millis(50));
         assert!(!pool.short_connect_retry(&key, 2, now));
@@ -2593,7 +2713,7 @@ mod tests {
             let now = start + Duration::from_secs(second);
             if !pool.slow_route_paused(&key, 2, now) {
                 attempts.push(second);
-                pool.note_slow_route(&key, 2, now);
+                pool.note_slow_route(&key, 2, Some(Duration::from_millis(10)), now);
             }
         }
         assert!((9..=10).contains(&attempts.len()), "{attempts:?}");
@@ -2606,11 +2726,54 @@ mod tests {
     }
 
     #[test]
+    fn slow_connect_retry_bounds_one_hour_of_repeated_speculative_tcp_failures() {
+        let pool = SessionPool::default();
+        let key = authentication_key(1);
+        let start = Instant::now();
+        let mut next = 0;
+        let mut attempts = Vec::new();
+        // A fresh producer every second, one failed four-second TCP connect
+        // at a time. Only real attempts may advance the failure streak.
+        for second in 0..3600 {
+            let now = start + Duration::from_secs(second);
+            if second < next || pool.slow_route_paused(&key, 2, now) {
+                continue;
+            }
+            attempts.push(second);
+            next = second + 4;
+            pool.note_slow_route(&key, 2, None, start + Duration::from_secs(next));
+        }
+        assert!((18..=21).contains(&attempts.len()), "{attempts:?}");
+        let last = start + Duration::from_secs(next);
+        let forgotten = last + SLOW_CONNECT_MAX_PAUSE + SLOW_ROUTE_PAUSE;
+        assert!(!pool.short_connect_retry(&key, 2, forgotten));
+        assert!(pool.slow_route_paused(&key, 2, last + Duration::from_secs(299)));
+        assert!(!pool.slow_route_paused(&key, 2, last + Duration::from_secs(300)));
+        assert!(!pool.slow_route_paused(&key, 3, last));
+        let mut alternate = key.clone();
+        alternate.address.set_port(2);
+        assert!(!pool.slow_route_paused(&alternate, 2, last));
+        alternate = key.clone();
+        alternate.generation += 1;
+        assert!(!pool.slow_route_paused(&alternate, 2, last));
+        // Even a long streak returns to ordinary pacing after TCP succeeds.
+        let attempt = last + SLOW_CONNECT_MAX_PAUSE;
+        pool.note_slow_route(&key, 2, Some(Duration::from_millis(3)), attempt);
+        assert!(!pool.slow_route_paused(&key, 2, attempt + SLOW_ROUTE_PAUSE));
+        let restarted = forgotten + SLOW_ROUTE_MEMORY;
+        pool.note_slow_route(&key, 2, None, restarted);
+        assert!(!pool.short_connect_retry(&key, 2, restarted));
+        assert!(pool.slow_route_paused(&key, 2, restarted));
+        pool.authentication_succeeded(&key.identity, key.address, Duration::from_millis(10));
+        assert!(!pool.slow_route_paused(&key, 2, restarted));
+    }
+
+    #[test]
     fn slow_route_pause_is_short_exact_and_cleared_by_success() {
         let pool = SessionPool::default();
         let key = authentication_key(1);
         let now = Instant::now();
-        pool.note_slow_route(&key, 2, now);
+        pool.note_slow_route(&key, 2, None, now);
         assert!(pool.slow_route_paused(&key, 2, now));
         assert!(!pool.slow_route_paused(&key, 3, now));
         let mut changed = key.clone();

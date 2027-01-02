@@ -7,9 +7,14 @@ import { requiredBrowserPaths } from "../evals/browser-report.mjs";
 const complete = () => ({ stats: { expected: 1, unexpected: 0, skipped: 0, flaky: 0 }, errors: [], suites: [{ title: "portable-core.spec.ts", specs: [{ id: "fixture-id", title: "fixture case", ok: true, tests: [{ projectName: "chromium", status: "expected", results: [{ status: "passed", attachments: ["portable-browser-evidence", "portable-browser-screenshot", "trace"].map(name => ({ name, path: `/tmp/evidence/${name}` })) }] }] }] }] });
 test("portable matrix requires existing receipt and media cases in both tiers", async () => {
   const { requiredBrowserPaths } = await import("../evals/browser-report.mjs");
-  for (const [tier, count] of [["core", 111], ["extended", 112]]) {
+  for (const [tier, count] of [["core", 114], ["extended", 115]]) {
     const paths = requiredBrowserPaths(tier);
     assert.equal(paths.length, count);
+    for (const [file, title] of [
+      ["attachment-approval.spec.ts", "group reception is independent of private chats and supports keyboard selection"],
+      ["media-scroll.spec.ts", "message rows stay flat and Escape restores the actual menu opener"],
+      ["portable-core.spec.ts", "message Copy ignores automatic word selection and copies checked rows in log order"],
+    ]) assert.equal(paths.filter(path => path[0] === file && path[1] === title).length, 1);
     assert.ok(paths.some(path => path[0] === "browser-error-evidence.spec.ts" && path[1] === "browser evidence retains nested causes and preserves the strict error gate"));
     assert.ok(paths.some(path => path[0] === "portable-core.spec.ts" && path[1] === "presence waits for node readiness without showing a startup failure"));
     assert.ok(paths.some(path => path[1] === "city avatar thumbnails load after scrolling the gallery"));
@@ -36,7 +41,7 @@ test("portable matrix requires existing receipt and media cases in both tiers", 
     assert.ok(paths.some(path => path[0] === "automatic-delivery.spec.ts" && path[1] === "delivery recovery survives its receipt and returns focus safely, then retires on logout"));
     assert.equal(paths.filter(path => path[0] === "media-recovery.spec.ts").length, 1);
     assert.equal(paths.filter(path => path[0] === "media-lifecycle.spec.ts").length, 4);
-    assert.equal(paths.filter(path => path[0] === "media-scroll.spec.ts").length, 17);
+    assert.equal(paths.filter(path => path[0] === "media-scroll.spec.ts").length, 18);
     assert.ok(paths.some(path => path[0] === "media-scroll.spec.ts" && path[1] === "panoramic image failure keeps recovery controls inside the card"));
     assert.ok(paths.some(path => path[0] === "media-scroll.spec.ts" && path[1] === "legacy decode preserves the first visible message while reading history"));
     for (const metadata of ["dimensioned", "legacy"]) {
@@ -52,7 +57,7 @@ test("portable matrix requires existing receipt and media cases in both tiers", 
     assert.ok(paths.some(path => path[0] === "screenshot-portable.spec.ts" && path[1] === "clipboard denial retains the edited screenshot for retry without staging"));
     assert.equal(paths.filter(path => path[0] === "file-send-progress.spec.ts").length, 6);
     assert.equal(paths.filter(path => path[0] === "directory-transfer.spec.ts").length, 3);
-    assert.equal(paths.filter(path => path[0] === "attachment-approval.spec.ts").length, 4);
+    assert.equal(paths.filter(path => path[0] === "attachment-approval.spec.ts").length, 5);
     assert.ok(paths.some(path => path[0] === "attachment-approval.spec.ts" && path[1] === "an expired previously ready attachment becomes unavailable"));
     assert.equal(paths.filter(path => path[0] === "unread-badge.spec.ts").length, 15);
     assert.ok(paths.some(path => path[0] === "unread-badge.spec.ts" && path[1] === "channel mention indicator survives later traffic and clears when the mention is viewed"));
@@ -118,6 +123,12 @@ test("isolated portable shards preserve the complete strict inventory and every 
   assert.equal(portableShards("win32"), 6);
   assert.equal(portableShards("win32", 80), 4);
   assert.equal(portableShards("win32", 81), 5);
+  assert.equal(portableShards("linux", 40, "firefox"), 1);
+  assert.equal(portableShards("linux", 41, "firefox"), 2);
+  assert.equal(portableShards("linux", 121, "firefox"), 4);
+  assert.equal(portableShards("linux", 114, "webkit"), 1);
+  assert.equal(portableShards("darwin", 114, "firefox"), 1);
+  assert.equal(portableShards("win32", 114, "firefox"), 6);
   for (const count of [0, -1, NaN, Infinity]) assert.throws(() => portableShards("win32", count), /inventory/);
   for (const os of ["darwin", "linux"]) assert.equal(portableShards(os), 1);
   const first = complete(), second = structuredClone(first);
@@ -146,12 +157,14 @@ for (const browser of ["chromium", "webkit", "firefox"]) for (const tier of ["co
     const cli = fileURLToPath(new URL("../../frontend/node_modules/@playwright/test/cli.js", import.meta.url));
     const listed = spawnSync(process.execPath, [cli, "test", "--config", "playwright.portable.config.ts", "--list", "--reporter=json"], {
       cwd: frontend,
-      env: { ...process.env, EVAL_BROWSER: browser, EVAL_TIER: tier, EVAL_FIREFOX_PARALLEL: "1" },
+      env: { ...process.env, EVAL_BROWSER: browser, EVAL_TIER: tier, EVAL_FIREFOX_PARALLEL: "1", EVAL_CHROMIUM_PARALLEL: "1" },
       encoding: "utf8", maxBuffer: 8 * 1024 * 1024, timeout: 120_000,
     });
     assert.equal(listed.status, 0, listed.stderr || listed.stdout);
     const report = JSON.parse(listed.stdout);
-    assert.equal(report.config.workers, browser === "firefox" ? 2 : 1);
+    const parallel = browser === "firefox" || (browser === "chromium" && tier === "extended");
+    assert.equal(report.config.workers, parallel ? 2 : 1);
+    assert.equal(report.config.projects[0].retries, 0);
     assert.deepEqual(report.errors, []);
     const paths = [];
     function visit(suite, parents = []) {
@@ -164,22 +177,28 @@ for (const browser of ["chromium", "webkit", "firefox"]) for (const tier of ["co
   });
 }
 
-for (const tier of ["core", "extended"]) {
-  test(`Windows portable ${tier} batches bound the observed per-process slowdown without omitting scenarios`, async () => {
+for (const [platform, browser, limit] of [
+  ["win32", "chromium", 20],
+  ["linux", "firefox", 40],
+]) for (const tier of ["core", "extended"]) {
+  test(`${platform} portable ${browser} ${tier} batches bound per-process work without omitting scenarios`, async () => {
     const { portableShards } = await import("../evals/portable-runner.mjs");
     const { requiredBrowserPaths } = await import("../evals/browser-report.mjs");
     const expected = requiredBrowserPaths(tier).map(path => JSON.stringify(path)).sort();
-    const count = portableShards("win32", expected.length);
+    const count = portableShards(platform, expected.length, browser);
+    assert.equal(count, Math.ceil(expected.length / limit));
     const frontend = fileURLToPath(new URL("../../frontend/", import.meta.url));
     const cli = fileURLToPath(new URL("../../frontend/node_modules/@playwright/test/cli.js", import.meta.url));
     const actual = [];
     for (let shard = 1; shard <= count; shard++) {
       const listed = spawnSync(process.execPath, [cli, "test", "--config", "playwright.portable.config.ts", `--shard=${shard}/${count}`, "--list", "--reporter=json"], {
-        cwd: frontend, env: { ...process.env, EVAL_BROWSER: "chromium", EVAL_TIER: tier }, encoding: "utf8", maxBuffer: 8 * 1024 * 1024, timeout: 120_000,
+        cwd: frontend, env: { ...process.env, EVAL_BROWSER: browser, EVAL_TIER: tier, EVAL_FIREFOX_PARALLEL: "1", EVAL_CHROMIUM_PARALLEL: "0" }, encoding: "utf8", maxBuffer: 8 * 1024 * 1024, timeout: 120_000,
       });
       assert.equal(listed.status, 0, listed.stderr || listed.stdout);
       const report = JSON.parse(listed.stdout);
       assert.deepEqual(report.errors, []);
+      assert.equal(report.config.workers, browser === "firefox" ? 2 : 1);
+      assert.equal(report.config.projects[0].retries, 0);
       const paths = [];
       function visit(suite, parents = []) {
         const current = [...parents, suite.title];
@@ -187,7 +206,7 @@ for (const tier of ["core", "extended"]) {
         for (const child of suite.suites ?? []) visit(child, current);
       }
       for (const suite of report.suites ?? []) visit(suite);
-      assert.ok(paths.length > 0 && paths.length <= 20, `Windows process would run ${paths.length} scenarios; the hosted timeout followed 38-scenario batches`);
+      assert.ok(paths.length > 0 && paths.length <= limit, `${platform} ${browser} process would run ${paths.length} scenarios`);
       actual.push(...paths);
     }
     assert.deepEqual(actual.sort(), expected, "Every scenario must execute exactly once across the bounded batches");

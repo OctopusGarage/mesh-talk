@@ -11,6 +11,8 @@ use mesh_talk_core::node::{
 use serde::Serialize;
 use tokio::sync::watch;
 
+mod discussion;
+pub use discussion::*;
 mod dropped_image;
 pub use dropped_image::*;
 #[derive(Clone, Default)]
@@ -97,6 +99,7 @@ fn post_id(value: &str) -> Result<[u8; 16], CommandError> {
 
 #[derive(Serialize)]
 pub struct Board {
+    discussions: bool,
     hosting: bool,
     sharing: bool,
     scope: ForumSharingScope,
@@ -122,6 +125,7 @@ pub enum PersonalChange {
         id: String,
         revision: u64,
         enabled: bool,
+        ticket: Option<String>,
     },
     Draft {
         previous: Option<String>,
@@ -158,7 +162,15 @@ pub async fn nearby_personal(
                     id,
                     revision,
                     enabled,
-                } => node.nearby_choose_carry(&device, post_id(&id)?, revision, enabled)?,
+                    ticket,
+                } => node.nearby_choose_carry_if(
+                    &device,
+                    post_id(&id)?,
+                    revision,
+                    enabled,
+                    ticket.as_deref().map(post_id).transpose()?,
+                    || !lifetime.has_changed().unwrap_or(true),
+                )?,
                 PersonalChange::Draft { previous, draft } => {
                     node.nearby_replace_draft(previous.as_deref(), draft.as_deref())?
                 }
@@ -215,6 +227,7 @@ pub async fn nearby_board(
                 query.post.as_deref().map(post_id).transpose()?,
             )?;
             let board = Board {
+                discussions: node.discussion_session().is_some(),
                 hosting: node.nearby_hosting()?,
                 workspace: open
                     .unwrap_or(false)
@@ -246,6 +259,7 @@ pub async fn nearby_close(
     Ok(())
 }
 
+#[derive(Clone)]
 struct ViewLifetime {
     feature: watch::Receiver<bool>,
     view: watch::Receiver<Option<(SessionLease, String)>>,
@@ -427,13 +441,40 @@ pub async fn nearby_write(
     body: Option<String>,
     images: Option<Vec<String>>,
     markdown: Option<bool>,
+    view: Option<String>,
+    discussion: Option<ForumSharingScope>,
 ) -> Result<(), CommandError> {
     let id = id.as_deref().map(post_id).transpose()?;
-    RuntimeAdmission::capture(&app, &state, &owner)?
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
         .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
-        .await?
+        .await?;
+    let lifetime = discussion
+        .map(|_| ViewLifetime::capture(&app, &admission, view.as_deref().ok_or_else(closed)?))
+        .transpose()?;
+    admission
         .blocking(move |runtime, _| {
             let bytes = decode_forum_images(images)?;
+            if let Some(scope) = discussion {
+                let (Some(id), Some(0), Some(body)) = (id, revision, body.as_deref()) else {
+                    return Err(CommandError::InvalidInput(
+                        "Only new posts can open a discussion".into(),
+                    ));
+                };
+                let visit = lifetime.as_ref().ok_or_else(closed)?;
+                visit.ensure_current()?;
+                let node = runtime.handle();
+                visit
+                    .bind(node.discussion_session().ok_or_else(closed)?)
+                    .publish_selective(
+                        id,
+                        body,
+                        &bytes,
+                        markdown.unwrap_or(false),
+                        discussion::audience(scope)?,
+                    )?;
+                visit.ensure_current()?;
+                return Ok(());
+            }
             Ok(runtime.handle().nearby_write_format(
                 id,
                 revision,
@@ -713,6 +754,8 @@ mod tests {
         assert!(grant.consume(&lease, "first", &path).is_err());
         let views = NearbyView::default();
         views.reserve(&lease, "first").unwrap();
+        assert!(views.reserve(&lease, "").is_err());
+        assert!(views.reserve(&lease, &"x".repeat(129)).is_err());
         let lock = crate::app_lock::AppLock::default();
         let (_feature, feature) = watch::channel(true);
         let mut lifetime = ViewLifetime {
@@ -750,24 +793,44 @@ pub async fn nearby_watch(
     owner: String,
     view: String,
     updates: tauri::ipc::Channel<Option<String>>,
+    discussion: tauri::ipc::Channel<()>,
 ) -> Result<(), CommandError> {
     let admission = RuntimeAdmission::capture(&app, &state, &owner)?
         .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
         .await?;
     let mut lifetime = ViewLifetime::capture(&app, &admission, &view)?;
-    let mut changes = admission
+    let (mut changes, mut views) = admission
         .blocking(|runtime, _| {
-            Ok(runtime
-                .handle()
-                .forum_reader()
-                .ok_or_else(closed)?
-                .subscribe())
+            let node = runtime.handle();
+            Ok((
+                node.forum_reader().ok_or_else(closed)?.subscribe(),
+                node.discussion_session()
+                    .map(|session| session.subscribe_views()),
+            ))
         })
         .await?;
     lifetime
         .during(async move {
+            // Subscribe first, then invalidate any local read that raced setup.
+            if views.is_some() && discussion.send(()).is_err() {
+                return Ok(());
+            }
             loop {
-                let device = match changes.recv().await {
+                let event = tokio::select! {
+                    state = async {
+                        match &mut views {
+                            Some(views) => views.changed().await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        if state.is_err() || discussion.send(()).is_err() {
+                            return Ok(());
+                        }
+                        continue;
+                    }
+                    event = changes.recv() => event,
+                };
+                let device = match event {
                     Ok(device) => Some(device),
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return Ok(()),

@@ -36,16 +36,107 @@ async fn batch_membership_checks_distinct_device_keys_with_one_checkpoint_read()
         .unwrap();
     crate::node::test_support::settle_group_metadata(&node, channel);
     let before = node.channel_checkpoints.state_hydrations();
-    let mut remaining = vec![first, second, substituted.clone()];
+    let key = |peer: &PublicIdentity| (peer.ed25519_pub, peer.x25519_pub);
+    let mut remaining = [(&first, 1), (&second, 2), (&substituted, 3)]
+        .map(|(peer, rank)| (key(peer), rank))
+        .into_iter()
+        .collect();
     let resolved_all = node
-        .visit_shared_group_members(|members| {
-            remaining.retain(|peer| !members.contains(peer));
-            remaining.is_empty()
-        })
+        .visit_shared_group_members(MembershipQuery::Remaining(&mut remaining))
         .unwrap();
     assert!(!resolved_all);
-    assert_eq!(remaining, [substituted]);
+    assert_eq!(remaining, [(key(&substituted), 3)].into());
     assert_eq!(node.channel_checkpoints.state_hydrations() - before, 1);
+}
+
+#[tokio::test]
+async fn membership_pages_stop_at_first_match_and_recheck_every_group_on_a_miss() {
+    use crate::storage::database::observations::READ_GUARDS;
+    let root = tempfile::tempdir().unwrap();
+    let (node, _) = super::tests::node(&root.path().join("owner"));
+    let peer = crate::identity::device::DeviceIdentity::generate().public();
+    let other = crate::identity::device::DeviceIdentity::generate().public();
+    for _ in 0..9 {
+        let id = node
+            .create_channel("Shared", vec![peer.clone()])
+            .await
+            .unwrap();
+        crate::node::test_support::settle_group_metadata(&node, id);
+    }
+    let hydrations = || node.channel_checkpoints.state_hydrations();
+    let before = (READ_GUARDS.get(), hydrations());
+    assert!(node.group_member(&peer).unwrap());
+    assert_eq!(
+        (READ_GUARDS.get() - before.0, hydrations() - before.1),
+        (1, 1)
+    );
+
+    let checks = || {
+        use crate::node::channel::graph::REQUIRE_SOURCE_SQL;
+        use crate::storage::profile::participant::event_ownership::CHECK_EVENT_OWNER_SQL;
+        use rusqlite::StatementStatus;
+        node.storage
+            .database()
+            .read(|c| {
+                Ok((
+                    c.prepare_cached(CHECK_EVENT_OWNER_SQL)?
+                        .get_status(StatementStatus::Run),
+                    c.prepare_cached(REQUIRE_SOURCE_SQL)?
+                        .get_status(StatementStatus::Run),
+                ))
+            })
+            .unwrap()
+    };
+    let start = checks();
+    let before = (READ_GUARDS.get(), hydrations());
+    for _ in 0..3 {
+        assert!(!node.group_member(&other).unwrap());
+    }
+    let reads = READ_GUARDS.get() - before.0;
+    eprintln!("three nine-group misses used {reads} reads");
+    assert_eq!(hydrations() - before.1, 27, "no cached negative decision");
+    assert_eq!(reads, 6, "one full page and one short tail per pass");
+    let end = checks();
+    assert_eq!(
+        (end.0 - start.0, end.1 - start.1),
+        (6, 27),
+        "share the owner check while retaining each exact source check"
+    );
+
+    // A stale source in the middle must yield before inspecting later groups.
+    let ids = node.channels.lock().unwrap().channel_ids();
+    append_messages(&node, ids[4], 1);
+    let before = hydrations();
+    {
+        let log = node.log.lock().unwrap();
+        assert!(matches!(
+            node.channel_checkpoints
+                .visit_membership_page(
+                    log.repository().unwrap(),
+                    &ids,
+                    &node.identity.public(),
+                    &mut MembershipQuery::<()>::Device(&other),
+                )
+                .unwrap(),
+            MembershipPage::Prepare(4)
+        ));
+    }
+    assert_eq!(hydrations() - before, 4);
+    for _ in 0..64 {
+        match node.group_member(&other) {
+            Ok(false) => break,
+            Err(LogError::StaleCursor) => continue,
+            result => panic!("unexpected membership during repair: {result:?}"),
+        }
+    }
+    assert!(!node.group_member(&other).unwrap());
+
+    let id = node
+        .create_channel("Fresh", vec![other.clone()])
+        .await
+        .unwrap();
+    crate::node::test_support::settle_group_metadata(&node, id);
+    assert!(node.group_member(&other).unwrap());
 }
 
 #[tokio::test]

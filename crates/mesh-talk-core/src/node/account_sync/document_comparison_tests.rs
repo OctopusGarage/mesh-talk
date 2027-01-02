@@ -570,3 +570,116 @@ fn wake_replacement_retires_on_remote_failure_or_identity_loss() {
         assert!(!comparisons.replacement_pending(&b));
     }
 }
+
+#[tokio::test]
+async fn queued_wake_revisits_an_earlier_document_after_local_deferral() {
+    use crate::node::{
+        account_documents::{AccountDocumentKey, DocumentConversation},
+        account_sync::selection_tests::{sibling_nodes, sibling_peer},
+    };
+    use tokio::net::TcpListener;
+
+    let (_dir, source, receiver) = sibling_nodes();
+    let inbound = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let reverse = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = sibling_peer(&receiver, &source, inbound.local_addr().unwrap());
+    let target = sibling_peer(&source, &receiver, reverse.local_addr().unwrap());
+    let mut servers = tokio::task::JoinSet::new();
+    servers.spawn(source.clone().run_inbound_connections_for_test(inbound));
+    servers.spawn(receiver.clone().run_inbound_connections_for_test(reverse));
+
+    // Compare Draft, then make the next page release its worker without
+    // exchanging bytes. No periodic repair or other publisher can intervene.
+    let key = DocumentPeer::new(&peer.public, DocumentLane::Optional);
+    let mut comparisons = DocumentComparisons::default();
+    let requests = HashMap::new();
+    let inputs = ControlInputs::new(&requests, &[]);
+    let policy = receiver.device_sync_policy();
+    let mut page = comparisons.dispatch(&key, &inputs);
+    page.pull_page(&receiver, &peer).await.unwrap();
+    assert!(comparisons.finish(&key, page, None, policy).continuation);
+    receiver.sessions.clear();
+    let held: Vec<_> = (0..4)
+        .map(|_| receiver.sessions.peer_socket(&peer.public, false).unwrap())
+        .collect();
+    let mut page = comparisons.dispatch(&key, &inputs);
+    let busy = page.pull_page(&receiver, &peer).await.unwrap_err();
+    assert!(local_sync_capacity_busy(&busy));
+    let saved = page.clone();
+    let retry = page.retry_at.unwrap();
+    assert!(comparisons.finish(&key, page, None, policy).continuation);
+    let mut queue = std::collections::VecDeque::from([(key.clone(), peer.clone())]);
+    drop(held);
+
+    let draft = AccountDocumentKey::Draft {
+        conversation: DocumentConversation::Account("a".repeat(32)),
+    };
+    let head = source
+        .put_account_document_if(draft.clone(), b"newer".to_vec(), None, |commit| commit())
+        .unwrap();
+    receiver.take_sibling_pull_requests();
+    let (_, revision) = source.account_wake_token_for_test();
+    source.send_account_wake(&target, revision).await.unwrap();
+    let directed = receiver.take_sibling_pull_requests();
+    assert!(directed.contains(&key.identity()));
+    assert!(receiver.account_document_meta(&draft).is_none());
+    let active = HashSet::new();
+    let route = || -> Option<PeerRecord> { panic!("a queued page already has an admitted route") };
+    comparisons.enqueue_refresh(key.clone(), &active, &mut queue, false, route);
+    assert!(!comparisons.refreshes.contains(&key));
+    for _ in 0..3 {
+        comparisons.enqueue_refresh(
+            key.clone(),
+            &active,
+            &mut queue,
+            directed.contains(&key.identity()),
+            route,
+        );
+    }
+    assert_eq!(queue.len(), 1);
+    assert_eq!(comparisons.queued[&key], saved);
+    assert_eq!(comparisons.deadline(&key), Some(retry));
+
+    tokio::time::sleep_until(retry.into()).await;
+    let mut passes = 0;
+    let mut pages = 0;
+    while let Some((key, peer)) = queue.pop_front() {
+        pages += 1;
+        assert!(pages <= 32, "two small document sweeps must finish");
+        let mut page = comparisons.dispatch(&key, &inputs);
+        page.pull_page(&receiver, &peer).await.unwrap();
+        if !page.pending {
+            passes += 1;
+            assert!(passes <= 2, "repeated demand must coalesce");
+        }
+        if comparisons.finish(&key, page, None, policy).continuation {
+            queue.push_back((key, peer));
+        }
+    }
+    servers.shutdown().await;
+    assert_eq!(
+        receiver.account_document_meta(&draft),
+        Some(head),
+        "acknowledged publication behind the queued cursor was lost"
+    );
+    assert_eq!(
+        receiver
+            .account_document(&draft)
+            .unwrap()
+            .unwrap()
+            .payload(),
+        b"newer"
+    );
+    assert_eq!(passes, 2, "one original sweep and one fresh follow-up");
+}
+
+#[test]
+fn parked_control_failure_is_visible_while_foreground_is_healthy() {
+    use crate::node::account_documents::sync::DocumentSyncCursor as Cursor;
+    let current: DocumentCheckpoint = Cursor::control().into();
+    let failed = Cursor::control_test_timeout(std::time::Instant::now()).into();
+    let pair = ControlComparisonPair::new(failed, ControlDemand::new(), None);
+    let (phase, error, _) = pair.status(&current, DeviceSyncPolicy::default());
+    assert_eq!(phase, SyncPhase::Error);
+    assert!(error.is_some());
+}

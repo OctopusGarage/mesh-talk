@@ -9,6 +9,51 @@ use super::{DmEnvelope, HistoryEntry, MessageBody, Node};
 use crate::eventlog::event::{ConversationId, EventId};
 use crate::identity::device::PublicIdentity;
 
+pub(super) const CONTACT_HISTORY_BATCH: usize = 128;
+
+#[cfg(test)]
+thread_local! {
+    static CONTACT_HISTORY_KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn take_contact_history_keys() -> usize {
+    CONTACT_HISTORY_KEYS.replace(0)
+}
+
+// Reuse the authenticated device bindings within one directory request only.
+// Each batch still reads current call evidence and indexed transcript facts.
+pub(super) struct ContactHistoryLookup<'a> {
+    node: &'a Node,
+    legacy: Option<LegacyContactBindings>,
+    pub(super) phone: Option<&'a super::transcript_repository::PhoneHistoryPage<'a>>,
+}
+
+struct LegacyContactBindings {
+    own_authors: Vec<[u8; 32]>,
+    devices: std::collections::HashMap<String, Vec<[u8; 32]>>,
+}
+
+impl LegacyContactBindings {
+    fn conversations<'a>(
+        &'a self,
+        account: &'a str,
+    ) -> impl Iterator<Item = (&'a str, ConversationId)> + Clone + 'a {
+        self.devices
+            .get(account)
+            .into_iter()
+            .flatten()
+            .flat_map(move |peer| {
+                self.own_authors.iter().map(move |author| {
+                    (
+                        account,
+                        super::conversation::dm_conversation_id_from_ed25519(author, peer),
+                    )
+                })
+            })
+    }
+}
+
 impl Node {
     /// Encoded message and file-card bytes retained in this local profile's
     /// transcript stores, including channel history and stored conversation aliases.
@@ -20,71 +65,182 @@ impl Node {
     /// cleared/pruned account and verified legacy device-pair transcripts.
     /// Binding alone is not history. Each read selects at most 128 indexed keys;
     /// errors preserve uncertainty instead of becoming false absence.
+    #[track_caller]
     pub fn accounts_with_ever_history(
         &self,
         accounts: &[String],
     ) -> Result<std::collections::HashSet<String>, super::NodeError> {
-        let own = self.account.account_id();
-        let mut result = self.indexed_history_accounts(
+        self.contact_history_lookup().matching_accounts(accounts)
+    }
+
+    pub(super) fn contact_history_lookup(&self) -> ContactHistoryLookup<'_> {
+        ContactHistoryLookup {
+            node: self,
+            legacy: None,
+            phone: None,
+        }
+    }
+}
+
+impl ContactHistoryLookup<'_> {
+    #[track_caller]
+    pub(super) fn matching_accounts(
+        &mut self,
+        accounts: &[String],
+    ) -> Result<std::collections::HashSet<String>, super::NodeError> {
+        if accounts.is_empty() {
+            return Ok(Default::default());
+        }
+        let node = self.node;
+        let own = node.account.account_id();
+        // Established call history is sufficient for this observation.
+        // Release the documents guard before any transcript or roster read.
+        let mut result: std::collections::HashSet<_> = {
+            let documents = node.account_documents.lock().expect("documents mutex");
             accounts
                 .iter()
-                .map(|account| (account.clone(), account_conversation_id(&own, account))),
+                .filter(|account| documents.call_accounts.contains(*account))
+                .cloned()
+                .collect()
+        };
+        let canonical = node.indexed_history_accounts(
+            self.phone,
+            accounts
+                .iter()
+                .filter(|account| !result.contains(*account))
+                .map(|account| (account.as_str(), account_conversation_id(&own, account))),
         )?;
-        {
-            let documents = self.account_documents.lock().expect("documents mutex");
-            result.extend(
-                accounts
-                    .iter()
-                    .filter(|account| documents.call_accounts.contains(*account))
-                    .cloned(),
-            );
-        }
+        result.extend(canonical);
         let pending: std::collections::HashSet<_> = accounts
             .iter()
             .filter(|account| !result.contains(*account))
-            .cloned()
             .collect();
         if !pending.is_empty() {
-            result.extend(self.indexed_history_accounts(
-                self.legacy_account_conversations(|account| pending.contains(account)),
-            )?);
+            let bindings: &LegacyContactBindings = self
+                .legacy
+                .get_or_insert_with(|| node.legacy_contact_bindings());
+            let pairs = pending
+                .into_iter()
+                .flat_map(|account| bindings.conversations(account));
+            result.extend(node.indexed_history_accounts(self.phone, pairs)?);
         }
         Ok(result)
     }
+}
 
+impl Node {
     /// Contact-specific optional classification: protect supplied canonical
     /// accounts and return positive offline legacy account candidates as well.
     /// This remains separate from generic known-account enumeration so hosts
     /// can retain baseline rows if this extra classification is unavailable.
+    #[track_caller]
     pub fn contact_history_account_ids(
         &self,
         accounts: &[String],
     ) -> Result<std::collections::HashSet<String>, super::NodeError> {
+        let empty = std::collections::HashSet::new();
+        self.additional_contact_history_account_ids(
+            accounts.iter().map(String::as_str),
+            &empty,
+            &empty,
+        )
+    }
+
+    /// Return only additional history contacts for this roster observation.
+    /// The caller already has durable evidence for `known_history` and omits
+    /// `deleted` from its presentation. Neither set supplies evidence here.
+    /// Unlisted offline peers still need their verified legacy bindings checked.
+    #[track_caller]
+    pub fn additional_contact_history_account_ids<'a>(
+        &self,
+        accounts: impl IntoIterator<Item = &'a str>,
+        known_history: &std::collections::HashSet<String>,
+        deleted: &std::collections::HashSet<String>,
+    ) -> Result<std::collections::HashSet<String>, super::NodeError> {
+        let needed = |account: &str| !known_history.contains(account) && !deleted.contains(account);
+        // Call history already establishes eligibility, including for offline
+        // peers. Release the document guard before touching storage or roster.
+        let mut result: std::collections::HashSet<_> = self
+            .account_documents
+            .lock()
+            .expect("documents mutex")
+            .call_accounts
+            .iter()
+            .filter(|account| needed(account))
+            .cloned()
+            .collect();
         let own = self.account.account_id();
-        let mut result = self.indexed_history_accounts(
-            accounts
-                .iter()
-                .map(|account| (account.clone(), account_conversation_id(&own, account))),
-        )?;
-        let legacy = self.indexed_history_accounts(
-            self.legacy_account_conversations(|account| !result.contains(account)),
-        )?;
+        // The public input can be a single-pass iterator. Keep only borrowed
+        // names for one replayable page, deriving keys lazily in batches.
+        const ACCOUNT_PAGE: usize = 8192;
+        let accounts = accounts.into_iter();
+        let wide = accounts.size_hint().0 > 2 * CONTACT_HISTORY_BATCH;
+        let mut pending = accounts.filter(|account| needed(account) && !result.contains(*account));
+        let canonical_key = |account: &'a str| (account, account_conversation_id(&own, account));
+        let canonical = if wide {
+            let mut found = std::collections::HashSet::new();
+            loop {
+                let page: Vec<_> = pending.by_ref().take(ACCOUNT_PAGE).collect();
+                found.extend(self.roster_history_accounts(
+                    page.len(),
+                    page.iter().copied().map(canonical_key),
+                )?);
+                if page.len() < ACCOUNT_PAGE {
+                    break;
+                }
+            }
+            found
+        } else {
+            self.indexed_history_accounts(None, pending.map(canonical_key))?
+        };
+        result.extend(canonical);
+        // Filter each verified peer before expanding the local signing keys.
+        let bindings = self.legacy_contact_bindings();
+        let eligible = bindings
+            .devices
+            .iter()
+            .filter(|(account, _)| needed(account) && !result.contains(*account));
+        let devices = eligible
+            .clone()
+            .map(|(_, peers)| peers.len())
+            .sum::<usize>();
+        let count = devices.saturating_mul(bindings.own_authors.len());
+        let pairs = eligible.flat_map(|(account, _)| bindings.conversations(account));
+        let legacy = self.roster_history_accounts(count, pairs)?;
         result.extend(legacy);
-        result.extend(
-            self.account_documents
-                .lock()
-                .expect("documents mutex")
-                .call_accounts
-                .iter()
-                .cloned(),
-        );
         Ok(result)
     }
 
-    fn legacy_account_conversations<'a>(
-        &'a self,
-        include: impl Fn(&str) -> bool + 'a,
-    ) -> impl Iterator<Item = (String, ConversationId)> + 'a {
+    #[track_caller]
+    fn roster_history_accounts<'a>(
+        &self,
+        count: usize,
+        pairs: impl Iterator<Item = (&'a str, ConversationId)> + Clone,
+    ) -> Result<std::collections::HashSet<String>, super::NodeError> {
+        // Only sample for wide reads. A restored identity can multiply
+        // a handful of peer devices into thousands of conversation keys.
+        if count > 2 * CONTACT_HISTORY_BATCH
+            && let Some(index) =
+                super::transcript_repository::HistoryPrefixes::for_roster(&self.storage)?
+        {
+            let possible = if index.is_empty() {
+                // No transcript rows: skip deriving the IDs too.
+                Default::default()
+            } else {
+                self.indexed_history_accounts(
+                    None,
+                    pairs.clone().filter(|(_, key)| index.may_contain(key)),
+                )?
+            };
+            if index.still_current(&self.storage)? {
+                return Ok(possible);
+            }
+            // Discard the provisional selection and replay once after a write.
+        }
+        self.indexed_history_accounts(None, pairs)
+    }
+
+    fn legacy_contact_bindings(&self) -> LegacyContactBindings {
         let peers = self
             .roster
             .lock()
@@ -94,65 +250,66 @@ impl Node {
         // The existing owners authenticate each source: current identity,
         // recovery-origin journal (64), and own certified-device registry (64).
         // Deduplicate at most 129 signing keys; never synthesize exchange keys.
-        let own_authors: std::sync::Arc<[[u8; 32]]> =
-            std::iter::once(self.identity.public().ed25519_pub)
-                .chain(
-                    self.recovery_origins
-                        .iter()
-                        .map(|origin| *origin.ed25519_pub()),
-                )
-                .chain(
-                    self.linked_devices()
-                        .into_iter()
-                        .map(|device| device.public.ed25519_pub),
-                )
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect::<Vec<_>>()
-                .into();
-        self.human_dm_peer_bindings(&peers)
+        let own_authors = std::iter::once(self.identity.public().ed25519_pub)
+            .chain(
+                self.recovery_origins
+                    .iter()
+                    .map(|origin| *origin.ed25519_pub()),
+            )
+            .chain(
+                self.linked_devices()
+                    .into_iter()
+                    .map(|device| device.public.ed25519_pub),
+            )
+            .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
-            .filter_map(move |(public, account, _)| {
-                account
-                    .filter(|account| account != &own && include(account))
-                    .map(|account| (public, account))
-            })
-            .flat_map(move |(peer, account)| {
-                let own_authors = own_authors.clone();
-                (0..own_authors.len()).map(move |index| {
-                    (
-                        account.clone(),
-                        super::conversation::dm_conversation_id_from_ed25519(
-                            &own_authors[index],
-                            &peer.ed25519_pub,
-                        ),
-                    )
-                })
-            })
+            .collect();
+        let mut devices = std::collections::HashMap::<_, Vec<_>>::new();
+        for (public, account, _) in self.human_dm_peer_bindings(&peers) {
+            if let Some(account) = account.filter(|account| account != &own) {
+                devices.entry(account).or_default().push(public.ed25519_pub);
+            }
+        }
+        LegacyContactBindings {
+            own_authors,
+            devices,
+        }
     }
 
-    fn indexed_history_accounts(
+    #[track_caller]
+    fn indexed_history_accounts<'a>(
         &self,
-        associations: impl IntoIterator<Item = (String, ConversationId)>,
+        phone: Option<&super::transcript_repository::PhoneHistoryPage<'_>>,
+        associations: impl IntoIterator<Item = (&'a str, ConversationId)>,
     ) -> Result<std::collections::HashSet<String>, super::NodeError> {
         let mut associations = associations.into_iter();
         let mut result = std::collections::HashSet::new();
         loop {
-            let batch: Vec<_> = associations.by_ref().take(128).collect();
+            let batch: Vec<_> = associations.by_ref().take(CONTACT_HISTORY_BATCH).collect();
             if batch.is_empty() {
                 return Ok(result);
             }
+            #[cfg(test)]
+            CONTACT_HISTORY_KEYS.set(CONTACT_HISTORY_KEYS.get() + batch.len());
             let conversations: Vec<_> = batch
                 .iter()
                 .map(|(_, conversation)| *conversation)
                 .collect();
-            let known = super::transcript_repository::ever_history_conversations(
-                &self.storage,
-                &conversations,
-            )?;
-            result.extend(batch.into_iter().filter_map(|(account, conversation)| {
-                known.contains(&conversation).then_some(account)
-            }));
+            let known = match phone {
+                Some(history) => history.read(&conversations)?,
+                None => super::transcript_repository::ever_history_conversations(
+                    &self.storage,
+                    &conversations,
+                )?,
+            };
+            result.extend(
+                batch
+                    .into_iter()
+                    .filter_map(|(account, conversation)| {
+                        known.contains(&conversation).then_some(account)
+                    })
+                    .map(str::to_owned),
+            );
         }
     }
 
@@ -319,10 +476,7 @@ impl Node {
                 {
                     return Err(crate::eventlog::LogError::InvalidPageBudget.into());
                 }
-                selected_ids = ids
-                    .iter()
-                    .map(|id| self.file_message_logical_id(conversation, *id))
-                    .collect::<Result<_, _>>()?;
+                selected_ids = self.file_message_logical_ids(conversation, ids)?;
                 HistorySelection::Selected(&selected_ids)
             }
             HistorySelection::Context(id) => {

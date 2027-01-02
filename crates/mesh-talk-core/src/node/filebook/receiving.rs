@@ -19,11 +19,22 @@ struct PendingReceive {
 fn runtime_queue(
     c: &Connection,
     account: &[u8; 32],
+    selecting: Option<ConversationId>,
 ) -> Result<Option<Vec<PendingReceive>>, LogError> {
-    let mut statement = c.prepare_cached("SELECT p.event,p.conversation,p.bytes,EXISTS(SELECT 1 FROM file_book_processed d WHERE d.account=p.account AND d.event=p.event) FROM file_receive_pending p WHERE p.account=?1 ORDER BY ticket,event LIMIT ?2")?;
+    // Scheduling needs every ticket, but only the selected conversation
+    // can retire completed rows. NULL skips all completion probes.
+    let mut statement = c.prepare_cached(
+        "SELECT p.event,p.conversation,p.bytes,
+                CASE WHEN p.conversation=?3 THEN EXISTS(
+                    SELECT 1 FROM file_book_processed d
+                    WHERE d.account=p.account AND d.event=p.event
+                ) ELSE 0 END
+         FROM file_receive_pending p WHERE p.account=?1 ORDER BY ticket,event LIMIT ?2",
+    )?;
     let mut found = statement.query(params![
         account.as_slice(),
-        (RUNTIME_ORDER_LIMIT + 1) as i64
+        (RUNTIME_ORDER_LIMIT + 1) as i64,
+        selecting.as_ref().map(|id| id.as_bytes().as_slice()),
     ])?;
     let mut pending = Vec::new();
     while let Some(row) = found.next()? {
@@ -37,13 +48,23 @@ fn runtime_queue(
     Ok((pending.len() <= RUNTIME_ORDER_LIMIT).then_some(pending))
 }
 fn reconcile_order(previous: &[EventId], pending: &[PendingReceive]) -> Vec<EventId> {
-    let mut order = Vec::with_capacity(RUNTIME_ORDER_LIMIT);
+    let mut order = Vec::with_capacity(pending.len());
+    // The primary key makes the pending IDs unique. A new queue or
+    // unchanged ticket order needs no per-ID membership scans.
+    let ids = pending.iter().map(|row| row.id);
+    if previous.is_empty() || previous.iter().copied().eq(ids.clone()) {
+        order.extend(ids);
+        return order;
+    }
     order.extend(
         previous
             .iter()
             .copied()
             .filter(|id| pending.iter().any(|row| row.id == *id)),
     );
+    if order.len() == pending.len() {
+        return order;
+    }
     for row in pending {
         if !order.contains(&row.id) {
             order.push(row.id);
@@ -178,7 +199,7 @@ impl IndexedFileBook {
         let mut runtime = self.receive_order.lock().expect("file receive order");
         let small = self.profile.database().transaction(|c| {
             self.check_receive_owner(c)?;
-            let Some(pending) = runtime_queue(c, &self.account)? else {
+            let Some(pending) = runtime_queue(c, &self.account, Some(conversation))? else {
                 return Ok(None);
             };
             let mut order = reconcile_order(&runtime, &pending);
@@ -291,7 +312,7 @@ impl IndexedFileBook {
         let mut runtime = self.receive_order.lock().expect("file receive order");
         let small = self.profile.database().read(|c| {
             self.check_receive_owner(c)?;
-            let Some(pending) = runtime_queue(c, &self.account)? else {
+            let Some(pending) = runtime_queue(c, &self.account, None)? else {
                 return Ok(None);
             };
             let order = reconcile_order(&runtime, &pending);

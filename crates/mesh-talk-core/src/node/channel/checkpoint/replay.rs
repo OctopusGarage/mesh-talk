@@ -105,7 +105,62 @@ impl ChannelCheckpointStore {
         channel: ConversationId,
         budget: PreparationBudget,
     ) -> Result<PreparationStep, LogError> {
-        self.project_step_for_target(repository, me, channel, budget, None)
+        self.project_step_for_target(repository, me, channel, budget, None, |_| Ok(()))
+    }
+
+    // Inspect the queue only under the same guard as the complete, clean,
+    // account-bound projection. Retain the order for the ordinary reducer
+    // when projection or dirty-marker cleanup is still outstanding.
+    fn local_projection_on(
+        &self,
+        c: &Connection,
+        repository: &EventRepository,
+        channel: ConversationId,
+        inspect: impl FnOnce(&Connection) -> Result<(), LogError>,
+    ) -> Result<Option<(OrderGeneration, Option<bool>)>, LogError> {
+        self.check_account_on(c)?;
+        let Some(generation) = repository.current_order_on(c, &channel, CausalOrder::Logical)?
+        else {
+            return Ok(None);
+        };
+        let count =
+            i64::try_from(generation.count).map_err(|_| LogError::RepositoryCounterExhausted)?;
+        let dirty = self.published_dirty_on(c, channel, generation, count)?;
+        if dirty == Some(false) {
+            inspect(c)?;
+        }
+        Ok(Some((generation, dirty)))
+    }
+
+    fn published_dirty_on(
+        &self,
+        c: &Connection,
+        channel: ConversationId,
+        generation: OrderGeneration,
+        count: i64,
+    ) -> Result<Option<bool>, LogError> {
+        let dirty = c
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM channel_dirty WHERE channel=?1)
+                     FROM channel_current WHERE channel=?1 AND source_job=?2
+                       AND source_revision=?3 AND next_rank=?4 AND owner_account=?5",
+            )?
+            .query_row(
+                params![
+                    channel.as_bytes().as_slice(),
+                    generation.job.as_slice(),
+                    generation.source_revision,
+                    count,
+                    self.account.as_slice(),
+                ],
+                |r| r.get::<_, bool>(0),
+            )
+            .optional()?;
+        if dirty == Some(false) {
+            // No cleanup transaction will recheck this observation.
+            require_source_on(c, channel, generation.job, generation.source_revision)?;
+        }
+        Ok(dirty)
     }
 
     /// Reuse the ordinary reducer, stopping at an immutable network prefix.
@@ -118,44 +173,57 @@ impl ChannelCheckpointStore {
         target: OrderGeneration,
         budget: PreparationBudget,
     ) -> Result<PreparationStep, LogError> {
-        self.project_step_for_target(repository, me, channel, budget, Some(target))
+        self.project_step_for_target(repository, me, channel, budget, Some(target), |_| Ok(()))
     }
 
-    fn project_step_for_target(
+    pub(super) fn project_step_for_target(
         &self,
         repository: &EventRepository,
         me: &DeviceIdentity,
         channel: ConversationId,
         budget: PreparationBudget,
         target: Option<OrderGeneration>,
+        inspect_clean: impl FnOnce(&Connection) -> Result<(), LogError>,
     ) -> Result<PreparationStep, LogError> {
         budget.validate()?;
-        let order = repository.order_step(
-            &channel,
-            CausalOrder::Logical,
-            OrderWorkBudget {
-                vertices: budget.rows,
-                edges: budget.edges,
-                bytes: budget.bytes,
-            },
-        )?;
-        let mut work = PreparationStep {
-            rows: order.seeded + order.ranked + order.cleaned,
-            edges: order.edges,
-            bytes: order.charged_bytes,
-            ..Default::default()
+        let order_budget = OrderWorkBudget {
+            vertices: budget.rows,
+            edges: budget.edges,
+            bytes: budget.bytes,
         };
-        if order.readiness != OrderReadiness::Ready || work.rows != 0 || work.edges != 0 {
-            return Ok(work);
-        }
-        let Some(generation) = repository.order_generation(&channel, CausalOrder::Logical)? else {
-            if target.is_some() {
+        order_budget.validate()?;
+        // A network prefix has a separate cutoff and publication fence.
+        let local = if target.is_none() {
+            let database = self.profile.database();
+            if !repository.uses_database(database) {
                 return Err(LogError::StaleCursor);
             }
-            return Ok(PreparationStep {
-                ready: true,
-                ..work
-            });
+            database.read(|c| self.local_projection_on(c, repository, channel, inspect_clean))?
+        } else {
+            None
+        };
+        let mut work = PreparationStep::default();
+        let generation = if let Some((generation, _)) = local {
+            generation
+        } else {
+            let order = repository.order_step(&channel, CausalOrder::Logical, order_budget)?;
+            work.rows = order.seeded + order.ranked + order.cleaned;
+            work.edges = order.edges;
+            work.bytes = order.charged_bytes;
+            if order.readiness != OrderReadiness::Ready || work.rows != 0 || work.edges != 0 {
+                return Ok(work);
+            }
+            let Some(generation) = repository.order_generation(&channel, CausalOrder::Logical)?
+            else {
+                if target.is_some() {
+                    return Err(LogError::StaleCursor);
+                }
+                return Ok(PreparationStep {
+                    ready: true,
+                    ..work
+                });
+            };
+            generation
         };
         if target.is_some_and(|target| {
             target.job != generation.job
@@ -179,24 +247,27 @@ impl ChannelCheckpointStore {
                 });
             }
         }
-        let already:bool=self.profile.database().read(|c| {
-            self.check_account_on(c)?;
-            c.query_row("SELECT EXISTS(SELECT 1 FROM channel_current WHERE channel=?1 AND source_job=?2 AND source_revision=?3 AND next_rank=?4 AND owner_account=?5)",
-                params![channel.as_bytes().as_slice(),generation.job.as_slice(),generation.source_revision,count,self.account.as_slice()],|r|r.get(0)).map_err(Into::into)
-        })?;
-        if already {
-            // Discovery can catch up after an explicit consumer has projected
-            // this source. Retire that redundant work under the same revision
-            // fence, so an append cannot lose its newly queued work.
-            self.profile.database().transaction(|c| {
+        let published_dirty = match local {
+            Some((_, dirty)) => dirty,
+            None => self.profile.database().read(|c| {
                 self.check_account_on(c)?;
-                require_source_on(c, channel, generation.job, generation.source_revision)?;
-                c.execute(
-                    "DELETE FROM channel_dirty WHERE channel=?1",
-                    [channel.as_bytes().as_slice()],
-                )?;
-                Ok(())
-            })?;
+                self.published_dirty_on(c, channel, generation, count)
+            })?,
+        };
+        if let Some(dirty) = published_dirty {
+            if dirty {
+                // Discovery can catch up after publication. Retire its work
+                // under the revision fence so an append cannot lose a wake.
+                self.profile.database().transaction(|c| {
+                    self.check_account_on(c)?;
+                    require_source_on(c, channel, generation.job, generation.source_revision)?;
+                    c.execute(
+                        "DELETE FROM channel_dirty WHERE channel=?1",
+                        [channel.as_bytes().as_slice()],
+                    )?;
+                    Ok(())
+                })?;
+            }
             return Ok(PreparationStep {
                 ready: true,
                 ..work

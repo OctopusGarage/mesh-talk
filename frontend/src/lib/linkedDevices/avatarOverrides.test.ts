@@ -1,4 +1,5 @@
 import { RECOVERY_REFRESH_MS } from "../recoveryRefresh";
+import { notifySyncInvalidation } from "../syncInvalidation";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { accountDocuments } from "../api/accountDocuments";
 import { avatars } from "../api/contacts";
@@ -53,6 +54,44 @@ it("uses the existing domain digest to avoid repeatedly reading unchanged images
   });
   await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS);
   expect(load).toHaveBeenCalledTimes(2);
+});
+it("parks hidden avatar hints and rechecks visibility before loading images", async () => {
+  const page = Object.assign(new EventTarget(), { visibilityState: "hidden" });
+  vi.stubGlobal("document", page);
+  const hint = () =>
+    notifySyncInvalidation({
+      owner: "owner",
+      kind: "state",
+      scope: "documents",
+    });
+  const show = async () => {
+    page.visibilityState = "visible";
+    page.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  let finish!: () => void;
+  vi.mocked(accountDocuments.list).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ items: [], next: null, digest: [1] });
+      }),
+  );
+  stop = startLinkedAvatarOverrides("owner");
+  for (let i = 0; i < 10; i++) hint();
+  await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS);
+  expect(accountDocuments.list).not.toHaveBeenCalled();
+  await show();
+  expect(accountDocuments.list).toHaveBeenCalledOnce();
+  hint();
+  page.visibilityState = "hidden";
+  page.dispatchEvent(new Event("visibilitychange"));
+  finish();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(accountDocuments.list).toHaveBeenCalledOnce();
+  expect(useAvatars.getState().load).not.toHaveBeenCalled();
+  await show();
+  expect(accountDocuments.list).toHaveBeenCalledTimes(2);
+  expect(useAvatars.getState().load).toHaveBeenCalledOnce();
 });
 it("does not apply a delayed old-account digest after adoption", async () => {
   let resolve!: (page: {

@@ -89,20 +89,42 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
         addresses.push(address);
         listeners.push((target.clone(), listener));
     }
-    for left in [&owner, &reference, &external, &other] {
-        for (right, address) in [&owner, &reference, &external, &other]
-            .into_iter()
-            .zip(&addresses)
-        {
-            if left.user_id() != right.user_id() {
-                left.roster.lock().unwrap().update(
-                    &right.signed_announce("Mandatory control fixture", address.port()),
-                    address.ip(),
-                    &left.user_id(),
-                );
-            }
-        }
+    cache_selected_source_peers(&listeners).await;
+    // The member proof is part of the signed Directory. A different discovery
+    // name would replace it on first contact and change the Inventory head.
+    let member_proof = configured_announcement(&external, addresses[2].port()).unwrap();
+    assert!(
+        owner.historical_author(&member_proof.ed25519_pub).as_ref() == Some(&member_proof),
+        "the initial Inventory must use the proof presented by the external member"
+    );
+    // The first authenticated Directory read can precede the explicit role pull.
+    let inventory_key = crate::node::AccountDocumentKey::GroupInventory {
+        channel: hex::encode(group.as_bytes()),
+        source_device: owner.user_id(),
+    };
+    owner.publish_account_group_access(&mut None);
+    // Keep document keys, names and revisions out of captured test output.
+    let inventory_named = |payload: &[u8], expected: &str| {
+        let Ok(inventory) = serde_json::from_slice::<
+            crate::node::account_documents::GroupInventoryReference,
+        >(payload) else {
+            panic!("the signed Inventory must decode");
+        };
+        inventory.name == expected
+    };
+    {
+        let original =
+            crate::node::account_documents::tests::group_inventory_source_document(&owner, group);
+        assert!(
+            original.meta.key == inventory_key,
+            "the initial Inventory must belong to the expected owner and group"
+        );
+        assert!(
+            inventory_named(original.payload(), "Before directory hold"),
+            "the initial Inventory must contain the original name"
+        );
     }
+
     // Observe both peers before any startup negotiation. The held response
     // below invalidates the unrelated peer's initial Control completion.
     let recovery = Arc::new(Mutex::new(SelectedPeerRecovery::default()));
@@ -122,22 +144,24 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
             }
         }
     }));
+    let startup = super::message_action_reference::ColdReferencePair::install(&reference, &owner);
     let mut servers = tokio::task::JoinSet::new();
     for (target, listener) in listeners {
         servers.spawn(target.run_accept_loop(listener));
     }
-    owner.publish_account_group_access(&mut None);
     super::cold_account_control_setup(
         super::observe_account_fixture_condition(|| {
-            super::has_account_group_operation_support(
-                &reference,
-                &owner,
-                Some(AccountGroupOperationKind::Rename),
-            ) && super::has_account_group_operation_support(
-                &owner,
-                &reference,
-                Some(AccountGroupOperationKind::Rename),
-            )
+            startup.ready()
+                && super::has_account_group_operation_support(
+                    &reference,
+                    &owner,
+                    Some(AccountGroupOperationKind::Rename),
+                )
+                && super::has_account_group_operation_support(
+                    &owner,
+                    &reference,
+                    Some(AccountGroupOperationKind::Rename),
+                )
         }),
         async {
             super::message_action_reference::pull_reference_action_control(
@@ -150,27 +174,24 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
         },
     )
     .await;
+    drop(startup);
     assert_eq!(
         reference.account_group_access(group).unwrap().role,
         AccountGroupRole::Owner
     );
     assert!(reference.channel_members(group).is_empty());
 
-    let inventory_key = crate::node::AccountDocumentKey::GroupInventory {
-        channel: hex::encode(group.as_bytes()),
-        source_device: owner.user_id(),
-    };
     let inventory_matches = |name: &str| {
-        reference.account_document(&inventory_key).unwrap().is_some_and(|document| {
+        let Ok(received) = reference.account_document(&inventory_key) else {
+            panic!("the reference must be able to read its Inventory");
+        };
+        received.is_some_and(|document| {
             owner.account_document_meta(&inventory_key).as_ref() == Some(&document.meta)
-                && serde_json::from_slice::<serde_json::Value>(document.payload()).unwrap()["name"] == name
+                && inventory_named(document.payload(), name)
         })
     };
     // A Control role page alone says nothing about the owner's Inventory.
-    // Finish the initial signed publication before holding an unrelated peer.
-    owner.publish_group_inventory_for(group);
-    // Bootstrap can publish the same head before the receiver is ready.
-    // An unchanged publication need not schedule another Directory read.
+    // Request one receiver pull if startup has not already delivered it.
     if !inventory_matches("Before directory hold") {
         reference.request_sibling_pull_for_test(&owner.identity.public());
     }
@@ -330,15 +351,11 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
                 })
             };
             let health = (clean(&other), clean(&owner));
-            recovery.lock().unwrap().receipt_settled(health.0, health.1)
+            recovery.lock().unwrap().settled(health.0, health.1)
         }),
     )
     .await;
     let recovery_snapshot = recovery.lock().unwrap().clone();
-    let revisions = [&owner, &reference].map(|node| {
-        node.account_document_meta(&inventory_key)
-            .map(|meta| meta.revision)
-    });
     let sync_snapshot = super::capture_account_sync_before_cleanup(&reference, async {
         for node in [&owner, &reference, &external, &other] {
             node.runtime_work.close();
@@ -353,8 +370,7 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
     .await;
     assert!(
         resumed.is_ok(),
-        "Inventory and peer recovery must complete, owner/reference revisions={revisions:?}, recovery={:?}",
-        recovery_snapshot
+        "Inventory and peer recovery must complete after the hold"
     );
     assert!(
         control_resumed.is_ok(),

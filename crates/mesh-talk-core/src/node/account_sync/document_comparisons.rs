@@ -142,13 +142,36 @@ impl DocumentComparisons {
         self.queued.get(key).and_then(|s| s.retry_at)
     }
 
-    pub(super) fn request_refresh(&mut self, key: &DocumentPeer, in_flight: bool) {
-        if in_flight
-            || (!self.paired(key)
-                && self
-                    .queued
-                    .get_mut(key)
-                    .is_some_and(|state| !state.begin_refresh()))
+    pub(super) fn enqueue_refresh(
+        &mut self,
+        key: DocumentPeer,
+        active: &HashSet<DocumentPeer>,
+        queue: &mut std::collections::VecDeque<(DocumentPeer, PeerRecord)>,
+        directed: bool,
+        route: impl FnOnce() -> Option<PeerRecord>,
+    ) {
+        if active.contains(&key) {
+            self.refreshes.insert(key);
+        } else if queue.iter().any(|(queued, _)| queued == &key) {
+            // A queued continuation can already have compared the published
+            // domain. Keep one follow-up without replacing its page or deadline.
+            if directed {
+                self.refresh_checkpoint(&key);
+            }
+        } else if let Some(peer) = route()
+            && peer.public == key.public()
+        {
+            self.refresh_checkpoint(&key);
+            queue.push_back((key, peer));
+        }
+    }
+
+    fn refresh_checkpoint(&mut self, key: &DocumentPeer) {
+        if !self.paired(key)
+            && self
+                .queued
+                .get_mut(key)
+                .is_some_and(|state| !state.begin_refresh())
         {
             self.refreshes.insert(key.clone());
         }

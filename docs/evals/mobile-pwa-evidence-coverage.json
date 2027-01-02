@@ -92,7 +92,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/e2e/pwa-enrollment.mjs",
-        "assertion": "Older and newer select distinct results and a missing term displays None."
+        "assertion": "Older and newer select distinct results. The current match is marked in place, and a missing term displays None."
       },
       "backend_runtime": {
         "status": "not_applicable",
@@ -126,7 +126,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/e2e/pwa-enrollment.mjs",
-        "assertion": "After a clipboard denial, the fallback selects exactly the incoming message."
+        "assertion": "Full copy and partial copy each submit the intended text. A collapsed selection submits nothing. Denial and a delayed completion preserve the current range. A long press opens the compact menu, and a stale clipboard response cannot affect a reopened message. A backdrop tap dismisses the menu, a drag does not. Pointer use leaves no keyboard ring and keyboard activation restores visible focus."
       },
       "backend_runtime": {
         "status": "not_applicable",
@@ -638,6 +638,8 @@
         "captures": [
           "suggested",
           "partial-setup",
+          "office-managed",
+          "office-delete",
           "office-denied"
         ],
         "evidence_owner": "scripts/validation/pwa-capture.mjs"
@@ -840,7 +842,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/validation/pwa-shell.mjs",
-        "assertion": "Installed landscape at enlarged scale preserves input selection and fits the width."
+        "assertion": "Installed touch pinches keep scale one while browser pinches magnify in Chromium. Both engines exercise gesture guards and verify selection, minimum input sizes and enlarged text in landscape."
       },
       "backend_runtime": {
         "status": "not_applicable",
@@ -875,7 +877,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/validation/pwa-shell.mjs",
-        "assertion": "The standalone share and copy actions expose only the public home address."
+        "assertion": "Check link cancellation and denied clipboard access on a self-hosted fixture. Decode the actual shared and downloadable PNG at original and reduced sizes for public and preview homes. Exercise file capability fallback, failed rendering, retry and preview retirement."
       },
       "backend_runtime": {
         "status": "not_applicable",
@@ -886,7 +888,9 @@
         "captures": [
           "install",
           "public-sharing",
-          "browser-home"
+          "browser-home",
+          "share-image-en",
+          "share-image-zh"
         ],
         "evidence_owner": "scripts/validation/pwa-capture.mjs"
       },
@@ -943,7 +947,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/e2e/pwa-enrollment.mjs",
-        "assertion": "Unread filtering hides the draft, search temporarily reveals it and clearing restores the filter."
+        "assertion": "Only All and Unread appear with a draft in the row. Unread hides this read conversation, search reveals it and clearing restores the filter."
       },
       "backend_runtime": {
         "status": "not_applicable",
@@ -978,7 +982,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/e2e/pwa-enrollment.mjs",
-        "assertion": "Compact route details open with no active animation under reduced motion."
+        "assertion": "A paused edge drag reveals the inert directory and moves the header and chat together. A committed return restores interaction. Conversation details lead to diagnostics with no active animation under reduced motion."
       },
       "backend_runtime": {
         "status": "not_applicable",
@@ -989,6 +993,7 @@
         "captures": [
           "chat",
           "chat-zh",
+          "chat-details",
           "routes",
           "settings-scaled"
         ],
@@ -1080,7 +1085,7 @@
       "browser_runtime": {
         "status": "mapped",
         "evidence_owner": "scripts/e2e/pwa-enrollment.mjs",
-        "assertion": "Vertical, reversed and cancelled gestures leave the quote hidden. A completed swipe opens it and focuses the editor."
+        "assertion": "Vertical, reversed and cancelled gestures leave the quote hidden. A completed swipe opens it and focuses the editor. Reduced motion keeps a stationary cue, and gradual reversal cancels edge navigation."
       },
       "backend_runtime": {
         "status": "not_applicable",

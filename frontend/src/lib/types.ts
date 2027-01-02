@@ -16,6 +16,7 @@ export interface UserInfo {
 export type SavedSessionStatus = "saved" | "failed" | "disabled";
 
 export interface LoginResult {
+  registration_unconfirmed?: boolean;
   saved_session?: SavedSessionStatus;
   success: boolean;
   token?: string;
@@ -797,6 +798,8 @@ export interface AttachmentReceivePolicy {
   global_auto: boolean;
   video_auto: boolean;
   contact_auto: boolean | null;
+  group_auto: boolean | null;
+  max_mib: number | null;
 }
 
 export interface ProfileReceivedEvent {

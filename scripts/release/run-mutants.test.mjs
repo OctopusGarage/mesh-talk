@@ -85,6 +85,8 @@ for (const scenario of ["caught", "missed", "baseline failure", "empty", "hangin
         assert.match(output, /mutation tool exit indicates failure: 4/);
       } else {
         const summary = readFileSync(join(root, "summary.md"), "utf8");
+        if (scenario === "missed") assert.match(summary, /src\/lib\.rs:\d+:\d+.*eligible/u);
+        else assert.doesNotMatch(summary, /Surviving mutations/u);
         assert.match(summary, new RegExp(`"selected":${scenario === "empty" ? 0 : 1}`));
         if (scenario !== "empty") assert.match(summary, new RegExp(`"${scenario === "hanging mutant" ? "caught" : scenario}":1`));
       }

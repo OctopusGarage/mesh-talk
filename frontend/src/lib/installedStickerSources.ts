@@ -1,5 +1,5 @@
 import { attachOrigin } from "./stickerOrigin";
-import { personal } from "./personalStickers";
+import { isPersonalStickerSource, personal } from "./personalStickers";
 import { startRecoveryRefresh } from "./recoveryRefresh";
 import { chat } from "./api/chat";
 import { stickerById, stickerPackId } from "./stickerPacks";
@@ -40,6 +40,7 @@ export function startInstalledStickerSources(owner: string): () => void {
     return (
       current() &&
       state.loaded &&
+      state.scope === lib?.scope &&
       state.scope?.owner === owner &&
       state.scope.account === account
     );
@@ -55,11 +56,36 @@ export function startInstalledStickerSources(owner: string): () => void {
     ]);
   };
   let lastSignature = signature();
+  const hasPack = () =>
+    usePacks.getState().packs.some((p) => p.kind === "sticker");
+  const hasPersonal = () =>
+    lib?.snapshot().catalog.rows.some(isPersonalStickerSource);
+  let checkingPersonal = false;
   const reconcile = async () => {
     if (!ready()) return;
     if (running) {
       dirty = true;
       return;
+    }
+    // Each page can read ordinary download manifests before filtering. With
+    // no pack, check the scoped, shared metadata first. A stalled catalog
+    // must not own the worker if a pack is installed in the meantime.
+    if (!hasPack()) {
+      if (!lib || checkingPersonal) return;
+      checkingPersonal = true;
+      try {
+        await lib.load();
+      } catch {
+        return; // Retry on the next event or repair.
+      } finally {
+        checkingPersonal = false;
+      }
+      if (!ready() || !hasPersonal()) return;
+      if (running) {
+        // A pack installed while we waited could have skipped personal matches.
+        dirty = true;
+        return;
+      }
     }
     running = true;
     let deferredDirty = false;
@@ -72,6 +98,7 @@ export function startInstalledStickerSources(owner: string): () => void {
         dirty = false;
         let cursor: string | null = null;
         do {
+          if (!hasPack() && !hasPersonal()) return;
           const page = await chat.pendingStickerSources(
             owner,
             account!,
@@ -110,7 +137,12 @@ export function startInstalledStickerSources(owner: string): () => void {
             if (!ready()) return;
             const identity = decodeStickerMedia({ ...item, media: true });
             if (!identity) continue;
-            if (lib && item.checksum && /^[0-9a-f]{64}$/.test(item.checksum)) {
+            if (
+              lib &&
+              !checkingPersonal &&
+              item.checksum &&
+              /^[0-9a-f]{64}$/.test(item.checksum)
+            ) {
               try {
                 await lib.load();
                 const row = lib
@@ -119,7 +151,7 @@ export function startInstalledStickerSources(owner: string): () => void {
                     (r) =>
                       r.hash === item.checksum &&
                       r.size === item.size &&
-                      (r.rank != null || r.recent != null),
+                      isPersonalStickerSource(r),
                   );
                 if (row && ready()) {
                   const asset = await lib.read(row);
@@ -209,7 +241,7 @@ export function startInstalledStickerSources(owner: string): () => void {
       }
     }
   };
-  const stopPersonal = lib?.onEdit(() => void reconcile());
+  const stopPersonal = lib?.onSourceAdded(() => void reconcile());
   const unsubscribe = usePacks.subscribe(() => {
     const next = signature();
     if (next === lastSignature) return;

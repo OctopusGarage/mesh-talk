@@ -45,7 +45,11 @@ import {
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import { chat as chatApi } from "@/lib/api";
-import type { ChannelActivityInfo, ChannelMemberInfo } from "@/lib/types";
+import type {
+  ChannelActivityInfo,
+  ChannelMemberInfo,
+  PresenceMap,
+} from "@/lib/types";
 import {
   OFFLINE,
   presenceLabel,
@@ -59,6 +63,8 @@ import { VirtualRosterList } from "./VirtualRosterList";
 import { GroupPreferences } from "./GroupPreferences";
 import { MemberProfileDialog } from "./MemberProfileDialog";
 import type { MemberProfileTarget } from "./memberProfileDetails";
+
+const EMPTY_PRESENCE: PresenceMap = {};
 
 export function MembersDialog({
   dissolved = false,
@@ -152,9 +158,8 @@ export function MembersDialog({
   const transferChannelOwner = useChat((s) => s.transferChannelOwner);
   const leaveChannel = useChat((s) => s.leaveChannel);
   const openConversation = useChat((s) => s.open);
-  // Whole presence map (the dialog reads many ids at once; one subscription).
-  const presenceMap = usePresence((s) => s.map);
   const [open, setOpen] = useState(false);
+  const presenceMap = usePresence((s) => (open ? s.map : EMPTY_PRESENCE));
   const [refreshingRoster, setRefreshingRoster] = useState(false);
   const rosterTitle = useRef<HTMLHeadingElement>(null);
   const departureRef = useRef<HTMLButtonElement>(null);

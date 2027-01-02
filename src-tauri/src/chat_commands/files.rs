@@ -334,16 +334,30 @@ pub struct AttachmentReceivePolicy {
     global_auto: bool,
     video_auto: bool,
     contact_auto: Option<bool>,
+    group_auto: Option<bool>,
+    max_mib: Option<u32>,
 }
 
 #[tauri::command]
 pub async fn attachment_receive_policy(
     state: tauri::State<'_, NodeState>,
     account: Option<String>,
+    group: Option<String>,
 ) -> Result<AttachmentReceivePolicy, CommandError> {
+    if account.is_some() && group.is_some() {
+        return Err(CommandError::Validation(
+            "choose one attachment policy scope".into(),
+        ));
+    }
+    let group = group.as_deref().map(parse_channel_id).transpose()?;
     let node = state.node_handle().await?;
     Ok(AttachmentReceivePolicy {
         global_auto: node.attachment_global_auto()?,
+        group_auto: group
+            .map(|id| node.attachment_group_auto(id))
+            .transpose()?
+            .flatten(),
+        max_mib: node.attachment_auto_limit()?,
         video_auto: node.video_auto()?,
         contact_auto: account
             .as_deref()
@@ -386,6 +400,42 @@ pub async fn set_attachment_contact_auto(
             runtime
                 .handle()
                 .set_attachment_contact_auto(&account, auto)
+                .map_err(CommandError::from)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn set_attachment_group_auto(
+    session: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    group: String,
+    auto: Option<bool>,
+) -> Result<(), CommandError> {
+    let id = parse_channel_id(&group)?;
+    let admission = RuntimeAdmission::capture_current(&session, &state)?;
+    admission
+        .with_runtime(move |runtime| {
+            runtime
+                .handle()
+                .set_attachment_group_auto(id, auto)
+                .map_err(CommandError::from)
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn set_attachment_auto_limit(
+    session: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    mib: Option<u32>,
+) -> Result<(), CommandError> {
+    let admission = RuntimeAdmission::capture_current(&session, &state)?;
+    admission
+        .with_runtime(move |runtime| {
+            runtime
+                .handle()
+                .set_attachment_auto_limit(mib)
                 .map_err(CommandError::from)
         })
         .await

@@ -1,7 +1,7 @@
 //! Real custody evidence must not wait behind an acknowledged history response.
 use super::*;
 use crate::node::account_sync_wire::AccountHistoryFrame;
-use crate::node::test_support::IndependentPeerRuntime;
+use crate::node::test_support::{IndependentPeerRuntime, StartupDocumentPages};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::sync::{Semaphore, oneshot};
@@ -10,6 +10,8 @@ use tokio::sync::{Semaphore, oneshot};
 // has been checked. Observe the live sibling pull without requesting a page.
 #[derive(Clone, Copy, Debug, Default)]
 struct CustodyProgress {
+    source_pages: StartupDocumentPages,
+    sibling_pages: StartupDocumentPages,
     source_ack_revision: Option<u64>,
     source_cooldowns: usize,
     history_sweeps: usize,
@@ -23,6 +25,10 @@ struct CustodyProgress {
 }
 
 impl CustodyProgress {
+    fn can_start_wake(&self, has_source_report: bool) -> bool {
+        has_source_report && self.source_pages.ready() && self.sibling_pages.ready()
+    }
+
     fn ready(&self, published: u64) -> bool {
         self.source_ack_revision.is_some_and(|ack| ack >= published)
             && self.history_sweeps > 0
@@ -31,6 +37,7 @@ impl CustodyProgress {
     }
 
     fn observe_source(&mut self, phase: &str) {
+        self.source_pages.observe(phase);
         if let Some(revision) = phase
             .strip_prefix("wake_send_ack revision=")
             .and_then(|value| value.parse::<u64>().ok())
@@ -43,6 +50,7 @@ impl CustodyProgress {
     }
 
     fn observe(&mut self, phase: &str) {
+        self.sibling_pages.observe(phase);
         match phase {
             "document_scope_started scope=Optional" | "custody_setup_exchange_started" => {
                 if phase == "custody_setup_exchange_started" {
@@ -69,6 +77,34 @@ impl CustodyProgress {
             _ => {}
         }
     }
+}
+
+#[test]
+fn held_history_wake_requires_the_report_and_both_mandatory_directions() {
+    let control =
+        "page_end outcome=ok scope=Control completed=true pending=false after=false deferred=false";
+    let directory = control.replace("Control", "Directory");
+    let mut progress = CustodyProgress::default();
+    progress.observe_source(control);
+    let mut missing_source_directory = progress;
+    missing_source_directory.observe(control);
+    missing_source_directory.observe(&directory);
+    assert!(!missing_source_directory.can_start_wake(true));
+    progress.observe_source(&directory);
+    progress.observe_source(&directory);
+    progress.observe(control);
+    for phase in [
+        directory.replace("Directory", "Optional"),
+        directory.replace("outcome=ok", "outcome=capacity_busy"),
+        directory.replace("pending=false", "pending=true"),
+        directory.replace("deferred=false", "deferred=true"),
+    ] {
+        progress.observe(&phase);
+        assert!(!progress.can_start_wake(true));
+    }
+    progress.observe(&directory);
+    assert!(!progress.can_start_wake(false));
+    assert!(progress.can_start_wake(true));
 }
 
 #[test]
@@ -197,7 +233,7 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
     // The observer reads durable state synchronously. Each real peer owns
     // its reactor, including the external host that stays offline until held.
     // Start the real host and its repair workers immediately. Only the
-    // outgoing Wake publisher waits for the source's first custody report.
+    // outgoing Wake publisher waits for the report and mandatory startup pages.
     let (start_wake, gate) = oneshot::channel();
     let mut source_host = IndependentPeerRuntime::start_multithreaded_with(
         source.clone(),
@@ -255,10 +291,23 @@ async fn external_custody_reaches_sibling_while_authenticated_history_is_held() 
     };
     let bootstrapped = super::cold_account_setup(async {
         // A durable-have probe can record either a signed negative or the
-        // sibling's own copy. Neither counts as an external holder.
-        super::observe_account_fixture_condition(|| source_report().is_some()).await;
-        let early_ack = progress.lock().unwrap().source_ack_revision;
-        assert_eq!(early_ack, None, "source Wake ran before custody setup");
+        // sibling's own copy. Neither counts as an external holder. The report
+        // may arrive while both directions are negotiating mandatory pages.
+        // A failed first Wake can cool the route beyond this setup deadline.
+        super::observe_account_fixture_condition(|| {
+            let reported = source_report().is_some();
+            progress.lock().unwrap().can_start_wake(reported)
+        })
+        .await;
+        let setup = *progress.lock().unwrap();
+        assert!(
+            setup.source_pages.ready() && setup.sibling_pages.ready(),
+            "premature source Wake gate: {setup:?}"
+        );
+        assert_eq!(
+            setup.source_ack_revision, None,
+            "source Wake ran before custody setup"
+        );
         let published = source.account_wake_token_for_test().1;
         start_wake
             .send(())

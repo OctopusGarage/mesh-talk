@@ -41,3 +41,29 @@ export function selectionSource(
     ),
   };
 }
+
+/** Copy only current, visible text in log order. Never fall back to retained selection snapshots. */
+export function copyableSelection(
+  selected: readonly ChatMessage[],
+  messages: readonly ChatMessage[],
+  hidden: (id: string) => boolean,
+): ChatMessage[] | null {
+  if (!selected.length || selected.length > MAX_FAVORITE_MESSAGES) return null;
+  const remaining = new Set(selected.map((m) => m.id));
+  const rows: ChatMessage[] = [];
+  for (const m of messages) {
+    if (!m.id || !remaining.delete(m.id)) continue;
+    if (
+      !canCollect(m) ||
+      hidden(m.id) ||
+      !m.text ||
+      m.file ||
+      m.sticker ||
+      m.call
+    )
+      return null;
+    rows.push(m);
+    if (!remaining.size) break;
+  }
+  return rows.length === selected.length ? rows : null;
+}

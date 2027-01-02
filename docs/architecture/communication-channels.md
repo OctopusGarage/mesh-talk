@@ -280,15 +280,36 @@ on this device is its own publication. A private save alone never grants permiss
 
 The signing device can authorize redistribution per post. It signs a
 domain-separated permission over each revision signature while enabled.
-Another device must verify both signatures, save the complete revision and
-opt in separately. Its own sharing scope and contact policy still apply.
+Another device must verify both signatures and opt in separately. The
+reader submits a single-use ticket for the reviewed signed revision. Core
+commits its private save, verified media references and relay choice in
+one participant transaction. A retry of the same ticket and desired state
+can acknowledge that choice until superseded. A private save alone creates
+no selection. The reader's sharing scope and contact policy still apply.
 A carrier advertises the author's original identity, digest and revision.
-Body and image requests must match the authorized saved version. A newer
-known revision suspends serving until the matching authorized copy is
-complete. A signed withdrawal can travel onward without the saved body.
+Body, image and grant requests must match the selected, authorized and
+completely saved version. A different signed version clears the reader's
+selection even if its text digest is unchanged. Read it and select it
+again to resume. Changing only the provider preserves the choice. A
+verified withdrawal with its own permission can travel onward without text.
 A reader can stop forwarding from the saved copy even after clearing
 the browsing cache. Removing a save also stops forwarding. Previously distributed signed copies
 cannot be recalled from offline devices.
+
+On upgrade, retain favorites, author settings and verified permissions
+within the inactive limit.
+Pause legacy reader flags because their mutable permission rows cannot
+identify the reviewed revision. The [selection table](../../crates/mesh-talk-core/src/node/forum_store/relay.sql)
+keeps the new choices separate. An old client sees no active reader flag
+for them. The existing V2 wire format is unchanged.
+
+The [store](../../crates/mesh-talk-core/src/node/forum_store/carry.rs)
+invalidates prepared exports inside the serialized profile write. At the
+last synchronous encryption step, a short generation check rejects stale
+offers, grants, bodies and chunks, including a stop followed by reselection.
+The generation covers the profile. A change to another post can also
+interrupt the exchange. A fresh connection can retry under current policy.
+No generation guard spans a socket wait. Bytes already admitted can finish.
 
 The optional V2 index request follows the normal snapshot on the same link.
 Peers that close after the existing exchange still supply their own posts.
@@ -302,6 +323,15 @@ A reader can carry a saved version between networks without
 the author online. Offline nodes learn changes only after another exchange.
 There is no post-office custody or automatic scope expansion.
 
+For installed desktops, verify signed multicast presence in both directions
+on the physical LAN. Match the participant certificate and advertised TCP
+port to the desktop under test. A post office may share the discovery port,
+so a unicast announcement to that port can miss the desktop even when its
+authenticated TCP listener is reachable. Before diagnosing a disabled forum,
+repeat the probe with normal multicast discovery. Check V2 and V6 separately.
+A read-only V6 Start, valid Offers page and Skip confirm directory access.
+Use the three-host test below to verify delivery after the author exits.
+
 For a two-host transport check, run the ignored test
 `node::forum::tests::physical_forum_exchange` with `--nocapture --test-threads=1`
 on each host. Set `MESH_FORUM_TEST_ROLE` to `author` or `reader` and set
@@ -312,6 +342,176 @@ the other process’s stdin over a trusted control channel. Both processes
 must pass. This seeds signed discovery observations and exercises live
 transport, changes of scope and offline favorites. It does not test automatic
 discovery. Record whether the participants reported `lan` or `routed`.
+
+For [selective relay on a physical LAN](../../crates/mesh-talk-core/src/node/forum/tests/discussions/exchange/carrier/selective/physical.rs),
+run the same ignored test on all three hosts. Select
+`physical_selective_relay` for 9 comments with 4 selected or
+`physical_selective_capacity` for 260 with 192 selected. Use the same
+flags, role and address variables as above. Each profile is disposable.
+Keep the control channel open through both legs and bound each wait.
+For these two selective scenarios forward each complete pairing payload
+(`<decimal UDP port> <hex signed announcement>`) and the phase markers.
+The trusted channel pins the UDP endpoint and expected identity. The
+signed announcement supplies the TCP port. Allow both independently
+allocated ports, as operating systems can reserve different ranges.
+Only a matching signed datagram received over the physical interface
+establishes presence. The normal discovery sender targets that peer
+every two seconds after its initial burst. The listener and sender retire
+together on profile close. This checks ongoing unicast discovery and
+leaves multicast discovery untested.
+
+1. Start `author` and `carrier` as peers. Set `MESH_FORUM_TEST_NEXT` on
+   the carrier to the reader's address. Exchange announcements, forward
+   `published` to the carrier and `stored` to the author. The carrier has
+   closed its listener and profile. Require a successful author process exit.
+2. Send `restart` to the carrier. Start a fresh `reader` whose only peer
+   is the carrier. Exchange their new announcements. The carrier reopens
+   its profile and replies to a privately saved comment. Forward
+   `reopened` to the reader, `stop` to the carrier, `stopped` to the reader
+   and `finish` to the carrier. Require both processes to pass.
+
+The reader checks the exact selected set and the new reply with its
+parent unavailable. After Stop it clears cached comments and pulls again.
+The stopped comment must remain saved on the carrier and absent from the
+fresh pull. Each unchanged scan must commit zero writes. See
+[measurement scope](../performance-requirements.md#selective-relay-capacity-and-fairness).
+
+The [LAN controller](../../scripts/e2e/forum-physical.py) sequences these
+checks and requires one passed test per role. Stage trusted core libtest
+executables on each machine. Use a disposable Windows build on D: with
+`temp`, `profile`, `appdata` and `localappdata` directories beside `target`.
+Supply each role's SSH alias (or `local`), actual LAN IPv4 and executable.
+For example, with the paths and addresses set in the shell, run
+
+```sh
+python3 scripts/e2e/forum-physical.py capacity \
+  --author local "$AUTHOR_IP" "$LOCAL_TEST" \
+  --carrier windows10 "$CARRIER_IP" "$WINDOWS_TEST" \
+  --reader mac2015 "$READER_IP" "$INTEL_TEST"
+```
+
+Use `relay` for the small case and `direct` without a carrier for the
+two-host LAN check. By default no firewall configuration changes. On an
+authorized Windows test host with a Public LAN profile, add
+`--allow-windows-inbound` to permit TCP only to the test supplier's
+executable, bound address and current listener port from its paired reader.
+This requires an elevated SSH account. The controller prints the unique
+rule name and removes and checks it on exit from that leg. After a lost
+control connection, verify removal by that name before removing the
+disposable build. Keep installed desktop reachability as a separate check.
+
+### Native discussion sessions
+
+A trusted host opens a [discussion session](../../crates/mesh-talk-core/src/node/forum/discussions.rs)
+for one unlocked node. Local calls belong on its profile worker. Publishing
+with an explicit policy creates the original and signed discussion grant
+atomically. Existing publishing callers keep discussions disabled. The
+[discussion grant](../glossary.md#forum-discussions) does not permit serving
+a revision. Joining requires a verified live post, an exact revision request
+to an eligible provider and a matching author grant.
+
+The separate `MTFD` V1 probe uses a bounded authenticated connection for one
+request. Read an offer page, request a known grant or explicitly pull a page
+of account-owned actions from a certified sibling. Open a fresh session after
+changes to privacy, sharing, discussion choices, feature availability or lock
+state, even when the previous settings have been restored. Participation,
+advertising and carrying default to off. A participant can save actions
+offline while transmission is paused.
+Only a successful local transaction confirms a local write. An offer confirms
+no transfer. A sibling page advances the source cursor in its import transaction.
+A prefix mismatch restarts that source at the beginning without removing local
+branches. Both devices must have the grant for this pull. It requires history
+sync, current direct routes and the sender's participation and sharing settings.
+
+For [selective grants](forum-selective-relay.md#native-selective-discussions),
+`pull_selective_history` negotiates the exact `MTFD` V4 probe with a currently
+linked sibling. Apply the same history and sharing gates. Validate the source,
+signing devices, grant, account and target before accepting a page of up to
+four actions. A full page signals possible further work. Advance the cursor
+only with a committed page. A verified deletion of an existing body can
+commit first even when the page later fails. The receiver chooses participation
+independently. Never copy pins, third-party items or advertising consent.
+There is no fallback to V1–V3, post office, discovery or background polling.
+
+For [cross-account selective relay](forum-selective-relay.md#direct-selective-exchange),
+negotiate `MTFD` V5 for joins and automatic work and prefer V6 for
+manual pulls on a fresh direct connection. An explicit grant
+request names the verified post revision. A manual pull matches a supplier
+offer by index and works with local sharing off. Automatic exchange requires
+local sharing and current participation or a relay selection. A signed
+closure takes precedence over both directions. Only committed local evidence
+confirms acquisition. The supplier's in-memory progress has no custody value.
+
+`offers` returns up to 32 IDs in order. Continue after the last ID on a full
+page. A device can advertise up to 256 discussions. `pull_history` returns
+`true` for a full page of four records. Call it again to check for more.
+A short page describes the current source only. Reuse a write's intent ID and exact input after a lost
+response. Refresh the snapshot and use a new intent if the user decides to
+supersede a changed set of vote heads.
+
+The [desktop command](../../src-tauri/src/chat_commands/nearby/discussion.rs)
+uses the current board lease for local reads, consent changes and writes.
+Opening the [selective discussion panel](forum-selective-relay.md#desktop-relay-controls)
+does not send a probe. Only a user request may fetch a missing grant from
+the post source. A manual fetch spends one receive-only turn on the
+chosen device. Explicit refresh wakes the existing exchange queue.
+The desktop excludes V1–V3 public discussion exchange. The compatibility
+API below remains available for earlier core clients.
+Keep content-free local view notifications separate from peer discovery
+and transfer acknowledgments.
+
+### Direct discussion exchange
+
+Use [DiscussionSession::exchange](../../crates/mesh-talk-core/src/node/forum/discussions/direct.rs)
+with a device and a default scan. Negotiate the exact `MTFD` V3 probe on
+a dedicated direct connection. If the probe is unsupported, try V2 on a
+fresh connection before starting any exchange. Devices with only V1 keep
+the existing grant, offer and linked-history path. Public post V1 and V2
+frames stay unchanged.
+
+1. Each endpoint offers a bounded page of authorized IDs. Its peer replies
+   with an index into that page or declines. Process at most one match per
+   offer page, skipping the first match when the roles reverse. A known
+   closure can terminate a match before any interactions are exchanged.
+   A carrier may clear all choices after closure to stop returning that
+   proof. The local withdrawal remains terminal.
+2. For each match, both endpoints independently export their own account's
+   signed records if participation is enabled. The receiver sends its
+   committed prefix and at most one missing dependency for this source.
+   [The exporter](../../crates/mesh-talk-core/src/node/forum_store/discussion/inventory.rs)
+   sends an ordered ID page and can include an early cancellation, deletion
+   and requested dependency. A prefix mismatch restarts the ID scan.
+   Requests must select a subsequence of that exact page. Recheck the
+   selection and body visibility at the final send.
+3. [The receiver](../../crates/mesh-talk-core/src/node/forum_store/discussion/peer.rs)
+   verifies the account, grant, signatures and complete requested set.
+   Deleted comments travel as signed header and deletion proof. Withhold
+   the receipt on any transaction failure. Reply with the committed prefix
+   only after the records, projections and cursor have committed together.
+   A lost reply can leave one direction ahead. A new encounter reconciles
+   both directions from their own durable progress.
+4. Only V3 adds [carried streams](../requirements/forum-discussion-requirements.md#p3-indirect-exchange).
+   After each own stream, a willing carrier offers up to 32 eligible actor
+   accounts with their prefixes. Select one by index and apply the same
+   verification and receipt rules, keeping the actor separate from the
+   authenticated sender. Use the peer's signed post withdrawal to close a
+   matched discussion and acknowledge that commit before continuing.
+   If a carried tip has no matching checkpoint, compare at most one history
+   page of locally admitted IDs in actor journal order. Only a matching
+   recomputed prefix with complete bodies or verified deletions permits a
+   skip. Longer, incomplete and divergent streams use normal inventory.
+   A local comparison never installs a receipt for the supplying device.
+
+Follow `next` through the offer pages, accumulating `pending` across the
+scan. If any source has more records, start another scan from the beginning
+after the other discussions have had a turn. The scan offsets are transient
+scheduling hints. Only committed record prefixes survive a restart.
+`received` counts requested evidence rows accepted locally. A peer receipt
+cannot establish readership, permanent retention or a global reaction total.
+
+See [discussion requirements](../requirements/forum-discussion-requirements.md#p2-exchange-between-ordinary-devices)
+for scope and [native scheduling](../performance-requirements.md#direct-discussion-work)
+for limits.
 
 ## Personal Moments
 

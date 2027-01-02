@@ -103,6 +103,10 @@ the author with write access or higher. Request another review after pushing
 changes to the diff.
 See [PR checks and capacity](../docs/ci-maintenance.md#pull-request-admission-and-capacity).
 
+When changing CI, [choose the runner for each check](../docs/ci-maintenance.md#choose-the-runner-for-each-check).
+Run portable work once on Ubuntu. For each new Windows or macOS step, explain
+which failure requires that OS and why the existing checks cannot catch it.
+
 - Sign commits with GPG (`git commit -S`). See [signing and hooks](../docs/development/git-workflow.md#signing--hooks) for key setup and enforcement.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) with scopes,
   e.g. `feat(network): …`, `fix(contacts): …`. See

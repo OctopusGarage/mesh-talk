@@ -537,6 +537,7 @@ async fn login_impl_with_totp(
                 user: user.clone(),
                 lease,
                 result: LoginResult {
+                    registration_unconfirmed: None,
                     saved_session: None,
                     success: true,
                     token: Some(token),
@@ -901,6 +902,8 @@ mod tests {
                     crate::chat_commands::attachment_receive_policy,
                     crate::chat_commands::set_attachment_global_auto,
                     crate::chat_commands::set_attachment_contact_auto,
+                    crate::chat_commands::set_attachment_group_auto,
+                    crate::chat_commands::set_attachment_auto_limit,
                     crate::chat_commands::decide_attachment,
                     crate::chat_commands::save_file_to_dir,
                     crate::chat_commands::read_media
@@ -1100,7 +1103,7 @@ mod tests {
         };
         assert_eq!(
             policy(),
-            serde_json::json!({ "global_auto": false, "video_auto": true, "contact_auto": null })
+            serde_json::json!({ "global_auto": false, "video_auto": true, "contact_auto": null, "group_auto": null, "max_mib": null })
         );
         assert_eq!(
             invoke_auth(
@@ -1111,6 +1114,56 @@ mod tests {
             .unwrap(),
             serde_json::json!([])
         );
+        let group = "b".repeat(64);
+        let group_policy = || {
+            invoke_auth(
+                &fixture.webview,
+                "attachment_receive_policy",
+                serde_json::json!({"group": group}),
+            )
+            .unwrap()
+        };
+        assert_eq!(group_policy()["group_auto"], serde_json::Value::Null);
+        invoke_auth(
+            &fixture.webview,
+            "set_attachment_group_auto",
+            serde_json::json!({"group":group,"auto":true}),
+        )
+        .unwrap();
+        assert_eq!(group_policy()["group_auto"], true);
+        assert_eq!(policy()["global_auto"], false);
+        assert!(
+            invoke_auth(
+                &fixture.webview,
+                "set_attachment_group_auto",
+                serde_json::json!({"group":"bad","auto":true})
+            )
+            .is_err()
+        );
+        assert!(
+            invoke_auth(
+                &fixture.webview,
+                "attachment_receive_policy",
+                serde_json::json!({"group":group,"account":account})
+            )
+            .is_err()
+        );
+        invoke_auth(
+            &fixture.webview,
+            "set_attachment_auto_limit",
+            serde_json::json!({"mib":50}),
+        )
+        .unwrap();
+        assert_eq!(group_policy()["max_mib"], 50);
+        assert!(
+            invoke_auth(
+                &fixture.webview,
+                "set_attachment_auto_limit",
+                serde_json::json!({"mib":0})
+            )
+            .is_err()
+        );
+        assert_eq!(policy()["max_mib"], 50);
         let unknown_file = "00".repeat(32);
         assert_eq!(
             invoke_auth(

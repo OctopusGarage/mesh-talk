@@ -21,12 +21,155 @@
     <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
     <title>Mesh Talk</title>
-    <script src="./shell.js"></script>
-    <link rel="stylesheet" href="./chat.css" />
-    <link rel="stylesheet" href="./shell.css" />
+    <style>
+      /* First paint and repair must survive a stalled script or stylesheet. */
+      #launch:not([hidden]) {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: grid;
+        place-items: center;
+        background: #f6f9f8;
+        color: #3c635c;
+        font:
+          15px/1.5 system-ui,
+          sans-serif;
+        text-align: center;
+      }
+      @media (prefers-color-scheme: dark) {
+        #launch:not([hidden]) {
+          background: #172825;
+          color: #b2d6cd;
+        }
+      }
+      #launch:not([hidden]) ~ main,
+      body:has(#privacy-gate[open]) #launch,
+      html.private #launch {
+        visibility: hidden;
+      }
+      /* Keep the same static mark as the installed image from first paint.
+         Only slower loads get the wordmark and motion. Never hold the app. */
+      #launch .wordmark {
+        animation: launch-wordmark 0s 320ms backwards;
+      }
+      @keyframes launch-wordmark {
+        from {
+          opacity: 0;
+        }
+      }
+      html[data-suspended]
+        :is(main, dialog, #launch p, .wordmark, #copy-notice, #bubble-more) {
+        visibility: hidden;
+      }
+      html[data-suspended] #launch[hidden] {
+        display: block !important;
+        position: fixed;
+        inset: 0;
+      }
+      html[data-suspended] #launch * {
+        animation: none !important;
+      }
+      #launch > svg {
+        display: block;
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      #launch p {
+        position: absolute;
+        top: min(calc(44% + 86px), 100% - 84px);
+        max-width: 94%;
+        margin: 0;
+        animation: launch-reveal 0s 1200ms backwards;
+      }
+      #launch a {
+        display: block;
+        padding: 12px;
+        color: inherit;
+        animation: launch-reveal 0s 4s backwards;
+      }
+      html:lang(zh) #launch [lang="en"],
+      html:lang(en) #launch [lang="zh-Hans"] {
+        display: none;
+      }
+      @keyframes launch-reveal {
+        from {
+          visibility: hidden;
+        }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #launch .wordmark {
+          animation-duration: 120ms;
+        }
+        #launch .signals {
+          animation: launch-signal 1.5s ease-in-out 440ms;
+        }
+        @keyframes launch-signal {
+          to {
+            stroke-dashoffset: -460;
+          }
+        }
+        #launch .circuit circle {
+          transform-box: fill-box;
+          transform-origin: center;
+          animation: launch-pulse 280ms ease-out 440ms;
+        }
+        #launch .circuit circle:last-child {
+          animation-delay: 520ms;
+        }
+        #launch .circuit circle:nth-last-child(2) {
+          animation-delay: 600ms;
+        }
+        @keyframes launch-pulse {
+          50% {
+            transform: scale(1.28);
+            filter: brightness(1.35);
+          }
+        }
+      }
+    </style>
+    <!-- startup-images -->
+    <script defer src="./shell.js"></script>
     <script type="module" src="./app.js"></script>
   </head>
   <body>
+    <div id="launch" role="status">
+      <!-- startup-mark -->
+      <p>
+        <span lang="en">Opening chats…</span>
+        <span lang="zh-Hans">正在打开聊天…</span>
+        <a href="./recover.html?manual">
+          <span lang="en">Trouble opening? Repair online</span>
+          <span lang="zh-Hans">无法打开？联网修复</span>
+        </a>
+      </p>
+    </div>
+    <script>
+      // On a streamed document WebKit can leave the animation clock at
+      // zero until load. The recovery link must work even if load never fires.
+      (() => {
+        const cover = document.getElementById("launch");
+        const word = cover.querySelector(".wordmark");
+        let deadline = setTimeout(() => {
+          if (cover.hidden || word?.getAnimations()[0]?.currentTime !== 0)
+            return;
+          word.style.animation = "none";
+          deadline = setTimeout(() => {
+            if (cover.hidden) return;
+            for (const el of cover.querySelectorAll("p, a"))
+              el.style.animation = "none";
+          }, 3400);
+        }, 600);
+        window.addEventListener("load", () => clearTimeout(deadline), {
+          once: true,
+        });
+      })();
+    </script>
+    <!-- Fetch in parallel without freezing WebKit's launch animations.
+         The app enables both sheets together before presenting any controls. -->
+    <link rel="stylesheet" href="./chat.css" media="not all" />
+    <link rel="stylesheet" href="./shell.css" media="not all" />
     <dialog id="older-history" aria-labelledby="older-title">
       <header>
         <h2 id="older-title" data-zh="本机较早消息">Earlier on this device</h2>
@@ -53,11 +196,120 @@
         ><button id="newer-page" data-zh="更新">Newer</button>
       </footer>
     </dialog>
-    <dialog id="privacy-gate">
-      <h2>Mesh Talk</h2>
-      <p id="privacy-status" role="status"></p>
-      <button id="privacy-action" data-zh="重新打开">Reopen</button
-      ><button id="privacy-cancel" hidden data-zh="取消">Cancel</button>
+    <dialog
+      id="privacy-gate"
+      aria-labelledby="privacy-title"
+      aria-describedby="privacy-status"
+    >
+      <div class="lock-screen">
+        <svg
+          class="art lock-silk"
+          aria-hidden="true"
+          viewBox="0 0 440 380"
+          preserveAspectRatio="none"
+        >
+          <defs>
+            <linearGradient id="silk-blue" x1="0" y1="0" x2=".28" y2="1">
+              <stop stop-color="#28aaff" stop-opacity=".64" />
+              <stop offset="1" stop-color="#71cffc" stop-opacity="0" />
+            </linearGradient>
+            <linearGradient id="silk-jade" x1=".65" y1="0" x2=".34" y2="1">
+              <stop stop-color="#00d9ac" stop-opacity=".65" />
+              <stop offset="1" stop-color="#8cfff5" stop-opacity="0" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M-10 32C115 50 200 300 460 152V350H-10Z"
+            fill="url(#silk-jade)"
+          />
+          <path
+            d="M-10 138C180 318 237 6 460 44V300H-10Z"
+            fill="url(#silk-blue)"
+          />
+          <path
+            d="M-10 191C200 230 300 12 460 89V310H-10Z"
+            fill="url(#silk-blue)"
+            opacity=".62"
+          />
+          <path
+            d="M-10 87C140 88 245 327 460 128V345H-10Z"
+            fill="url(#silk-jade)"
+          />
+          <path
+            d="M-10 87C140 88 245 327 460 128"
+            fill="none"
+            stroke="#ffffff85"
+          />
+        </svg>
+        <div class="lock-identity">
+          <svg class="art lock-gem" aria-hidden="true" viewBox="0 0 168 176">
+            <defs>
+              <linearGradient id="shackle" x1=".08" y1="0" x2=".86" y2=".76">
+                <stop stop-color="#05968d" />
+                <stop offset=".32" stop-color="#51ede1" />
+                <stop offset=".64" stop-color="#05acca" />
+                <stop offset="1" stop-color="#0867c8" />
+              </linearGradient>
+              <linearGradient id="lock-face" x1="0" y1=".2" x2=".95" y2=".85">
+                <stop stop-color="#1ee4be" />
+                <stop offset=".46" stop-color="#02b9b9" />
+                <stop offset="1" stop-color="#117adc" />
+              </linearGradient>
+              <linearGradient id="lock-rim" x1=".18" y1="0" x2=".68" y2="1">
+                <stop stop-color="white" stop-opacity=".82" />
+                <stop offset=".43" stop-color="white" stop-opacity="0" />
+                <stop offset=".91" stop-color="#003d94" stop-opacity=".25" />
+                <stop offset="1" stop-color="#6af8ff" stop-opacity=".55" />
+              </linearGradient>
+              <path
+                id="lock-shape"
+                d="M23 94Q23 65 54 65H114Q145 65 145 94V119Q145 150 114 150H77L55 164Q49 168 49 160V149Q23 146 23 119Z"
+              />
+            </defs>
+            <g fill="none" stroke="url(#shackle)" stroke-width="16">
+              <path d="M49 77V54a35 35 0 1 1 70 0v23" />
+              <path
+                d="M43 69V54a41 41 0 1 1 82 0v15"
+                stroke="white"
+                opacity=".63"
+                stroke-width="2"
+              />
+            </g>
+            <use href="#lock-shape" fill="url(#lock-face)" />
+            <use
+              href="#lock-shape"
+              fill="url(#lock-rim)"
+              stroke="url(#lock-rim)"
+              stroke-width="2"
+            />
+            <path
+              d="M27 96Q27 69 55 69H111Q133 69 139 86C97 72 66 118 27 110Z"
+              fill="white"
+              opacity=".19"
+            />
+            <g fill="white">
+              <circle cx="58" cy="109" r="7" />
+              <circle cx="84" cy="109" r="7" />
+              <circle cx="110" cy="109" r="7" />
+            </g>
+          </svg>
+          <h2 id="privacy-title" tabindex="-1" autofocus>Mesh Talk</h2>
+          <p class="lock-caption" data-zh="聊天已锁定">Chats are locked</p>
+        </div>
+        <div class="lock-controls">
+          <p id="privacy-status" role="status"></p>
+          <button id="privacy-action">
+            <span class="lock-thumb" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg>
+            </span>
+            <span id="privacy-label" data-zh="重新打开">Reopen</span>
+            <small class="lock-tap" data-zh="也可轻点验证"
+              >Or tap to verify</small
+            >
+          </button>
+          <button id="privacy-cancel" hidden data-zh="取消">Cancel</button>
+        </div>
+      </div>
     </dialog>
     <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
       <symbol id="back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></symbol>
@@ -82,7 +334,9 @@
         <path d="M8 6h8M6.5 9l4 6m7-6-4 6" />
       </symbol>
     </svg>
+    <div id="status-edge" aria-hidden="true"></div>
     <main>
+      <div id="list-bar" hidden><strong id="list-title"></strong></div>
       <header>
         <button class="icon" id="return" aria-label="Back" hidden>
           <svg><use href="#back" /></svg>
@@ -129,29 +383,28 @@
             <path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" />
           </svg>
         </button>
+        <button id="share-app" class="icon" hidden aria-label="Share Mesh Talk" aria-haspopup="dialog" aria-controls="details">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 15V3m-5 5 5-5 5 5M6 11H4v10h16V11h-2" />
+          </svg>
+        </button>
         <button
           class="icon"
           id="settings"
-          aria-label="Connection details"
+          aria-label="Settings"
+          aria-haspopup="dialog"
+          aria-controls="details"
           disabled
         >
           <svg><use href="#dots" /></svg>
         </button>
-        <div id="route-bar">
-          <button
-            id="forwarding"
-            aria-haspopup="dialog"
-            aria-controls="details"
-            hidden
-          >
-            <svg aria-hidden="true"><use href="#route-icon" /></svg
-            ><strong></strong><span></span
-            ><svg aria-hidden="true"><use href="#back" /></svg>
-          </button>
-          <button class="icon" id="refresh" aria-label="Check replies">
-            <svg><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>
-          </button>
-        </div>
+        <button id="new-chat" class="icon" hidden aria-label="New chat">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path
+              d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6M9 15l1-4L19 2l3 3-9 9-4 1Zm8-11 3 3"
+            />
+          </svg>
+        </button>
       </header>
       <aside id="update-banner" hidden aria-live="polite">
         <span id="update-note"></span>
@@ -167,92 +420,55 @@
         </button>
         <button id="skip-network" data-zh="稍后">Later</button>
       </aside>
-      <div id="launch" role="status">
-        <span lang="en">Opening chats…</span>
-        <span lang="zh-Hans">正在打开聊天…</span>
-        <a href="./recover.html">
-          <span lang="en">Trouble opening? Repair online</span>
-          <span lang="zh-Hans">无法打开？联网修复</span>
-        </a>
-      </div>
       <section class="setup" id="link" hidden>
         <div id="unsupported" hidden>
           <h1 data-zh="无法打开聊天">Can't open chats</h1>
           <button id="retry-launch" data-zh="重新加载">Reload</button>
         </div>
         <div id="pair-intro">
-          <svg class="art" viewBox="0 0 300 142" aria-hidden="true">
-            <path
-              d="M14 92Q87 7 172 42T285 69"
-              fill="none"
-              stroke="#89c6ba"
-              stroke-width="2"
-              stroke-dasharray="4 6"
-            />
-            <g transform="rotate(-8 116 66)">
-              <path
-                d="M81 22h76q24 0 24 24v32q0 24-24 24h-53l-29 18 4-19Q57 98 57 78V46q0-24 24-24"
-                fill="#a5ebd5"
-              />
-              <path
-                d="M82 53h70M82 72h42"
-                stroke="#116553"
-                stroke-width="7"
-                stroke-linecap="round"
-              />
-            </g>
-            <g transform="rotate(8 200 90)">
-              <path
-                d="M166 50h52q22 0 22 22v19q0 18-16 21l4 16-25-15h-37q-22 0-22-22V72q0-22 22-22"
-                fill="#086957"
-              />
-              <g fill="#fff">
-                <circle cx="173" cy="82" r="5" />
-                <circle cx="192" cy="82" r="5" />
-                <circle cx="211" cy="82" r="5" />
+          <div id="pair-hero">
+            <svg class="art" viewBox="0 0 300 176" aria-hidden="true">
+              <defs>
+                <linearGradient id="screen-wash" x2=".85" y2="1">
+                  <stop stop-color="#f3fffb"/><stop offset="1" stop-color="#b7eddb"/>
+                </linearGradient>
+                <linearGradient id="shell-ink" x2="1" y2=".92">
+                  <stop stop-color="#167d6e"/><stop offset="1" stop-color="#0b383b"/>
+                </linearGradient>
+              </defs>
+              <ellipse cx="146" cy="152" rx="119" ry="10" fill="#148672" opacity=".11"/>
+              <path d="M20 95a72 45 -22 0 1 94-70m85-9c46-13 81 10 82 44" stroke="#62bca7" stroke-width="2" stroke-dasharray="4 6" fill="none"/>
+              <rect x="38" y="29" width="188" height="116" rx="13" fill="url(#shell-ink)"/>
+              <rect x="45" y="36" width="174" height="102" rx="7" fill="url(#screen-wash)"/>
+              <path d="M21 138h222v4q0 9-15 9H36q-15 0-15-9Z" fill="#68bdaa"/>
+              <path d="M21 138h222v4H21z" fill="#c1f6e5"/>
+              <path d="M108 138h48q-1 6-7 6h-34q-6 0-7-6" fill="#2c8b7c"/>
+              <g transform="rotate(-6 113 76)">
+                <path d="M82 54h54q13 0 13 13v11q0 13-13 13h-35L82 102V91q-13 0-13-13V67q0-13 13-13" fill="#fff"/>
+                <path d="M82 68h47M82 78h29" stroke="#46a48c" stroke-width="5" stroke-linecap="round"/>
               </g>
-            </g>
-            <path
-              fill="#eeab46"
-              d="M221 9q2 14 14 16-12 2-14 16-2-14-14-16 12-2 14-16M37 102q1 9 10 11-9 2-10 11-2-9-10-11 8-2 10-11"
-            />
-          </svg>
-          <h1 data-zh="连接电脑，开始聊天">Link your phone</h1>
-          <div id="scan-guide">
-            <p
-              id="standalone-tip"
-              hidden
-              data-zh="已在浏览器配对？主屏幕应用单独保存连接，只需在这里再扫一次。"
-            >
-              Already linked in a browser? This app saves its own connection.
-              Scan here once.
-            </p>
-            <ol>
-              <li
-                data-zh="电脑登录 Mesh Talk，打开「更多 → 关联设备 → 连接手机」。"
-              >
-                On your computer, open More → Link a device → Link a phone after
-                signing in.
-              </li>
-              <li
-                data-zh="局域网连接请使用同一 Wi-Fi。在这里扫码，核对电脑后点「连接此设备」。"
-              >
-                Use the same Wi-Fi for a local connection. Scan here, then
-                confirm your computer.
-              </li>
-            </ol>
-            <button id="scan" class="primary">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M3 8V4h5m8 0h5v4M3 16v4h5m8 0h5v-4M3 12h18" /></svg
-              ><span data-zh="扫描电脑二维码">Scan computer code</span>
-            </button>
-            <small data-zh="二维码仅用一次，两分钟有效。配对后会记住这台电脑。"
-              >The code works once for two minutes. Your connection stays
-              saved.</small
-            >
+              <path d="M133 79h39q14 0 14 14v10q0 12-12 13v10l-17-10h-24q-14 0-14-14v-9q0-14 14-14" fill="#08715f"/>
+              <g fill="#fff"><circle cx="139" cy="98" r="3.8"/><circle cx="152" cy="98" r="3.8"/><circle cx="165" cy="98" r="3.8"/></g>
+              <g transform="rotate(8 237 108)">
+                <rect x="205" y="51" width="65" height="113" rx="14" fill="url(#shell-ink)" stroke="#e1fff3" stroke-width="2"/>
+                <path d="M229 60h16m-17 96h19" stroke="#72cdb4" stroke-linecap="round" stroke-width="3"/>
+                <path d="M218 97v-9h9m21 0h9v9m0 20v9h-9m-21 0h-9v-9" stroke="#b5ffe4" stroke-width="3" stroke-linejoin="round" fill="none"/>
+                <path d="M217 107h41" stroke="#54efce" stroke-width="3" stroke-linecap="round"/>
+              </g>
+              <path d="M183 3q2 12 14 14-12 2-14 14-2-12-14-14 12-2 14-14M27 51q1 8 9 9-8 1-9 9-1-8-9-9 8-1 9-9" fill="#e5a443"/>
+            </svg>
+            <h1 data-zh="连接电脑，开始聊天">Link this device</h1>
+            <p id="pair-hint"></p>
+            <div id="desktop-start" hidden>
+              <a target="_blank" rel="noopener noreferrer" data-zh="下载 Mesh Talk 电脑版">Download Mesh Talk for desktop</a>
+              <small data-zh="首次使用？在电脑版创建身份。已有电脑版可直接关联此网页。">New here? Create your identity in the desktop app. Already signed in there? Link this browser with a code.</small>
+            </div>
             <details id="install-tip">
-              <summary data-zh="添加到主屏幕后再配对">
-                Using the Home Screen? Install first
+              <summary>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M8 10H5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1h-3M12 14V2m-4 4 4-4 4 4"/>
+                </svg>
+                <span id="install-label" data-zh="添加到主屏幕后再配对">Add to Home Screen first</span>
               </summary>
               <button id="install" hidden class="primary" data-zh="安装应用">
                 Install app
@@ -260,11 +476,11 @@
               <p id="install-feedback" role="status"></p>
               <p
                 data-platform="ios"
-                data-zh="iPhone 或 iPad：在 Safari 点「分享 → 添加到主屏幕」。如有「作为网页 App 打开」，请开启后点「添加」。找不到入口可检查「编辑操作」。"
+                data-zh="在 Safari 点「分享 → 添加到主屏幕」。若没有此选项，点「更多」或「编辑操作」。如有「作为网页 App 打开」，请开启。点「添加」后，从主屏幕图标打开再扫码。"
               >
-                iPhone or iPad · In Safari, choose Share → Add to Home Screen.
-                Enable Open as Web App if shown, then tap Add. Check Edit
-                Actions if missing.
+                In Safari, choose Share → Add to Home Screen. Check View More or
+                Edit Actions if needed. Turn on Open as Web App if shown. Tap Add,
+                then open the new icon to scan.
               </p>
               <p
                 data-platform="android"
@@ -293,43 +509,83 @@
               </p>
             </details>
           </div>
+          <div id="pair-panel">
+            <div id="scan-guide">
+              <div id="qr-feedback" role="status" hidden>
+                <strong data-zh="电脑已验证，配对码未被接受。">Computer verified. Pairing wasn’t accepted.</strong>
+                <p data-zh="证书可用，无需重装。请在电脑上生成新码并保持窗口打开，2 分钟内确认。关闭窗口会使配对码失效。">
+                  Your certificate is working. Generate a new code and keep it open.
+                  Confirm within two minutes. Closing the window cancels the code.
+                </p>
+              </div>
+              <ol>
+                <li><div>
+                  <strong data-zh="在电脑上打开 Mesh Talk 并登录">Sign in to Mesh Talk on your computer</strong>
+                  <span data-zh="更多 → 关联设备 → 手机与网页 → 显示二维码">More → Link a device → Mobile &amp; web → Show QR code</span>
+                </div></li>
+                <li><div>
+                  <strong id="scan-instruction" data-zh="保持二维码窗口打开">Keep the QR window open</strong>
+                  <span id="site-choice"></span>
+                </div></li>
+              </ol>
+              <div id="qr-image" hidden>
+                <input type="file" hidden id="qr-file" accept="image/png,image/jpeg" />
+                <div id="qr-drop">
+                  <p><span data-zh="粘贴二维码截图">Paste a QR screenshot</span> <kbd id="paste-key"></kbd></p>
+                  <small data-zh="也可以把图片拖到这里，仅在本机识别。">Or drop the image here for local scanning.</small>
+                  <button type="button" id="choose-qr" class="primary" data-zh="选择二维码截图">Choose a QR screenshot</button>
+                </div>
+                <p id="qr-progress" role="status" hidden data-zh="正在本机识别二维码…">Reading the code on this device…</p>
+              </div>
+              <button id="scan" class="primary">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 8V4h5m8 0h5v4M3 16v4h5m8 0h5v-4M3 12h18" /></svg
+                ><span data-zh="扫描电脑二维码">Scan computer code</span>
+              </button>
+              <small id="code-life" data-zh="一次性配对码，2 分钟内有效，请勿分享。配对后会保存在本机。">Keep this one-use code private. It expires in 2 minutes. Your connection stays saved.</small>
+              <button id="get-desktop" aria-haspopup="dialog" aria-controls="details" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+                <span data-zh="还没安装电脑版？">Need the desktop app?</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg>
+              </button>
+            </div>
+            <form id="pair">
+              <p id="scan-host" tabindex="-1" hidden></p>
+              <p id="pair-privacy"
+                data-zh="连接后自动检查电脑和推荐邮局。应用在前台时会向已连接的邮局共享在线状态。"
+              >
+                This app checks linked computers and suggested offices automatically.
+                It shares your online status with connected offices while open.
+              </p>
+              <p id="scan-note" hidden></p>
+              <div id="gateway-certificate" hidden></div>
+              <details id="manual">
+                <summary data-zh="改用邀请链接">Use an invitation instead</summary>
+                <label
+                  for="invitation"
+                  data-zh="粘贴扫码链接或 /pwa-invite 生成的完整邀请"
+                  >Paste the scanned link or the full /pwa-invite invitation</label
+                >
+                <textarea
+                  id="invitation"
+                  rows="2"
+                  maxlength="2048"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  placeholder="Paste your invitation"
+                ></textarea>
+              </details>
+              <button class="primary" hidden disabled data-zh="连接此设备">
+                Link this device
+              </button>
+            </form>
+            <button id="rescan" hidden data-zh="重新扫码">Scan a new code</button>
+            <p id="pair-status" role="status"></p>
+            <aside class="connection-guide" hidden id="pair-guide"></aside>
+            <aside class="connection-guide" hidden id="root-setup"></aside>
+          </div>
         </div>
-        <form id="pair">
-          <p id="scan-host" hidden></p>
-          <p
-            data-zh="配对后，手机会自动验证同账号电脑和推荐的邮局，并在前台向已接入的邮局共享在线状态。局域网证书请在连接详情中核对。"
-          >
-            Your phone checks your linked computers and their suggested offices.
-            It shares online status with connected offices while open. Review
-            LAN certificates in Connection details.
-          </p>
-          <p id="scan-note" hidden></p>
-          <div id="gateway-certificate" hidden></div>
-          <details id="manual">
-            <summary data-zh="改用邀请链接">Use an invitation instead</summary>
-            <label
-              for="invitation"
-              data-zh="粘贴扫码链接或 /pwa-invite 生成的完整邀请"
-              >Paste the scanned link or the full /pwa-invite invitation</label
-            >
-            <textarea
-              id="invitation"
-              rows="2"
-              maxlength="2048"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              placeholder="Paste your invitation"
-            ></textarea>
-          </details>
-          <button class="primary" hidden disabled data-zh="连接此设备">
-            Link this phone
-          </button>
-        </form>
-        <button id="rescan" hidden data-zh="重新扫码">Scan a new code</button>
-        <p id="pair-status" role="status"></p>
-        <aside class="connection-guide" hidden id="root-setup"></aside>
-        <aside class="connection-guide" hidden id="pair-guide"></aside>
       </section>
       <section class="setup" id="choose" hidden>
         <div class="search-box">
@@ -362,11 +618,17 @@
           <button aria-pressed="false" data-scope="unread" data-zh="未读">
             Unread
           </button>
-          <button aria-pressed="false" data-scope="draft" data-zh="草稿">
-            Drafts
-          </button>
         </div>
         <p id="scope-empty" role="status" hidden></p>
+        <p
+          id="directory-warning"
+          role="status"
+          hidden
+          data-zh="无法验证最新联系人，当前显示上次验证的列表。请刷新重试。"
+        >
+          Couldn’t verify the update. Showing the last verified contacts.
+          Refresh to try again.
+        </p>
         <h2 id="recent-heading" data-zh="最近聊天">Recent</h2>
         <button id="recent" hidden>
           <span class="avatar"></span
@@ -380,6 +642,7 @@
         <p id="contact-hint" role="status" data-zh="正在加载联系人…">
           Loading contacts…
         </p>
+        <button id="directory-retry" data-zh="重新加载联系人">Retry loading contacts</button>
         <aside id="compatibility-note" hidden role="alert">
           <strong id="compatibility-title"></strong>
           <p id="compatibility-help"></p>
@@ -393,9 +656,27 @@
         <h2 id="directory-heading" data-zh="通讯录">Address book</h2>
         <div id="contacts"></div>
         <p id="recipient-status" role="status"></p>
+        <details id="contact-help">
+          <summary data-zh="找不到电脑上的联系人？">
+            Missing a contact from your computer?
+          </summary>
+          <p
+            data-zh="试试对方的原名或备注。与电脑连接时，同一账号的备注会自动同步。"
+          >
+            Search by profile name or nickname. Nicknames sync with your linked
+            computer when connected.
+          </p>
+          <p
+            data-zh="这里只列出有已验证设备的联系人。如果电脑上只剩聊天记录，请等对方和电脑都在线后，再刷新通讯录。"
+          >
+            Each contact needs a verified device. If your computer only has
+            their chat history, refresh contacts when both your computer and the
+            contact are online.
+          </p>
+        </details>
       </section>
       <section id="preferences" class="setup" hidden>
-        <h2 data-zh="已配对电脑">Paired computer</h2>
+        <h2 data-zh="设备与连接">Devices and connections</h2>
         <div class="pref-group">
           <button data-detail="device-settings">
             <svg aria-hidden="true" viewBox="0 0 24 24">
@@ -403,7 +684,7 @@
               <path d="M8 21h8m-4-3v3" />
             </svg>
             <span
-              ><strong id="computer-name" dir="auto"></strong
+              ><strong data-zh="我的电脑">My computer</strong
               ><small data-zh="设备信息与重新配对"
                 >Devices and pairing</small
               ></span
@@ -413,11 +694,29 @@
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <use href="#route-icon" />
             </svg>
-            <span data-zh="转发节点">Forwarding nodes</span>
+            <span
+              ><strong data-zh="连接与诊断">Connection settings</strong>
+              <small data-zh="自动切换 · 查看连接状态"
+                >Automatic switching and diagnostics</small
+              ></span
+            >
           </button>
         </div>
         <h2 data-zh="应用">App</h2>
         <div class="pref-group">
+          <button data-detail="notifications">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path
+                d="M18 9a6 6 0 0 0-12 0c0 5-2 5-2 8h16c0-3-2-3-2-8ZM10 20q2 2 4 0"
+              />
+            </svg>
+            <span
+              ><strong data-zh="新消息通知">Notifications</strong>
+              <small id="notify-summary" data-zh="在此设备上接收提醒"
+                >Alerts on this device</small
+              ></span
+            >
+          </button>
           <small id="storage-status" role="status" hidden></small>
           <button id="app-lock">
             <svg aria-hidden="true"><use href="#lock" /></svg
@@ -457,13 +756,17 @@
               ><small id="settings-build"></small
             ></span>
           </button>
+          <button data-detail="desktop-download">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+            <span data-zh="获取电脑版">Get the desktop app</span>
+          </button>
           <button data-detail="public-link">
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <path
                 d="M12 15V2m-4 4 4-4 4 4M7 10H5a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2h-2"
               />
             </svg>
-            <span data-zh="分享应用链接">Share app link</span>
+            <span><strong data-zh="分享 Mesh Talk">Share Mesh Talk</strong><small id="share-hint" data-zh="发送二维码图片或复制链接">Send a QR image or copy the link</small></span>
           </button>
         </div>
       </section>
@@ -493,14 +796,12 @@
             ><span data-common="settings.title" data-zh="设置">Settings</span>
           </button>
         </div>
-        <button id="new-chat" aria-label="New chat">
-          <svg aria-hidden="true" viewBox="0 0 24 24">
-            <path
-              d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6M9 15l1-4L19 2l3 3-9 9-4 1Zm8-11 3 3"
-            />
-          </svg>
-        </button>
       </nav>
+      <div id="chat-placeholder" hidden>
+        <img src="./icon-192.png" alt="" width="76" height="76" />
+        <strong data-zh="选择一个聊天">Select a chat</strong>
+        <button id="start-chat" data-zh="发起聊天">New chat</button>
+      </div>
       <section id="chat" hidden>
         <div id="lookup" hidden>
           <input
@@ -582,25 +883,63 @@
         </form>
       </section>
     </main>
+    <button id="bubble-more" aria-haspopup="dialog" hidden>
+      <svg aria-hidden="true"><use href="#dots" /></svg>
+    </button>
+    <div id="copy-notice" role="status" aria-atomic="true"></div>
     <dialog id="message-actions" aria-labelledby="actions-title">
-      <strong id="actions-title" data-zh="消息操作">Message actions</strong>
-      <textarea
-        id="selection"
-        tabindex="-1"
-        dir="auto"
-        aria-labelledby="actions-title"
-        readonly
-        rows="3"
-      ></textarea>
-      <div id="message-times"></div>
+      <div class="action-bar">
+        <button
+          id="show-times"
+          class="icon"
+          aria-controls="message-times"
+          aria-expanded="false"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 11v5m0-9v.4" />
+          </svg>
+        </button>
+        <button id="select-all" aria-controls="selection" hidden data-zh="全选">
+          Select all
+        </button>
+        <strong id="actions-title" data-zh="消息操作">Message actions</strong>
+        <button class="icon" id="cancel-action">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="m6 6 12 12M18 6 6 18" />
+          </svg>
+        </button>
+      </div>
+      <div class="action-options">
+        <button id="copy-message" autofocus>
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <rect x="8" y="8" width="12" height="13" rx="3" />
+            <path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2" />
+          </svg>
+          <span id="copy-label" data-zh="复制全文">Copy all</span>
+        </button>
+        <button id="quote-message">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="m10 5-7 6 7 6v-4c6 0 8 1 11 6 0-8-3-11-11-11Z" />
+          </svg>
+          <span data-zh="引用回复">Quote reply</span>
+        </button>
+        <button
+          id="select-text"
+          aria-controls="selection"
+          aria-expanded="false"
+        >
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M4 6v12m16-12v12M8 8V6h8v2m-4-2v12m-2 0h4" />
+            <circle cx="4" cy="4" r="2" />
+            <circle cx="20" cy="20" r="2" />
+          </svg>
+          <span data-zh="选择文字">Select text</span>
+        </button>
+      </div>
+      <div id="message-times" hidden></div>
+      <textarea id="selection" dir="auto" readonly rows="4" hidden></textarea>
       <div role="status" id="copy-result"></div>
-      <button id="quote-message" autofocus data-zh="引用回复">
-        Quote reply
-      </button>
-      <button id="copy-message" data-zh="复制消息">Copy message</button>
-      <button id="cancel-action" data-common="common.cancel" data-zh="取消">
-        Cancel
-      </button>
     </dialog>
     <dialog id="camera" aria-labelledby="camera-title">
       <strong id="camera-title" data-zh="将电脑二维码放入取景框"
@@ -646,215 +985,372 @@
     </dialog>
     <dialog id="details" aria-labelledby="details-title">
       <div class="bar">
-        <strong id="details-title" data-zh="连接详情">Connection details</strong
+        <strong id="details-title">Settings</strong
         ><button class="icon" id="close" aria-label="Close">
           <svg><path d="M6 6l12 12M6 18 18 6" /></svg>
         </button>
       </div>
-      <section id="network-summary" hidden>
-        <h2 data-zh="同账号电脑与推荐邮局">
-          Your computers and suggested offices
-        </h2>
-        <p id="network-counts"></p>
-        <button id="verify-network" type="button" data-zh="验证全部节点身份">
-          Verify all node identities
-        </button>
-        <p id="network-result" role="status" hidden></p>
-        <details>
-          <summary data-zh="查看地址">Show addresses</summary>
-          <ul id="network-addresses"></ul>
-        </details>
-        <p
-          data-zh="打开聊天后会自动验证推荐邮局。只有通过权限验证的邮局才会加入自动选路。"
-        >
-          Open a chat to check suggested offices. Only approved offices join
-          automatic routing.
-        </p>
-      </section>
-      <section id="network-trust" hidden>
-        <h2 data-zh="局域网证书">LAN certificates</h2>
-        <p data-zh="同一张证书只需安装一次。已能连接的设备无需重复设置。">
-          Install each verified certificate once. Skip devices that already
-          connect.
-        </p>
-        <div id="network-roots"></div>
-      </section>
-      <section id="nodes" hidden>
-        <h2 data-zh="转发节点">Forwarding nodes</h2>
-        <ul></ul>
-        <p
-          data-zh="自动选择发送节点。已连接表示可接收通知，联系人在线和消息送达状态单独显示。"
-        >
-          The sending route is automatic. Connected nodes can signal changes.
-          Contact presence and delivery are shown separately.
-        </p>
-      </section>
-      <button
-        id="sync-access"
-        type="button"
-        data-zh="电脑同步授权"
-        aria-expanded="false"
-        aria-controls="grant-panel"
-        hidden
-      >
-        Computer sync access
-      </button>
-      <p id="history-sync" role="status" hidden></p>
-      <button id="setup-offices" hidden data-zh="离开电脑也能聊 · 设置自动选路">
-        Chat away from your PC · Set up automatic routing
-      </button>
-      <details id="office-settings" hidden>
-        <summary data-zh="邮局设置">Post-office access</summary>
-        <details id="alerts">
-          <summary data-zh="公网邮局提醒与通行密钥">
-            Public office alerts and passkeys
-          </summary>
-          <p
-            data-zh="仅提醒本次聊天的邮箱活动，可能包含回执。通知隐藏内容。通行密钥保护此设备在该邮局的通知设置。"
-          >
-            Private alerts for this chat’s mailbox activity, including receipts.
-            A passkey protects notification setup on this device at this office.
-          </p>
-          <button data-op="status" data-zh="查看状态">Check status</button>
-          <button data-op="subscribe" data-zh="开启提醒">Enable alerts</button>
-          <button data-op="unsubscribe" data-zh="关闭提醒">Mute alerts</button>
-          <button data-op="test" data-zh="发送测试通知">Send test</button>
-          <button data-op="switch" data-zh="停用原邮局推送">
-            Stop previous push subscription
-          </button>
-          <button data-op="register" data-zh="添加邮局通行密钥">
-            Add office passkey
-          </button>
-          <button data-op="remove" data-zh="移除邮局通行密钥">
-            Remove office passkey
-          </button>
-          <p id="alert-status" role="status"></p>
-        </details>
-        <div id="hosted-office"></div>
-        <p id="route-status" role="status"></p>
-
-        <button
-          type="button"
-          id="refresh-offices"
-          data-zh="从我的电脑更新邮局列表"
-        >
-          Refresh offices from my PC
-        </button>
-        <p id="hint-status" role="status" hidden></p>
-        <div id="suggested-offices" hidden>
-          <h3 data-zh="电脑推荐的邮局">Suggested offices</h3>
-          <p
-            data-zh="已授权账号的邮局自动接入，无需逐个聊天申请。首次使用局域网邮局时，按提示信任证书。受限邮局可单独接入。应用在前台时共享在线状态。电脑恢复可用且通过验证后，手机可自动切回电脑。"
-          >
-            Offices that trust your account connect automatically across chats.
-            Follow certificate setup for LAN offices. Restricted offices can be
-            connected separately. Connected offices receive your presence while
-            the app is open. Your phone can automatically switch back to the computer once it is reachable and verified.
-          </p>
-          <button id="verify-all" data-zh="验证以下全部邮局并自动选路">
-            Verify all listed offices and route automatically
-          </button>
-          <p id="setup-result" role="status" hidden></p>
-          <div id="office-options"></div>
+      <section id="chat-info" hidden>
+        <div id="chat-profile">
+          <span class="avatar" id="profile-avatar" aria-hidden="true"></span>
+          <strong id="profile-name" dir="auto"></strong>
         </div>
-
-        <label id="office-picker" hidden
-          ><span data-zh="已保存的邮局">Saved post office</span>
-          <select id="offices"></select>
-        </label>
-        <div id="office-actions" hidden>
-          <h3 data-zh="自动选路">Automatic routing</h3>
-          <p data-zh="已授权的节点会自动连接。每条消息只通过一个节点发送。">
-            Authorized nodes connect automatically. Each message uses one
-            sending route.
-          </p>
-
+        <form id="nickname-form">
+          <label for="nickname" data-zh="备注 · 仅自己可见"
+            >Private nickname</label
+          >
+          <div>
+            <input
+              id="nickname"
+              dir="auto"
+              autocomplete="off"
+              maxlength="512"
+              enterkeyhint="done"
+            />
+            <button
+              class="primary"
+              id="save-nickname"
+              type="submit"
+              data-zh="保存"
+              disabled
+            >
+              Save
+            </button>
+          </div>
+          <small id="nickname-result" role="status"></small>
+        </form>
+        <p id="mute-status" role="status"></p>
+        <div class="pref-group">
           <button
-            id="use-backup"
+            class="notice-switch"
+            id="mute-chat"
+            role="switch"
+            aria-checked="false"
             hidden
-            type="button"
-            data-zh="将此邮局加入自动选路"
           >
-            Add this office to automatic routing
+            <span data-zh="消息免打扰">Mute notifications</span>
           </button>
-
-          <h3 data-zh="手动收发">Manual transfer</h3>
-          <small id="transfer-host"></small>
-          <button id="deposit" data-zh="将待发送消息交给邮局" type="button">
-            Deposit pending messages
+          <button id="chat-notifications" hidden>
+            <span data-zh="新消息通知">Notifications</span>
           </button>
-          <button id="pull-mail" data-zh="检查邮局回复" type="button">
-            Check post-office replies
+          <button id="chat-find">
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <circle cx="10" cy="10" r="7" />
+              <path d="m15 15 6 6" />
+            </svg>
+            <span data-zh="查找聊天消息">Find in chat</span>
+          </button>
+          <button id="refresh" aria-label="Check replies">
+            <svg aria-hidden="true">
+              <path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" />
+            </svg>
+            <span data-zh="检查新消息">Check replies</span>
+          </button>
+          <button id="chat-connection">
+            <svg aria-hidden="true"><use href="#route-icon" /></svg>
+            <span data-zh="连接与诊断">Connection settings</span>
           </button>
         </div>
-        <details id="manual-office">
-          <summary data-zh="手动添加邮局">Add an office manually</summary>
-          <form id="office-form">
-            <label
-              ><span data-zh="邮局 HTTPS 地址">HTTPS origin</span>
-              <input
-                type="url"
-                id="office-url"
-                autocomplete="off"
-                autocapitalize="off"
-                spellcheck="false"
-                placeholder="https://office.example"
-                required
-            /></label>
-            <label
-              ><span data-zh="邮局签名公钥">Post-office signing key</span>
-              <input
-                id="office-key"
-                autocomplete="off"
-                autocapitalize="off"
-                spellcheck="false"
-                aria-describedby="key-hint"
-                pattern="[0-9a-f]{64}"
-                required
-            /></label>
-            <small
-              id="key-hint"
-              data-zh="从邮局管理员处获取 64 位小写十六进制公钥。"
-              >Use the 64 lowercase hex characters from the office
-              administrator.</small
-            >
-            <button data-zh="验证并保存邮局">
-              Verify and save post office
-            </button>
-          </form>
-          <button id="grant-info" data-zh="查看邮箱授权信息" type="button">
-            Show mailbox grant details
-          </button>
-          <button
-            id="history-grant"
-            data-zh="查看电脑同步邮箱授权信息"
-            type="button"
+      </section>
+      <div id="connections" hidden>
+        <div id="forwarding" hidden>
+          <svg aria-hidden="true"><use href="#route-icon" /></svg>
+          <strong></strong><span></span>
+        </div>
+        <p id="connection-issue"></p>
+        <section id="nodes" hidden>
+          <h2 data-zh="转发节点">Forwarding nodes</h2>
+          <p id="office-result" role="status" hidden></p>
+          <ul></ul>
+          <p
+            data-zh="自动选择发送节点。已连接表示可接收通知，联系人在线和消息送达状态单独显示。"
           >
-            Show computer sync grant
-          </button>
-          <div id="grant-panel" hidden>
-            <small
-              id="grant-help"
-              hidden
-              data-zh="此授权信息标识你的设备和本次聊天。仅分享给你信任的邮局管理员。"
-              >This identifies your device and chat. Share only with a trusted
-              office administrator.</small
-            >
-            <textarea
-              id="grant-data"
-              readonly
-              hidden
-              aria-label="Mailbox grant details"
-            ></textarea>
-            <button id="copy-grant" type="button" data-zh="复制授权信息">
-              Copy grant
-            </button>
-            <small role="status" id="grant-result"></small>
+            The sending route is automatic. Connected nodes can signal changes.
+            Contact presence and delivery are shown separately.
+          </p>
+        </section>
+        <button
+          id="sync-access"
+          type="button"
+          data-zh="电脑同步授权"
+          aria-expanded="false"
+          aria-controls="grant-panel"
+          hidden
+        >
+          Computer sync access
+        </button>
+        <p id="history-sync" role="status" hidden></p>
+        <details id="transit" hidden>
+          <summary data-zh="自动转运">Automatic forwarding</summary>
+          <p id="transit-host" dir="auto"></p>
+          <p
+            data-zh="开启后，这个网络现在和以后加入的受信邮局能转运新信件和回执。内容已加密，邮局能看到信箱标识、时间和大小。关闭不会撤销单独授予邮局的权限。"
+          >
+            When enabled, current and future trusted offices in this network
+            can forward new encrypted mail and receipts. They can see mailbox
+            IDs, times and sizes. Turning this off keeps separate office grants.
+          </p>
+          <p id="transit-status" role="status"></p>
+          <button type="button" id="transit-change" hidden></button>
+          <button type="button" id="transit-follow" hidden></button>
+          <div id="transit-shared" hidden>
+            <p data-zh="账号设置对现有和以后加入的认证设备生效。单独设置过的设备保持自己的选择。">
+              The account setting applies to current and future verified
+              devices. Devices with their own setting keep it.
+            </p>
+            <button type="button" id="transit-account" hidden></button>
           </div>
         </details>
-        <p role="status" id="office-status"></p>
-        <aside class="connection-guide" hidden id="office-guide"></aside>
-      </details>
+        <button
+          id="setup-offices"
+          hidden
+          data-zh="离开电脑也能聊 · 设置自动选路"
+        >
+          Chat away from your PC · Set up automatic routing
+        </button>
+        <details id="office-settings" hidden>
+          <summary data-zh="邮局设置">Post-office access</summary>
+          <fieldset id="office-delivery">
+            <div id="hosted-office"></div>
+            <p id="route-status" role="status"></p>
+
+            <button
+              type="button"
+              id="refresh-offices"
+              data-zh="从我的电脑更新邮局列表"
+            >
+              Refresh offices from my PC
+            </button>
+            <p id="hint-status" role="status" hidden></p>
+            <div id="suggested-offices" hidden>
+              <h3 data-zh="电脑推荐的邮局">Suggested offices</h3>
+              <p
+                data-zh="已授权的邮局自动接入，电脑恢复并通过验证后可自动切回。首次连接请核对证书。仅在前台共享在线状态。"
+              >
+                Offices that trust your account connect automatically across
+                chats. Follow certificate setup for LAN offices. Restricted
+                offices can be connected separately. Connected offices receive
+                your presence while the app is open. This device can automatically
+                switch back to the computer once it is reachable and verified.
+              </p>
+              <button id="verify-all" data-zh="验证以下全部邮局并自动选路">
+                Verify all listed offices and route automatically
+              </button>
+              <p id="setup-result" role="status" hidden></p>
+              <div id="office-options"></div>
+            </div>
+
+            <label id="office-picker" hidden
+              ><span data-zh="已保存的邮局">Saved post office</span>
+              <select id="offices"></select>
+            </label>
+            <div id="office-actions" hidden>
+              <h3 data-zh="自动选路">Automatic routing</h3>
+              <p data-zh="已授权的节点会自动连接。每条消息只通过一个节点发送。">
+                Authorized nodes connect automatically. Each message uses one
+                sending route.
+              </p>
+
+              <button
+                id="use-backup"
+                hidden
+                type="button"
+                data-zh="将此邮局加入自动选路"
+              >
+                Add this office to automatic routing
+              </button>
+
+              <details id="manual-transfer">
+                <summary data-zh="手动收发">Manual transfer</summary>
+                <small id="transfer-host"></small>
+                <button id="deposit" data-zh="将待发送消息交给邮局" type="button">
+                  Deposit pending messages
+                </button>
+                <button id="pull-mail" data-zh="检查邮局回复" type="button">
+                  Check post-office replies
+                </button>
+              </details>
+            </div>
+          </fieldset>
+          <details id="alerts">
+            <summary data-zh="公网邮局提醒与通行密钥">
+              Public office alerts and passkeys
+            </summary>
+            <p
+              id="legacy-explanation"
+              data-zh="仅提醒本次聊天的邮箱活动，可能包含回执。通知隐藏内容。通行密钥保护此设备在该邮局的通知设置。"
+            >
+              Private alerts for this chat’s mailbox activity, including
+              receipts. A passkey protects notification setup on this device at
+              this office.
+            </p>
+            <button data-op="status" data-zh="查看状态">Check status</button>
+            <button data-op="subscribe" data-zh="开启提醒">
+              Enable alerts
+            </button>
+            <button data-op="unsubscribe" data-zh="关闭提醒">
+              Mute alerts
+            </button>
+            <button data-op="test" data-zh="发送测试通知">Send test</button>
+            <button data-op="switch" data-zh="停用原邮局推送">
+              Stop previous push subscription
+            </button>
+            <button data-op="register" data-zh="添加邮局通行密钥">
+              Add office passkey
+            </button>
+            <button data-op="remove" data-zh="移除邮局通行密钥">
+              Remove office passkey
+            </button>
+            <p id="alert-status" role="status"></p>
+          </details>
+          <details id="manual-office">
+            <summary data-zh="手动添加邮局">Add an office manually</summary>
+            <form id="office-form">
+              <label
+                ><span data-zh="邮局 HTTPS 地址">HTTPS origin</span>
+                <input
+                  type="url"
+                  id="office-url"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  placeholder="https://office.example"
+                  required
+              /></label>
+              <label
+                ><span data-zh="邮局签名公钥">Post-office signing key</span>
+                <input
+                  id="office-key"
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck="false"
+                  aria-describedby="key-hint"
+                  pattern="[0-9a-f]{64}"
+                  required
+              /></label>
+              <small
+                id="key-hint"
+                data-zh="从邮局管理员处获取 64 位小写十六进制公钥。"
+                >Use the 64 lowercase hex characters from the office
+                administrator.</small
+              >
+              <button data-zh="验证并保存邮局">
+                Verify and save post office
+              </button>
+            </form>
+            <button id="grant-info" data-zh="查看邮箱授权信息" type="button">
+              Show mailbox grant details
+            </button>
+            <button
+              id="history-grant"
+              data-zh="查看电脑同步邮箱授权信息"
+              type="button"
+            >
+              Show computer sync grant
+            </button>
+            <div id="grant-panel" hidden>
+              <small
+                id="grant-help"
+                hidden
+                data-zh="此授权信息标识你的设备和本次聊天。仅分享给你信任的邮局管理员。"
+                >This identifies your device and chat. Share only with a trusted
+                office administrator.</small
+              >
+              <textarea
+                id="grant-data"
+                readonly
+                hidden
+                aria-label="Mailbox grant details"
+              ></textarea>
+              <button id="copy-grant" type="button" data-zh="复制授权信息">
+                Copy grant
+              </button>
+              <small role="status" id="grant-result"></small>
+            </div>
+          </details>
+          <p role="status" id="office-status"></p>
+          <aside class="connection-guide" hidden id="office-guide"></aside>
+        </details>
+        <section id="network-summary" hidden>
+          <h2 data-zh="同账号电脑与推荐邮局">
+            Your computers and suggested offices
+          </h2>
+          <p id="network-counts"></p>
+          <button id="verify-network" type="button" data-zh="验证全部节点身份">
+            Verify all node identities
+          </button>
+          <p id="network-result" role="status" hidden></p>
+          <details>
+            <summary data-zh="查看地址">Show addresses</summary>
+            <ul id="network-addresses"></ul>
+          </details>
+          <p
+            data-zh="打开聊天后会自动验证推荐邮局。只有通过权限验证的邮局才会加入自动选路。"
+          >
+            Open a chat to check suggested offices. Only approved offices join
+            automatic routing.
+          </p>
+        </section>
+        <section id="network-trust" hidden>
+          <h2 data-zh="局域网证书">LAN certificates</h2>
+          <p data-zh="同一张证书只需安装一次。已能连接的设备无需重复设置。">
+            Install each verified certificate once. Skip devices that already
+            connect.
+          </p>
+          <div id="network-roots"></div>
+        </section>
+      </div>
+      <section id="notifications" hidden>
+        <h2 hidden data-zh="新消息通知">Notifications</h2>
+        <div class="notice-preview" aria-hidden="true">
+          <div>
+            <img src="./icon-192.png" alt="" width="40" height="40" />
+            <strong id="preview-name">Mesh Talk</strong>
+            <small data-zh="现在">now</small>
+            <span id="preview-body">New chat activity</span>
+          </div>
+        </div>
+        <div class="pref-group">
+          <button
+            class="notice-switch"
+            id="notify-switch"
+            role="switch"
+            aria-checked="false"
+          >
+            <span data-zh="接收新消息通知">Allow notifications</span>
+          </button>
+          <button
+            class="notice-switch"
+            id="notify-preview"
+            role="switch"
+            aria-checked="false"
+            aria-describedby="preview-privacy"
+            disabled
+          >
+            <span data-zh="显示发送方">Show sender</span>
+          </button>
+        </div>
+        <p id="preview-privacy" class="notice-privacy"
+          data-zh="开启后，即使应用已锁定，通知也可能显示备注或昵称。消息正文始终隐藏。">
+          When enabled, a nickname or profile name may appear even while
+          Mesh Talk is locked. Message text stays hidden.
+        </p>
+        <p id="preview-error" role="alert" hidden></p>
+        <div class="pref-group">
+          <button id="notify-test" hidden data-zh="发送测试通知">
+            Send test notification
+          </button>
+        </div>
+        <p id="notify-status" role="status"></p>
+        <button id="notify-repair" hidden></button>
+        <p
+          class="notice-privacy"
+          data-zh="仅提醒到达通知邮局的聊天动态。可在聊天详情中开启免打扰。"
+        >
+          Only activity reaching your notification provider can trigger an alert.
+          You can mute a conversation in chat details.
+        </p>
+      </section>
       <section id="app-updates">
         <h2 data-zh="版本与离线资源">Updates and offline access</h2>
         <small id="app-build"></small>
@@ -868,22 +1364,51 @@
           Repair offline launch online
         </button>
       </section>
+      <section id="desktop-download" hidden>
+        <h2 hidden data-zh="获取电脑版">Get the desktop app</h2>
+        <h3 data-zh="在电脑上打开下载页">Open the download page on your computer</h3>
+        <p data-zh="把链接发给自己，在电脑上选择 Windows、macOS 或 Linux 安装包。">Send yourself the link and choose a Windows, macOS or Linux installer on your computer.</p>
+        <p id="desktop-site" hidden></p>
+        <label for="desktop-address" data-zh="官方下载网址 · 不含配对邀请">Official download link · No pairing invitation</label>
+        <textarea id="desktop-address" dir="ltr" rows="2" readonly spellcheck="false"></textarea>
+        <button id="share-desktop" class="primary" hidden data-zh="分享下载链接">Share download link</button>
+        <button id="copy-desktop" data-zh="复制下载网址">Copy download link</button>
+        <p role="status" id="desktop-feedback"></p>
+        <details id="desktop-code">
+          <summary data-zh="用电脑摄像头扫码打开">Scan with your computer’s camera</summary>
+          <p role="status" data-code-error hidden></p>
+          <figure hidden>
+            <img width="225" height="225" alt="" draggable="false" />
+            <figcaption data-zh="仅打开下载页。Windows 可使用「相机」的条形码模式。">Opens the download page only. On Windows, use Barcode mode in Camera.</figcaption>
+          </figure>
+        </details>
+        <div id="desktop-return">
+          <h3 data-zh="安装后，回到这里扫码">Come back here to scan</h3>
+          <p data-zh="在电脑版登录或创建身份，选择「连接手机」，也可从「更多 → 关联设备 → 手机与网页」进入。如需开启手机局域网接入，请保存设置，完全退出并重新登录后再显示二维码。">Sign in or create an identity on desktop. Choose Connect a phone or More → Link a device → Mobile &amp; web. If prompted, enable LAN phone access, save, quit the app and sign back in before showing the code.</p>
+          <button id="desktop-ready" data-zh="电脑已显示配对码，返回扫码">I have the code · Return to pairing</button>
+        </div>
+      </section>
       <details id="public-link">
-        <summary data-zh="分享应用链接">Share app link</summary>
-        <label
-          ><span data-zh="仅分享首页，不含配对邀请"
-            >Home page only, without a pairing invitation</span
-          ><input id="public-address" readonly dir="ltr"
-        /></label>
-        <figure id="install-qr" hidden>
-          <img width="225" height="225" alt="" draggable="false" />
-          <figcaption data-zh="扫码打开应用并按提示安装。此码不含账号授权。">
-            Scan to open and follow the installation steps. This code cannot
-            link an account.
-          </figcaption>
-        </figure>
-        <button id="copy-home" data-zh="复制链接">Copy link</button>
-        <button id="share-home" hidden data-zh="分享链接">Share link</button>
+        <summary data-zh="分享 Mesh Talk">Share Mesh Talk</summary>
+        <p data-zh="仅分享网页版首页，不含私密配对码。">Only the public app page is shared. No pairing code is included.</p>
+        <div id="share-card" hidden>
+          <figure id="install-qr" hidden>
+            <img width="300" height="400" alt="" />
+          </figure>
+          <div class="share-actions">
+            <button id="share-picture" class="primary" hidden data-zh="分享图片">Share image</button>
+            <a id="save-card" hidden download data-zh="下载图片">Download image</a>
+          </div>
+          <small id="save-tip" hidden data-zh="也可试试长按预览图保存。下载的 PNG 可能保存在「文件」中。">Try holding the preview for save options. A downloaded PNG may appear in Files.</small>
+          <p role="status" id="picture-status"></p>
+          <button id="retry-card" hidden data-zh="重新生成图片">Retry image</button>
+        </div>
+        <label for="public-address" data-zh="应用首页链接">App home link</label>
+        <input id="public-address" readonly dir="ltr" />
+        <div class="share-actions">
+          <button id="share-home" hidden data-zh="分享链接">Share link</button>
+          <button id="copy-home" data-zh="复制链接">Copy link</button>
+        </div>
         <p role="status" id="share-feedback"></p>
       </details>
       <details id="device-settings">
@@ -896,6 +1421,16 @@
         ><code id="device-id">Loading…</code>
         <p id="peer-details" dir="auto"></p>
       </details>
+    </dialog>
+    <dialog id="office-manager" aria-labelledby="managed-title">
+      <h2 id="managed-title"></h2>
+      <bdi id="managed-host"></bdi>
+      <p id="managed-kind"></p>
+      <p id="managed-scope"></p>
+      <p id="managed-error" role="alert" hidden></p>
+      <button type="button" id="managed-toggle" class="primary"></button>
+      <button type="button" id="managed-delete"></button>
+      <button type="button" id="managed-cancel" data-zh="取消">Cancel</button>
     </dialog>
   </body>
 </html>

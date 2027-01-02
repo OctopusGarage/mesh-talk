@@ -95,6 +95,33 @@ export function verifyMutationOutcomes(selected, report) {
   assert.deepEqual(report.outcomes.filter(item => item.scenario !== "Baseline").map(item => mutantDigest(item.scenario.Mutant)).sort(), selected.map(mutantDigest).sort(), "mutation outcome omission or duplicate");
 }
 
+// Summarize only validated identities. Never echo source, diffs, replacements,
+// tool diagnostics or arbitrary Markdown into GitHub step summaries.
+export function survivorSummary(report) {
+  const rows = [];
+  for (const outcome of report?.outcomes ?? []) {
+    if (outcome.summary !== "MissedMutant") continue;
+    if (rows.length === mutationBudgets.maxMutants) break;
+    const mutant = outcome.scenario.Mutant;
+    const { line, column } = mutant.span?.start ?? {};
+    const file = mutant.file;
+    const valid = typeof file === "string" && file.length <= 200 &&
+      /^(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.rs$/u.test(file) &&
+      [line, column].every(n => Number.isSafeInteger(n) && n > 0);
+    const location = valid ? file + ":" + line + ":" + column : "see raw report";
+    const owner = mutant.function?.function_name;
+    const fn = typeof owner === "string" && /^[A-Za-z0-9_:]{1,128}$/u.test(owner) ? owner : "—";
+    const kind = typeof mutant.genre === "string" && /^[A-Za-z]{1,32}$/u.test(mutant.genre) ? mutant.genre : "other";
+    rows.push("| `" + location + "` | `" + fn + "` | " + kind + " |");
+  }
+  if (!rows.length) return "";
+  return [
+    "", "### Surviving mutations (advisory)", "",
+    "| Source | Function | Change |", "| --- | --- | --- |", ...rows, "",
+    "Review the raw report for exact changes and any further survivors.", "",
+  ].join("\n");
+}
+
 export function requireMutationGate({ contracts, deep, plan, baseline, workers, selected }) {
   assert.equal(contracts, "success", "mutation runner contracts failed or missing");
   if (!deep) {

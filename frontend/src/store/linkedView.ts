@@ -42,6 +42,7 @@ export type ViewState = {
   phase: Phase;
   endReason?:
     | HostApprovalFailure
+    | "pickerCancelled"
     | "verifyFailed"
     | "peerEnded"
     | "connectionLost"
@@ -51,6 +52,8 @@ export type ViewState = {
     | "relayQuota";
   videoFailure?: "playbackStopped" | "playerUnsupported";
   control?: boolean;
+  controlPending?: boolean;
+  choosingDisplay?: boolean;
   requested?: boolean;
   canChangeDisplay?: boolean;
   stream?: MediaStream;
@@ -165,11 +168,23 @@ export function releaseDisplay(track: MediaStreamTrack) {
   registrations.get(track)?.release();
   registrations.delete(track);
 }
+// Only tag cancellation at the picker boundary. A subsequent observer or
+// authorization failure can also be an AbortError. NotAllowedError can mean
+// either dismissal or a permission restriction, so keep neutral recovery.
+export class DisplayPickerCancelled extends Error {}
+
 async function pickDisplay(signal: AbortSignal) {
-  const capture = await navigator.mediaDevices.getDisplayMedia({
-    audio: false,
-    video: { frameRate: { max: 15 } },
-  });
+  let capture: MediaStream;
+  try {
+    capture = await navigator.mediaDevices.getDisplayMedia({
+      audio: false,
+      video: { frameRate: { max: 15 } },
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError")
+      throw new DisplayPickerCancelled();
+    throw error;
+  }
   const [track] = capture.getVideoTracks();
   // WebKitGTK can omit displaySurface for its single portal selection.
   // This exception is only for viewing. It never supplies monitor identity.
@@ -270,6 +285,7 @@ export class LinkedView {
     defaultLimits.visitMinutes;
   private control?: LinkedControl;
   private enabled = false;
+  private waitingForControl = false;
   private requested = false;
   private localToken?: string;
   private stream?: MediaStream;
@@ -363,6 +379,7 @@ export class LinkedView {
       channel.close();
       return;
     }
+    this.waitingForControl = true;
     this.control = new LinkedControl(
       channel,
       this.id,
@@ -385,6 +402,7 @@ export class LinkedView {
   pauseInput() {
     // A negotiated data channel can arrive after the host downgraded.
     this.requested = false;
+    this.waitingForControl = false;
     this.control?.close();
     this.stopPresentation();
     this.enabled = false;
@@ -415,9 +433,18 @@ export class LinkedView {
       phase,
       stream,
       ...(endReason && { endReason }),
+      ...(phase === "connecting" &&
+        this.choosingDisplay && { choosingDisplay: true }),
       ...(this.videoFailure && { videoFailure: this.videoFailure }),
       ...(this.route && connected ? { route: this.route } : {}),
       ...(control ? { control: true } : {}),
+      // Consent can precede a channel or the first verified presentation.
+      // Pending is display-only: it must never enable input or clipboard.
+      ...(!control &&
+      (connected || (this.host && phase === "connecting")) &&
+      this.waitingForControl
+        ? { controlPending: true }
+        : {}),
       ...(phase === "sharing" && this.canChangeDisplay()
         ? { canChangeDisplay: true }
         : {}),
@@ -535,9 +562,12 @@ export class LinkedView {
     }
   }
 
+  private choosingDisplay = false;
   // Call synchronously from the host's approval gesture for the system picker.
   async approve(control = false) {
     if (!this.current() || this.phase !== "approve") return;
+    this.waitingForControl = control && this.requested;
+    this.choosingDisplay = true;
     this.publish("connecting");
     try {
       const track = await chooseDisplay(
@@ -549,28 +579,27 @@ export class LinkedView {
         releaseDisplay(track);
         return;
       }
+      this.choosingDisplay = false;
       this.capture = track;
+      this.publish("connecting");
       if (control && this.requested) {
         const { token, failure } = await authorizeDisplay(
           this.owner,
           this.peer,
           track,
         );
-        if (failure) return this.close("failed", true, failure);
-        if (!this.current()) {
-          void linkedInput.end(token);
-          return;
-        }
-        this.localToken = token;
+        // The host can switch to view only while system authorization is
+        // outstanding. A late grant must never re-enable input.
+        if (!this.current() || !this.requested) {
+          if (token) void linkedInput.end(token);
+          if (!this.current()) return;
+        } else if (failure) return this.close("failed", true, failure);
+        else this.localToken = token;
       }
       await this.negotiate(track, this.localToken);
     } catch (error) {
-      if (
-        !this.capture &&
-        error instanceof DOMException &&
-        error.name === "AbortError"
-      )
-        return this.close("ended");
+      if (error instanceof DisplayPickerCancelled)
+        return this.close("ended", true, "pickerCancelled");
       this.close("failed", true, this.capture ? undefined : "prepareFailed");
     }
   }
@@ -662,6 +691,7 @@ export class LinkedView {
     refreshMembership: () => Promise<boolean>,
   ) {
     if (!this.current() || this.phase !== "approve") return;
+    this.waitingForControl = !!token && this.requested;
     this.publish("connecting");
     try {
       const track = (this.capture = source.clone());
@@ -680,6 +710,9 @@ export class LinkedView {
     token?: string,
     refreshMembership = () => isLinkedDevice(this.owner, this.peer),
   ) {
+    // Prepared grants belong to the preparation and do not set localToken.
+    // A view-only offer must remain view only even with a prepared grant.
+    if (this.host) this.waitingForControl = !!token && this.requested;
     if (!(await refreshMembership())) throw new Error("Device unavailable");
     if (!this.current()) return;
     const iceServers = await calls.iceServers(this.owner);

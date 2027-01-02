@@ -802,9 +802,12 @@ it("explains a window-only selection and clears the alert on explicit retry", as
       error: null,
     },
   ]);
-  const names = vi
-    .spyOn(chat, "getDeviceHostnames")
-    .mockResolvedValue({ other: "Laptop" });
+  const names = vi.spyOn(chat, "getDeviceDirectory").mockResolvedValue({
+    names: { other: "Laptop" },
+    phones: [],
+    revoked: [],
+    info: {},
+  });
   const stop = vi.fn(),
     release = vi.fn();
   const track = {
@@ -924,9 +927,12 @@ it("keeps a selected screen available after leaving settings and explicitly revo
       error: null,
     },
   ]);
-  const names = vi
-    .spyOn(chat, "getDeviceHostnames")
-    .mockResolvedValue({ other: "Laptop" });
+  const names = vi.spyOn(chat, "getDeviceDirectory").mockResolvedValue({
+    names: { other: "Laptop" },
+    phones: [],
+    revoked: [],
+    info: {},
+  });
   const stop = vi.fn();
   const stopVisit = vi.fn();
   const track = {
@@ -963,8 +969,10 @@ it("keeps a selected screen available after leaving settings and explicitly revo
     );
     expect(host.querySelector('[data-stage="experimental"]')).not.toBeNull();
     expect(devices).not.toHaveBeenCalled();
+    host.querySelector("button")!.focus();
     await act(async () => host.querySelector("button")!.click());
     const select = host.querySelector("select")!;
+    expect(document.activeElement).toBe(select);
     expect(select.textContent).toContain("Laptop");
     expect(host.querySelector("button")!.disabled).toBe(true);
     await act(async () => {
@@ -1019,6 +1027,39 @@ it("keeps a selected screen available after leaving settings and explicitly revo
     await act(async () => button("Revoke access").click());
     expect(stop).toHaveBeenCalledOnce();
     expect(host.textContent).toBe("");
+    await act(async () =>
+      root.render([
+        banner,
+        createElement(PreparedViewSettings, {
+          key: "settings",
+          owner: "alice",
+        }),
+      ]),
+    );
+    await act(async () => host.querySelector("button")!.click());
+    const fresh = host.querySelector("select")!;
+    await act(async () => {
+      fresh.value = "other";
+      fresh.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    picker.mockRejectedValueOnce(new DOMException("cancel", "AbortError"));
+    await act(async () => host.querySelector("button")!.click());
+    expect(host.textContent).toContain("Window sharing didn’t start");
+    expect(host.querySelector("select")).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector("button"));
+    await act(async () => host.querySelector("button")!.click());
+    const retry = host.querySelector("select")!;
+    await act(async () => {
+      retry.value = "other";
+      retry.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    picker.mockRejectedValueOnce(
+      new DOMException("not allowed", "NotAllowedError"),
+    );
+    await act(async () => host.querySelector("button")!.click());
+    expect(host.querySelector("select")).toBeNull();
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(document.activeElement).toBe(host.querySelector("button"));
   } finally {
     await act(async () => root.render(null));
     signal.mockRestore();
@@ -1064,9 +1105,12 @@ it.each([
     const devices = vi
       .spyOn(chat, "getDeviceSyncStatus")
       .mockResolvedValue(rows);
-    const names = vi
-      .spyOn(chat, "getDeviceHostnames")
-      .mockResolvedValue({ other: "First PC" });
+    const names = vi.spyOn(chat, "getDeviceDirectory").mockResolvedValue({
+      names: { other: "First PC" },
+      phones: [],
+      revoked: [],
+      info: {},
+    });
     const picker = vi.fn().mockRejectedValue(new Error("Unexpected capture"));
     const old = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
     Object.defineProperty(navigator, "mediaDevices", {
@@ -1089,6 +1133,14 @@ it.each([
       );
       expect(devices).not.toHaveBeenCalled();
       await load();
+      if (waiting) {
+        expect(host.querySelector("button")?.getAttribute("aria-busy")).toBe(
+          "true",
+        );
+        expect(host.querySelector('[role="status"]')?.textContent).toMatch(
+          /Loading/i,
+        );
+      }
       if (!waiting) {
         const select = host.querySelector("select")!;
         await act(async () => {
@@ -1112,6 +1164,11 @@ it.each([
         });
         expect(select.value).toBe("other");
         expect(host.querySelector("button")!.disabled).toBe(false);
+      }
+      const otherField = document.createElement("input");
+      if (cause === "membership") {
+        document.body.append(otherField);
+        otherField.focus();
       }
       await act(async () => {
         if (cause === "account") useChat.setState({ myAccountId: "second" });
@@ -1138,6 +1195,11 @@ it.each([
         // A stale rendered button may fire before the store change commits.
         if (!waiting) host.querySelector("button")!.click();
       });
+      if (cause === "membership") {
+        const retained = document.activeElement === otherField;
+        otherField.remove();
+        expect(retained).toBe(true);
+      }
       if (cause === "calls")
         await act(async () => useSettings.setState({ callsEnabled: true }));
       expect(picker).not.toHaveBeenCalled();
@@ -1148,7 +1210,12 @@ it.each([
         expect(host.querySelector('[role="alert"]')?.textContent).toContain(
           "linked devices",
         );
-      names.mockResolvedValue({ other: "Second PC" });
+      names.mockResolvedValue({
+        names: { other: "Second PC" },
+        phones: [],
+        revoked: [],
+        info: {},
+      });
       await load();
       await act(async () => pending.resolve(rows));
       expect(host.querySelector('[role="alert"]')).toBeNull();
@@ -1212,6 +1279,90 @@ it("never forwards a pending clipboard read into a replacement visit or copies a
   }
 });
 
+it.each(["ready", "connecting", "sharing"] as const)(
+  "keeps keyboard focus after switching to view only during %s",
+  async (phase) => {
+    const prepared = await import("@/store/preparedView");
+    const { PreparedViewBanner } = await import("./PreparedViewSettings");
+    const { useSettings } = await import("@/store/settings");
+    const { useChat } = await import("@/store/chat");
+    const old = prepared.useDesktopPolicy.getState(),
+      previous = useSettings.getState(),
+      before = useChat.getState();
+    const disconnect = phase === "ready" ? undefined : vi.fn();
+    const status = {
+      activeInput: phase === "sharing",
+      controlPending: phase === "connecting",
+      phase,
+      control: true,
+      peer: "viewer",
+      until: Date.now() + 60000,
+      disconnect,
+    };
+    const pause = vi
+      .spyOn(prepared, "pausePreparedInput")
+      .mockImplementation(() =>
+        prepared.usePreparedView.setState({
+          status: {
+            ...status,
+            activeInput: false,
+            controlPending: false,
+            control: false,
+          },
+        }),
+      );
+    try {
+      useSettings.setState({ owner: "alice", callsEnabled: true });
+      useChat.setState({ myId: "here", myAccountId: "account", ready: true });
+      prepared.useDesktopPolicy.setState({ owner: "alice" });
+      prepared.usePreparedView.setState({ status });
+      await act(async () =>
+        root.render(createElement(PreparedViewBanner, { owner: "alice" })),
+      );
+      const button = [...host.querySelectorAll("button")].find(
+        (b) => b.textContent === i18n.t("linkedView.pauseInput"),
+      )!;
+      button.focus();
+      await act(async () => button.click());
+      expect(pause).toHaveBeenCalledOnce();
+      expect(document.activeElement?.getAttribute("role")).toBe("status");
+      expect(prepared.usePreparedView.getState().status?.until).toBe(
+        status.until,
+      );
+      expect(prepared.usePreparedView.getState().status?.control).toBe(false);
+      if (disconnect) {
+        expect(disconnect).not.toHaveBeenCalled();
+        await act(async () => {
+          const end = [...host.querySelectorAll("button")].find(
+            (b) => b.textContent === i18n.t("linkedView.disconnect"),
+          )!;
+          end.focus();
+          end.click();
+          prepared.usePreparedView.setState({
+            status: {
+              ...status,
+              activeInput: false,
+              controlPending: false,
+              control: false,
+              phase: "ready",
+              disconnect: undefined,
+            },
+          });
+        });
+        expect(disconnect).toHaveBeenCalledOnce();
+        expect(document.activeElement?.getAttribute("role")).toBe("status");
+      }
+    } finally {
+      await act(async () => root.render(null));
+      pause.mockRestore();
+      prepared.usePreparedView.setState({ status: null });
+      prepared.useDesktopPolicy.setState(old, true);
+      useSettings.setState(previous);
+      useChat.setState(before);
+    }
+  },
+);
+
 it("offers retry and revocation only for the owner's remembered desktop", async () => {
   const prepared = await import("@/store/preparedView");
   const { PreparedViewSettings, PreparedViewBanner } =
@@ -1255,11 +1406,13 @@ it("offers retry and revocation only for the owner's remembered desktop", async 
       }),
     );
     expect(host.textContent).toContain(i18n.t("linkedView.revoking"));
+    expect(host.textContent).toContain("saved-device");
     expect(host.querySelector("button")).toBeNull();
     await act(async () =>
       prepared.useDesktopPolicy.setState({ revocation: "failed" }),
     );
     expect(host.textContent).toContain(i18n.t("linkedView.revokeFailed"));
+    expect(host.textContent).toContain("saved-device");
     await click(i18n.t("linkedView.revoke"));
     expect(policy).toHaveBeenLastCalledWith("alice", "forget");
     await act(async () => prepared.useDesktopPolicy.setState({ owner: "bob" }));
@@ -1364,9 +1517,12 @@ it("allows a new lookup after an empty device list and rejects stale restart app
         error: null,
       },
     ]);
-  const names = vi
-    .spyOn(chat, "getDeviceHostnames")
-    .mockResolvedValue({ other: "Laptop" });
+  const names = vi.spyOn(chat, "getDeviceDirectory").mockResolvedValue({
+    names: { other: "Laptop" },
+    phones: [],
+    revoked: [],
+    info: {},
+  });
   vi.stubGlobal("RTCPeerConnection", class {});
   vi.stubGlobal("navigator", {
     userAgent: "Windows NT 10.0",

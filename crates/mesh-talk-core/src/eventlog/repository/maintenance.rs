@@ -34,6 +34,32 @@ pub(crate) struct ProfileMaintenanceToken {
     job: [u8; 16],
     revision: i64,
 }
+/// Decided under the database owner, after checking legacy request bounds.
+pub(crate) enum ProfileStart {
+    Quiet,
+    Checkpoint(ProfileMaintenanceToken),
+    Full(ProfileMaintenanceToken),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProfileScanStatus {
+    Idle,
+    Waiting,
+    Retry,
+}
+
+const MIN_PROFILE_CANDIDATES: i64 = 8;
+
+fn minimum_profile_bytes(total: i64) -> i64 {
+    total / 8 + i64::from(total % 8 != 0)
+}
+
+impl ProfileJob {
+    fn below_apply_threshold(&self, total: i64) -> bool {
+        self.count < MIN_PROFILE_CANDIDATES || self.bytes < minimum_profile_bytes(total)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MaintenanceProgress {
     pub state: MaintenanceState,
@@ -41,6 +67,9 @@ pub(crate) struct MaintenanceProgress {
     pub charged_bytes: usize,
     pub candidates: u64,
     pub candidate_bytes: u64,
+    stale_removed: usize,
+    headers_examined: usize,
+    staged: usize,
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MaintenanceApply {
@@ -128,9 +157,10 @@ impl EventRepository {
     }
     /// A non-Profile append without Profile parents preserves every selected
     /// leaf and its rank, and only increases the denominator of the byte gate.
-    /// Carry only a current, complete negative result; old tokens still fail
-    /// the domain revision fence. Caller owns the append transaction.
-    pub(super) fn carry_negative_profile_snapshot_on(
+    /// The append transaction can advance an exact unfinished scan or a
+    /// completed negative result. A fresh token must still finish selection
+    /// and apply against the current domain size. Old tokens remain stale.
+    pub(super) fn carry_profile_progress_on(
         &self,
         c: &Connection,
         old_revision: i64,
@@ -138,9 +168,10 @@ impl EventRepository {
         old_total: i64,
     ) -> Result<(), LogError> {
         c.execute(
-            "UPDATE event_profile_jobs SET source_revision=?3 WHERE domain=?1 AND source_revision=?2 AND complete=1 AND (candidate_count<8 OR candidate_bytes<?4)",
+            "UPDATE event_profile_jobs SET source_revision=?3 WHERE domain=?1 AND source_revision=?2
+             AND (complete=0 OR (complete=1 AND (candidate_count<?5 OR candidate_bytes<?4)))",
             params![self.domain.0.as_slice(), old_revision, new_revision,
-                old_total / 8 + i64::from(old_total % 8 != 0)],
+                minimum_profile_bytes(old_total), MIN_PROFILE_CANDIDATES],
         )?;
         Ok(())
     }

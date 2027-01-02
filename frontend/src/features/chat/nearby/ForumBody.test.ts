@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
-import { postSummary, titledText, splitPostTitle } from "./postPresentation";
+import {
+  postSummary,
+  postTags,
+  titledText,
+  splitPostTitle,
+} from "./postPresentation";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
@@ -79,6 +84,29 @@ it("presents clipped signed image tokens without exposing their name or digest",
     image: true,
   });
   expect(postSummary(token).title).toBe("");
+});
+
+it("keeps at most three distinct preview tags and hides only displayed chips", () => {
+  const preview = "#港口\n#港口\t#航线-2 #图_3 #four end#港口";
+  const chips = postTags(preview);
+  expect(chips).toEqual(["#港口", "#航线-2", "#图_3"]);
+  expect(postSummary(preview, chips)).toMatchObject({
+    title: "#港口",
+    excerpt: "#four end#港口",
+  });
+  expect(postSummary(preview).excerpt).toBe(
+    "#港口\t#航线-2 #图_3 #four end#港口",
+  );
+});
+
+it("respects Unicode tag boundaries without stripping text beside a chip", () => {
+  const longest = "#" + "𠮷".repeat(24);
+  expect(postTags("no tags here")).toEqual([]);
+  expect(postTags("x#tag (#tag) " + longest + "界")).toEqual([]);
+  expect(postTags(longest + " #ok")).toEqual([longest, "#ok"]);
+  expect(postSummary("Title\nleft #ok, right", ["#ok"]).excerpt).toBe(
+    "left , right",
+  );
 });
 
 it("round trips optional titles through editing in both post formats", () => {

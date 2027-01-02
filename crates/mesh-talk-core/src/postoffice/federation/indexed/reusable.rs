@@ -174,6 +174,12 @@ impl IndexedRelayEndpoint {
                 }
                 Err(error) => return Err(error),
             };
+            // Authorization precedes inventory preparation. A stale or busy
+            // history cursor must not erase a verified live neighbour.
+            self.live_routes
+                .lock()
+                .expect("live routes")
+                .verified((expected.ed25519_pub, expected.x25519_pub), addr);
             let mut budget = MailboxBudget {
                 deadline: deadline.into(),
                 deferred: false,

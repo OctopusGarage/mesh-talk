@@ -1,3 +1,4 @@
+import { PairingSession } from "@/features/chat/pairingSession";
 import { createPortal } from "react-dom";
 import { HelpDialog } from "@/features/help/HelpDialog";
 import {
@@ -323,6 +324,7 @@ export default function App() {
   const autoLockSeconds = useSettings((s) => s.privacy.auto_lock_seconds);
   const lockWhenHidden = useSettings((s) => s.privacy.lock_when_hidden);
   const callPhase = useCalls((s) => s.phase);
+  const loginOperation = useAuth((s) => s.loginOperation);
   const generation = useAuth((s) => s.generation);
   const tray = useTrayNavigation(
     owner && !locked ? JSON.stringify([owner, generation]) : null,
@@ -666,24 +668,31 @@ export default function App() {
         className="contents"
         data-appearance-ready={appearanceReady ? "" : undefined}
       >
-        {user && locked ? (
-          <LockScreen />
-        ) : user ? (
-          <TranslationSessionProvider
-            owner={user.id}
-            account={accountId}
-            generation={generation}
-          >
-            <TrayDestination.Provider value={tray.destination}>
-              <Suspense
-                fallback={
-                  <Unlocking appearance label={t("redesign.loadingContacts")} />
-                }
+        {user ? (
+          <PairingSession key={`${user.id}:${loginOperation}`}>
+            {locked ? (
+              <LockScreen />
+            ) : (
+              <TranslationSessionProvider
+                owner={user.id}
+                account={accountId}
+                generation={generation}
               >
-                <ChatApp />
-              </Suspense>
-            </TrayDestination.Provider>
-          </TranslationSessionProvider>
+                <TrayDestination.Provider value={tray.destination}>
+                  <Suspense
+                    fallback={
+                      <Unlocking
+                        appearance
+                        label={t("redesign.loadingContacts")}
+                      />
+                    }
+                  >
+                    <ChatApp />
+                  </Suspense>
+                </TrayDestination.Provider>
+              </TranslationSessionProvider>
+            )}
+          </PairingSession>
         ) : loggingOut ? (
           <Unlocking label={t("common.loading")} />
         ) : booting ? (

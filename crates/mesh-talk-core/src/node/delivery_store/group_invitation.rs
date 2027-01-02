@@ -1,7 +1,7 @@
 //! Original-intent and saved causal binding of the existing modern invitation batch.
 use super::{DeliveryTransaction, OperationReference, RequestRecord, invalid};
 use crate::{
-    eventlog::{Event, EventId, EventKind, LogError, persist::PersistentEventLog},
+    eventlog::{Event, EventKind, LogError, persist::PersistentEventLog},
     identity::device::PublicIdentity,
     node::{
         AccountGroupExecution, AccountGroupRole, MessageDestination, Node,
@@ -145,27 +145,12 @@ fn validate_parent_common(
     body: &DeliveryTransaction,
     log: &PersistentEventLog,
 ) -> Result<Vec<PublicIdentity>, LogError> {
-    use std::collections::{HashMap, HashSet};
     validate_common(bound, input, witness, body)?;
     let batch = batch(body)?;
     let first = &batch[0];
     let group = first.conversation_id;
-    let mut ancestors: HashMap<EventId, Event> = HashMap::new();
-    let mut pending = witness.parents.clone();
-    while let Some(id) = pending.pop() {
-        if ancestors.contains_key(&id) {
-            continue;
-        }
-        let event = log
-            .get(&id)?
-            .ok_or_else(|| invalid("invitation causal parent missing"))?;
-        if event.conversation_id != group || batch.iter().any(|effect| effect.id == id) {
-            return Err(invalid("invalid invitation causal parent"));
-        }
-        pending.extend(event.parents.iter().copied());
-        ancestors.insert(id, event);
-    }
-    let events: Vec<_> = ancestors.values().collect();
+    let cut = log.collect_causal_parents(group, &witness.parents, batch)?;
+    let events: Vec<_> = cut.events.values().collect();
     let projection = ChannelBook::project_membership(group, &events);
     if let Some((operation, _)) = bound {
         let mut source = Node::public_account_group_source(
@@ -198,17 +183,7 @@ fn validate_parent_common(
     if actual != expected {
         return Err(invalid("invitation authority delta changed"));
     }
-    let nonheads: HashSet<_> = events
-        .iter()
-        .flat_map(|event| event.parents.iter().copied())
-        .collect();
-    let mut heads: Vec<_> = ancestors
-        .keys()
-        .copied()
-        .filter(|id| !nonheads.contains(id))
-        .collect();
-    heads.sort();
-    if heads != witness.parents
+    if cut.heads != witness.parents
         || events
             .iter()
             .map(|event| event.lamport)

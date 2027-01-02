@@ -918,6 +918,23 @@ it("reads personal conversation controls under the exact owner and account", asy
   });
 });
 
+it("keeps group and private attachment preferences separate over IPC", async () => {
+  await chat.attachmentReceivePolicy("bob");
+  await chat.attachmentReceivePolicy(undefined, "team");
+  await chat.setAttachmentContactAuto("bob", true);
+  await chat.setAttachmentGroupAuto("team", null);
+  await chat.setAttachmentAutoLimit(50);
+  await chat.setAttachmentAutoLimit(null);
+  expect(invoke.mock.calls).toEqual([
+    ["attachment_receive_policy", { account: "bob", group: null }],
+    ["attachment_receive_policy", { account: null, group: "team" }],
+    ["set_attachment_contact_auto", { account: "bob", auto: true }],
+    ["set_attachment_group_auto", { group: "team", auto: null }],
+    ["set_attachment_auto_limit", { mib: 50 }],
+    ["set_attachment_auto_limit", { mib: null }],
+  ]);
+});
+
 it("opts into video-specific IPC only for the corresponding user actions", async () => {
   await chat.setVideoAuto(false);
   await chat.setAttachmentGlobalAuto(true);

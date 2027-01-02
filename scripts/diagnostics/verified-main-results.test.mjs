@@ -7,7 +7,6 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { platformSources } from "../ci/verified-platform-results.mjs";
 import { findMainResults } from "../ci/verified-main-results.mjs";
-import { archiveProfile } from "../ci/windows-coverage.mjs";
 
 import { eligibleMacosDiff, eligibleMacosInputs } from "../ci/macos-reuse-inputs.mjs";
 
@@ -16,7 +15,6 @@ const [before, after, head, candidate, tree] = [..."abcde"].map(char => char.rep
 const url = `https://github.com/${repo}/actions/runs/42/attempts/1`;
 const now = Date.now();
 const cli = fileURLToPath(new URL("../ci/verified-main-results.mjs", import.meta.url));
-const macShards = archiveProfile("macos-remaining").partitions;
 
 function job(name, ...steps) {
   return { name, run_attempt: 1, conclusion: "success", steps: steps.map(name => ({ name, conclusion: "success" })) };
@@ -31,14 +29,13 @@ function fixture(profile) {
     job("Backend core (backend-a)", ...cases),
     job("Backend core (backend-b)", ...cases),
   ] : [
-    job("macOS remaining archive", "Produce sealed remaining workspace archive"),
-    ...macShards.map((shard) =>
-      job(`macOS remaining tests (${shard}/${macShards.length})`, "Execute validated macOS partition"),
-    ),
-    job("checks (macos-latest)", "Collect exact execution union for the verified producer"),
+    job("macOS native Host", "Restore the Linux inventory for native tests",
+      "Run native remaining cases alongside Host", "Preserve native inventory and events"),
+    job("checks (ubuntu-latest)", "Collect exact Linux default and ignored execution"),
+    job("checks (macos-latest)", "Accept native-only macOS validation when remaining archive is unnecessary"),
   ];
   const artifacts = (backend ? ["backend-core-windows-2022-1", "backend-core-macos-26-intel-1"] : [
-    ...macShards.map((shard) => `macos-remaining-results-${shard}-${candidate}-42-1`),
+    `macos-native-results-${candidate}-42-1`,
   ]).map(name => ({ name, expired: false }));
   const run = {
     id: 42, run_attempt: 1, status: "completed", conclusion: "success", event: "pull_request",
@@ -187,7 +184,7 @@ test("changed verification code or an incomplete path list requires fresh work",
     return f.resolve();
   };
   for (const filename of ["scripts/ci/verified-main-results.mjs", ".github/actions/ci-scope/action.yml",
-    ".github/workflows/e2e-backend.yml", ".github/workflows/hidden-contacts-native.yml"]) {
+    ".github/workflows/e2e-backend.yml", ".github/workflows/hidden-contacts-native.yml", "scripts/validation/native-build.mjs"]) {
     await assert.rejects(check([{ filename }]), /CI implementation changed/);
     await assert.rejects(check([{ status: "renamed", filename: "README.md", previous_filename: filename }]));
   }
@@ -204,7 +201,8 @@ test("native reuse requires the OS-specific execution and a live report for each
   const linux = "ubuntu-24.04", windows = "windows-2022", mac = "macos-latest";
   const names = new Map([[linux, "native-core / Native UI checks (native-a)"], [windows, "native-core / Native UI checks (native-b)"], [mac, "native-core / Native UI checks (native-c)"]]);
   const jobs = [linux, windows, mac].map(os => job(names.get(os),
-    "Verify fail-closed evidence validator", os === linux ? "Verify source-pinned Linux native build" : "Build source-pinned frontend, production app, CLI and native driver",
+    ...(os === linux ? ["Verify source-pinned Linux native build"] :
+      ["Require shared frontend proof", "Restore shared frontend", "Build production app, CLI and native driver with verified frontend"]),
     os === linux ? "Run native evaluation (Linux desktop session)" : "Run native evaluation (Windows and macOS desktop)",
     "Upload native evidence even on failure", upload));
   const evidence = { url, run: { id: 42, run_attempt: 1, head_sha: head }, jobs };
@@ -212,12 +210,21 @@ test("native reuse requires the OS-specific execution and a live report for each
     const name = path.split("?name=")[1];
     return { total_count: 1, artifacts: [platformReport(name, name.includes(mac))] };
   };
-  jobs.push(job("native-core / Linux native build", "Build source-pinned frontend, production app, CLI and native driver", "Bind native build manifest", "Upload Linux native build"));
+  jobs.push(job("native-core / Linux native build", "Require shared frontend proof", "Restore shared frontend",
+    "Build production app, CLI and native driver with verified frontend", "Bind native build manifest", "Upload Linux native build"));
+  jobs.push(job("native-core / Shared native frontend", "Verify fail-closed evidence validator", "Build native frontend once",
+    "Bind native frontend to source", "Upload native frontend"));
+  assert.deepEqual(await platformSources("native", evidence, read, () => {}), { [linux]: url, [windows]: url });
+  for (const step of jobs[4].steps) {
+    step.conclusion = "skipped";
+    assert.deepEqual(await platformSources("native", evidence, read, () => {}), {});
+    step.conclusion = "success";
+  }
   jobs[1].steps[2].conclusion = "skipped";
   const reasons = [];
   assert.deepEqual(await platformSources("native", evidence, read, message => reasons.push(message)), { [linux]: url });
   assert.equal(reasons.length, 2);
-  for (const step of [...jobs[3].steps, jobs[0].steps[1]]) {
+  for (const step of [...jobs[3].steps, ...jobs[0].steps]) {
     step.conclusion = "skipped";
     assert.deepEqual(await platformSources("native", evidence, read, () => {}), {});
     step.conclusion = "success";
@@ -302,4 +309,10 @@ test("imported parent results must resolve to a full same-tree PR, never a chain
   assert.equal((await resolve()).candidate, candidate);
   f.gate.steps = [];
   await assert.rejects(resolve(), /missing full candidate receipt/);
+});
+
+test("a Windows producer workflow change requires fresh main evidence", async () => {
+  const f = fixture("ci");
+  f.responses.get(`compare/${before}...${after}`).files = [{ filename: ".github/workflows/windows-build.yml" }];
+  await assert.rejects(f.resolve(), /CI implementation changed/u);
 });

@@ -250,6 +250,47 @@ async function fileHash(file) {
   for await (const chunk of createReadStream(file)) hash.update(chunk);
   return hash.digest("hex");
 }
+const maxCaseBytes = 256 * 1024;
+
+// Share the same strict record boundary with completed-job diagnostics.
+// Captured output and arbitrary labels must never become workflow commands.
+export function failedNextestCase(line) {
+  if (Buffer.byteLength(line) > maxCaseBytes || !line.includes('"failed"')) return;
+  let record;
+  try { record = JSON.parse(line); } catch { return; }
+  if (record?.type === "test" && record.event === "failed" &&
+      typeof record.name === "string" && record.name.length <= 512 &&
+      /^[A-Za-z0-9_-]+::[A-Za-z0-9_-]+\$[A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*$/u.test(record.name)) return record;
+}
+
+// Forward chunks immediately. Only the annotation needs a complete record.
+// An oversized line is ignored through the next newline, never parsed in parts.
+export function nextestFeedback(write) {
+  let pending = [], bytes = 0, announced = false;
+  return chunk => {
+    if (announced) return write(chunk);
+    for (let start = 0; start < chunk.length;) {
+      const newline = chunk.indexOf(10, start);
+      const end = newline < 0 ? chunk.length : newline;
+      bytes += end - start;
+      if (bytes <= maxCaseBytes && end > start) pending.push(chunk.subarray(start, end));
+      if (newline < 0) break;
+      const record = bytes <= maxCaseBytes && failedNextestCase(Buffer.concat(pending, bytes).toString("utf8"));
+      pending = [];
+      bytes = 0;
+      start = newline + 1;
+      if (record) {
+        announced = true;
+        write(chunk.subarray(0, start));
+        write(`::warning::First failed Nextest case ${record.name}. See the execution log for details.\n`);
+        if (start < chunk.length) write(chunk.subarray(start));
+        return;
+      }
+    }
+    write(chunk);
+  };
+}
+
 export async function command(args, { env = process.env, receipt, progress, phase = "command", liveStdout = false, binary = "cargo", signal, maxOutputBytes = 128 * 1024 * 1024 } = {}) {
   assert.ok(Number.isSafeInteger(maxOutputBytes) && maxOutputBytes > 0 && maxOutputBytes <= 128 * 1024 * 1024, "Invalid CI command output limit");
   const record = event => {
@@ -302,6 +343,9 @@ export async function command(args, { env = process.env, receipt, progress, phas
       child.on("spawn", () => {
         try { record({ event: "spawned", pid: child.pid }); } catch (error) { stop(error); }
       });
+      const forward = chunk => process.stdout.write(chunk);
+      const publish = liveStdout && phase === "execution" && process.env.GITHUB_ACTIONS === "true"
+        ? nextestFeedback(forward) : forward;
       const capture = (index, chunk) => {
         if (outputRejected) return;
         try {
@@ -315,7 +359,7 @@ export async function command(args, { env = process.env, receipt, progress, phas
             }
           }
           if (index === 1) process.stderr.write(chunk);
-          else if (liveStdout) process.stdout.write(chunk);
+          else if (liveStdout) publish(chunk);
           bytes[index] += chunk.length;
           if (index === 0) output.push(chunk);
         } catch (error) { outputRejected = true; stop(error); }
@@ -1168,6 +1212,7 @@ export async function consume(
     archiveSha256,
     fixtureRuntime,
     signal,
+    selectNative,
   } = {},
 ) {
   const profile = archiveProfile(profileName);
@@ -1177,6 +1222,10 @@ export async function consume(
   );
   const prepared = await prepareArchive(directory, output, { profile: profileName, manifestSha256, archiveSha256, fixtureRuntime, signal });
   const { manifest, observed, reuse, evidence, expected } = prepared;
+  // Include the validated default inventory with the immutable coverage
+  // artifact so a main push can use it without fetching executable archives.
+  if (profile.name === "linux-workspace" && shard === 1)
+    writeJson(path.join(output, "inventory-0.json"), observed[0]);
   writeJson(path.join(output, "expected-inventory.json"), expected[shard]);
   writeJson(path.join(output, "input-identity.json"), {
     sourceSha: manifest.identity.sourceSha,
@@ -1185,7 +1234,11 @@ export async function consume(
     shard,
     archiveSha256: manifest.archiveSha256,
   });
-  writeJson(path.join(output, "selected-inventory.json"), observed[shard]);
+  if (selectNative) assert.equal(profile.name, "windows", "only Windows partitions can delegate to Linux");
+  const { rows, args } = selectNative
+    ? selectNative(observed[0], observed[shard])
+    : { rows: observed[shard], args: [] };
+  writeJson(path.join(output, "selected-inventory.json"), rows);
   const started = performance.now();
   const events = await command(
     [
@@ -1194,6 +1247,7 @@ export async function consume(
       ...nextestArgs,
       ...reuse,
       ...partitionArgs(profile, shard),
+      ...args,
       "--test-threads",
       String(profile.testThreads),
       "--retries",
@@ -1220,7 +1274,7 @@ export async function consume(
       liveStdout: true,
     },
   );
-  verifyExecution(events, observed[shard]);
+  verifyExecution(events, rows);
   let coverageEvidence = {};
   if (profile.instrumented) {
     const coverageFile = path.join(output, "coverage.lcov");
@@ -1268,7 +1322,8 @@ export async function consume(
       : {}),
     executionSha256: await fileHash(path.join(output, "execution.jsonl")),
     seconds: (performance.now() - started) / 1000,
-    executedTests: observed[shard].filter((row) => row.selected).length,
+    ...(selectNative ? { scope: "native" } : {}),
+    executedTests: rows.filter((row) => row.selected).length,
     totalTests: observed[0].length,
   });
   console.log(

@@ -8,11 +8,13 @@ use std::time::{Duration, Instant};
 const SELECT_PENDING: &str =
     "SELECT conversation FROM relay_mailboxes WHERE domain=?1 AND pending=1 LIMIT 1";
 const SELECT_EXPIRED: &str = "SELECT conversation FROM relay_mailboxes WHERE domain=?1 AND pending=0 AND first_seen<=?2 ORDER BY first_seen,conversation LIMIT 1";
-const SELECT_LRU: &str = "SELECT conversation FROM relay_mailboxes WHERE domain=?1 AND pending=0 ORDER BY touched,conversation LIMIT 1";
+// No pending scope remains at this point. A federated origin may lower the
+// expiry clock, but can never change this office's admission order.
+const SELECT_FIFO: &str = "SELECT conversation FROM retained_events INDEXED BY retained_events_domain_commits WHERE domain=?1 ORDER BY commit_ordinal LIMIT 1";
 
 #[derive(Clone, Copy)]
 pub(crate) struct RelayMaintenanceBudget {
-    /// Pending, expiry/LRU candidate, and selected metadata probes; fixed
+    /// Pending, expiry/FIFO candidate, and selected metadata probes; fixed
     /// readiness/cutoff/physical charge authority checks are constant overhead.
     pub examined: usize,
     pub selected_scopes: usize,
@@ -101,12 +103,52 @@ impl IndexedRelayState {
                 .optional()?,
         )
     }
-    fn lru_on(&self, c: &Connection) -> Result<Option<ConversationId>, LogError> {
+    fn oldest_on(&self, c: &Connection) -> Result<Option<ConversationId>, LogError> {
         Self::selected_id(
-            c.prepare_cached(SELECT_LRU)?
-                .query_row([RELAY_ARRIVALS.as_slice()], |r| r.get(0))
+            c.prepare_cached(SELECT_FIFO)?
+                .query_row([RELAY_EVENTS.0.as_slice()], |r| r.get(0))
                 .optional()?,
         )
+    }
+    fn evict_oldest_on(
+        &self,
+        c: &Connection,
+        conv: &ConversationId,
+        m: MailboxMetadata,
+        budget: RetirementBudget,
+    ) -> Result<Option<RetirementProgress>, LogError> {
+        let bytes: Vec<u8> = c.query_row(
+            "SELECT id FROM retained_events WHERE domain=?1 AND conversation=?2 ORDER BY commit_ordinal LIMIT 1",
+            params![RELAY_EVENTS.0.as_slice(),conv.as_bytes().as_slice()], |row| row.get(0))?;
+        let id = EventId::new(
+            bytes
+                .try_into()
+                .map_err(|_| invalid("invalid eviction id"))?,
+        );
+        let expires =
+            crate::postoffice::opaque::RelayMailbox::short_expiry(conv).unwrap_or_else(|| {
+                m.first_seen
+                    .saturating_add(crate::postoffice::MAX_RELAY_AGE.as_secs())
+            });
+        c.execute(
+            "INSERT OR REPLACE INTO relay_pressure_retired(id,expires) VALUES(?1,?2)",
+            params![
+                id.as_bytes().as_slice(),
+                i64::try_from(expires).unwrap_or(i64::MAX)
+            ],
+        )?;
+        c.execute("DELETE FROM relay_pressure_retired WHERE rowid<=(SELECT MAX(rowid) FROM relay_pressure_retired)-4096",[])?;
+        // The last envelope uses the existing resumable scope finalizer.
+        if m.retained.count == 1 {
+            return Ok(None);
+        }
+        let mut progress = self.repository.evict_relay_head_on(c, conv, &id)?;
+        if progress.work_bytes > budget.bytes {
+            progress.oversized_body_bytes = Some(progress.deleted_body_bytes);
+        }
+        inventory::retire_on(c, conv)?;
+        fault_cut(c, "reclaim")?;
+        Ok(Some(progress))
     }
     fn notice_pressure_on(&self, c: &Connection) -> Result<u64, LogError> {
         let charge = self.repository.domain_charge_on(c)?;
@@ -133,8 +175,12 @@ impl IndexedRelayState {
                 self.mailbox_on(c, &conv)?
                     .ok_or_else(|| invalid("expired candidate arrival missing"))?;
             }
+            let retired: Option<u64> = c
+                .prepare_cached("SELECT MIN(expires) FROM relay_pressure_retired")?
+                .query_row([], |r| r.get(0))?;
             Ok(RelayWork {
                 next_expiry: [
+                    retired,
                     self.short_scope_on(c, None, u64::MAX)?
                         .as_ref()
                         .and_then(crate::postoffice::opaque::RelayMailbox::short_expiry)
@@ -147,7 +193,7 @@ impl IndexedRelayState {
                 .flatten()
                 .min(),
                 pending_retirement: pending.is_some(),
-                expired: expired.is_some(),
+                expired: expired.is_some() || retired.is_some_and(|at| at <= now),
                 drain_requested: self.drain_on(c)?,
             })
         })
@@ -170,6 +216,9 @@ impl IndexedRelayState {
         let mut selected_expiry = false;
         let mut p=self.policy_transaction(now,|c,cutoff|{
             let reserved = self.notice_pressure_on(c)?;
+            c.execute("DELETE FROM relay_pressure_retired WHERE rowid IN (
+                SELECT rowid FROM relay_pressure_retired WHERE expires<=?1 ORDER BY expires LIMIT 64
+            )",[i64::try_from(now).unwrap_or(i64::MAX)])?;
             let mut p=RelayMaintenanceProgress::default();
             p.examined+=1;
             let pending=self.pending_on(c)?;
@@ -183,15 +232,22 @@ impl IndexedRelayState {
                 p.examined+=1;
                 let mut candidate=self.expired_on(c,cutoff,now)?;
                 selected_expiry = candidate.is_some();
-                if candidate.is_none() && self.drain_on(c)? && !self.limits.at_base(self.repository.domain_charge_on(c)?,reserved) {
+                if candidate.is_none() && self.drain_on(c)? && !self.drain_satisfied_on(c,reserved)? {
                     p.examined+=1;
-                    candidate=self.lru_on(c)?;
+                    candidate=self.oldest_on(c)?;
                     if candidate.is_none(){return Err(invalid("relay physical charge lacks reclaimable scope"))}
                 }
                 if let Some(conv)=candidate {
                     p.examined+=1;
                     let m=self.mailbox_on(c,&conv)?.ok_or_else(||invalid("selected relay arrival missing"))?;
                     if m.retained.retiring{return Err(invalid("active selector chose pending scope"))}
+                    if !selected_expiry && matches!(self.admission, RelayAdmission::OpaqueOnly) {
+                        p.reclaim = self.evict_oldest_on(c,&conv,m,b.reclaim)?;
+                    }
+                    p.selected_scopes=1;
+                    if p.reclaim.is_some() {
+                        None
+                    } else {
                     let token=match self.repository.begin_retirement_on(c,&conv)? {
                         RetirementBegin::Started(token)=>token,
                         RetirementBegin::Existing(token)=>{drop(token);return Err(invalid("relay begin and selected lifecycle disagree"))},
@@ -200,8 +256,8 @@ impl IndexedRelayState {
                     if c.execute("UPDATE relay_mailboxes SET pending=1 WHERE domain=?1 AND conversation=?2 AND pending=0",params![RELAY_ARRIVALS.as_slice(),conv.as_bytes().as_slice()])?!=1{return Err(invalid("relay begin lost arrival"))}
                     inventory::retire_on(c,&conv)?;
                     fault_cut(c,"begin")?;
-                    p.selected_scopes=1;
                     Some((conv,token))
+                    }
                 }else{None}
             };
             if let Some((conv,token))=token {
@@ -216,8 +272,9 @@ impl IndexedRelayState {
                 }
                 p.reclaim=Some(progress);
             }
-            if self.drain_on(c)? && self.limits.at_base(self.repository.domain_charge_on(c)?,reserved) {
+            if self.drain_on(c)? && self.drain_satisfied_on(c,reserved)? {
                 c.execute("UPDATE relay_runtime SET drain_requested=0 WHERE singleton=1 AND drain_requested=1",[])?;
+                c.execute("DELETE FROM relay_pressure_target WHERE singleton=1",[])?;
             }
             Ok(p)
         })?;

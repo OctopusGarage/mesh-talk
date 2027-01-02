@@ -5,6 +5,7 @@ import { readFile, readdir, mkdir, writeFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { feedbackTiming } from "./feedback.mjs";
+import { attemptExecutions, collectAttempts, jobTiming } from "../ci/timing-report.mjs";
 
 const states = ["completed", "cancelled", "unfinished", "skipped"];
 const timestamp = value => typeof value === "string" && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
@@ -101,16 +102,12 @@ export function summarize(snapshot = {}, current = {}) {
   if (!Array.isArray(snapshot.feedback ?? [])) throw Error("Snapshot feedback must be an array");
   const normalized = [];
   const steps = { setup: [], compilation: [], testing: [], other: [] };
-  const runs = (snapshot.runs || []).map(run => {
-    if (!Array.isArray(run.jobs ?? [])) throw Error("Run jobs must be an array");
+  const runs = (snapshot.runs || []).flatMap(attemptExecutions).map(run => {
     const jobs = (run.jobs || []).map(job => {
       const status = state(job);
-      const timed = status === "completed" || status === "cancelled";
-      // Queued GitHub jobs can have a synthetic started_at. Only finished jobs
-      // with a real runner interval participate in duration distributions.
-      const runSeconds = timed ? interval(job.started_at, job.completed_at) : null;
+      const { unallocated, cancelledBeforeStart, executionSeconds: runSeconds, dispatchSeconds } = jobTiming(job);
       const item = { id: job.id, runId: run.id, name: job.name, state: status, os: os(job),
-        queueSeconds: runSeconds === null ? null : interval(job.created_at, job.started_at), runSeconds };
+        queueSeconds: unallocated || runSeconds !== null ? dispatchSeconds : null, runSeconds };
       normalized.push(item);
       if (status === "completed" && runSeconds !== null) {
         for (const step of job.steps || []) {
@@ -119,22 +116,27 @@ export function summarize(snapshot = {}, current = {}) {
           if (duration !== null && timestamp(step.started_at) >= timestamp(job.started_at) && timestamp(step.completed_at) <= timestamp(job.completed_at)) steps[category(step.name || "")].push(duration);
         }
       }
-      return { ...item, started: timestamp(job.started_at), finished: timestamp(job.completed_at) };
+      return { ...item, unallocated, cancelledBeforeStart, started: timestamp(job.started_at), finished: timestamp(job.completed_at) };
     });
-    const allMeasured = run.status === "completed" && jobs.length > 0 && jobs.every(job => job.state === "skipped" || ((job.state === "completed" || job.state === "cancelled") && job.runSeconds !== null));
-    const executed = jobs.filter(job => job.runSeconds !== null);
+    // A known wait can be the last event even when no runner ever started.
+    const observed = jobs.filter(job => job.state !== "skipped" && !job.cancelledBeforeStart);
+    const known = run.status === "completed" && !run.unknownJobs && observed.length > 0 &&
+      observed.every(job => job.unallocated ? job.queueSeconds !== null : job.runSeconds !== null);
+    const finished = known ? Math.max(...observed.map(job => job.finished)) : null;
+    const executed = observed.filter(job => job.runSeconds !== null);
     const first = executed.length ? Math.min(...executed.map(job => job.started)) : null;
     const last = executed.length ? Math.max(...executed.map(job => job.finished)) : null;
-    const created = timestamp(run.created_at);
-    const elapsedSeconds = allMeasured && created !== null && last !== null && last >= created ? (last - created) / 1000 : null;
+    const created = timestamp(run.run_attempt > 1 ? run.run_started_at : run.created_at);
+    const elapsedSeconds = created !== null && finished !== null ? seconds(finished - created) : null;
     return { id: run.id ?? null, sourceSha: run.head_sha ?? null, state: state(run), jobCount: jobs.length,
-      elapsedSeconds, executionSpanSeconds: allMeasured && first !== null ? (last - first) / 1000 : null };
+      attempt: run.run_attempt ?? 1, copiedJobs: run.copiedJobs, unknownJobs: run.unknownJobs,
+      elapsedSeconds, executionSpanSeconds: known && first !== null ? (last - first) / 1000 : null };
   });
   const local = localRecords(snapshot.local || [], current);
   const executed = local.filter(record => ["completed", "failed"].includes(record.state));
   return { schema: 1, source: snapshot.source || "offline snapshot", capturedAt: snapshot.capturedAt || null,
-    sample: snapshot.sample || { runs: runs.length }, currentRevision: current.revision ?? null, worktreeDirty: current.dirty ?? null,
-    method: "Nearest-rank quantiles: sorted value at ceil(p * n), no interpolation. Seconds; null means unknown. Queue includes dependency waits. Runner-minutes sum measured job execution (not billing). Run elapsed is created_at to last job completion; execution span is first job start to last completion, including gaps. These envelopes are observed critical-path proxies, not sums or a dependency-DAG analysis. Only fully observed job sets get envelopes. Steps are heuristic name categories for completed jobs only. Local same-revision is provenance, not proof that evidence is reusable; receipts are historical executions and absent records mean unmeasured, not passed.",
+    sample: snapshot.sample || { runs: snapshot.runs?.length ?? 0 }, currentRevision: current.revision ?? null, worktreeDirty: current.dirty ?? null,
+    method: "Nearest-rank quantiles take the sorted value at ceil(p * n). Durations use seconds. Null means unknown. Queue includes dependency waits. Runner minutes sum measured executions across attempts, excluding copied jobs. Elapsed time starts at run creation for the first attempt and run_started_at for a retry. It includes confirmed waits ending before runner assignment. Execution span covers only the first to last runner execution, including gaps. Only fully observed job sets get envelopes. Steps use name categories for completed jobs. Local receipts describe historical executions. Missing records remain unmeasured.",
     feedback: feedbackSummary(snapshot.feedback ?? [], current),
     jobs: groupJobs(normalized), byOs: Object.fromEntries([...new Set(normalized.map(job => job.os))].sort().map(name => [name, groupJobs(normalized.filter(job => job.os === name))])),
     byJob: Object.fromEntries([...new Set(normalized.map(job => job.name || "unnamed"))].sort().map(name => [name, groupJobs(normalized.filter(job => (job.name || "unnamed") === name))])),
@@ -149,7 +151,7 @@ export function formatReport(report) {
   for (const [name, groups] of Object.entries(report.byOs)) for (const state of states) if (groups[state].count) lines.push(row(`${name}/${state}`, groups[state]));
   for (const [name, groups] of Object.entries(report.byJob)) for (const state of states) if (groups[state].count) lines.push(row(`Job ${name}/${state}`, groups[state]));
   for (const [name, value] of Object.entries(report.steps)) lines.push(`Steps/${name}: total=${display(value.totalSeconds)}s; p50/p95=${display(value.p50Seconds)}/${display(value.p95Seconds)}; n=${value.count}`);
-  for (const run of report.runs) lines.push(`Run ${run.id}: ${run.state}; elapsed=${display(run.elapsedSeconds)}s; execution-span=${display(run.executionSpanSeconds)}s; SHA=${run.sourceSha || "unknown"}`);
+  for (const run of report.runs) lines.push(`Run ${run.id} attempt ${run.attempt} ${run.state}  elapsed=${display(run.elapsedSeconds)}s  execution-span=${display(run.executionSpanSeconds)}s  copied=${run.copiedJobs}  unknown-origin=${run.unknownJobs}  SHA=${run.sourceSha || "unknown"}`);
   lines.push(`Local historical executions: ${report.local.executed.count}; run p50/p95=${display(report.local.executed.run.p50Seconds)}/${display(report.local.executed.run.p95Seconds)}s; queue p50/p95=${display(report.local.executed.queue.p50Seconds)}/${display(report.local.executed.queue.p95Seconds)}s`);
   for (const record of report.local.records) lines.push(`Local ${record.name}: ${record.state}; ${record.freshness}; SHA=${record.sourceSha || "unknown"}; run=${display(record.runSeconds)}s`);
   if (report.feedback?.count) {
@@ -184,21 +186,13 @@ function command(program, args) {
   if (result.status !== 0) throw Error(result.stderr?.trim() || result.error?.message || `${program} failed`);
   return result.stdout.trim();
 }
-export function collect(repo, limit, api = endpoint => JSON.parse(command("gh", ["api", endpoint]))) {
-  const response = api(`repos/${repo}/actions/runs?per_page=${limit}`);
-  const runs = response.workflow_runs.slice(0, limit);
-  for (const run of runs) {
-    run.jobs = [];
-    let page = 1;
-    while (true) {
-      const response = api(`repos/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100&page=${page}`);
-      run.jobs.push(...response.jobs);
-      if (run.jobs.length >= response.total_count) break;
-      if (!response.jobs.length || page >= 100) throw Error(`Incomplete job pagination for run ${run.id}`);
-      page++;
-    }
-  }
-  return { source: `GitHub Actions ${repo}`, capturedAt: new Date().toISOString(), sample: { limit, runs: runs.length, selection: "Most recent workflow runs, all statuses, latest attempt per run; jobs paginated. Mutable API observed sequentially, not an atomic snapshot." }, runs };
+export async function collect(repo, limit, api = endpoint => JSON.parse(command("gh", ["api", "--method", "GET", endpoint]))) {
+  const base = `repos/${repo}`;
+  const response = await api(`${base}/actions/runs?per_page=${limit}`);
+  const runs = [];
+  for (const run of response.workflow_runs.slice(0, limit))
+    runs.push(await collectAttempts(api, base, run));
+  return { source: `GitHub Actions ${repo}`, capturedAt: new Date().toISOString(), sample: { limit, runs: runs.length, selection: "Most recent workflow runs, all statuses and attempts. Jobs paginated. Mutable API observed sequentially." }, runs };
 }
 async function readLocal(directory, feedback = false) {
   let entries;
@@ -229,7 +223,7 @@ async function main(args) {
   let current = {};
   try { current = { revision: command("git", ["rev-parse", "HEAD"]), dirty: command("git", ["status", "--porcelain", "--untracked-files=normal"]) !== "" }; } catch { /* Non-Git snapshots remain useful. */ }
   const localDirectory = options.localDir || await defaultLocalDirectory();
-  let snapshot = options.input ? JSON.parse(await readFile(options.input, "utf8")) : options.repo ? collect(options.repo, options.limit) : { source: `local ${localDirectory}${localDirectory.endsWith("/receipts") ? " (success-only legacy receipts; failures/cancellations unavailable)" : ""}`, capturedAt: new Date().toISOString() };
+  let snapshot = options.input ? JSON.parse(await readFile(options.input, "utf8")) : options.repo ? await collect(options.repo, options.limit) : { source: `local ${localDirectory}${localDirectory.endsWith("/receipts") ? " (success-only legacy receipts; failures/cancellations unavailable)" : ""}`, capturedAt: new Date().toISOString() };
   // --json output can itself be replayed via --input without losing raw samples.
   snapshot = snapshot.snapshot || snapshot;
   if (options.input && !snapshot.source) snapshot.source = `file:${path.resolve(options.input)}`;

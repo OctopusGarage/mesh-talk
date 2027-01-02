@@ -4,7 +4,8 @@
 //! receiver bootstraps (`init_bob`); simultaneous init is resolved by a user-id
 //! tie-break. The wire payload frames the ratchet header + ciphertext.
 
-use crate::eventlog::LogError;
+use super::receive_waits::ReceiveWaits;
+use crate::eventlog::{ConversationId, EventId, LogError};
 use crate::identity::device::{DeviceIdentity, PublicIdentity};
 use crate::node::ratchet_sessions::RatchetSessions;
 use crate::ratchet::{Header, init_alice};
@@ -44,6 +45,7 @@ fn unframe(wire: &[u8]) -> Option<(Header, &[u8])> {
 /// Owns the durable session store + this node's identity; manages per-peer ratchets.
 pub struct DmRatchet {
     sessions: RatchetSessions,
+    deferred: ReceiveWaits<(PublicIdentity, bool), ()>,
 }
 
 /// Secret transition intended only for encrypted local transaction journals.
@@ -54,13 +56,38 @@ pub(crate) struct PreparedRatchet {
     previous: Option<Vec<u8>>,
 }
 
+const SENT_COPY_PREFIX: &str = "sent-copy/";
+
 pub(super) fn sent_copy_key(peer: &PublicIdentity) -> String {
-    format!("sent-copy/{}", peer.user_id())
+    format!("{SENT_COPY_PREFIX}{}", peer.user_id())
 }
 
 impl DmRatchet {
     pub fn new(sessions: RatchetSessions) -> Self {
-        DmRatchet { sessions }
+        Self {
+            sessions,
+            deferred: ReceiveWaits::new(),
+        }
+    }
+
+    // Called with the same guard that observed both unsuccessful attempts.
+    pub(super) fn defer_receive(
+        &mut self,
+        conversation: ConversationId,
+        id: EventId,
+        peer: &PublicIdentity,
+        sibling: bool,
+    ) {
+        self.deferred
+            .remember(conversation, id, (peer.clone(), sibling), ());
+    }
+
+    pub(super) fn deferred_receive(
+        &self,
+        conversation: ConversationId,
+        id: EventId,
+    ) -> Option<(PublicIdentity, bool)> {
+        self.deferred.binding(conversation, id).cloned()
     }
 
     /// Encrypt `plaintext` to `peer`. Establishes the session (as initiator) on first
@@ -198,7 +225,16 @@ impl DmRatchet {
         if current != prepared.previous {
             return Err(LogError::Serialization("stale prepared ratchet".into()));
         }
-        self.sessions.put_durable(&prepared.peer, &state)
+        self.sessions.put_durable(&prepared.peer, &state)?;
+        // Both chains can unblock the next receive. Publish invalidation under
+        // the session guard, including commits recovered from a journal.
+        let peer = prepared
+            .peer
+            .strip_prefix(SENT_COPY_PREFIX)
+            .unwrap_or(&prepared.peer);
+        self.deferred
+            .retain_bindings(|(device, _)| device.user_id() != peer);
+        Ok(())
     }
 
     pub fn has_session(&self, peer: &PublicIdentity) -> bool {
@@ -213,6 +249,62 @@ mod tests {
 
     fn manager(dir: &std::path::Path, name: &str) -> DmRatchet {
         DmRatchet::new(RatchetSessions::open(&dir.join(name), "pw").unwrap())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn deferred_receive_is_bounded_expires_and_follows_only_its_peer() {
+        use crate::node::receive_waits::{
+            IDS as DEFERRED_IDS, RECHECK as RECEIVE_RECHECK, SCOPES as DEFERRED_PEERS,
+        };
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let local = DeviceIdentity::generate();
+        let peer = DeviceIdentity::generate().public();
+        let other = DeviceIdentity::generate().public();
+        let mut sessions = manager(dir.path(), "local");
+        let conv = ConversationId::new([0; 32]);
+        let id = |n| EventId::new([n; 32]);
+        for index in 0..=DEFERRED_IDS {
+            sessions.defer_receive(conv, id(index as u8), &peer, false);
+        }
+        assert!(sessions.deferred_receive(conv, id(0)).is_some());
+        assert!(
+            sessions
+                .deferred_receive(conv, id(DEFERRED_IDS as u8))
+                .is_none()
+        );
+        assert_eq!(
+            sessions.deferred_receive(conv, id(1)),
+            Some((peer.clone(), false))
+        );
+        sessions.encrypt(&local, &other, b"unrelated").unwrap();
+        tokio::time::advance(RECEIVE_RECHECK - Duration::from_secs(1)).await;
+        assert!(sessions.deferred_receive(conv, id(1)).is_some());
+        sessions.defer_receive(conv, id(1), &peer, false);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(sessions.deferred_receive(conv, id(1)).is_none());
+        sessions.defer_receive(conv, id(1), &peer, false);
+        sessions.defer_receive(conv, id(2), &peer, true);
+        assert!(sessions.deferred_receive(conv, id(1)).is_none());
+        assert_eq!(
+            sessions.deferred_receive(conv, id(2)),
+            Some((peer.clone(), true))
+        );
+        for index in 1..=DEFERRED_PEERS {
+            sessions.defer_receive(ConversationId::new([index as u8; 32]), id(1), &other, false);
+        }
+        assert!(
+            sessions
+                .deferred_receive(ConversationId::new([DEFERRED_PEERS as u8; 32]), id(1))
+                .is_none()
+        );
+        assert!(sessions.deferred_receive(conv, id(2)).is_some());
+        drop(sessions);
+        assert!(
+            manager(dir.path(), "local")
+                .deferred_receive(conv, id(2))
+                .is_none()
+        );
     }
 
     #[test]
@@ -241,7 +333,12 @@ mod tests {
             .prepare_crossed_copy(&pc, &phone.public(), &copy)
             .unwrap();
         assert_eq!(plain, b"first");
+        let conv = super::super::conversation::dm_conversation_id(&pc.public(), &phone.public());
+        let id = EventId::new([1; 32]);
+        desktop.defer_receive(conv, id, &phone.public(), true);
+        assert!(desktop.deferred_receive(conv, id).is_some());
         desktop.commit_prepared(&prepared).unwrap();
+        assert!(desktop.deferred_receive(conv, id).is_none());
         drop(desktop);
         let mut desktop = manager(dir.path(), "desktop");
         assert!(

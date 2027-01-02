@@ -4,11 +4,11 @@ import {
   restoreExchangePair,
 } from "./wire.js";
 
-import type { WrappedExchange } from "./wire.js";
+import type { StoredExchange, ExchangePair } from "./wire.js";
 
 interface StoredDevice {
   signing: CryptoKeyPair;
-  exchange: WrappedExchange;
+  exchange: StoredExchange;
 }
 export interface PublicDevice {
   ed25519_pub: number[];
@@ -29,40 +29,134 @@ const databaseName = "mesh-talk-pwa-devices";
 const storeName = "identity";
 const localDevice = "local";
 
+export class DeviceDatabaseError extends Error {
+  constructor(readonly reason: "blocked" | "format" | "newer", readonly detail = "") {
+    super(reason);
+  }
+}
+
+// The first Chrome installations stored browser-owned X25519 keys directly.
+// Keep this exception local to IndexedDB. The protocol still requires a
+// wrapped record, and no private key is exported or made extractable.
+function nativeExchange(record: StoredExchange): record is CryptoKeyPair {
+  if (!record || typeof record !== "object" || "wrappingKey" in record ||
+      !("privateKey" in record) || !("publicKey" in record)) return false;
+  const { privateKey, publicKey } = record;
+  return privateKey instanceof CryptoKey && publicKey instanceof CryptoKey &&
+    privateKey.type === "private" && !privateKey.extractable &&
+    privateKey.algorithm.name === "X25519" && privateKey.usages.includes("deriveBits") &&
+    publicKey.type === "public" && publicKey.extractable &&
+    publicKey.algorithm.name === "X25519";
+}
+
+export async function restoreLocalExchange(record: StoredExchange): Promise<ExchangePair> {
+  if (nativeExchange(record))
+    return { privateKey: record.privateKey, publicKey: record.publicKey, storage: record };
+  if (record && typeof record === "object" && "wrappingKey" in record)
+    return restoreExchangePair(record);
+  throw new DeviceDatabaseError("format", "exchange");
+}
+
+function checkLegacyIdentity(tx: IDBTransaction, abort: (reason: string) => void) {
+  const read = tx.objectStore(storeName).get(localDevice);
+  read.onsuccess = () => {
+    // WebKit may report success and then throw DataCloneError when the
+    // getter tries to deserialize an old X25519 CryptoKey.
+    let device: StoredDevice | undefined;
+    try {
+      device = read.result;
+    } catch {
+      return abort("unreadable");
+    }
+    if (device === undefined) {
+      // An interrupted first launch may have created only the empty stores.
+      for (const name of Array.from(tx.objectStoreNames)) {
+        const first = tx.objectStore(name).openKeyCursor();
+        first.onsuccess = () => {
+          if (first.result) abort("identity");
+        };
+      }
+      return;
+    }
+    const exchange = device?.exchange;
+    if (
+      !(device?.signing?.privateKey instanceof CryptoKey) ||
+      !(device.signing.publicKey instanceof CryptoKey) ||
+      device.signing.privateKey.algorithm.name !== "Ed25519" ||
+      device.signing.privateKey.extractable ||
+      !device.signing.privateKey.usages.includes("sign") ||
+      device.signing.publicKey.algorithm.name !== "Ed25519" ||
+      !device.signing.publicKey.usages.includes("verify")
+    ) return abort("signing");
+    if (nativeExchange(exchange)) return;
+    if (
+      !exchange || typeof exchange !== "object" || !("wrappingKey" in exchange) ||
+      exchange.wrappingKey?.algorithm?.name !== "AES-GCM" ||
+      exchange.wrappingKey.extractable ||
+      !exchange.wrappingKey.usages?.includes("unwrapKey") ||
+      exchange.publicBytes?.byteLength !== 32 ||
+      exchange.iv?.byteLength !== 12 ||
+      !exchange.ciphertext?.byteLength
+    )
+      abort("exchange");
+  };
+}
+
 export function openDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(databaseName, 5);
     let blocked = false;
-    request.onupgradeneeded = (event) => {
+    let incompatible = "";
+    request.onupgradeneeded = ({ oldVersion }) => {
+      const tx = request.transaction!;
       if (blocked) {
-        request.transaction?.abort();
-        return;
-      }
-      if (event.oldVersion === 4 || event.oldVersion === 0) {
-        const db = request.result;
-        const outbox =
-          event.oldVersion === 4
-            ? request.transaction!.objectStore("outbox")
-            : db.createObjectStore("outbox", { keyPath: "eventId" });
-        outbox.createIndex("conversation", ["account", "recipient"]);
-        outbox.createIndex("owner", "account");
-        db.createObjectStore("archive");
-        if (event.oldVersion === 4) return;
-      } else {
-        request.transaction?.abort();
+        tx.abort();
         return;
       }
       const db = request.result;
-      db.createObjectStore(storeName);
-      db.createObjectStore("sessions");
-
-      db.createObjectStore("sentHistory");
+      const abort = (reason = "layout") => {
+        if (incompatible) return;
+        incompatible = "v" + oldVersion + "/" + reason;
+        tx.abort();
+      };
+      const expected = oldVersion === 0 ? [] : [storeName];
+      if (oldVersion >= 2) expected.push("sessions", "outbox");
+      if (oldVersion >= 3) expected.push("sentHistory");
+      if (db.objectStoreNames.length !== expected.length) return abort();
+      for (const name of expected) {
+        if (!db.objectStoreNames.contains(name)) return abort();
+        const store = tx.objectStore(name);
+        if (
+          store.autoIncrement ||
+          store.indexNames.length ||
+          store.keyPath !== (name === "outbox" ? "eventId" : null)
+        )
+          return abort();
+      }
+      if (oldVersion > 0 && oldVersion < 4) checkLegacyIdentity(tx, abort);
+      if (oldVersion < 1) db.createObjectStore(storeName);
+      if (oldVersion < 2) {
+        db.createObjectStore("sessions");
+        db.createObjectStore("outbox", { keyPath: "eventId" });
+      }
+      if (oldVersion < 3) db.createObjectStore("sentHistory");
+      const outbox = tx.objectStore("outbox");
+      outbox.createIndex("conversation", ["account", "recipient"]);
+      outbox.createIndex("owner", "account");
+      db.createObjectStore("archive");
     };
     request.onblocked = () => {
       blocked = true;
-      reject(Error("Close other Mesh Talk windows and reopen."));
+      reject(new DeviceDatabaseError("blocked"));
     };
-    request.onerror = () => reject(request.error);
+    request.onerror = () =>
+      reject(
+        incompatible
+          ? new DeviceDatabaseError("format", incompatible)
+          : request.error?.name === "VersionError"
+            ? new DeviceDatabaseError("newer")
+            : request.error,
+      );
     request.onsuccess = () => {
       const db = request.result;
       if (blocked) {
@@ -81,7 +175,13 @@ function readDevice(db: IDBDatabase) {
       .transaction(storeName)
       .objectStore(storeName)
       .get(localDevice);
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      try {
+        resolve(request.result);
+      } catch (error) {
+        reject(error);
+      }
+    };
     request.onerror = () => reject(request.error);
   });
 }
@@ -220,7 +320,7 @@ async function restoreDevice() {
     }
     if (!saved) throw Error("Stored device key is unreadable");
     const signing = saved.signing;
-    const exchange = await restoreExchangePair(saved.exchange);
+    const exchange = await restoreLocalExchange(saved.exchange);
     if (
       !signing?.privateKey?.usages.includes("sign") ||
       !signing.publicKey?.usages.includes("verify") ||

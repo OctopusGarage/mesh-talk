@@ -21,7 +21,9 @@ pub(in crate::node) mod causal;
 mod cleanup;
 mod current;
 mod file_preview;
-pub(in crate::node) use current::ChannelSource;
+pub(in crate::node) use current::{
+    ChannelSource, MembershipPage, MembershipQuery, VisibleLocalState,
+};
 pub(in crate::node) use file_preview::FileReceivePreview;
 mod pending;
 pub(in crate::node) use pending::ChannelReceiveBudget;
@@ -37,12 +39,13 @@ mod work;
 
 // Drive the page from ordered checkpoints. Starting from all active conversations
 // makes an idle group listing scan unrelated DMs before applying its row limit.
+const METADATA_PAGE_SIZE: usize = 32;
 const METADATA_PAGE: &str = "
     SELECT s.channel, s.state FROM channel_current s
     CROSS JOIN event_conversations e
     WHERE s.channel > ?1 AND s.owner_account = ?2 AND s.known_local = ?4
       AND e.domain = ?3 AND e.conversation = s.channel AND e.lifecycle = 0
-    ORDER BY s.channel LIMIT 32";
+    ORDER BY s.channel LIMIT ?5";
 
 const SCHEMA: &str = "
 CREATE TABLE channel_current(
@@ -256,6 +259,25 @@ impl ChannelCheckpointStore {
         self.metadata_page(after, true)
     }
 
+    pub(in crate::node) fn visit_archived_metadata(
+        &self,
+        mut visit: impl FnMut(&ChannelState),
+    ) -> Result<(), LogError> {
+        let mut after = None;
+        loop {
+            let page = self.metadata_page(after, false)?;
+            // All filters are inside the ordered query. A short page
+            // exhausts this cut without acquiring another database guard.
+            for state in &page {
+                visit(state);
+            }
+            if page.len() < METADATA_PAGE_SIZE {
+                return Ok(());
+            }
+            after = page.last().map(ChannelState::id);
+        }
+    }
+
     pub(in crate::node) fn metadata_page(
         &self,
         after: Option<ConversationId>,
@@ -272,7 +294,8 @@ impl ChannelCheckpointStore {
                 lower,
                 self.account.as_slice(),
                 b"MeshPartEventsV1".as_slice(),
-                known_local
+                known_local,
+                METADATA_PAGE_SIZE
             ])?;
             let mut result = Vec::new();
             while let Some(row) = rows.next()? {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, Profiler, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import "@/lib/i18n";
@@ -7,6 +7,7 @@ import "@/lib/i18n";
 const { state, dialog, input, api } = vi.hoisted(() => ({
   state: {
     hidden: {} as Record<string, unknown>,
+    peers: [] as { user_id: string; account_id: string }[],
     channels: [] as { channel_id: string }[],
     ownerCurrent: true,
     open: vi.fn(),
@@ -60,7 +61,7 @@ vi.mock("@/store/chat", () => ({
   ) =>
     selector({
       channels: state.channels,
-      peers: [],
+      peers: state.peers,
       ready: true,
       open: state.open,
     }),
@@ -169,6 +170,73 @@ it("keeps keyboard selection inside results after contact visibility changes", a
     await act(async () => root.unmount());
     vi.useRealTimers();
     state.hidden = {};
+  }
+});
+
+it("never reveals a hidden device hit when closing releases the roster", async () => {
+  vi.useFakeTimers();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const frames: string[] = [];
+  const render = () =>
+    root.render(
+      createElement(
+        Profiler,
+        {
+          id: "search",
+          onRender: () => {
+            frames.push(container.textContent ?? "");
+          },
+        },
+        createElement(SearchDialog),
+      ),
+    );
+  state.peers = [{ user_id: "device", account_id: "alice" }];
+  try {
+    api.searchRecent.mockResolvedValueOnce({
+      hits: [
+        {
+          is_channel: false,
+          account_id: null,
+          target: "device",
+          label: "Alice",
+          from_me: false,
+          who: "Alice",
+          text: "private",
+          wall_clock: 1,
+          reference: {
+            kind: "legacy-device",
+            target: "device",
+            message_id: "m",
+          },
+        },
+      ],
+      coverage: {
+        scope: "recent-window",
+        per_conversation_limit: 500,
+        result_limit: 200,
+        truncated: false,
+      },
+    });
+    await act(async () => render());
+    await act(async () => dialog.onOpenChange?.(true));
+    await act(async () => input.onChange?.({ target: { value: "private" } }));
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(container.textContent).toContain("private");
+    state.hidden = { alice: {} };
+    await act(async () => render());
+    expect(container.textContent).not.toContain("private");
+
+    // The portal stays mounted during exit, including the commit before effects.
+    frames.length = 0;
+    await act(async () => dialog.onOpenChange?.(false));
+    expect(frames.length).toBeGreaterThan(0);
+    expect(frames.join("")).not.toContain("private");
+  } finally {
+    await act(async () => root.unmount());
+    state.peers = [];
+    state.hidden = {};
+    vi.useRealTimers();
   }
 });
 

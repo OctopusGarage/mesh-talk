@@ -7,6 +7,7 @@
         "crates/mesh-talk-protocol/src/forum.rs",
         "crates/mesh-talk-protocol/src/forum/"
       ],
+      "consumers": ["core-nearby-posts"],
       "rust": [
         {
           "package": "mesh-talk-protocol",
@@ -19,6 +20,30 @@
         "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
         "guide": "docs/architecture/communication-channels.md#nearby-posts",
         "invariants": [
+          {
+            "name": "Only V6 live requests may name up to 128 ordered indices. Each Items frame stays bound to at most four expected positions. Reject repeated, out-of-order and out-of-page selections.",
+            "reference": "docs/architecture/forum-selective-relay.md#direct-selective-exchange"
+          },
+          {
+            "name": "V5 pins the complete signed post for a grant request and bounds ordered inventories, current-page indices and typed evidence. A read-only request disables reverse offers.",
+            "reference": "docs/architecture/forum-selective-relay.md#direct-selective-exchange"
+          },
+          {
+            "name": "A selective grant binds revision one and the permitted actions. Both signatures and the target must match on removal. Reject votes even if signed. Keep V4 sibling history separate from previous probes.",
+            "reference": "docs/architecture/forum-selective-relay.md#native-selective-discussions"
+          },
+          {
+            "name": "The V3 discussion exchange bounds ordered, distinct actor offers independently of V2 direct actions.",
+            "reference": "docs/requirements/forum-discussion-requirements.md#p3-indirect-exchange"
+          },
+          {
+            "name": "The direct discussion probe is independent of post codecs. Only bounded offers, complete deletion evidence and verifiable inventory prefixes can advance the exchange.",
+            "reference": "docs/architecture/communication-channels.md#direct-discussion-exchange"
+          },
+          {
+            "name": "Versioned discussion grants and immutable signed actions bind the post and certified account. Discovery and history pages have independent size limits.",
+            "reference": "docs/requirements/forum-discussion-requirements.md#p1-records-and-merge-rules"
+          },
           {
             "name": "Personal Moments use an isolated direct exchange. Only the publishing device can disclose posts to readers verified both at publication and at request time.",
             "reference": "docs/architecture/communication-channels.md#personal-moments"

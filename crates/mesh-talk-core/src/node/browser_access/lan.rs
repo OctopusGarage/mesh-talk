@@ -183,16 +183,49 @@ impl super::BrowserAccess {
         nonce: [u8; 32],
         signature: [u8; 64],
         known: &str,
+        report: Option<&str>,
     ) -> Result<serde_json::Value, super::super::NodeError> {
         use sha2::{Digest, Sha256};
+        let payload = match report {
+            Some(text) if text.len() <= 256 => format!("{known}\n{text}"),
+            Some(_) => {
+                return Err(super::super::NodeError::Authorization(
+                    "invalid device report".into(),
+                ));
+            }
+            None => known.to_owned(),
+        };
         self.authenticate(
             device,
             nonce,
             b"mesh-talk-browser-gateways-v1",
-            known.as_bytes(),
+            payload.as_bytes(),
             signature,
         )?;
-        drop(self.granted(device).await?);
+        let grant = self.granted(device).await?;
+        if let Some(info) =
+            report.and_then(|text| serde_json::from_str::<super::super::DeviceInfo>(text).ok())
+            && let Some(head) =
+                self.node
+                    .account_document_meta(&super::super::AccountDocumentKey::PhoneGrant {
+                        device_id: device.user_id(),
+                    })
+            && !head.tombstone
+            && self
+                .verified
+                .lock()
+                .expect("phone proofs")
+                .get(&device.user_id())
+                .is_some_and(|(hash, public)| *hash == head.content_hash && public == device)
+        {
+            let phone = device.clone();
+            // A missing display hint must never prevent directory discovery.
+            let _ = self
+                .node
+                .account_blocking(move |node| node.publish_phone_info(&phone, info, head.version()))
+                .await;
+        }
+        drop(grant);
         let discovered = self
             .lan
             .lookup(&self.node, &self.offices, MAX_LISTENERS)
@@ -328,7 +361,7 @@ mod tests {
         storage::profile::ProfileStorageLease,
         transport::SecureChannel,
     };
-    use std::net::Ipv4Addr;
+    use std::{net::Ipv4Addr, sync::Arc};
 
     #[tokio::test]
     async fn lan_directory_signals_membership_without_repeating_heartbeats() {
@@ -363,7 +396,172 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn signed_contacts_seal_private_remarks_and_reject_stale_or_hidden_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = Account::generate();
+        let desktop = node(&dir.path().join("desktop"), &owner);
+        desktop.set_post_office_enabled(true);
+        let phone = DeviceIdentity::generate();
+        desktop
+            .account_devices
+            .lock()
+            .unwrap()
+            .insert(AccountDevice {
+                public: phone.public(),
+                certificate: owner.certify(&phone.public().ed25519_pub),
+            })
+            .unwrap();
+        desktop.grant_phone(&phone.public()).unwrap();
+        let mut access = BrowserAccess::open(desktop.clone(), "https://desktop.local").unwrap();
+        struct Store(std::sync::Mutex<std::collections::HashMap<String, String>>);
+        impl crate::browser_gateway::PhoneRemarks for Store {
+            fn snapshot(&self) -> Result<std::collections::HashMap<String, String>, String> {
+                Ok(self.0.lock().unwrap().clone())
+            }
+            fn replace(&self, account: &str, previous: &str, value: &str) -> Result<bool, String> {
+                let mut names = self.0.lock().unwrap();
+                if names.get(account).map(String::as_str) != Some(previous) {
+                    return Ok(false);
+                }
+                names.insert(account.into(), value.into());
+                Ok(true)
+            }
+            fn subscribe(&self) -> tokio::sync::watch::Receiver<()> {
+                tokio::sync::watch::channel(()).1
+            }
+        }
+        let contact = Account::generate();
+        let id = contact.account_id();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &contact, "Public", 1234);
+        desktop.roster.lock().unwrap().update(
+            &proof,
+            Ipv4Addr::LOCALHOST.into(),
+            &desktop.user_id(),
+        );
+        let store = Arc::new(Store(std::sync::Mutex::new(
+            [
+                (id.clone(), "My friend".to_string()),
+                ("unknown".to_string(), "Other".to_string()),
+            ]
+            .into(),
+        )));
+        access.remarks = Some(store.clone());
+        access.exclusions = Some(Arc::new(|_| Ok(Default::default())));
+        let gateway = desktop.identity.public();
+        let (nonce, _) = access.challenge(&[1; 32]).unwrap();
+        let sig = phone.sign(
+            &[
+                b"mesh-talk-browser-contacts-v1".as_slice(),
+                &gateway.ed25519_pub,
+                &nonce,
+            ]
+            .concat(),
+        );
+        let page = access
+            .contacts(&phone.public(), nonce, sig, &Default::default())
+            .await
+            .unwrap();
+        assert!(!page.to_string().contains("My friend"));
+        let sealed = hex::decode(page["remarks"].as_str().unwrap()).unwrap();
+        assert!(crate::dm::open(&peer, &gateway.x25519_pub, &sealed).is_err());
+        let body = crate::dm::open(&phone, &gateway.x25519_pub, &sealed).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!([
+                "mesh-talk-phone-remarks-v1",
+                hex::encode(nonce),
+                [proof.user_id],
+                ["My friend"]
+            ])
+        );
+        let edit = async |access: &BrowserAccess, previous: &str, value: &str| {
+            let domain = b"mesh-talk-phone-account-v1".as_slice();
+            let command = serde_json::json!({"account":id, "target":proof.user_id, "remark":{"previous":previous,"value":value}});
+            let sealed = crate::dm::seal(
+                &phone,
+                &gateway.x25519_pub,
+                &[domain, command.to_string().as_bytes()].concat(),
+            )
+            .unwrap();
+            let (nonce, _) = access.challenge(&[9; 32]).unwrap();
+            let sig = phone.sign(&[domain, &gateway.ed25519_pub, &nonce, &sealed].concat());
+            access
+                .account_command(phone.public(), nonce, sealed, sig)
+                .await
+        };
+        edit(&access, "My friend", "New").await.unwrap();
+        assert!(matches!(
+            edit(&access, "My friend", "Old").await,
+            Err(crate::node::NodeError::RequestConflict)
+        ));
+        assert!(edit(&access, "New", &"a".repeat(257)).await.is_err());
+        let hidden = id.clone();
+        access.exclusions = Some(Arc::new(move |_| Ok([hidden.clone()].into())));
+        assert!(edit(&access, "New", "Hidden").await.is_err());
+        assert_eq!(store.0.lock().unwrap().get(&id).unwrap(), "New");
+    }
+
+    #[test]
+    fn signed_contacts_sparse_refills_keep_the_lookup_batch_across_occasional_hits() {
+        use crate::node::browser_access::{CONTACT_PAGE_SIZE, contact_refill_width};
+        let mut remaining = CONTACT_PAGE_SIZE + 1;
+        let mut width = remaining;
+        let mut examined = 0;
+        let mut batches = 0;
+        while examined < 4096 {
+            assert!((1..=128).contains(&width));
+            let end = (examined + width).min(4096);
+            let accepted = end / 100 - examined / 100;
+            examined = end;
+            remaining -= accepted;
+            width = contact_refill_width(width, accepted, remaining);
+            batches += 1;
+        }
+        assert_eq!(remaining, 25);
+        assert_eq!(batches, 33);
+        assert_eq!(contact_refill_width(65, 64, 1), 1);
+        assert_eq!(contact_refill_width(1, 0, 1), 2);
+        assert_eq!(contact_refill_width(4, 2, 2), 2);
+    }
+
+    #[tokio::test]
+    async fn signed_contacts_verify_warm_offline_misses_once_per_page() {
+        use crate::node::{browser_access::DirectoryDevice, queries::take_contact_history_keys};
+        use crate::storage::database::observations::READ_GUARDS;
+        let dir = tempfile::tempdir().unwrap();
+        let desktop = node(&dir.path().join("desktop"), &Account::generate());
+        let access = BrowserAccess::open(desktop, "https://desktop.local").unwrap();
+        // No roster proofs or legacy bindings. Each absent group contributes
+        // one distinct canonical key and cannot enter the signed response.
+        let unknown = DeviceIdentity::generate().public();
+        let devices = (0..4096)
+            .map(|index| DirectoryDevice {
+                account: format!("{index:032x}"),
+                public: unknown.clone(),
+                seen: None,
+            })
+            .collect::<Vec<_>>();
+        let refresh = || {
+            take_contact_history_keys();
+            let before = READ_GUARDS.get();
+            assert!(access.directory_proofs(&devices).unwrap().is_empty());
+            assert_eq!(take_contact_history_keys(), devices.len());
+            READ_GUARDS.get() - before
+        };
+        let cold = refresh();
+        let warm = refresh();
+        eprintln!("sparse signed directory guards cold={cold} warm={warm}");
+        assert_eq!(cold, 5);
+        assert_eq!(warm, 1);
+    }
+
+    #[tokio::test]
     async fn signed_contacts_paginate_beyond_one_watch_batch() {
+        use crate::node::{
+            MessageBody, browser_access::DirectoryDevice, conversation::dm_conversation_id,
+            privacy_routing::FULL_PROOF_READS, queries::take_contact_history_keys,
+        };
         let dir = tempfile::tempdir().unwrap();
         let owner = Account::generate();
         let desktop = node(&dir.path().join("desktop"), &owner);
@@ -380,6 +578,7 @@ mod tests {
             .unwrap();
         desktop.grant_phone(&phone.public()).unwrap();
         let access = BrowserAccess::open(desktop.clone(), "https://desktop.local").unwrap();
+        let mut devices = Vec::new();
         for i in 0..67 {
             let account = Account::generate();
             let identity = DeviceIdentity::generate();
@@ -389,10 +588,16 @@ mod tests {
                 Ipv4Addr::LOCALHOST.into(),
                 &desktop.user_id(),
             );
+            devices.push(DirectoryDevice {
+                account: account.account_id(),
+                public: identity.public(),
+                seen: None,
+            });
         }
         let mut after = String::new();
         let mut ids = std::collections::HashSet::new();
         for expected in [64, 3] {
+            crate::node::queries::take_contact_history_keys();
             let (nonce, _) = access.challenge(&[5; 32]).unwrap();
             let sig = phone.sign(
                 &[
@@ -415,6 +620,11 @@ mod tests {
                 .unwrap();
             let rows = page["records"].as_array().unwrap();
             assert_eq!(rows.len(), expected);
+            assert_eq!(
+                crate::node::queries::take_contact_history_keys(),
+                0,
+                "valid roster proofs already fill this page or exhaust the suffix"
+            );
             for row in rows {
                 assert!(ids.insert(row["user_id"].as_str().unwrap().to_owned()));
             }
@@ -422,6 +632,232 @@ mod tests {
         }
         assert!(after.is_empty());
         assert_eq!(ids.len(), 67);
+
+        // Reuse the verified devices offline. Calls cover the first 64 rows
+        // and the continuation is known only by its legacy transcript.
+        desktop.roster.lock().unwrap().evict_stale(Duration::ZERO);
+        devices.sort_by(|a, b| a.account.cmp(&b.account));
+        desktop
+            .account_documents
+            .lock()
+            .unwrap()
+            .call_accounts
+            .extend(devices[..64].iter().map(|d| d.account.clone()));
+        for d in &devices[64..66] {
+            desktop
+                .sentlog
+                .lock()
+                .unwrap()
+                .record(
+                    dm_conversation_id(&desktop.identity.public(), &d.public),
+                    1,
+                    10,
+                    &MessageBody::new(b"legacy".to_vec(), None).encode(),
+                )
+                .unwrap();
+        }
+        let _grant = access.granted(&phone.public()).await.unwrap();
+        let _transition = desktop.privacy.gate.read().await;
+        take_contact_history_keys();
+        let first = desktop
+            .accounts_with_ever_history(std::slice::from_ref(&devices[64].account))
+            .unwrap();
+        assert!(first.contains(&devices[64].account));
+        let one = take_contact_history_keys();
+        assert!(one > 1);
+        let page = access.directory_proofs(&devices).unwrap();
+        assert_eq!(page.len(), 65);
+        assert_eq!(page[64].public(), devices[64].public);
+        assert_eq!(take_contact_history_keys(), one, "no keys past lookahead");
+
+        // Losing one call must fill the gap from the next group without
+        // rebuilding legacy device bindings for every batch.
+        desktop
+            .account_documents
+            .lock()
+            .unwrap()
+            .call_accounts
+            .remove(&devices[0].account);
+        FULL_PROOF_READS.set(0);
+        let page = access.directory_proofs(&devices).unwrap();
+        assert_eq!(page.len(), 65);
+        assert_eq!(page[0].public(), devices[1].public);
+        assert_eq!(page[64].public(), devices[65].public);
+        assert_eq!(take_contact_history_keys(), 3 * one);
+        assert_eq!(FULL_PROOF_READS.replace(0), 1);
+    }
+
+    #[tokio::test]
+    async fn signed_contacts_keep_verified_history_without_routes_and_respect_host_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = Account::generate();
+        let desktop = node(&dir.path().join("desktop"), &owner);
+        let phone = DeviceIdentity::generate();
+        desktop
+            .account_devices
+            .lock()
+            .unwrap()
+            .insert(AccountDevice {
+                public: phone.public(),
+                certificate: owner.certify(&phone.public().ed25519_pub),
+            })
+            .unwrap();
+        desktop.grant_phone(&phone.public()).unwrap();
+        let mut access = BrowserAccess::open(desktop.clone(), "https://desktop.local").unwrap();
+        use crate::node::queries::take_contact_history_keys;
+
+        let history = Account::generate();
+        let unknown = Account::generate();
+        for account in [&history, &history, &unknown] {
+            let proof = Announce::new_with_account(
+                &DeviceIdentity::generate(),
+                account,
+                "Peer".to_owned(),
+                1234,
+            );
+            desktop.roster.lock().unwrap().update(
+                &proof,
+                Ipv4Addr::LOCALHOST.into(),
+                &desktop.user_id(),
+            );
+        }
+        desktop
+            .account_documents
+            .lock()
+            .unwrap()
+            .call_accounts
+            .insert(history.account_id());
+        desktop.roster.lock().unwrap().evict_stale(Duration::ZERO);
+        assert!(desktop.cached_routing_peers().is_empty());
+        let read = async |access: &BrowserAccess| {
+            let (nonce, _) = access.challenge(&[9; 32]).unwrap();
+            let sig = phone.sign(
+                &[
+                    b"mesh-talk-browser-availability-v1".as_slice(),
+                    &desktop.identity.public().ed25519_pub,
+                    &nonce,
+                ]
+                .concat(),
+            );
+            access
+                .contacts_page_options(&phone.public(), nonce, sig, &Default::default(), None, true)
+                .await
+        };
+        // A call already qualifies both fallback devices. A missing live
+        // proof must not remove the second, valid historical device.
+        {
+            use crate::node::browser_access::DirectoryDevice;
+            let _grant = access.granted(&phone.public()).await.unwrap();
+            let _transition = desktop.privacy.gate.read().await;
+            let fallback = desktop
+                .historical_dm_peers()
+                .into_iter()
+                .find(|proof| proof.account_id() == Some(history.account_id()))
+                .unwrap();
+            take_contact_history_keys();
+            let selected = access
+                .directory_proofs(&[
+                    DirectoryDevice {
+                        account: history.account_id(),
+                        public: DeviceIdentity::generate().public(),
+                        seen: Some(std::time::Instant::now()),
+                    },
+                    DirectoryDevice {
+                        account: history.account_id(),
+                        public: fallback.public(),
+                        seen: None,
+                    },
+                ])
+                .unwrap();
+            assert_eq!(selected.len(), 1);
+            assert_eq!(selected[0].public(), fallback.public());
+            assert_eq!(take_contact_history_keys(), 0);
+        }
+        // Only the discovery-only peer requires canonical and legacy keys.
+        let ids = [history.account_id(), unknown.account_id()];
+        take_contact_history_keys();
+        assert_eq!(
+            desktop.accounts_with_ever_history(&ids).unwrap(),
+            std::collections::HashSet::from([history.account_id()])
+        );
+        let expected = take_contact_history_keys();
+        assert!(expected >= 2);
+        let page = read(&access).await.unwrap();
+        assert_eq!(take_contact_history_keys(), expected);
+        let rows = page["records"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["online"], false);
+
+        // Only the authorized phone can open the scoped presence grant.
+        let cipher = hex::decode(page["availability"].as_str().unwrap()).unwrap();
+        let source = desktop.identity.public().x25519_pub;
+        let payload = crate::dm::open(&phone, &source, &cipher).unwrap();
+        assert!(crate::dm::open(&DeviceIdentity::generate(), &source, &cipher).is_err());
+        let data: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        let through = data[2].as_u64().unwrap();
+        let publisher = hex::encode(owner.public().ed25519_pub);
+        use mesh_talk_protocol::mailbox::browser::availability::{
+            availability_reference, grant_text, verify_availability_grant,
+        };
+        let tag = availability_reference(
+            &publisher,
+            &hex::encode(history.public().ed25519_pub),
+            through,
+        );
+        assert_eq!(data[3][0][0], tag);
+        let signed = grant_text(
+            &publisher,
+            &hex::encode(phone.public().ed25519_pub),
+            data[1].as_str().unwrap(),
+            through,
+            &tag,
+            "ps",
+        );
+        assert!(verify_availability_grant(
+            through - 1,
+            &signed,
+            data[3][0][1].as_str().unwrap()
+        ));
+        assert!(!verify_availability_grant(
+            through,
+            &signed,
+            data[3][0][1].as_str().unwrap()
+        ));
+        // A signed cursor past both accounts must do no history work.
+        let after = ids.iter().max().unwrap().as_str();
+        let (nonce, _) = access.challenge(&[9; 32]).unwrap();
+        let sig = phone.sign(
+            &[
+                b"mesh-talk-browser-contacts-v1".as_slice(),
+                &desktop.identity.public().ed25519_pub,
+                &nonce,
+                after.as_bytes(),
+            ]
+            .concat(),
+        );
+        let page = access
+            .contacts_page(
+                &phone.public(),
+                nonce,
+                sig,
+                &Default::default(),
+                Some(after),
+            )
+            .await
+            .unwrap();
+        assert_eq!(page["records"], serde_json::json!([]));
+        assert_eq!(take_contact_history_keys(), 0);
+
+        let hidden = history.account_id();
+        access.exclusions = Some(Arc::new(move |_| Ok([hidden.clone()].into())));
+        assert_eq!(
+            read(&access).await.unwrap()["records"],
+            serde_json::json!([])
+        );
+        assert_eq!(take_contact_history_keys(), expected);
+        access.exclusions = Some(Arc::new(|_| Err("unavailable".into())));
+        assert!(read(&access).await.is_err());
+        assert_eq!(take_contact_history_keys(), 0);
     }
 
     #[tokio::test]
@@ -530,12 +966,12 @@ mod tests {
                 .concat(),
             );
             let reply = access
-                .gateway_directory(&phone.public(), nonce, signature, &known)
+                .gateway_directory(&phone.public(), nonce, signature, &known, None)
                 .await
                 .unwrap();
             assert!(
                 access
-                    .gateway_directory(&phone.public(), nonce, signature, &known)
+                    .gateway_directory(&phone.public(), nonce, signature, &known, None)
                     .await
                     .is_err()
             );

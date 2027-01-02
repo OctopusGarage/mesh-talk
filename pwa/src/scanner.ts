@@ -1,3 +1,41 @@
+// Decode a single user-provided crop through the camera's local decoder.
+// No clipboard read, object URL, image navigation or remote QR service.
+export async function readCodeImage(file: File, signal: AbortSignal) {
+  if (!["image/png", "image/jpeg"].includes(file.type) || file.size > 4 * 1024 * 1024)
+    return;
+  const bitmap = await createImageBitmap(file).catch(() => undefined);
+  if (!bitmap) return;
+  const canvas = document.createElement("canvas");
+  let image: ImageData;
+  try {
+    const { width, height } = bitmap;
+    if (signal.aborted || Math.min(width, height) < 100 || Math.max(width, height) > 4096)
+      return;
+    const scale = Math.min(1, 1200 / Math.max(width, height));
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  } finally {
+    bitmap.close();
+    canvas.width = canvas.height = 0;
+  }
+  const decoder = new Worker(new URL("./scan-worker.js", import.meta.url));
+  try {
+    return await new Promise<string | null>((resolve) => {
+      const stop = () => resolve(null);
+      signal.addEventListener("abort", stop, { once: true });
+      decoder.onerror = stop;
+      decoder.onmessage = ({ data }) => resolve(data);
+      decoder.postMessage(image, [image.data.buffer]);
+    });
+  } finally {
+    decoder.terminate();
+  }
+}
+
 // Only capture during an explicit scan. One frame may be in flight at a time.
 export function scanCode(dialog: HTMLDialogElement, t: Translate) {
   return new Promise<string | null>((resolve, reject) => {

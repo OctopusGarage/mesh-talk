@@ -192,6 +192,52 @@ impl Node {
                 .temporary_chat_info(id)?
                 .is_none_or(|info| self.expiry_now() >= info.expires_at_ms))
     }
+    /// Display and maintenance supply the same ID order, so all temporary
+    /// keys are contiguous. List visibility never grants access to a chat.
+    pub(super) fn visible_channel_rows<T>(
+        &self,
+        rows: impl ExactSizeIterator<Item = (ConversationId, bool, T)>,
+    ) -> Result<Vec<T>, LogError> {
+        const PAGE: usize = 32;
+        let mut visible = Vec::with_capacity(rows.len());
+        let mut candidates = rows
+            .filter(|(id, dissolved, _)| !*dissolved || !marked(*id))
+            .peekable();
+        while let Some((id, _, value)) = candidates.next() {
+            if !marked(id) {
+                visible.push(value);
+                continue;
+            }
+            let mut page = vec![(id, value)];
+            while page.len() < PAGE
+                && let Some((id, _, value)) = candidates.next_if(|(id, ..)| marked(*id))
+            {
+                page.push((id, value));
+            }
+            let keys = vec!["?"; page.len()].join(",");
+            let sql =
+                format!("SELECT channel,deadline FROM temporary_chats WHERE channel IN ({keys})");
+            let deadlines = self.storage.database().read(|c| {
+                let mut statement = c.prepare_cached(&sql)?;
+                let ids = page.iter().map(|(id, _)| id.as_bytes().as_slice());
+                let mut results = statement.query(rusqlite::params_from_iter(ids))?;
+                let mut deadlines = std::collections::HashMap::with_capacity(page.len());
+                while let Some(row) = results.next()? {
+                    deadlines.insert(ConversationId::new(row.get(0)?), row.get::<_, u64>(1)?);
+                }
+                Ok(deadlines)
+            })?;
+            // Time can advance while we wait for storage. A missing deadline
+            // keeps the row hidden. A failed page invalidates the whole list.
+            let now = self.expiry_now();
+            for (id, value) in page {
+                if deadlines.get(&id).is_some_and(|&deadline| deadline > now) {
+                    visible.push(value);
+                }
+            }
+        }
+        Ok(visible)
+    }
     pub(super) fn require_live_chat(&self, id: ConversationId) -> Result<(), NodeError> {
         if self.temporary_hidden(id)? {
             return Err(NodeError::Channel("temporary chat has ended".into()));

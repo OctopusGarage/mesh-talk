@@ -11,6 +11,7 @@ use std::time::Instant;
 use std::{sync::Arc, time::Duration};
 use tokio::net::TcpStream;
 
+pub(super) mod discussions;
 mod moments;
 type Channel = SecureChannel<TcpStream>;
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -21,6 +22,7 @@ fn unavailable() -> NodeError {
     NodeError::Authorization("Nearby author is unavailable or this connection is ineligible".into())
 }
 
+#[derive(Clone)]
 pub(super) struct ForumLink {
     direct: DirectLink,
     v2: bool,
@@ -55,10 +57,35 @@ impl ForumLink {
         bytes: &[u8],
         serving: bool,
     ) -> Result<(), NodeError> {
+        self.send_checked(node, channel, bytes, serving, None).await
+    }
+
+    async fn send_checked(
+        &self,
+        node: &Node,
+        channel: &mut Channel,
+        bytes: &[u8],
+        serving: bool,
+        relay: Option<(u64, u64)>,
+    ) -> Result<(), NodeError> {
         channel
             .send_if(bytes, |commit| {
                 if !self.authorized(node, serving) {
                     return Err(TransportError::AdmissionDenied);
+                }
+                if let Some((epoch, privacy)) = relay {
+                    if node
+                        .privacy
+                        .generation
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        != privacy
+                    {
+                        return Err(TransportError::AdmissionDenied);
+                    }
+                    return node
+                        .forum_store
+                        .admit_relay(epoch, commit)
+                        .ok_or(TransportError::AdmissionDenied)?;
                 }
                 commit()
             })
@@ -194,6 +221,9 @@ impl Node {
             };
             link.send(self, channel, supported, true).await?;
             let mut snapshot_generation = None;
+            // V2 carried image requests identify a body by digest only. Keep
+            // all chunks on the same link bound to the first selection.
+            let mut relay = None;
             let mut offered = false;
             let mut watched = false;
             for _ in 0..MAX_REQUESTS {
@@ -220,7 +250,22 @@ impl Node {
                     hosting
                         || s.certificate.device_ed25519_pub == self.identity.public().ed25519_pub
                 };
-                let response = match Request::decode(&bytes).ok_or_else(unavailable)? {
+                let request = Request::decode(&bytes).ok_or_else(unavailable)?;
+                let permit = matches!(
+                    request,
+                    Request::Carried | Request::CarriedBody { .. } | Request::CarriedImage { .. }
+                )
+                .then(|| {
+                    *relay.get_or_insert_with(|| {
+                        (
+                            self.forum_store.relay_epoch(),
+                            self.privacy
+                                .generation
+                                .load(std::sync::atomic::Ordering::Acquire),
+                        )
+                    })
+                });
+                let response = match request {
                     Request::Carried if v2 && !offered && snapshot_generation.is_some() => {
                         offered = true;
                         let mut offers = self.forum_store.carry_offers(&self.identity)?;
@@ -313,11 +358,12 @@ impl Node {
                     },
                     _ => return Err(unavailable()),
                 };
-                link.send(
+                link.send_checked(
                     self,
                     channel,
                     &response.encode().ok_or_else(unavailable)?,
                     true,
+                    permit,
                 )
                 .await?;
             }

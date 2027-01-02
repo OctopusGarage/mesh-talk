@@ -116,13 +116,14 @@ impl Node {
     /// References received from siblings are never activity publication sources.
     #[cfg(test)]
     pub(in crate::node) fn publish_group_activity_for(&self, group: ConversationId) {
-        if let Err(error) = self.try_publish_group_activity_for(group) {
+        if let Err(error) = self.try_publish_group_activity_for(group, None) {
             log::debug!("group activity publication deferred: {error}");
         }
     }
     pub(super) fn try_publish_group_activity_for(
         &self,
         group: ConversationId,
+        published: Option<&AccountDocumentMeta>,
     ) -> Result<(), crate::eventlog::LogError> {
         if !self.device_sync_policy().enabled(SyncCategory::History) {
             return Ok(());
@@ -163,16 +164,25 @@ impl Node {
         };
         let changed = {
             let mut store = self.account_documents.lock().expect("documents mutex");
-            let Some(inventory) = store.get(&inventory_key)? else {
-                return Ok(());
+            // Only the source publisher can supply a just-verified local
+            // directory. Reopen the actual head on replacement or repair.
+            let inventory_hash = if let Some(meta) = published
+                .filter(|meta| meta.key == inventory_key && store.inventory_still_current(meta))
+            {
+                meta.content_hash
+            } else {
+                let Some(inventory) = store.get(&inventory_key)? else {
+                    return Ok(());
+                };
+                if !super::inventory::source_authenticated(inventory.payload()) {
+                    return Ok(());
+                }
+                inventory.meta.content_hash
             };
-            if !super::inventory::source_authenticated(inventory.payload()) {
-                return Ok(());
-            }
             let mut value = Observation {
                 channel,
                 source_device: source_device.clone(),
-                inventory_hash: hex::encode(inventory.meta.content_hash),
+                inventory_hash: hex::encode(inventory_hash),
                 observer: AccountDevice {
                     public: self.identity.public(),
                     certificate: self.account.certify(&self.identity.public().ed25519_pub),
@@ -322,6 +332,50 @@ mod tests {
                 source_device: source.user_id(),
             },
         );
+    }
+
+    #[test]
+    fn local_inventory_reads_once_with_activity_and_reopens_replaced_heads() {
+        let (_directory, _account, source, _target, group) = fixture();
+        let inventory_key = AccountDocumentKey::GroupInventory {
+            channel: hex::encode(group.as_bytes()),
+            source_device: source.user_id(),
+        };
+        let activity_key = key(&source, group);
+        let inventory = source.account_document(&inventory_key).unwrap().unwrap();
+        let activity = source.account_document(&activity_key).unwrap().unwrap();
+        let reads = || source.account_documents.lock().unwrap().body_read_count();
+        let check = || {
+            let before = reads();
+            source.try_publish_group_inventory_groups(&[group]).unwrap();
+            assert_eq!(reads() - before, 2, "one directory and one activity body");
+            let store = source.account_documents.lock().unwrap();
+            assert_eq!(store.meta(&inventory_key).as_ref(), Some(&inventory.meta));
+            assert_eq!(store.meta(&activity_key).as_ref(), Some(&activity.meta));
+        };
+        check();
+        let mut stale = inventory.meta.clone();
+        stale.revision -= 1;
+        let before = reads();
+        source
+            .try_publish_group_activity_for(group, Some(&stale))
+            .unwrap();
+        assert_eq!(reads() - before, 2, "reopen the current source on mismatch");
+        for document in [&inventory, &activity] {
+            source
+                .account_documents
+                .lock()
+                .unwrap()
+                .remove_blob_for_test(document.meta.content_hash);
+            source.try_publish_group_inventory_groups(&[group]).unwrap();
+            let repaired = source
+                .account_document(&document.meta.key)
+                .unwrap()
+                .unwrap();
+            assert_eq!(repaired.meta, document.meta);
+            assert_eq!(repaired.payload(), document.payload());
+            check();
+        }
     }
 
     #[test]

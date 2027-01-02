@@ -758,6 +758,14 @@ async fn sticker_alias_completion_requires_verified_bytes_and_retained_matching_
             &manifest,
         )
         .unwrap();
+    assert!(b.has_verified_media(file));
+    // A cache entry alone cannot authorize skipping recovery.
+    let unrelated = crate::eventlog::ConversationId::new([199; 32]);
+    b.media
+        .store_bytes(unrelated, manifest.v2.name.as_str(), &bytes)
+        .unwrap();
+    assert!(b.media.contains(unrelated));
+    assert!(!b.has_verified_media(unrelated));
     b.media
         .store_bytes(file, manifest.v2.name.as_str(), b"corrupted cache")
         .unwrap();

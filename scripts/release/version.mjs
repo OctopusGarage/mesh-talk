@@ -96,6 +96,25 @@ function manifestVersion(manifest) {
 function reader(root) {
   return (file) => readFileSync(path.join(root, file), "utf8");
 }
+function projectLock(file, lock, packages, version) {
+  const localNames = new Set(packages.map((pkg) => pkg.package));
+  const seen = new Set();
+  const updatedLock = lock.replace(
+    /^\[\[package\]\][\s\S]*?(?=^\[\[package\]\]|$(?![\s\S]))/gm,
+    (block) => {
+      const name = scalar(block, "name");
+      if (!localNames.has(name) || /^source\s*=/m.test(block)) return block;
+      assert.ok(!seen.has(name), `duplicate local ${file} package ${name}`);
+      seen.add(name);
+      scalar(block, "version");
+      return block.replace(/^(version\s*=\s*")[^"]+(".*)$/m, `$1${version}$2`);
+    },
+  );
+  for (const name of localNames)
+    assert.ok(seen.has(name), `missing local ${file} package ${name}`);
+  return updatedLock;
+}
+
 function projectionPlan(read, version) {
   const changes = new Map();
   const json = (file, update) => {
@@ -124,23 +143,10 @@ function projectionPlan(read, version) {
       `${pkg.package} must inherit workspace version`,
     );
   }
-  const lock = read("Cargo.lock");
-  const localNames = new Set(rustPackages.map((pkg) => pkg.package));
-  const seen = new Set();
-  const updatedLock = lock.replace(
-    /^\[\[package\]\][\s\S]*?(?=^\[\[package\]\]|$(?![\s\S]))/gm,
-    (block) => {
-      const name = scalar(block, "name");
-      if (!localNames.has(name) || /^source\s*=/m.test(block)) return block;
-      assert.ok(!seen.has(name), `duplicate local Cargo.lock package ${name}`);
-      seen.add(name);
-      scalar(block, "version");
-      return block.replace(/^(version\s*=\s*")[^"]+(".*)$/m, `$1${version}$2`);
-    },
-  );
-  for (const name of localNames)
-    assert.ok(seen.has(name), `missing local Cargo.lock package ${name}`);
-  changes.set("Cargo.lock", updatedLock);
+  changes.set("Cargo.lock", projectLock("Cargo.lock", read("Cargo.lock"), rustPackages, version));
+  const fuzzLock = "fuzz/Cargo.lock";
+  const fuzzPackages = rustPackages.filter(({ kind }) => kind === "core" || kind === "protocol");
+  changes.set(fuzzLock, projectLock(fuzzLock, read(fuzzLock), fuzzPackages, version));
   json("src-tauri/tauri.conf.json", (value) => {
     delete value.version;
   });

@@ -6,6 +6,18 @@ import assert from "node:assert/strict";
 const captured = new Set();
 const failures = [];
 
+export async function openChatConnections(page) {
+  await page.locator("#settings").click();
+  await page.locator("#chat-connection").click();
+  await page.locator("#connections").waitFor();
+}
+
+export async function openManualTransfer(page) {
+  const panel = page.locator("#manual-transfer");
+  if (!(await panel.evaluate((section) => section.open)))
+    await panel.locator("summary").click();
+}
+
 export async function verifyPhoneAudit() {
   if (!process.env.PWA_A11Y_REPORT) return;
   const suite = JSON.parse(
@@ -149,10 +161,7 @@ export async function capturePhone(page, name) {
       }));
     const standalone =
       (await page.locator("html[data-standalone]").count()) > 0;
-    for (const { id } of audit.violations) {
-      // Fixed scale is intentional only for the installed shell. Report it.
-      if (!standalone || id !== "meta-viewport") failures.push({ name, id });
-    }
+    for (const { id } of audit.violations) failures.push({ name, id });
     await appendFile(
       process.env.PWA_A11Y_REPORT,
       JSON.stringify({

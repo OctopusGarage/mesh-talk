@@ -1,6 +1,19 @@
+// Capture the boundary explicitly. Monterey WKWebView rejects lookbehind
+// when it first renders a row, even if the preview contains no tags.
+const tagPattern = /(^|\s)(#[\p{L}\p{N}_-]{1,24})(?![\p{L}\p{N}_-])/gu;
+
+export function postTags(preview: string) {
+  const tags = new Set<string>();
+  for (const [, , tag] of preview.matchAll(tagPattern)) {
+    tags.add(tag);
+    if (tags.size === 3) break;
+  }
+  return [...tags];
+}
+
 // The signed index contains at most the first 96 characters. An image token or
 // link may end halfway through its label or destination.
-export function postSummary(preview: string) {
+export function postSummary(preview: string, chips?: readonly string[]) {
   const image = /!\[|mesh-image:/i.test(preview);
   const lines = preview
     .replace(/!\[[^\]\n]*(?:\]\([^\n)]*(?:\)|$)|\]?$)/gm, "")
@@ -15,7 +28,15 @@ export function postSummary(preview: string) {
     )
     .filter(Boolean);
   const first = lines.shift() ?? "";
-  return { title: first, excerpt: lines.join(" "), image };
+  const raw = lines.join(" ");
+  const excerpt = chips?.length
+    ? raw
+        .replace(tagPattern, (match, boundary, tag) =>
+          chips.includes(tag) ? boundary : match,
+        )
+        .trim()
+    : raw;
+  return { title: first, excerpt, image };
 }
 
 // Titles travel in the existing signed text, readable by older clients.

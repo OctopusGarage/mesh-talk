@@ -16,6 +16,7 @@ import type {
 
 /** Subscribe to the node's inbound events. Returns a single unlisten function. */
 export function subscribeNodeEvents(handlers: {
+  onPhoneRemarksChanged?: (scope: ReceptionScope) => void;
   onRosterChanged?: (scope: ReceptionScope) => void;
   onReceptionWake?: (scope: ReceptionScope) => void;
   onIntegrationMessageAccepted?: (e: IntegrationMessageAcceptedEvent) => void;
@@ -40,6 +41,12 @@ export function subscribeNodeEvents(handlers: {
     unlisteners.push(
       listen<boolean>("message-alert", (e) =>
         handlers.onMessageAlert!(e.payload === true),
+      ),
+    );
+  if (handlers.onPhoneRemarksChanged)
+    unlisteners.push(
+      listen<ReceptionScope>("phone-remarks-changed", (e) =>
+        handlers.onPhoneRemarksChanged!(e.payload),
       ),
     );
   if (handlers.onRosterChanged)

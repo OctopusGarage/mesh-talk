@@ -275,17 +275,47 @@ impl ReceptionEffects {
             return Err(LogError::InvalidPageBudget);
         }
         self.profile.database().transaction(|c| {
-            self.state_on(c)?;
-            let floor: Option<i64> = c.query_row("SELECT MIN(acknowledged) FROM reception_consumers WHERE account=?1",[self.account.as_slice()],|row|row.get(0))?;
-            let Some(floor) = floor else { return Ok(0) };
-            let sequences = {
-                let mut statement=c.prepare("SELECT p.sequence FROM reception_pending p JOIN reception_identities i ON i.sequence=p.sequence WHERE p.sequence<=?1 AND i.account=?3 ORDER BY p.sequence LIMIT ?2")?;
-                statement.query_map(params![floor,rows as i64,self.account.as_slice()],|row|row.get::<_,i64>(0))?.collect::<Result<Vec<_>,_>>()?
+            let state = self.state_on(c)?;
+            let retired = integer(state.retired)?;
+            let floor: Option<i64> = c.query_row(
+                "SELECT MIN(acknowledged) FROM reception_consumers WHERE account=?1",
+                [self.account.as_slice()],
+                |row| row.get(0),
+            )?;
+            let Some(floor) = floor.filter(|&floor| floor > retired) else {
+                return Ok(0);
             };
-            for sequence in &sequences { c.execute("DELETE FROM reception_pending WHERE sequence=?1",[sequence])?; }
-            let next: Option<i64> = c.query_row("SELECT MIN(p.sequence) FROM reception_pending p JOIN reception_identities i ON i.sequence=p.sequence WHERE p.sequence<=?1 AND i.account=?2",params![floor,self.account.as_slice()],|row|row.get(0))?;
-            let retired = next.map_or(floor,|sequence|sequence-1);
-            c.execute("UPDATE reception_stream SET retired_through=?1 WHERE account=?2 AND retired_through<?1",params![retired,self.account.as_slice()])?;
+
+            // Identity rows outlive their pending metadata. Seek past the
+            // retired prefix and read one extra sequence to locate the next
+            // boundary without rescanning the account after deletion.
+            let mut sequences = {
+                let mut statement = c.prepare(
+                    "SELECT i.sequence FROM reception_identities i
+                     JOIN reception_pending p ON p.sequence=i.sequence
+                     WHERE i.account=?1 AND i.sequence>?2 AND i.sequence<=?3
+                     ORDER BY i.sequence LIMIT ?4",
+                )?;
+                let selected = statement.query_map(
+                    params![self.account.as_slice(), retired, floor, (rows + 1) as i64],
+                    |row| row.get::<_, i64>(0),
+                )?.collect::<Result<Vec<_>, _>>()?;
+                #[cfg(test)]
+                super::tests::observe_selection(&statement);
+                selected
+            };
+            let through = sequences.get(rows).map_or(floor, |&next| next - 1);
+            sequences.truncate(rows);
+            let mut delete = c.prepare("DELETE FROM reception_pending WHERE sequence=?1")?;
+            for sequence in &sequences {
+                if delete.execute([sequence])? != 1 {
+                    return Err(invalid("reception retirement did not delete pending metadata"));
+                }
+            }
+            c.execute(
+                "UPDATE reception_stream SET retired_through=?1 WHERE account=?2 AND retired_through<?1",
+                params![through, self.account.as_slice()],
+            )?;
             Ok(sequences.len())
         })
     }

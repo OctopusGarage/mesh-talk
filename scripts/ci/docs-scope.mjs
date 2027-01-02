@@ -137,7 +137,7 @@ export function dependencyProfile({
   if (!changed || lock.lockfileVersion !== 3) return null;
   return directory === "frontend" ? "frontend" : "help";
 }
-const versionFiles = ["Cargo.toml", "Cargo.lock", "package.json", "package-lock.json"];
+const versionFiles = ["Cargo.toml", "Cargo.lock", "fuzz/Cargo.lock", "package.json", "package-lock.json"];
 async function developmentPatch(root, run, decision, records) {
   if (records.length !== versionFiles.length || !records.every(record =>
     versionFiles.includes(record.path) && record.status === "M" &&
@@ -183,10 +183,10 @@ export function macosWork(files, sameRepository) {
   if (!sameRepository || !files.length || files.some(file => /[\x00-\x1f\x7f\uFFFD]/u.test(file)))
     return { native: true, remaining: true };
   const remaining = files.some(file =>
-    /^(?:crates\/|Cargo\.(?:toml|lock)$|\.cargo\/|\.github\/(?:workflows\/ci\.yml|actions\/ci-scope\/action\.yml)$)/u.test(file) ||
-    /^scripts\/(?:ci\/(?:docs-scope|pr-capacity|windows-coverage|macos-remaining-cli\.test)|diagnostics\/(?:windows-coverage|ci-latency|main-first-failure|pr-first-failure|verified-main-results)\.test)\.mjs$/u.test(file));
+    /^(?:crates\/|Cargo\.(?:toml|lock)$|\.cargo\/|\.config\/nextest\.toml$|rust-toolchain(?:\.toml)?$|\.github\/(?:workflows\/ci\.yml|actions\/ci-scope\/action\.yml)$)/u.test(file) ||
+    /^scripts\/(?:ci\/(?:docs-scope|pr-capacity|native-workspace|windows-coverage|macos-remaining-cli\.test)|diagnostics\/(?:native-workspace|windows-coverage|ci-latency|main-first-failure|pr-first-failure|verified-main-results)\.test)\.mjs$/u.test(file));
   const native = remaining || files.some(file =>
-    /^(?:src-tauri\/|scripts\/ci\/|\.github\/workflows\/(?:windows-workspace|e2e-ui)\.yml$)/u.test(file));
+    /^(?:src-tauri\/|frontend\/src\/assets\/default-icons\/|scripts\/ci\/|\.github\/workflows\/(?:windows-build|windows-workspace|e2e-ui)\.yml$)/u.test(file));
   return { native, remaining };
 }
 
@@ -197,10 +197,11 @@ export async function resolveScope({
   expectedFull = "auto",
   upstreamResult = "success",
 } = {}) {
-  if (!["auto", "true", "false"].includes(expectedFull))
-    throw Error("expected-full must be auto, true or false");
+  // A cancelled producer can leave its full output empty. Report the cause first.
   if (upstreamResult !== "success")
     throw Error(`Upstream scope did not succeed: ${upstreamResult}`);
+  if (!["auto", "true", "false", "windows-web"].includes(expectedFull))
+    throw Error("expected-full must be auto, true, false or windows-web");
   const deadline = Date.now() + 30000;
   const run = (args) => git(root, args, deadline);
   let decision = {
@@ -393,10 +394,25 @@ export async function resolveScope({
       decision.profile = "version-only";
       decision.reason = "exact next patch generated from base version metadata";
     }
+    // Only a verified same-repository main PR can skip native Windows execution.
+    // Windows web-only admission is narrower than the general macOS path rule.
+    if (decision.full && sameRepository && pr.base.ref === "main" && !decision.preview &&
+        records.length && !plan.blockers.length) {
+      const web = records.every(({ path, status, oldMode, newMode }) =>
+        /^frontend\/src\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:css|tsx?)$/u.test(path) &&
+        newMode === "100644" && ((status === "A" && oldMode === "000000") ||
+          (status === "M" && oldMode === "100644")));
+      if (web && decision.macos?.native === false) decision.nativeProfile = "web";
+    }
     if (!sameRepository)
       decision.reason = "fork PR requires full protected provider verification";
   }
+  if (decision.full && !decision.preview) decision.nativeProfile ??= "native";
   if (!decision.full && decision.profile === "full") decision.profile = "docs";
+  if (expectedFull === "windows-web") {
+    if (decision.nativeProfile !== "web") throw Error("Windows web-only hint requires a verified frontend delta");
+    return { ...decision, full: false, profile: "windows-web", reason: "only frontend source changed" };
+  }
   if (expectedFull === "false" && decision.full)
     throw Error(
       "Unsafe docs-only hint: independent classification requires full verification",
@@ -442,6 +458,8 @@ async function main() {
       process.env.GITHUB_STEP_SUMMARY,
       decision.preview
         ? "Draft feedback only. Mark ready for review to run protected checks on the current merge.\n"
+        : decision.full && decision.nativeProfile
+        ? `CI scope: complete Ubuntu suite and ${decision.nativeProfile === "web" ? "frontend-only workspace validation" : "native platform validation"}.\n`
         : decision.full
         ? "CI scope: full verification required.\n"
         : decision.profile !== "docs"
@@ -449,11 +467,15 @@ async function main() {
           : "CI scope: documentation only. N/A: product tests not executed. Structural policy checks remain required.\n",
     );
   if (process.env.GITHUB_OUTPUT) {
-    const macos = decision.macos && options.expectedFull === "auto"
-      ? `macos_required=${decision.macos.native}\nmacos_remaining_required=${decision.macos.remaining}\n`
+    const inline = decision.nativeProfile === "native" && (decision.macos?.remaining ?? true);
+    const macos = (decision.macos || inline) && options.expectedFull === "auto"
+      ? `macos_required=${decision.macos?.native ?? true}\nmacos_remaining_required=${(decision.macos?.remaining ?? true) && !inline}\n`
+      : "";
+    const native = decision.nativeProfile
+      ? `native_profile=${decision.nativeProfile}\nmacos_inline=${inline}\n`
       : "";
     const draft = decision.draftProse && options.expectedFull === "auto" ? "draft_prose=true\n" : "";
-    await appendFile(process.env.GITHUB_OUTPUT, draft + `full=${decision.full}\nprofile=${decision.profile}\n${macos}`);
+    await appendFile(process.env.GITHUB_OUTPUT, draft + `full=${decision.full}\nprofile=${decision.profile}\n${macos}${native}`);
   }
   process.stdout.write(`${JSON.stringify(decision)}\n`);
 }

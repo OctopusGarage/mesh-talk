@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { auth } from "@/lib/api/auth";
 import { CircleAlert, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -18,6 +19,33 @@ export function AccountProtectionNotice({
   onReturnToChat?: () => void;
 }) {
   const { t } = useTranslation();
+  const unconfirmed = useAuth((s) => s.registrationUnconfirmed);
+  const owner = useAuth((s) => s.user?.id);
+  const login = useAuth((s) => s.loginOperation);
+  // The marker can outlive a cancelled factor, a renderer or a whole
+  // process. Only this installed session may display its owner's reminder.
+  useEffect(() => {
+    if (!owner || useAuth.getState().registrationUnconfirmed) return;
+    let current = true;
+    void auth
+      .enrollmentRegistrationNotice(owner, false)
+      .then((show) => {
+        const state = useAuth.getState();
+        if (
+          current &&
+          show &&
+          state.user?.id === owner &&
+          state.loginOperation === login
+        )
+          useAuth.setState({ registrationUnconfirmed: true });
+      })
+      .catch(() => {
+        /* Leave the native reminder intact for the next login. */
+      });
+    return () => {
+      current = false;
+    };
+  }, [owner, login]);
   const newAccount = useAuth((s) => s.newAccount);
   const saved = useAuth((s) => s.savedSession);
   const dismiss = useAuth((s) => s.dismissProtection);
@@ -29,7 +57,7 @@ export function AccountProtectionNotice({
   const [busy, setBusy] = useState(false);
   const [retryError, setRetryError] = useState(false);
   const [retried, setRetried] = useState(false);
-  if (!newAccount && saved !== "failed")
+  if (!newAccount && !unconfirmed && saved !== "failed")
     return retried && saved === "saved" ? (
       <p className="sr-only" role="status">
         {t("login.savedOnDevice")}
@@ -43,24 +71,31 @@ export function AccountProtectionNotice({
       className="max-h-[45vh] shrink-0 overflow-y-auto border-b border-border bg-card px-5 pb-4 pt-9 text-sm text-foreground"
     >
       <div className="mx-auto flex max-w-3xl items-start gap-3">
-        {failed ? (
+        {failed || unconfirmed ? (
           <CircleAlert className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
         ) : (
           <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
         )}
         <div className="min-w-0 flex-1 space-y-2">
           <h2 className="font-semibold">{t("login.protectTitle")}</h2>
-          <p role="status" className="leading-5">
-            {t(
-              failed
-                ? "login.saveFailed"
-                : saved === "saved"
-                  ? "login.savedOnDevice"
-                  : saved === "disabled"
-                    ? "login.notSaved"
-                    : "login.saveUnknown",
-            )}
-          </p>
+          {unconfirmed && (
+            <p role="alert" className="leading-5">
+              {t("deviceEnrollment.registrationUnknown")}
+            </p>
+          )}
+          {(failed || !unconfirmed) && (
+            <p role="status" className="leading-5">
+              {t(
+                failed
+                  ? "login.saveFailed"
+                  : saved === "saved"
+                    ? "login.savedOnDevice"
+                    : saved === "disabled"
+                      ? "login.notSaved"
+                      : "login.saveUnknown",
+              )}
+            </p>
+          )}
           {newAccount && (
             <p className="text-xs leading-5 text-foreground/80">
               {t("login.backupGuidance")}
@@ -128,6 +163,12 @@ export function AccountProtectionNotice({
               disabled={busy}
               onClick={(event) => {
                 const restore = document.activeElement === event.currentTarget;
+                if (unconfirmed && owner)
+                  void auth
+                    .enrollmentRegistrationNotice(owner, true)
+                    .catch(() => {
+                      /* A failed dismissal will be shown on the next login. */
+                    });
                 dismiss();
                 if (restore) onReturnToChat?.();
               }}

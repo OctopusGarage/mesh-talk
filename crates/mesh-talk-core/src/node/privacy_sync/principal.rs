@@ -1,6 +1,7 @@
 //! Incremental principal authorization over immutable headers. The current
 //! policy/reducer state is bounded by current identities; historical membership,
 //! departures, ancestry and selected IDs live in the existing selection owner.
+use super::super::delivery_receipt::{RECEIPT_FRAME, RECEIPT_FRAMES, possible_sealed_wire_length};
 use super::network::ParticipantView;
 use super::*;
 use crate::{
@@ -10,7 +11,10 @@ use crate::{
         repository::{
             EventHeader,
             order::{CausalOrder, OrderGeneration, OrderReadiness, OrderWorkBudget},
-            selection::{AncestryProgress, MAX_MESSAGE_RUN, MAX_RANK_RUN, Selection, SelectionRow},
+            selection::{
+                AncestryProgress, MAX_MESSAGE_RUN, MAX_RANK_RUN, RankPrefix, Selection,
+                SelectionRow,
+            },
         },
         sync::network::{NetworkSyncStore, PreparationBudget, PreparationStep, SyncMetadata},
     },
@@ -544,10 +548,9 @@ impl Preparation {
                             .lock()
                             .expect("log lock")
                             .repository()?
-                            .selection_author(
+                            .add_selection_author(
                                 self.selection.as_ref().expect("selection"),
                                 scope.as_ref().expect("active scope").author,
-                                true,
                             )?;
                     }
                     *parent = None;
@@ -1057,6 +1060,58 @@ fn skip_future_kind(kind: EventKind) -> bool {
     )
 }
 
+/// A probe can only exclude a receipt. Stop at the first matching marker
+/// and hand it to the existing full-body check outside the rank read.
+struct ReceiptScan {
+    remaining: usize,
+    probes: usize,
+    bytes: usize,
+    marker: Option<EventHeader>,
+}
+
+impl ReceiptScan {
+    fn defer(
+        &mut self,
+        header: &EventHeader,
+        prefix: RankPrefix<'_>,
+        row_cost: usize,
+    ) -> Result<bool, LogError> {
+        let Some(remaining) = self.remaining.checked_sub(row_cost) else {
+            return Ok(true);
+        };
+        self.remaining = remaining;
+        if !possible_sealed_wire_length(header.ciphertext_bytes) {
+            return Ok(false);
+        }
+        // Wider graphs and tiny budgets retain the scalar path. Never hold
+        // the database for more than eight separate BLOB reads in one turn.
+        if self.probes == 8 || header.parent_count > 1 || !header.is_batchable_content() {
+            return Ok(true);
+        }
+        let charge = RECEIPT_FRAME.len() + 32 * header.parent_count;
+        let Some(remaining) = self.remaining.checked_sub(charge) else {
+            return Ok(true);
+        };
+        self.remaining = remaining;
+        self.probes += 1;
+        self.bytes += charge;
+        if prefix.matches_any(RECEIPT_FRAMES)? {
+            self.marker = Some(*header);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn candidate(&self) -> Option<Active> {
+        self.marker.map(|header| {
+            let mut active = Active::new(header);
+            active.receipt_checked = true;
+            active.receipt_candidate = true;
+            active
+        })
+    }
+}
+
 impl Preparation {
     fn advance(&mut self) -> PreparationStep {
         self.active = None;
@@ -1106,14 +1161,32 @@ impl Preparation {
             let limit = allowance
                 .min(MAX_RANK_RUN)
                 .min((count - self.rank as u64) as usize);
+            let mut scan = ReceiptScan {
+                remaining: budget.bytes,
+                bytes: 0,
+                probes: 0,
+                marker: None,
+            };
             let mut public_rows = Vec::new();
             let mut batch = None;
+            // A departure can suppress a long suffix. The reducer cannot
+            // change until the first row it needs to inspect. Reuse its
+            // exact skip predicate for every rank, including controls.
+            let excluded = match self.principal.as_ref() {
+                Some(Principal::Legacy(legacy)) if !future && legacy.skip(EventKind::Message) => {
+                    Some(legacy.as_ref())
+                }
+                _ => None,
+            };
             let (skipped, header) = {
                 let log = store.node.log.lock().expect("log lock");
                 let repo = log.repository()?;
                 let job = self.generation.expect("ranked source").job;
-                if !future && !matches!(self.principal, Some(Principal::Public)) {
-                    // Reserve one edge per message so the entire run can be
+                if !future
+                    && excluded.is_none()
+                    && !matches!(self.principal, Some(Principal::Public))
+                {
+                    // Reserve one edge per content row so the entire run can be
                     // classified after releasing log and database guards.
                     let rows = allowance
                         .min((budget.bytes / (row_bytes + 64)).max(1))
@@ -1126,18 +1199,25 @@ impl Preparation {
                         (self.rank, self.history_only, rows),
                         self.selection.as_ref().expect("selection"),
                         (pending, budget.edges.min(budget.rows_for_bytes(64)?)),
-                        |header| {
-                            // An early skip, body read or receipt check can leave
-                            // this step before it consumes the first parent page.
-                            (receipt_filter
-                                && super::super::delivery_receipt::possible_sealed_wire_length(
-                                    header.ciphertext_bytes,
-                                ))
-                                || matches!(self.principal.as_ref(), Some(Principal::Legacy(legacy))
+                        |header, prefix| {
+                            if matches!(self.principal.as_ref(), Some(Principal::Legacy(legacy))
                                     if legacy.skip(header.kind) || legacy_needs_body(header.kind))
+                            {
+                                return Ok(true);
+                            }
+                            if !receipt_filter {
+                                return Ok(false);
+                            }
+                            if rows == 1 {
+                                return Ok(possible_sealed_wire_length(header.ciphertext_bytes));
+                            }
+                            scan.defer(header, prefix, row_bytes + 64)
                         },
                     )?;
-                    if page.len() > 1 {
+                    if page.len() > 1
+                        || (scan.bytes > 0
+                            && page.first().is_some_and(|(_, parents)| parents.is_some()))
+                    {
                         batch = Some(page);
                         (0, None)
                     } else {
@@ -1152,28 +1232,51 @@ impl Preparation {
                         self.rank,
                         limit,
                         self.history_only,
-                        |header| {
+                        |header, prefix| {
                             if future {
-                                return skip_future_kind(header.kind);
+                                return Ok(skip_future_kind(header.kind));
                             }
-                            // Public rows need no parent closure unless they are
-                            // receipts. Leave controls and possible receipts to
-                            // the resumable path, including the first boundary.
-                            if !matches!(
-                                header.kind,
-                                EventKind::Message | EventKind::Profile | EventKind::FileManifest
-                            ) || super::super::delivery_receipt::possible_sealed_wire_length(
-                                header.ciphertext_bytes,
-                            ) {
-                                return false;
+                            if let Some(legacy) = excluded {
+                                return Ok(legacy.skip(header.kind));
+                            }
+                            if !header.is_batchable_content()
+                                || scan.defer(&header, prefix, row_bytes)?
+                            {
+                                return Ok(false);
                             }
                             public_rows.push(header);
-                            true
+                            Ok(true)
                         },
                     )?
                 }
             };
             if let Some(batch) = batch {
+                // Read immutable facts under one source guard, after releasing
+                // the log. Exclude broken chains up front, but a possible
+                // parent must still be accepted in rank order below. Closing
+                // views keep their individual ancestry checks.
+                let mut authorized = None;
+                if let Some(Principal::Modern {
+                    projection,
+                    closing: false,
+                    ..
+                }) = &self.principal
+                {
+                    let mut candidates = [None; MAX_MESSAGE_RUN];
+                    for (index, (header, parents)) in batch.iter().enumerate() {
+                        let parents = parents.as_ref().ok_or(LogError::StaleCursor)?;
+                        if parents.closed
+                            || parents
+                                .after
+                                .is_some_and(|id| candidates[..index].contains(&Some(id)))
+                        {
+                            candidates[index] = Some(header.id);
+                        }
+                    }
+                    if candidates.iter().any(Option::is_some) {
+                        authorized = Some(projection.authorized_page(candidates)?);
+                    }
+                }
                 let mut work = PreparationStep::default();
                 for (header, parents) in batch {
                     let parents = parents.ok_or(LogError::StaleCursor)?;
@@ -1185,19 +1288,21 @@ impl Preparation {
                             .is_some_and(|id| pending.iter().any(|row| row.header.id == id));
                     let step = if accepted_parent {
                         self.active = Some(Active::new(header));
-                        self.finish_row(store, pending, false)?
+                        self.finish_row(store, pending, false, authorized.as_ref())?
                     } else {
                         self.advance()
                     };
                     work.rows += step.rows;
                     work.bytes += step.bytes;
                 }
+                work.bytes += scan.bytes;
+                self.active = scan.candidate();
                 return Ok(work);
             }
             if header.is_none() && skipped != limit {
                 return Err(LogError::StaleCursor);
             }
-            if future {
+            if future || excluded.is_some() {
                 self.rank += skipped as i64;
             } else {
                 // Finish in rank order with live device policy and profile
@@ -1205,14 +1310,14 @@ impl Preparation {
                 debug_assert_eq!(public_rows.len(), skipped);
                 for row in public_rows {
                     self.active = Some(Active::new(row));
-                    self.finish_row(store, pending, false)?;
+                    self.finish_row(store, pending, false, None)?;
                 }
             }
-            self.active = header.map(Active::new);
-            if skipped > 0 {
+            self.active = scan.candidate().or_else(|| header.map(Active::new));
+            if skipped > 0 || scan.bytes > 0 {
                 return Ok(PreparationStep {
                     rows: skipped,
-                    bytes: skipped * row_bytes,
+                    bytes: skipped * row_bytes + scan.bytes,
                     ..Default::default()
                 });
             }
@@ -1230,13 +1335,11 @@ impl Preparation {
         let is_legacy = matches!(self.principal, Some(Principal::Legacy(_)));
         let legacy_body = is_legacy && legacy_needs_body(header.kind);
         if receipt_filter && !active.receipt_checked {
-            let required = if super::super::delivery_receipt::possible_sealed_wire_length(
-                header.ciphertext_bytes,
-            ) {
+            let required = if possible_sealed_wire_length(header.ciphertext_bytes) {
                 header
                     .parent_count
                     .checked_mul(32)
-                    .and_then(|n| n.checked_add(40))
+                    .and_then(|n| n.checked_add(RECEIPT_FRAME.len()))
                     .ok_or(LogError::RepositoryCounterExhausted)?
             } else {
                 0
@@ -1251,7 +1354,7 @@ impl Preparation {
                     .lock()
                     .expect("log lock")
                     .repository()?
-                    .ciphertext_prefix(&header, 40)?;
+                    .ciphertext_prefix(&header, RECEIPT_FRAME.len())?;
                 super::super::delivery_receipt::possible_sealed_wire(
                     header.ciphertext_bytes,
                     &prefix,
@@ -1428,7 +1531,7 @@ impl Preparation {
                 ..Default::default()
             });
         }
-        self.finish_row(store, pending, future)
+        self.finish_row(store, pending, future, None)
     }
 
     fn finish_row(
@@ -1436,6 +1539,7 @@ impl Preparation {
         store: &GuardedSyncStore<'_>,
         pending: &mut Vec<SelectionRow>,
         future: bool,
+        authorized: Option<&[Option<EventId>; MAX_MESSAGE_RUN]>,
     ) -> Result<PreparationStep, LogError> {
         let active = self.active.as_mut().expect("active header");
         let header = active.header;
@@ -1490,10 +1594,9 @@ impl Preparation {
                         .lock()
                         .expect("log lock")
                         .repository()?
-                        .selection_author(
+                        .selection_has_author(
                             self.selection.as_ref().expect("selection"),
                             header.author,
-                            false,
                         )?
             }
             Principal::Modern {
@@ -1501,7 +1604,11 @@ impl Preparation {
                 closing,
                 ..
             } => {
-                projection.is_authorized(header.id)?
+                let allowed = match authorized {
+                    Some(page) => page.contains(&Some(header.id)),
+                    None => projection.is_authorized(header.id)?,
+                };
+                allowed
                     && (!*closing
                         || store
                             .node
@@ -1584,6 +1691,145 @@ mod parking_tests {
     };
 
     #[tokio::test]
+    async fn participant_network_modern_page_keeps_parent_and_authority_fences() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let directory = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            directory.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let channel = node
+            .create_account_channel_invited_if("Page", vec![], |commit| commit())
+            .await
+            .unwrap();
+        let controls = node.log.lock().unwrap().events(&channel).unwrap().len();
+        for _ in 0..8 {
+            node.append_event(channel, EventKind::Message, vec![1])
+                .unwrap();
+        }
+        // The nonmember's row and its dependent child cannot enter the selection.
+        let denied = {
+            let mut log = node.log.lock().unwrap();
+            let (parents, clock) = log.prepare(&channel).unwrap();
+            let event = Event::new(
+                &peer,
+                channel,
+                1,
+                parents,
+                clock,
+                1,
+                EventKind::Message,
+                vec![2],
+            );
+            let id = event.id;
+            log.append_durable(event).unwrap();
+            id
+        };
+        node.append_event(channel, EventKind::Message, vec![3])
+            .unwrap();
+        node.await_channel_metadata(channel).await.unwrap();
+
+        let owner = node.sync_store(&peer.public());
+        let store = owner.lock().unwrap();
+        let view = store.open_view(&channel).unwrap();
+        let mut prep = Preparation::default();
+        let mut pending = Vec::new();
+        for _ in 0..128 {
+            if prep.phase == Phase::Classify {
+                break;
+            }
+            prep.step_inner(&store, &view, Default::default(), &mut pending)
+                .unwrap();
+        }
+        assert!(prep.phase == Phase::Classify);
+        prep.principal = Some(
+            store
+                .channel_principal(channel, true, false, None, None)
+                .unwrap(),
+        );
+        assert!(matches!(
+            prep.principal,
+            Some(Principal::Modern { closing: false, .. })
+        ));
+        prep.phase = Phase::Rows;
+        for _ in 0..128 {
+            if prep.rank == controls as i64 {
+                break;
+            }
+            prep.row_step(&store, &view, Default::default(), &mut pending)
+                .unwrap();
+        }
+        assert_eq!(prep.rank, controls as i64);
+        let staged = pending.len();
+        let unit = std::mem::size_of::<SelectionRow>();
+        let budget = PreparationBudget {
+            rows: 8,
+            edges: 8,
+            bytes: 8 * (unit + 64),
+        };
+        let before = READ_GUARDS.get();
+        let page = prep.row_step(&store, &view, budget, &mut pending).unwrap();
+        assert_eq!(
+            READ_GUARDS.get() - before,
+            2,
+            "one rank guard and one projection guard"
+        );
+        assert_eq!((page.rows, page.edges, page.bytes), (8, 8, budget.bytes));
+        assert_eq!(pending.len(), staged + 8);
+        let accepted = pending.last().unwrap().header.id;
+        let before = READ_GUARDS.get();
+        let rejected = prep.row_step(&store, &view, budget, &mut pending).unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 2);
+        assert_eq!(
+            (rejected.rows, rejected.edges, pending.len()),
+            (2, 2, staged + 8)
+        );
+        // Revisit the same eight ranks without the staged control parent.
+        // No descendant can become reachable, so no projection read is needed.
+        prep.rank = controls as i64;
+        pending.clear();
+        let before = READ_GUARDS.get();
+        let rejected = prep.row_step(&store, &view, budget, &mut pending).unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 1);
+        assert_eq!((rejected.rows, rejected.edges, pending.len()), (8, 8, 0));
+        let Some(Principal::Modern { projection, .. }) = prep.principal else {
+            unreachable!()
+        };
+        let ids = [Some(denied), None, Some(accepted)];
+        assert_eq!(
+            projection.authorized_page(ids).unwrap(),
+            [None, None, Some(accepted)]
+        );
+        // Duplicate IDs keep their original slots across gaps, denied
+        // rows and absent facts, even when the query returns a sparse set.
+        let mixed: [Option<EventId>; 16] = std::array::from_fn(|i| match i % 4 {
+            0 => Some(denied),
+            1 => None,
+            2 => Some(accepted),
+            _ => Some(EventId::new([0x5a; 32])),
+        });
+        assert_eq!(
+            projection.authorized_page(mixed).unwrap(),
+            mixed.map(|id| id.filter(|value| *value == accepted))
+        );
+        node.append_event(channel, EventKind::Message, vec![4])
+            .unwrap();
+        assert!(matches!(
+            projection.authorized_page(ids),
+            Err(LogError::StaleCursor)
+        ));
+        assert!(matches!(
+            projection.authorized_page(mixed),
+            Err(LogError::StaleCursor)
+        ));
+    }
+
+    #[tokio::test]
     async fn participant_network_future_run_obeys_bytes_rows_and_membership_boundary() {
         let directory = tempfile::tempdir().unwrap();
         let peer = DeviceIdentity::generate();
@@ -1597,10 +1843,17 @@ mod parking_tests {
         let conversation = ConversationId::new([77; 32]);
         let mut parent = None;
         for seq in 1..=41 {
-            let kind = if seq == 41 {
-                EventKind::ChannelLeave
-            } else {
-                EventKind::Message
+            // A mixed chain must not degrade into one read per non-message.
+            // Ranks 8..38 fall just outside the possible receipt range.
+            let kind = match seq {
+                41 => EventKind::ChannelAccept,
+                4 | 12 => EventKind::Edit,
+                5 | 13 => EventKind::Delete,
+                6 | 14 => EventKind::React,
+                7 | 15 => EventKind::ReadMarker,
+                8 | 16 => EventKind::FileManifest,
+                9 | 17 => EventKind::Profile,
+                _ => EventKind::Message,
             };
             let event = Event::new(
                 &node.identity,
@@ -1610,7 +1863,22 @@ mod parking_tests {
                 seq,
                 0,
                 kind,
-                vec![7; if (9..=38).contains(&seq) { 1100 } else { 128 }],
+                match seq {
+                    9..=23 => vec![7; 95],
+                    24..=38 => vec![7; 609],
+                    40 => {
+                        let mut wire = RECEIPT_FRAME.to_vec();
+                        wire.extend(
+                            bincode::serialize(&crate::dm::SealedEnvelope {
+                                ephemeral_pub: [1; 32],
+                                ciphertext: vec![2; 48],
+                            })
+                            .unwrap(),
+                        );
+                        wire
+                    }
+                    _ => vec![7; 128],
+                },
             );
             parent = Some(event.id);
             node.log.lock().unwrap().append_durable(event).unwrap();
@@ -1645,6 +1913,54 @@ mod parking_tests {
         };
         let mut pending = Vec::new();
         let unit = std::mem::size_of::<SelectionRow>();
+        // Same rank budget, eight short ordinary rows vs eight longer ones.
+        // Include every prefix in the work budget even when it is a miss.
+        for start in [8, 0, 0] {
+            let mut probe = Preparation {
+                generation: Some(generation),
+                phase: Phase::Rows,
+                rank: start,
+                principal: Some(Principal::Public),
+                ..Default::default()
+            };
+            let seek_runs = || {
+                node.storage
+                    .database()
+                    .read(|c| {
+                        Ok(c.prepare_cached(
+                    "SELECT conversation,rowid FROM retained_events WHERE domain=?1 AND id=?2",
+                )?.reset_status(rusqlite::StatementStatus::Run))
+                    })
+                    .unwrap()
+            };
+            let _ = seek_runs();
+            let before = READ_GUARDS.get();
+            let step = probe
+                .row_step(
+                    &store,
+                    &view,
+                    PreparationBudget {
+                        rows: 8,
+                        edges: 8,
+                        bytes: 8 * (unit + 72),
+                    },
+                    &mut pending,
+                )
+                .unwrap();
+            let bytes = step.bytes;
+            assert_eq!(step.rows, 8);
+            let guards = READ_GUARDS.get() - before;
+            let seeks = seek_runs();
+            eprintln!(
+                "public start={start} rows={} guards={guards} rowid_seeks={seeks} charged={bytes}",
+                pending.len()
+            );
+            assert_eq!(pending.len(), 8);
+            assert_eq!(bytes, 8 * unit + if start == 0 { 40 + 7 * 72 } else { 0 });
+            assert_eq!(guards, 1);
+            assert_eq!(seeks, 0);
+            pending.clear();
+        }
         for (rows, units, expected) in [(64, 2, 2), (3, 64, 3), (64, 64, 32), (64, 64, 3)] {
             let budget = PreparationBudget {
                 rows,
@@ -1660,6 +1976,7 @@ mod parking_tests {
         }
         assert_eq!(prep.rank, 40);
         assert_eq!(Some(prep.active.unwrap().header.id), parent);
+        check_departed_run(&store, &view, conversation, generation, &peer);
         // The ordinary pass must use the combined read even when a 128-byte
         // message could be a receipt on a different privacy path.
         let selection = node
@@ -1683,7 +2000,7 @@ mod parking_tests {
         };
         use crate::storage::database::observations::READ_GUARDS;
         // Public selection can admit ordinary headers without reading parents,
-        // but the next possible receipt still needs its own prefix check.
+        // but a tight budget leaves the next prefix for its own step.
         let mut public = Preparation {
             generation: Some(generation),
             phase: Phase::Rows,
@@ -1692,7 +2009,7 @@ mod parking_tests {
             ..Default::default()
         };
         let before = READ_GUARDS.get();
-        for (rows, units, expected) in [(32, 2, 2), (3, 32, 3), (32, 32, 25)] {
+        for (rows, units, expected) in [(32, 2, 2), (3, 32, 3), (32, 26, 25)] {
             let budget = PreparationBudget {
                 rows,
                 edges: 1,
@@ -1722,6 +2039,43 @@ mod parking_tests {
             .unwrap();
         assert_eq!((prefix.rows, prefix.bytes, pending.len()), (0, 72, 30));
         assert_eq!(READ_GUARDS.get() - before, 4);
+        pending.clear();
+
+        // A full marker after an ordinary short message is a hard stop.
+        // It pays for the prefix once. Only the next step may read the body.
+        let mut mixed = Preparation {
+            generation: Some(generation),
+            phase: Phase::Rows,
+            rank: 38,
+            principal: Some(Principal::Public),
+            ..Default::default()
+        };
+        let bodies = || {
+            node.log
+                .lock()
+                .unwrap()
+                .repository()
+                .unwrap()
+                .body_read_counts()
+        };
+        let before = bodies();
+        let step = mixed
+            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .unwrap();
+        assert_eq!((step.rows, step.bytes, mixed.rank), (1, unit + 2 * 72, 39));
+        assert_eq!(bodies(), before);
+        let active = mixed.active.as_ref().unwrap();
+        assert!(active.receipt_checked && active.receipt_candidate && active.body.is_none());
+        let body = mixed
+            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .unwrap();
+        assert_eq!(body.rows, 0);
+        assert!(mixed.active.as_ref().unwrap().receipt);
+        // The sender has no active delivery binding for this signed envelope.
+        mixed
+            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .unwrap();
+        assert_eq!((pending.len(), mixed.rank), (1, 40));
         pending.clear();
         let before = READ_GUARDS.get();
         let charged = direct
@@ -1788,7 +2142,7 @@ mod parking_tests {
         direct.metadata.count = 0;
         pending.clear();
         // A full run can depend on an accepted row from the preceding
-        // run. Stop before the departure even if the budget admits more.
+        // run. Stop before acceptance even if the budget admits more.
         let before = READ_GUARDS.get();
         for rows in [16, 16, 8] {
             let step = direct
@@ -1856,6 +2210,68 @@ mod parking_tests {
         ] {
             assert!(!skip_future_kind(kind));
         }
+    }
+
+    fn check_departed_run(
+        store: &GuardedSyncStore<'_>,
+        view: &ParticipantView,
+        conversation: ConversationId,
+        generation: OrderGeneration,
+        peer: &DeviceIdentity,
+    ) {
+        use crate::channel::{ChannelMeta, ChannelState};
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let mut legacy = LegacyChannel::new(store, conversation, false, false);
+        legacy.state = Some(ChannelState::from_meta(
+            conversation,
+            ChannelMeta {
+                name: "joined".into(),
+                members: vec![store.node.identity.public(), peer.public()],
+                epoch: 0,
+                owner: store.node.identity.public().user_id(),
+            },
+        ));
+        let leave = Event::new(
+            peer,
+            conversation,
+            1,
+            vec![],
+            1,
+            0,
+            EventKind::ChannelLeave,
+            vec![],
+        );
+        assert!(
+            legacy
+                .step(&EventHeader::of(&leave, 0), None, None, || false)
+                .0
+        );
+        let mut prep = Preparation {
+            generation: Some(generation),
+            phase: Phase::Rows,
+            principal: Some(Principal::Legacy(Box::new(legacy))),
+            ..Default::default()
+        };
+        let mut pending = Vec::new();
+        let unit = std::mem::size_of::<SelectionRow>();
+        let before = READ_GUARDS.get();
+        for (rows, units, expected) in [(64, 2, 2), (3, 64, 3), (64, 64, 32), (64, 64, 3)] {
+            let budget = PreparationBudget {
+                rows,
+                edges: 1,
+                bytes: units * unit,
+            };
+            let work = prep.row_step(store, view, budget, &mut pending).unwrap();
+            assert_eq!(
+                (work.rows, work.bytes, work.edges),
+                (expected, expected * unit, 0)
+            );
+        }
+        assert_eq!(READ_GUARDS.get() - before, 4);
+        assert!(pending.is_empty());
+        assert_eq!(prep.rank, 40);
+        assert_eq!(prep.active.unwrap().header.kind, EventKind::ChannelAccept);
     }
 
     #[tokio::test]

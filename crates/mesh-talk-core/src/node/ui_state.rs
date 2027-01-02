@@ -14,6 +14,14 @@ pub struct DesktopUiRevisions {
     pub read_receipts: u64,
 }
 
+/// Coalesced scheduling signals for the sender's authored manifest scan.
+/// An incoming offer decision cannot change the sender's eligible recipients.
+#[derive(Clone, Copy, Default)]
+pub(in crate::node) struct GroupFileChanges {
+    pub(super) files: u64,
+    pub(super) policy: u64,
+}
+
 pub(in crate::node) enum DocumentUiScope {
     State,
     Documents,
@@ -143,7 +151,12 @@ impl Node {
     }
     pub(in crate::node) fn note_file_change(&self) {
         self.group_file_changes
-            .send_modify(|generation| *generation = generation.wrapping_add(1));
+            .send_modify(|changes| changes.files = changes.files.wrapping_add(1));
+        self.note_file_progress_change();
+    }
+    pub(in crate::node) fn note_file_policy_change(&self) {
+        self.group_file_changes
+            .send_modify(|changes| changes.policy = changes.policy.wrapping_add(1));
         self.note_file_progress_change();
     }
     /// Sender progress updates the UI and private delivery observers. It cannot

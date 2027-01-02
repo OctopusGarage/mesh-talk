@@ -5,7 +5,6 @@ on:
   workflow_run:
     workflows: [CI, Sanitizers]
     types: [completed]
-    branches-ignore: [main]
 
 permissions: {}
 
@@ -17,7 +16,7 @@ jobs:
   inspect:
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_repository.full_name != '' &&
       github.event.workflow_run.run_attempt == 1 &&
       contains(fromJSON('["failure","cancelled","timed_out","startup_failure","action_required"]'), github.event.workflow_run.conclusion)
     runs-on: ubuntu-latest
@@ -41,7 +40,7 @@ jobs:
 
   recover:
     needs: inspect
-    if: github.run_attempt == 1 && needs.inspect.outputs.job != ''
+    if: github.run_attempt == 1 && needs.inspect.outputs.job != '' && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -65,8 +64,22 @@ jobs:
             echo "Source run advanced or PR association is ambiguous. No request sent." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq 'select(.state == "open") | .head.sha')
-          if [[ "$head" != "$SOURCE_SHA" ]]; then
+          # Fail closed on pagination, another attempt or an independent failure
+          # that arrived while the read-only inspection was queued.
+          peers=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$SOURCE_SHA&event=pull_request&per_page=100")
+          if ! jq -e --arg sha "$SOURCE_SHA" --argjson source "$RUN_ID" '
+            .total_count == (.workflow_runs | length) and
+            (.workflow_runs | map(.id) | unique | length) == .total_count and
+            any(.workflow_runs[]; .id == $source) and
+            all(.workflow_runs[]; .event == "pull_request" and .head_sha == $sha and
+              .status == "completed" and .run_attempt == 1 and
+              (.id == $source or .conclusion == "success"))
+          ' <<< "$peers" >/dev/null; then
+            echo "Independent failure, retry or incomplete PR workflow inventory. No request sent." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq 'select(.state == "open") | [.head.sha, .head.repo.full_name] | @tsv')
+          if [[ "$head" != "$SOURCE_SHA"$'\t'"$GITHUB_REPOSITORY" ]]; then
             echo "PR closed or source superseded. No request sent." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi

@@ -13,6 +13,8 @@
   --bg: #f6f9f8;
   --line: #d8e4e0;
   --gap: clamp(18px, 6vw, 36px);
+  --inset-top: env(safe-area-inset-top, 0px);
+  --safe-top: calc(var(--inset-top) + var(--edge-space, 0px));
   color-scheme: light;
 }
 * {
@@ -41,7 +43,7 @@ main {
   height: 100dvh;
   display: flex;
   flex-direction: column;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0
+  padding: var(--safe-top) env(safe-area-inset-right) 0
     env(safe-area-inset-left);
 }
 button,
@@ -74,10 +76,10 @@ button:disabled {
   opacity: 0.5;
 }
 :focus-visible {
-  outline: 3px solid #2a9f8a;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-svg:not(.art) {
+:where(main, dialog) svg:not(.art) {
   width: 23px;
   height: 23px;
   stroke: currentColor;
@@ -331,6 +333,8 @@ ul {
   background: var(--paper);
 }
 #message-text {
+  flex: 1;
+  min-width: 0;
   border-radius: 23px;
   max-height: min(132px, 30dvh);
   min-height: 46px;
@@ -679,10 +683,6 @@ main {
   background: #c6872f;
   color: #fff;
 }
-#compatibility-note button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 #contacts {
   background: var(--paper);
   border-radius: 16px;
@@ -752,12 +752,6 @@ dialog,
 #link h1 {
   letter-spacing: -0.04em;
   font-size: clamp(1.6rem, 7.8vw, 2.05rem);
-}
-#standalone-tip {
-  font-size: 0.92rem;
-  background: var(--soft);
-  padding: 12px 15px;
-  border-radius: 15px;
 }
 #link .art {
   max-width: 178px;
@@ -841,10 +835,6 @@ main .avatar[data-tone="3"] {
   width: 16px;
   height: 16px;
   flex: none;
-}
-#forwarding svg:last-child {
-  transform: rotate(180deg);
-  color: var(--muted);
 }
 #forwarding span:before,
 #nodes small:before {
@@ -953,7 +943,7 @@ main .avatar[data-tone="3"] {
     max-width: 100%;
     margin: auto 0 0;
     border-radius: 24px 24px 0 0;
-    max-height: min(88dvh, calc(100dvh - env(safe-area-inset-top)));
+    max-height: min(88dvh, calc(100dvh - var(--safe-top)));
     padding: 0 16px calc(16px + env(safe-area-inset-bottom));
   }
 }
@@ -999,7 +989,6 @@ main .avatar[data-tone="3"] {
 }
 @media (prefers-reduced-motion: no-preference) {
   #details[open],
-  #message-actions[open],
   #voice-session[open],
   #camera[open] {
     animation: reveal-sheet 160ms ease-out;
@@ -1124,55 +1113,12 @@ main .avatar[data-tone="3"] {
 #discard {
   font-size: 1.6rem;
 }
-#message-actions {
-  padding: 20px 16px max(12px, env(safe-area-inset-bottom));
-  text-align: center;
-}
-#selection {
-  background: var(--bg);
-  border: 0;
-  margin: 14px 0;
-  max-height: 20dvh;
-}
-#message-actions button {
-  min-height: 48px;
-}
-#message-actions #cancel-action {
-  background: none;
-  color: inherit;
-}
-#copy-result {
-  color: var(--muted);
-}
-@media (max-width: 600px) {
-  #message-actions {
-    width: 100%;
-    max-width: 100%;
-    margin: auto 0 0;
-    border-radius: 24px 24px 0 0;
-  }
-}
-#route-bar,
 #lookup {
   display: flex;
   align-items: center;
   flex: none;
   background: var(--paper);
-}
-#route-bar:has(#forwarding:not([hidden])),
-#lookup {
   border-bottom: 1px solid var(--line);
-}
-#forwarding {
-  flex: 1;
-  border: none;
-}
-#refresh {
-  margin-right: 6px;
-}
-#refresh svg {
-  width: 19px;
-  height: 19px;
 }
 #lookup {
   padding: 5px 6px 5px 12px;
@@ -1199,14 +1145,11 @@ main .avatar[data-tone="3"] {
 #end-find {
   font-size: 1.5rem;
 }
-#reply-list .match button {
-  outline: 3px solid #dd9322;
-  outline-offset: 2px;
-}
-#reply-list .match button:focus-visible {
-  outline: 3px solid var(--accent);
-  outline-offset: 4px;
-  box-shadow: 0 0 0 2px #dd9322;
+#reply-list mark {
+  background: #ffdf85;
+  color: #402b04;
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px #ffdf85;
 }
 #reply-list .grouped small {
   position: absolute;
@@ -1309,7 +1252,6 @@ dialog textarea,
 #invitation {
   font-size: max(1rem, 16px);
 }
-#launch,
 #unsupported {
   text-align: center;
   margin: auto;
@@ -1336,7 +1278,6 @@ dialog textarea,
 #scan-guide li {
   display: flex;
   gap: 12px;
-  color: var(--muted);
   line-height: 1.45;
 }
 #scan-guide li::before {
@@ -1356,12 +1297,8 @@ dialog textarea,
 #scan-guide li + li {
   margin-top: 18px;
 }
-#install-tip,
 #manual {
   border-top: 1px solid var(--line);
-}
-#install-tip {
-  margin-top: 22px;
 }
 #install-tip summary,
 #manual summary {
@@ -1427,11 +1364,10 @@ main[data-view="choose"] #title {
 #choose {
   padding: 0 max(16px, 4%) calc(18px + env(safe-area-inset-bottom));
   max-width: none;
-  scroll-padding-top: 74px;
+  scroll-padding-top: 8px;
 }
 #choose .search-box {
-  position: sticky;
-  top: 0;
+  position: relative;
   background: var(--paper);
   z-index: 1;
   margin: 0;
@@ -1520,18 +1456,6 @@ main[data-view="choose"] #title {
 #reply-list li:not(.own) button:active {
   background: var(--soft);
 }
-#message-actions #selection {
-  color: inherit;
-  user-select: text;
-  -webkit-user-select: text;
-}
-#message-actions #quote-message {
-  background: var(--accent);
-  color: var(--paper);
-}
-#message-actions #copy-result:not(:empty) {
-  margin: 12px 0;
-}
 #quote strong {
   font-size: 0.82rem;
 }
@@ -1546,26 +1470,6 @@ main[data-view="choose"] #title {
 }
 #deliver {
   min-width: 64px;
-}
-#route-bar {
-  justify-content: space-between;
-}
-#forwarding {
-  justify-content: flex-start;
-  padding-left: 16px;
-}
-#forwarding svg:last-child {
-  margin-left: auto;
-}
-#refresh {
-  position: relative;
-}
-#refresh:before {
-  content: "";
-  position: absolute;
-  left: 0;
-  height: 18px;
-  border-left: 1px solid var(--line);
 }
 #lookup {
   min-height: 56px;
@@ -1613,6 +1517,9 @@ main[data-view="choose"] #title {
   background: var(--bg);
   padding: 12px;
   border-radius: 12px;
+}
+#office-delivery {
+  display: contents;
 }
 #details #use-backup,
 #details #office-form button {
@@ -1669,18 +1576,15 @@ main[data-view="choose"] #title {
   #chat:has(#lookup:not([hidden])) #compose {
     display: none;
   }
-  main:has(#lookup:not([hidden])) #route-bar {
-    display: none;
-  }
 }
 @media (prefers-reduced-motion: no-preference) {
-  main[data-view="chat"] .timeline {
-    animation: enter-chat 0.17s cubic-bezier(0.2, 0.75, 0.35, 1);
+  main[data-view="chat"] :is(header, #chat) {
+    animation: enter-chat 190ms cubic-bezier(0.2, 0.8, 0.25, 1);
   }
   @keyframes enter-chat {
     from {
-      opacity: 0.75;
-      transform: translateY(5px);
+      opacity: 0.65;
+      transform: translateX(25px);
     }
   }
 }
@@ -1716,9 +1620,6 @@ main[data-view="choose"] #title {
     font-size: 0.77rem;
     gap: 5px;
     padding-inline: 10px 4px;
-  }
-  #refresh {
-    margin-right: 2px;
   }
   #latest:not(.unread) span {
     position: absolute;
@@ -1778,126 +1679,48 @@ select,
   margin-block: 0.5rem;
 }
 
-#launch a {
-  display: block;
-  min-height: 44px;
-  padding: 12px;
-  color: inherit;
-  animation: reveal-repair 0s 4s backwards;
-}
-@keyframes reveal-repair {
-  from {
-    visibility: hidden;
-  }
-  to {
-    visibility: visible;
-  }
-}
-
-/* A compact identity strip, with a full-height tap target for the route. */
-header #route-bar {
-  display: none;
-}
+/* Reserve the title width even when a call action becomes available. */
 main[data-view="chat"] header {
-  display: grid;
-  grid-template-columns: 44px 42px minmax(0, 1fr) repeat(3, 44px);
-  grid-template-rows: auto auto;
-  gap: 0 3px;
-  border: 0;
+  display: flex;
+  gap: 2px;
   padding: 6px 8px;
-  min-height: 72px;
+  min-height: 56px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
 }
 main[data-view="chat"] #return {
-  grid-area: 1/1/3/2;
   margin: 0;
 }
-header #avatar {
-  grid-area: 1/2/3/3;
-}
 main[data-view="chat"] #heading {
-  grid-area: 1/3;
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  padding-left: 5px;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+  padding-inline: 6px 0;
 }
 main[data-view="chat"] #subtitle {
-  flex: none;
-  font-size: 0.73rem;
-  max-width: 46%;
+  font-size: 0.78rem;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-main[data-view="chat"] #find {
-  grid-area: 1/4/3/5;
+:is(#refresh, #reload-contacts)[data-automatic]:disabled {
+  opacity: 1;
 }
-main[data-view="chat"] #settings {
-  grid-area: 1/6/3/7;
-}
-main[data-view="chat"] #route-bar {
-  display: contents;
-}
-header #route-bar #refresh {
-  grid-area: 1/5/3/6;
-  margin: 0;
-}
-#refresh:before {
-  display: none;
-}
-header #route-bar #forwarding {
-  grid-area: 2/3;
-  min-width: 0;
-  padding: 0 5px;
-  gap: 5px;
-  border-radius: 10px;
-  font-size: 0.745rem;
-  line-height: 1.2;
-  justify-content: start;
-}
-header #route-bar #forwarding svg {
-  display: none;
-}
-header #forwarding strong {
-  text-align: start;
-  overflow-wrap: anywhere;
-}
-header #forwarding span {
-  font-size: 0.73rem;
-  gap: 4px;
-}
-@media (max-width: 480px) {
-  header #route-bar #forwarding[data-state="reachable"] span {
-    font-size: 0;
-    gap: 0;
+@media (prefers-reduced-motion: no-preference) {
+  #reload-contacts[aria-busy="true"]:not([data-automatic]) svg {
+    animation: directory-refresh 1s linear 150ms 6;
   }
-  header #route-bar #forwarding[data-state="reachable"] span::before {
-    content: "✓";
-    font-size: 12px;
-    line-height: 14px;
-    width: 14px;
-    height: 14px;
-    background: var(--accent);
-    color: var(--paper);
-  }
-  header #route-bar #forwarding:not([data-state="reachable"]) {
-    flex-wrap: wrap;
-    align-content: center;
+  @keyframes directory-refresh {
+    to {
+      transform: rotate(1turn);
+    }
   }
 }
 @media (max-width: 359px) {
   main[data-view="chat"] header {
-    grid-template-columns: 44px 0 minmax(0, 1fr) repeat(3, 44px);
     padding-inline: 2px;
-    column-gap: 0;
-  }
-}
-@media (max-height: 420px) {
-  main[data-view="chat"] header {
-    padding-block: 1px;
-  }
-  main[data-view="chat"]:has(#lookup:not([hidden])) header #route-bar {
-    display: none;
+    gap: 0;
   }
 }
 #history {
@@ -1979,16 +1802,8 @@ header #forwarding span {
 #compose #send:disabled {
   background: var(--bg);
 }
-#message-actions {
-  border-radius: 24px 24px 0 0;
-}
 #details #nodes li {
   border-radius: 18px;
-}
-#link:not(.confirming) #pair-intro {
-  background: linear-gradient(180deg, var(--soft), transparent 70%);
-  border-radius: 26px;
-  padding: 12px;
 }
 @media (max-height: 420px) {
   #chat #compose {

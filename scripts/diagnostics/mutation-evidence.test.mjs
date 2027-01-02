@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mutationShard, parseSelectedMutants, validateMutationReport } from "../release/mutation-evidence.mjs";
+import { mutationShard, parseSelectedMutants, survivorSummary, validateMutationReport } from "../release/mutation-evidence.mjs";
 
 test("mutation shard rotates across workflow runs and stays within 256 shards", () => {
   assert.equal(mutationShard(1), "0/256");
@@ -106,4 +106,18 @@ test("raw pinned outcomes omit only rendered diff and must retain every selected
   assert.throws(() => verifyMutationOutcomes(selected, { outcomes: [outcomes[0], outcomes[0]] }), /omission or duplicate/);
   assert.throws(() => verifyMutationOutcomes(selected, { outcomes: outcomes.slice(1) }), /omission or duplicate/);
   assert.throws(() => verifyMutationOutcomes(selected, { outcomes: [{ scenario: { Mutant: { ...outcomes[0].scenario.Mutant, replacement: "0" } } }, outcomes[1]] }), /omission or duplicate/);
+});
+
+test("survivor summaries are bounded to one worker and publish no source or workflow markup", () => {
+  const mutant = { file: "crates/mesh-talk-core/src/lib.rs", span: { start: { line: 12, column: 3 } },
+    function: { function_name: "Node::publish" }, genre: "BinaryOperator", name: "private text", diff: "private diff" };
+  const missed = (item) => ({ summary: "MissedMutant", scenario: { Mutant: item } });
+  const bad = missed({ ...mutant, file: "../unsafe.rs", function: { function_name: "`\n::error::bad" }, genre: "<img>" });
+  const other = ["CaughtMutant", "Unviable"].map(outcome);
+  assert.equal(survivorSummary(null), "");
+  assert.equal(survivorSummary({ outcomes: other }), "");
+  const summary = survivorSummary({ outcomes: [...other, missed(mutant), bad, ...Array(5).fill(missed(mutant))] });
+  assert.match(summary, /mesh-talk-core\/src\/lib\.rs:12:3.*Node::publish.*BinaryOperator/u);
+  assert.doesNotMatch(summary, /private|unsafe|::error|img/u);
+  assert.equal(summary.match(/^\| `/gmu).length, 4);
 });

@@ -13,6 +13,27 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 use tokio::net::TcpListener;
 
+#[test]
+fn desktop_office_settings_are_optional_bounded_and_never_follow_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("desktop-offices.json");
+    let load = || crate::node::public_mailbox::local_settings(dir.path());
+    assert!(load().is_none());
+    std::fs::write(&config, vec![b' '; 65537]).unwrap();
+    assert!(load().is_none());
+    std::fs::write(&config, [0xff]).unwrap();
+    assert!(load().is_none());
+    std::fs::write(&config, "[]").unwrap();
+    assert_eq!(load().as_deref(), Some("[]"));
+    #[cfg(unix)]
+    {
+        let target = dir.path().join("other");
+        std::fs::rename(&config, &target).unwrap();
+        std::os::unix::fs::symlink(target, config).unwrap();
+        assert!(load().is_none());
+    }
+}
+
 // Live positive observers may wait for a bounded projection, but storage and
 // authorization failures must remain fatal. Empty ready history stays distinct.
 fn ready_history(result: Result<Vec<HistoryEntry>, NodeError>) -> Option<Vec<HistoryEntry>> {
@@ -170,10 +191,23 @@ async fn completed_channel_receive_callbacks_are_quiet_and_new_messages_resume()
     let database = node.storage.database();
     let changes = database.read(|c| Ok(c.total_changes())).unwrap();
     let commits = database.successful_write_commits();
+    // Row counts alone miss attempts to write unchanged scheduling cursors.
+    database
+        .read(|c| {
+            c.pragma_update(None, "query_only", true)?;
+            Ok(())
+        })
+        .unwrap();
     for _ in 0..8 {
         node.process_channel_reception_inner(channel, "catch_up")
             .unwrap();
     }
+    database
+        .read(|c| {
+            c.pragma_update(None, "query_only", false)?;
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(
         database.read(|c| Ok(c.total_changes())).unwrap(),
         changes,
@@ -7203,26 +7237,27 @@ async fn channel_messages_are_forward_secret_and_history_comes_from_stores() {
         std::future::pending(),
     ));
     let _initial_recovery_guard = AbortStalledFixtureTasks(vec![initial_recovery.abort_handle()]);
-    alice_node
-        .send_channel_message(channel, b"m0")
-        .await
-        .unwrap();
-    alice_node
-        .send_channel_message(channel, b"m1")
-        .await
-        .unwrap();
 
-    // Bob receives both via the sender-key ratchet.
-    let mut texts: Vec<Vec<u8>> = Vec::new();
-    for _ in 0..2 {
-        let got = tokio::time::timeout(std::time::Duration::from_secs(5), b_ch_r.recv())
+    // A send only guarantees local acceptance. Two pending decryptions form a
+    // catch-up batch, so observe each live receipt before sending the next.
+    for expected in [b"m0", b"m1"] {
+        alice_node
+            .send_channel_message(channel, expected)
+            .await
+            .unwrap();
+        let got = tokio::time::timeout(Duration::from_secs(5), b_ch_r.recv())
             .await
             .expect("bob received a channel message within 5s")
             .expect("channel stream open");
+        assert_eq!(got.channel_id, channel);
+        assert_eq!(got.from, alice_node.user_id());
+        assert_eq!(got.text.as_slice(), expected);
         assert!(got.received_at > 0);
         assert_eq!(got.arrival_kind, "live");
         assert_eq!(got.received_via, Some(crate::node::ReceivedVia::Sender));
         assert!(!got.own_device);
+        assert!(!got.reception_only);
+        assert!(got.batch_id.is_none());
         assert_eq!(got.batch_size, 1);
         assert!(got.batch_complete);
         assert!(
@@ -7232,10 +7267,7 @@ async fn channel_messages_are_forward_secret_and_history_comes_from_stores() {
                 .iter()
                 .any(|entry| entry.id == got.event_id && entry.wall_clock == got.wall_clock)
         );
-        texts.push(got.text);
     }
-    texts.sort();
-    assert_eq!(texts, vec![b"m0".to_vec(), b"m1".to_vec()]);
 
     // Bob's history is served from his received store (single-use keys consumed).
     let bob_hist = bob_node.channel_history(channel, 10).unwrap();
@@ -11305,6 +11337,32 @@ async fn send_to_account_self_syncs_to_own_other_device() {
     source_runtime.stop().await;
 }
 
+#[test]
+fn linked_history_sweep_keeps_the_record_and_commit_in_policy_order() {
+    let mut sweep = crate::node::test_support::ChannelHistorySweep::default();
+    let expected = "channel=a event=b";
+    let offer = "history_channel_committed revision=2 channel=a event=b";
+    let commit = "history_sweep_committed revision=2";
+    for phase in [
+        "history_channel_committed revision=2 channel=c event=b",
+        "history_channel_committed revision=2 channel=a event=c",
+        "history_channel_committed revision=1 channel=a event=b",
+    ] {
+        assert!(!sweep.observe(phase, expected));
+    }
+    assert!(sweep.observe(commit, expected));
+    assert_eq!(sweep.included(2), Some(false));
+    assert!(!sweep.observe(offer, expected));
+    assert_eq!(sweep.included(2), Some(false), "wait for the next sweep");
+    assert!(sweep.observe(commit, expected));
+    assert_eq!(sweep.included(2), Some(true));
+    assert_eq!(sweep.included(4), None);
+    assert!(!sweep.observe("history_sweep_committed revision=1", expected));
+    assert_eq!(sweep.included(2), Some(true));
+    assert!(sweep.observe("history_sweep_committed revision=4", expected));
+    assert_eq!(sweep.included(4), Some(false), "replay needs a fresh offer");
+}
+
 #[tokio::test]
 async fn linked_device_catches_up_incoming_dm_after_reconnect() {
     use crate::identity::account::Account;
@@ -11686,15 +11744,40 @@ async fn linked_device_catches_up_incoming_dm_after_reconnect() {
         disabled_dm_history.is_empty(),
         "disabled history sync must not import sibling messages"
     );
+    // Observe before enabling History. The import may expose the old row
+    // while the worker still has file identities and its sweep to commit.
+    let replay_revisions = Arc::new(Mutex::new(crate::node::test_support::ChannelHistorySweep::default()));
+    let replay_changed = Arc::new(tokio::sync::Notify::new());
+    let observe_history = {
+        let record = format!("channel={} event={}", hex::encode(channel.as_bytes()), old_channel_id.to_hex());
+        let revisions = replay_revisions.clone();
+        let changed = replay_changed.clone();
+        move |phase: &str| {
+            if phase.starts_with("history_") && revisions.lock().unwrap().observe(phase, &record) {
+                changed.notify_one();
+            }
+        }
+    };
+    {
+        let source = a1_node.identity.public();
+        let observe = observe_history.clone();
+        *a2_node.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, phase| {
+            if peer == source {
+                observe(&phase);
+            }
+        }));
+    }
     phase("history_enable_begin");
     a2_node
         .set_device_sync_category(crate::node::SyncCategory::History, true)
         .unwrap();
+    let initial_revision = a2_node.device_sync_policy_snapshot().1;
     phase("history_enable_finished_archive_begin");
     let archived = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
             match channel_texts(&a2_node) {
-                Ok(history) if history.iter().any(|item| item.id == old_channel_id) => {
+                Ok(history) if history.iter().any(|item| item.id == old_channel_id)
+                    && replay_revisions.lock().unwrap().included(initial_revision) == Some(true) => {
                     break history;
                 }
                 Ok(_) | Err(NodeError::Log(LogError::StaleCursor)) => {}
@@ -11704,7 +11787,7 @@ async fn linked_device_catches_up_incoming_dm_after_reconnect() {
         }
     })
     .await
-    .expect("old channel plaintext reaches the linked device");
+    .expect("the linked device reads the old message and commits its History sweep");
     phase("archive_observation_finished");
     assert_eq!(archived.len(), 1);
     assert_eq!(archived[0].id, old_channel_id);
@@ -11784,8 +11867,6 @@ async fn linked_device_catches_up_incoming_dm_after_reconnect() {
     let delivery_work = Arc::new(Mutex::new(std::collections::BTreeMap::new()));
     let delivery_trace_started = std::time::Instant::now();
     let delivery_trace_omitted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let replay_revisions = Arc::new(Mutex::new((None::<u64>, None::<u64>)));
-    let replay_changed = Arc::new(tokio::sync::Notify::new());
     for (label, current, peer) in [
         ("source", &a1_node, a2_node.identity.public()),
         ("sibling", &a2_node, a1_node.identity.public()),
@@ -11794,26 +11875,11 @@ async fn linked_device_catches_up_incoming_dm_after_reconnect() {
         let trace = delivery_trace.clone();
         let work = delivery_work.clone();
         let omitted = delivery_trace_omitted.clone();
-        let replay_revisions = replay_revisions.clone();
-        let replay_changed = replay_changed.clone();
+        let observe_history = observe_history.clone();
         *current.account_client_test_hook.lock().unwrap() =
             Some(Arc::new(move |observed, phase| {
                 if label == "sibling" && observed == peer {
-                    if let Some(receipt) = phase.strip_prefix("history_channel_committed revision=")
-                        && let Some((revision, record)) = receipt.split_once(' ')
-                        && record == format!("channel={} event={}", hex::encode(channel.as_bytes()), old_channel_id.to_hex())
-                    {
-                        let revision: u64 = revision.parse().expect("owner emits a policy revision");
-                        let mut seen = replay_revisions.lock().unwrap();
-                        seen.0 = Some(seen.0.map_or(revision, |old| old.max(revision)));
-                        replay_changed.notify_one();
-                    }
-                    if let Some(revision) = phase.strip_prefix("history_sweep_committed revision=") {
-                        let revision: u64 = revision.parse().expect("owner emits a policy revision");
-                        let mut seen = replay_revisions.lock().unwrap();
-                        seen.1 = Some(seen.1.map_or(revision, |old| old.max(revision)));
-                        replay_changed.notify_one();
-                    }
+                    observe_history(&phase);
                 }
                 let local = observed == own && phase.starts_with("channel_recovery_");
                 if !local && (observed != peer
@@ -12058,9 +12124,8 @@ async fn linked_device_catches_up_incoming_dm_after_reconnect() {
             let notified = changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let (offered, completed) = *revisions.lock().unwrap();
-            if completed == Some(revision) {
-                assert_eq!(offered, Some(revision),
+            if let Some(offered) = revisions.lock().unwrap().included(revision) {
+                assert!(offered,
                     "fresh sweep must offer the exact erased payload before terminal commit");
                 break;
             }
@@ -14025,13 +14090,21 @@ async fn setting_an_avatar_propagates_to_a_peer_account_over_loopback() {
     // confirms both the current card and its linked compatibility projection.
     alice_node.set_profile_display_name("Alice").unwrap();
     let contact = alice_node.routing_peer(&bob_node.user_id()).unwrap();
-    alice_node
-        .prepare_current_profile_delivery(&contact)
+    let prepared = alice_node
+        .prepare_current_profile(&contact)
         .unwrap()
         .unwrap();
-    let records = alice_node.contact_profile_records(&contact, conv).unwrap();
+    let records = alice_node
+        .contact_profile_records(&contact, prepared)
+        .unwrap();
     assert_eq!(records[1].parents, vec![records[0].id]);
-    assert!(alice_node.deliver_profile_to(&contact, conv).await);
+    assert_eq!(
+        Box::pin(alice_node.deliver_profile_observing(&contact, prepared, &Default::default()))
+            .await,
+        crate::node::profile_io::ProfilePublicationOutcome::Complete(
+            crate::node::profile_io::ProfileCompletion::Direct,
+        )
+    );
     for record in records {
         assert!(
             bob_node

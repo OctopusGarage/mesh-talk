@@ -56,6 +56,65 @@ fn metadata_page_skips_unrelated_conversations() {
     }
 }
 
+#[test]
+fn archived_metadata_short_tail_needs_no_empty_query() {
+    use rusqlite::StatementStatus;
+
+    let fixture = Fixture::new(0);
+    let store = &fixture.store;
+    let db = store.profile.database();
+    let runs = || {
+        db.read(|c| {
+            Ok(c.prepare_cached(METADATA_PAGE)?
+                .reset_status(StatementStatus::Run))
+        })
+        .unwrap()
+    };
+    let sender = fixture.sender.public();
+    let mut expected = Vec::new();
+    for (count, queries) in [(0, 1), (1, 1), (32, 2), (33, 2)] {
+        db.transaction(|c| {
+            while expected.len() < count {
+                let id = ConversationId::new([128 + expected.len() as u8; 32]);
+                c.execute(
+                    "INSERT INTO event_conversations(domain,conversation,revision,event_count,
+                     stored_bytes,max_lamport,v2_count,v3_count,v4_count)
+                     VALUES (?1,?2,0,0,0,zeroblob(8),0,0,0)",
+                    params![b"MeshPartEventsV1".as_slice(), id.as_bytes().as_slice()],
+                )?;
+                let state = ChannelState::from_meta(
+                    id,
+                    ChannelMeta {
+                        name: "archive".into(),
+                        members: vec![sender.clone()],
+                        epoch: 0,
+                        owner: sender.user_id(),
+                    },
+                );
+                ChannelCheckpointStore::install_current_on(
+                    c,
+                    &state,
+                    [1; 16],
+                    0,
+                    0,
+                    &store.account,
+                    false,
+                )?;
+                expected.push(id);
+            }
+            Ok(())
+        })
+        .unwrap();
+        runs();
+        let mut ids = Vec::new();
+        store
+            .visit_archived_metadata(|state| ids.push(state.id()))
+            .unwrap();
+        assert_eq!(ids, expected);
+        assert_eq!(runs(), queries, "archive length {count}");
+    }
+}
+
 pub(super) struct Fixture {
     _directory: tempfile::TempDir,
     pub(super) me: DeviceIdentity,
@@ -503,6 +562,194 @@ fn channel_late_control_generation_preserves_consumed_holes_and_rejects_old_cand
 }
 
 #[test]
+fn settled_channel_projection_checks_one_current_order_and_reopens_dirty_work() {
+    use crate::eventlog::sync::network::PreparationBudget;
+    use crate::storage::database::observations::READ_GUARDS;
+    let f = Fixture::new(0);
+    f.project();
+    let repository = f.log.repository().unwrap();
+    let step = || f.store.project_step(repository, &f.me, f.channel).unwrap();
+    let database = f.store.profile.database();
+    assert!(step());
+    let before = READ_GUARDS.get();
+    for _ in 0..8 {
+        assert!(step());
+    }
+    let reads = READ_GUARDS.get() - before;
+    eprintln!("eight settled projections used {reads} reads");
+    assert_eq!(reads, 8);
+    let other = Fixture::new(0);
+    assert!(matches!(
+        f.store
+            .project_step(other.log.repository().unwrap(), &f.me, f.channel),
+        Err(LogError::StaleCursor)
+    ));
+    // Even a ready projection must validate the reducer budget.
+    assert!(matches!(
+        f.store.project_step_with_budget(
+            repository,
+            &f.me,
+            f.channel,
+            PreparationBudget {
+                bytes: 1,
+                ..PreparationBudget::default()
+            }
+        ),
+        Err(LogError::InvalidPageBudget)
+    ));
+
+    let key = f.channel.as_bytes().as_slice();
+    database
+        .transaction(|c| {
+            c.execute("INSERT INTO channel_dirty VALUES(?1)", [key])?;
+            Ok(())
+        })
+        .unwrap();
+    let before = READ_GUARDS.get();
+    assert!(step());
+    assert_eq!(
+        READ_GUARDS.get() - before,
+        1,
+        "reuse the checked order for cleanup"
+    );
+    assert!(
+        !database
+            .read(|c| Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM channel_dirty WHERE channel=?1)",
+                [key],
+                |r| r.get::<_, bool>(0),
+            )?))
+            .unwrap()
+    );
+    let before = READ_GUARDS.get();
+    assert!(step());
+    assert_eq!(READ_GUARDS.get() - before, 1);
+}
+
+#[test]
+fn empty_message_turn_rechecks_each_work_queue_and_the_source() {
+    use crate::storage::database::observations::READ_GUARDS;
+    let f = Fixture::new(0);
+    f.project();
+    let channel = f.channel;
+    let store = &f.store;
+    let db = store.profile.database();
+    store.finish_runtime(channel, None).unwrap();
+    let source = store.source_binding(channel).unwrap().unwrap();
+    let idle = || {
+        let (_, current, idle) = store
+            .current_state_and_idle(channel, true)
+            .unwrap()
+            .unwrap();
+        assert!(current == source);
+        idle
+    };
+    // The signed key rotation can wake a receiver chain even without a
+    // message. Run its actual owner before measuring the settled case.
+    let turn = store
+        .prepare_message_turn(f.log.repository().unwrap(), channel)
+        .unwrap();
+    assert!(!turn.more_work && turn.candidates.is_empty());
+    let before = READ_GUARDS.get();
+    for _ in 0..8 {
+        assert!(idle());
+    }
+    assert_eq!(READ_GUARDS.get() - before, 8);
+    // A live continuation must run even with all persisted queues empty.
+    assert!(
+        !store
+            .current_state_and_idle(channel, false)
+            .unwrap()
+            .unwrap()
+            .2
+    );
+    store.queue_runtime(channel).unwrap();
+    assert!(!idle());
+    store.finish_runtime(channel, None).unwrap();
+
+    let key = channel.as_bytes().as_slice();
+    let check = |table: &str, insert: &str, values: &[&dyn rusqlite::ToSql]| {
+        db.transaction(|c| {
+            assert_eq!(c.execute(insert, values)?, 1);
+            Ok(())
+        })
+        .unwrap();
+        assert!(!idle(), "{table} must still reach its owner");
+        db.transaction(|c| {
+            c.execute(&format!("DELETE FROM {table} WHERE channel=?1"), [key])?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(idle());
+    };
+    check(
+        "channel_recall_wakes",
+        "INSERT INTO channel_recall_wakes VALUES(?1,zeroblob(32))",
+        params![key],
+    );
+    check(
+        "channel_retry_chains",
+        "INSERT INTO channel_retry_chains VALUES(?1,'retry',zeroblob(8),?2,1,0)",
+        params![key, EventKind::Message as i64],
+    );
+    check(
+        "channel_history_pending",
+        "INSERT INTO channel_history_pending(job,channel,event,rank)
+         SELECT source_job,channel,zeroblob(32),1 FROM channel_current WHERE channel=?1",
+        params![key],
+    );
+    check("channel_reception_batches",
+        "INSERT INTO channel_reception_batches
+         SELECT owner_account,channel,0,zeroblob(32),zeroblob(0) FROM channel_current WHERE channel=?1", params![key]);
+    for kind in [EventKind::Message, EventKind::Delete] {
+        check(
+            "channel_pending",
+            "INSERT INTO channel_pending(channel,event,ordinal,reason,author,kind,admitted)
+             VALUES(?1,zeroblob(32),1,0,'author',?2,1)",
+            params![key, kind as i64],
+        );
+    }
+    // Rejected releases remain indexed. Only a greater rank in this job
+    // reopens the scan, even if a control changed after the rejection.
+    let job = source.job.as_slice();
+    db.transaction(|c| {
+        c.execute(
+            "INSERT INTO channel_history_scan VALUES(?1,?2,3,1)",
+            params![job, key],
+        )?;
+        c.execute(
+            "INSERT INTO channel_history_pending VALUES(?1,?2,zeroblob(32),1,2)",
+            params![job, key],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(idle());
+    db.transaction(|c| {
+        c.execute(
+            "INSERT INTO channel_history_pending VALUES(?1,?2,?3,2,-1)",
+            params![job, key, [1_u8; 32].as_slice()],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(!idle());
+    f.log
+        .repository()
+        .unwrap()
+        .drop_conversation(&channel)
+        .unwrap();
+    assert!(matches!(
+        store.current_state_and_idle(channel, true),
+        Ok(None) | Err(LogError::StaleCursor)
+    ));
+    assert!(matches!(
+        store.check_source(&source),
+        Err(LogError::StaleCursor)
+    ));
+}
+
+#[test]
 fn channel_pending_failure_is_dormant_until_receiver_key_material_changes() {
     let fixture = Fixture::new(130);
     fixture.project();
@@ -590,6 +837,28 @@ fn channel_batch_terminal_is_durable_after_source_deletion_and_owner_reopen() {
             .unwrap();
         assert_eq!(published.batch_size, index + 1);
         assert!(!published.batch_complete);
+        for (complete, size) in [(true, published.batch_size), (false, 0)] {
+            let invalid = ReceptionMetadata {
+                batch_complete: complete,
+                batch_size: size,
+                ..published.clone()
+            };
+            assert!(
+                fixture
+                    .store
+                    .profile
+                    .database()
+                    .transaction(|c| {
+                        ChannelCheckpointStore::install_batch_on(
+                            c,
+                            &prepared,
+                            ChannelReceptionRole::Message,
+                            &invalid,
+                        )
+                    })
+                    .is_err()
+            );
+        }
     }
     fixture
         .received
@@ -1925,11 +2194,25 @@ fn channel_receiver_and_source_handles_stay_stale_after_account_returns() {
         .unwrap();
     let next = Account::generate();
     let database = fixture.store.profile.database();
+    let captured = database
+        .read(|c| {
+            fixture
+                .store
+                .visible_local_state_on(c, fixture.channel, fixture.messages[0].id, |_| true)
+        })
+        .unwrap()
+        .unwrap()
+        .projection
+        .unwrap();
     prepare_adoption(database, &fixture.account.public(), &next.public()).unwrap();
     finish_adoption(database, &next.public()).unwrap();
     prepare_adoption(database, &next.public(), &fixture.account.public()).unwrap();
     finish_adoption(database, &fixture.account.public()).unwrap();
 
+    assert!(matches!(
+        fixture.store.restore_visible_projection(captured),
+        Err(LogError::StaleCursor)
+    ));
     assert!(
         matches!(
             fixture.store.check_source(&source),
@@ -2071,6 +2354,16 @@ fn channel_causal_query_yields_exact_work_and_preserves_strict_ancestry() {
         "unfinished canonical legacy discovery cannot authorize a causal query"
     );
     fixture.project();
+    fixture
+        .store
+        .start_causal_projection(fixture.channel, &[target; 256], true)
+        .unwrap();
+    assert!(matches!(
+        fixture
+            .store
+            .start_causal_projection(fixture.channel, &[target; 257], true),
+        Err(LogError::InvalidPageBudget)
+    ));
     let mut query = fixture
         .store
         .start_causal_projection(fixture.channel, &[target], false)
@@ -2893,6 +3186,85 @@ fn channel_decision_replacement_rejects_old_predicate_publication() {
 }
 
 #[test]
+fn visible_projection_shares_capture_and_rechecks_the_published_row() {
+    use crate::node::channel::projection_facts::LOAD_PROJECTION_SQL;
+    use crate::storage::database::observations::READ_GUARDS;
+    use rusqlite::StatementStatus;
+
+    let fixture = Fixture::new(1);
+    fixture.project();
+    let store = &fixture.store;
+    let db = store.profile.database();
+    let visible = |capture| {
+        db.read(|c| {
+            store.visible_local_state_on(c, fixture.channel, fixture.messages[0].id, |_| capture)
+        })
+        .unwrap()
+        .unwrap()
+    };
+    let runs = |sql: &str| {
+        db.read(|c| Ok(c.prepare_cached(sql)?.reset_status(StatementStatus::Run)))
+            .unwrap()
+    };
+    let _ = runs(current::VISIBLE_STATE_SQL);
+    let _ = runs(current::VISIBLE_PUBLICATION_SQL);
+    let _ = runs(LOAD_PROJECTION_SQL);
+    assert!(visible(false).projection.is_none());
+    assert_eq!(runs(current::VISIBLE_STATE_SQL), 1);
+    assert_eq!(runs(current::VISIBLE_PUBLICATION_SQL), 0);
+    assert_eq!(runs(LOAD_PROJECTION_SQL), 0, "page hit needs no reducer");
+    let _ = runs(current::PUBLISHED_PROJECTION_SQL);
+    let _ = runs(current::CHECK_SOURCE_SQL);
+    let source_sql = crate::node::channel::graph::REQUIRE_SOURCE_SQL;
+    let _ = runs(source_sql);
+    let before = READ_GUARDS.get();
+    let captured = visible(true).projection.unwrap();
+    assert_eq!(READ_GUARDS.get() - before, 1);
+    store.restore_visible_projection(captured).unwrap();
+    assert_eq!(
+        READ_GUARDS.get() - before,
+        2,
+        "capture first, then validate the source on the last member page"
+    );
+    assert_eq!(runs(current::PUBLISHED_PROJECTION_SQL), 1);
+    assert_eq!(runs(current::VISIBLE_PUBLICATION_SQL), 1);
+    assert_eq!(runs(current::VISIBLE_STATE_SQL), 0);
+    assert_eq!(runs(LOAD_PROJECTION_SQL), 1);
+    assert_eq!(runs(current::CHECK_SOURCE_SQL), 1);
+    assert_eq!(
+        runs(source_sql),
+        3,
+        "visibility, capture and the final member page"
+    );
+
+    let foreign = Fixture::new(1);
+    let captured = visible(true).projection.unwrap();
+    assert!(matches!(
+        foreign.store.restore_visible_projection(captured),
+        Err(LogError::StaleCursor)
+    ));
+
+    // The graph still contains this job. Losing only the publication must
+    // nevertheless invalidate the captured rows after we released the guard.
+    let captured = visible(true).projection.unwrap();
+    db.transaction(|c| {
+        assert_eq!(
+            c.execute(
+                "DELETE FROM channel_current WHERE channel=?1",
+                [fixture.channel.as_bytes().as_slice()]
+            )?,
+            1
+        );
+        Ok(())
+    })
+    .unwrap();
+    assert!(matches!(
+        store.restore_visible_projection(captured),
+        Err(LogError::StaleCursor)
+    ));
+}
+
+#[test]
 fn channel_canonical_readiness_does_not_publish_history_before_recall_attempt() {
     let fixture = Fixture::new(1);
     assert!(!fixture.store.history_read_ready(fixture.channel).unwrap());
@@ -2932,6 +3304,19 @@ fn channel_canonical_readiness_does_not_publish_history_before_recall_attempt() 
         ),
         "canonical readiness exposed history while an admitted recall had not been attempted"
     );
+    assert!(matches!(
+        fixture
+            .store
+            .profile
+            .database()
+            .read(|c| fixture.store.visible_local_state_on(
+                c,
+                fixture.channel,
+                target,
+                |_| panic!("blocked history opened a projection"),
+            )),
+        Err(LogError::StaleCursor)
+    ));
     let before = fixture.log.repository().unwrap().body_read_counts();
     let source = fixture
         .store
@@ -3440,9 +3825,18 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
             .unwrap()
             .unwrap();
         assert!(fixture.store.source_binding(missing).unwrap().is_none());
+        use crate::storage::database::observations::READ_GUARDS;
+        let before = READ_GUARDS.get();
+        let (_, paired) = fixture
+            .store
+            .current_state_with_source(fixture.channel)
+            .unwrap()
+            .unwrap();
+        assert!(paired == binding);
+        assert_eq!(READ_GUARDS.get() - before, 1, "state and publication");
+        assert!(fixture.store.current_state(missing).unwrap().is_none());
         let current = fixture.store.control_stamp(&binding).unwrap();
         assert_eq!(*stamp.get_or_insert(current), current);
-        use crate::storage::database::observations::READ_GUARDS;
         let before = READ_GUARDS.get();
         assert!(
             fixture
@@ -3453,9 +3847,10 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         );
         assert_eq!(
             READ_GUARDS.get() - before,
-            4,
-            "binding, reducer, member page and final validation"
+            2,
+            "capture first, then validate the source on the last member page"
         );
+        let before = READ_GUARDS.get();
         assert!(
             fixture
                 .store
@@ -3463,6 +3858,7 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
                 .unwrap()
                 .is_none()
         );
+        assert_eq!(READ_GUARDS.get() - before, 1, "missing publication");
         database
             .read(|c| {
                 graph::require_source_on(c, source.channel, source.job, source.revision)?;
@@ -3475,6 +3871,26 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
             })
             .unwrap();
     }
+    let revision_runs = database
+        .read(|c| {
+            Ok(c.prepare_cached(
+                crate::node::channel_account_authority::AuthorityHistory::SOURCE_REVISION_SQL,
+            )?
+            .get_status(StatementStatus::Run))
+        })
+        .unwrap();
+    assert_eq!(
+        revision_runs, 0,
+        "published binding already includes the revision"
+    );
+    for _ in 0..4 {
+        projection_facts::ProjectionFacts::load(
+            fixture.store.profile.clone(),
+            source.job,
+            source.channel,
+        )
+        .unwrap();
+    }
     let runs = database
         .read(|c| {
             [
@@ -3486,6 +3902,7 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
                 crate::node::channel_account_authority::AuthorityHistory::SOURCE_REVISION_SQL,
                 current::CHECK_SOURCE_SQL,
                 current::CONTROL_RANK_SQL,
+                current::CURRENT_STATE_SQL,
             ]
             .into_iter()
             .map(|sql| {
@@ -3499,8 +3916,27 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         })
         .unwrap();
 
+    let (observed, control, ready) = fixture.store.history_send_status(fixture.channel).unwrap();
+    assert!(observed == source);
+    assert_eq!(Some(control), stamp);
+    assert_eq!(ready, None);
+    assert!(matches!(
+        fixture.store.history_send_status(missing),
+        Err(LogError::StaleCursor)
+    ));
+
     // An ordinary append invalidates exact current authority immediately even
     // when the same compiled query has just returned a positive result.
+    let captured = database
+        .read(|c| {
+            fixture
+                .store
+                .visible_local_state_on(c, fixture.channel, fixture.messages[0].id, |_| true)
+        })
+        .unwrap()
+        .unwrap()
+        .projection
+        .unwrap();
     let rename = Event::new(
         &fixture.sender,
         fixture.channel,
@@ -3512,12 +3948,29 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         b"fresh title".to_vec(),
     );
     fixture.log.repository().unwrap().append(&rename).unwrap();
+    assert!(
+        matches!(
+            fixture.store.restore_visible_projection(captured),
+            Err(LogError::StaleCursor)
+        ),
+        "an append after capture must invalidate the canonical source"
+    );
     assert!(matches!(
         fixture.store.published_projection(fixture.channel),
         Err(LogError::StaleCursor)
     ));
+    let decoded = fixture.store.state_hydrations();
+    assert!(matches!(
+        fixture.store.current_state(fixture.channel),
+        Err(LogError::StaleCursor)
+    ));
+    assert_eq!(fixture.store.state_hydrations(), decoded);
     assert!(matches!(
         fixture.store.control_stamp(&source),
+        Err(LogError::StaleCursor)
+    ));
+    assert!(matches!(
+        fixture.store.history_send_status(fixture.channel),
         Err(LogError::StaleCursor)
     ));
     fixture.project();
@@ -3527,15 +3980,13 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         .unwrap()
         .unwrap();
     assert!(fixture.store.control_stamp(&renamed).unwrap() > stamp.unwrap());
-    assert_eq!(
-        fixture
-            .store
-            .current_state(fixture.channel)
-            .unwrap()
-            .unwrap()
-            .name(),
-        "fresh title"
-    );
+    let (state, paired) = fixture
+        .store
+        .current_state_with_source(fixture.channel)
+        .unwrap()
+        .unwrap();
+    assert_eq!(state.name(), "fresh title");
+    assert!(paired == renamed && paired != source);
 
     // Reusing bytecode must not revive an event owner after A -> B -> A.
     use crate::storage::profile::participant::{finish_adoption, prepare_adoption};
@@ -3549,7 +4000,15 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         Err(LogError::StaleCursor)
     ));
     assert!(matches!(
+        fixture.store.current_state(fixture.channel),
+        Err(LogError::StaleCursor)
+    ));
+    assert!(matches!(
         fixture.store.control_stamp(&renamed),
+        Err(LogError::StaleCursor)
+    ));
+    assert!(matches!(
+        fixture.store.history_send_status(fixture.channel),
         Err(LogError::StaleCursor)
     ));
     let current_owner = database
@@ -3559,9 +4018,20 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         .read(|c| event_ownership::check_event_owner_on(c, &current_owner))
         .unwrap();
 
-    assert_eq!(runs[5], (4, 0), "one source query per loaded reducer");
-    // Ten indexed lookups per stamp, reusing the same VM across all four calls.
-    assert_eq!(runs.last(), Some(&(40, 0)));
+    assert_eq!(
+        runs[5],
+        (4, 0),
+        "one source query per independently loaded reducer"
+    );
+    assert_eq!(
+        runs[6],
+        (4, 0),
+        "only independently supplied sources need a second binding lookup"
+    );
+    // One statement per stamp, still one covering seek per control kind.
+    assert_eq!(runs[7], (4, 0));
+    assert_eq!(runs[8], (8, 0), "four local hits and four missing states");
+    assert_eq!(runs[3], (16, 0), "only explicit bindings and projections");
     // Report all owners together: uncached Connection::query_row leaves each
     // observer with a newly compiled, never-run VM (zero), rather than >=4.
     assert!(
@@ -3878,11 +4348,34 @@ fn runtime_scheduling_keeps_work_hints_and_quiet_cached_plans_but_reopen_invalid
     );
     fixture.project();
     fixture.store.finish_runtime(fixture.channel, None).unwrap();
-    let mut stale = fixture
+    let source = fixture
         .store
         .source_binding(fixture.channel)
         .unwrap()
         .unwrap();
+    let owner_runs = || {
+        use crate::storage::profile::participant::event_ownership::CHECK_EVENT_OWNER_SQL;
+        db.read(|c| {
+            Ok(c.prepare_cached(CHECK_EVENT_OWNER_SQL)?
+                .get_status(rusqlite::StatementStatus::Run))
+        })
+        .unwrap()
+    };
+    let before_runs = owner_runs();
+    for _ in 0..8 {
+        assert!(
+            !fixture
+                .store
+                .finish_runtime(fixture.channel, Some(&source))
+                .unwrap()
+        );
+    }
+    assert_eq!(
+        owner_runs() - before_runs,
+        8,
+        "one account check per quiet completion"
+    );
+    let mut stale = source;
     stale.revision += 1;
     assert!(matches!(
         fixture.store.finish_runtime(fixture.channel, Some(&stale)),

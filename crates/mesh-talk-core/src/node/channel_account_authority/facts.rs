@@ -16,6 +16,26 @@ const ORIGIN: i64 = 6;
 const KNOWN_PUBLIC: i64 = 7;
 const LEGACY_SEEN: i64 = 8;
 const ACCEPTANCE: i64 = 9;
+const GET_FACT_SQL: &str =
+    "SELECT value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?4";
+// Keep the cursor a range constraint. An optional OR makes SQLite walk the
+// account's earlier keys, and the primary key alone also visits other accounts.
+const FIRST_GRANTS_SQL: &str = "SELECT key,value FROM channel_authority_facts
+    INDEXED BY channel_authority_account
+    WHERE job=?1 AND channel=?2 AND kind=?3 AND account=?4 ORDER BY key LIMIT ?5";
+const MORE_GRANTS_SQL: &str = "SELECT key,value FROM channel_authority_facts
+    INDEXED BY channel_authority_account
+    WHERE job=?1 AND channel=?2 AND kind=?3 AND account=?4 AND key>?5 ORDER BY key LIMIT ?6";
+// Four independent primary-key seeks. Return only matches, with the slot
+// identifying the grant even when some keys are absent.
+const REVOKED_BATCH_SQL: &str = "
+    SELECT 0,value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?4
+    UNION ALL
+    SELECT 1,value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?5
+    UNION ALL
+    SELECT 2,value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?6
+    UNION ALL
+    SELECT 3,value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?7";
 const SCHEMA: &str = "
 CREATE TABLE channel_authority_facts(
  job BLOB NOT NULL CHECK(length(job)=16),channel BLOB NOT NULL CHECK(length(channel)=32),
@@ -50,6 +70,11 @@ fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, LogError> {
         .deserialize(bytes)
         .map_err(|e| invalid(&e.to_string()))
 }
+/// Extra owner and publication checks for a freshly captured projection.
+/// Only SQL on the supplied connection is allowed here.
+pub(in crate::node) type PublicationCheck<'a> =
+    &'a dyn Fn(&ProfileStorage, &Connection) -> Result<(), LogError>;
+
 #[derive(Clone)]
 pub(in crate::node) struct AuthorityHistory {
     profile: Arc<ProfileStorage>,
@@ -59,6 +84,25 @@ pub(in crate::node) struct AuthorityHistory {
     source_job: [u8; 16],
     append_only_network: bool,
     _query_lease: Option<Arc<crate::node::channel::checkpoint::causal::Query>>,
+}
+pub(in crate::node) struct AuthoritySnapshot {
+    history: AuthorityHistory,
+    bytes: Option<Vec<u8>>,
+}
+impl AuthoritySnapshot {
+    pub(in crate::node) fn source_revision(&self) -> i64 {
+        self.history.source_revision
+    }
+    pub(in crate::node) fn restore(self) -> Result<AccountAuthority, LogError> {
+        let mut authority: AccountAuthority = self
+            .bytes
+            .as_deref()
+            .map(decode)
+            .transpose()?
+            .unwrap_or_default();
+        authority.history = Some(Arc::new(self.history));
+        Ok(authority)
+    }
 }
 impl AuthorityHistory {
     pub(in crate::node) fn initialize(c: &Connection, fresh: bool) -> Result<(), LogError> {
@@ -82,57 +126,55 @@ impl AuthorityHistory {
         source_job: [u8; 16],
         channel: ConversationId,
     ) -> Result<AccountAuthority, LogError> {
-        Self::load_bound_with(profile, job, source_job, channel, |_| Ok(()))
-            .map(|(authority, _, ())| authority)
+        profile
+            .database()
+            .read(|c| Self::capture_on(c, profile.clone(), job, source_job, channel, None))?
+            .restore()
     }
 
     pub(in crate::node) const SOURCE_REVISION_SQL: &str = "SELECT source_revision FROM event_order_current WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB) AND order_kind=0 AND job=CAST(?3 AS BLOB)";
 
-    /// Capture the reducer's companion row against the same validated source.
-    /// Only copy bounded rows here. Decode after releasing the connection.
-    pub(in crate::node) fn load_bound_with<T>(
+    pub(in crate::node) fn capture_on(
+        c: &Connection,
         profile: Arc<ProfileStorage>,
         job: [u8; 16],
         source_job: [u8; 16],
         channel: ConversationId,
-        companion: impl FnOnce(&Connection) -> Result<T, LogError>,
-    ) -> Result<(AccountAuthority, i64, T), LogError> {
-        let (source_revision, bytes, row) = profile.database().read(|c| {
-            let revision: i64 = c.prepare_cached(Self::SOURCE_REVISION_SQL)?.query_row(
+        published_revision: Option<i64>,
+    ) -> Result<AuthoritySnapshot, LogError> {
+        let source_revision = match published_revision {
+            Some(revision) => revision,
+            None => c.prepare_cached(Self::SOURCE_REVISION_SQL)?.query_row(
                 params![
                     b"MeshPartEventsV1".as_slice(),
                     channel.as_bytes().as_slice(),
                     source_job.as_slice()
                 ],
                 |r| r.get(0),
-            )?;
-            crate::node::channel::graph::require_source_on(c, channel, source_job, revision)?;
-            let bytes: Option<Vec<u8>> = c
-                .prepare_cached(
-                    "SELECT state FROM channel_authority_current WHERE job=?1 AND channel=?2",
-                )?
-                .query_row(
-                    params![job.as_slice(), channel.as_bytes().as_slice()],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            Ok((revision, bytes, companion(c)?))
-        })?;
-        let mut authority: AccountAuthority = bytes
-            .as_deref()
-            .map(decode)
-            .transpose()?
-            .unwrap_or_default();
-        authority.history = Some(Arc::new(Self {
-            profile,
-            job,
-            channel,
-            source_revision,
-            source_job,
-            append_only_network: false,
-            _query_lease: None,
-        }));
-        Ok((authority, source_revision, row))
+            )?,
+        };
+        crate::node::channel::graph::require_source_on(c, channel, source_job, source_revision)?;
+        let bytes: Option<Vec<u8>> = c
+            .prepare_cached(
+                "SELECT state FROM channel_authority_current WHERE job=?1 AND channel=?2",
+            )?
+            .query_row(
+                params![job.as_slice(), channel.as_bytes().as_slice()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(AuthoritySnapshot {
+            bytes,
+            history: Self {
+                profile,
+                job,
+                channel,
+                source_revision,
+                source_job,
+                append_only_network: false,
+                _query_lease: None,
+            },
+        })
     }
     fn guard_on(&self, c: &Connection) -> Result<(), LogError> {
         if self.append_only_network {
@@ -151,15 +193,48 @@ impl AuthorityHistory {
         )
     }
     #[track_caller]
+    fn read_current<T>(
+        &self,
+        read: impl FnOnce(&Connection) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        self.profile.database().read(|c| {
+            self.guard_on(c)?;
+            read(c)
+        })
+    }
+    // Reject a stale source before reading any fact. On a publication's
+    // last page the owner and published row are checked after the read.
+    // Only an unchanged MAIN on this leased connection can share the entry
+    // source check. No version or permission survives the guard.
+    #[track_caller]
+    fn read_member_page<T>(
+        &self,
+        publication: Option<PublicationCheck<'_>>,
+        read: impl FnOnce(&Connection) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        let Some(check) = publication else {
+            return self.read_current(read);
+        };
+        let database = self.profile.database();
+        database.read(|c| {
+            let before = database.committed_source_on(c)?;
+            self.guard_on(c)?;
+            let value = read(c)?;
+            check(&self.profile, c)?;
+            if before.is_none() || before != database.committed_source_on(c)? {
+                self.guard_on(c)?;
+            }
+            Ok(value)
+        })
+    }
+
+    #[track_caller]
     fn get<T: serde::de::DeserializeOwned>(
         &self,
         kind: i64,
         key: Vec<u8>,
     ) -> Result<Option<T>, LogError> {
-        self.profile.database().read(|c| {
-            self.guard_on(c)?;
-            self.get_on(c, kind, key)
-        })
+        self.read_current(|c| self.get_on(c, kind, key))
     }
     // The caller validates the source on this connection before reading any facts.
     fn get_on<T: serde::de::DeserializeOwned>(
@@ -169,14 +244,17 @@ impl AuthorityHistory {
         key: Vec<u8>,
     ) -> Result<Option<T>, LogError> {
         let bytes: Option<Vec<u8>> = c
-                .prepare_cached(
-                    "SELECT value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?4",
-                )?
-                .query_row(
-                    params![self.job.as_slice(), self.channel.as_bytes().as_slice(), kind, key],
-                    |r| r.get(0),
-                )
-                .optional()?;
+            .prepare_cached(GET_FACT_SQL)?
+            .query_row(
+                params![
+                    self.job.as_slice(),
+                    self.channel.as_bytes().as_slice(),
+                    kind,
+                    key
+                ],
+                |r| r.get(0),
+            )
+            .optional()?;
         bytes.as_deref().map(decode).transpose()
     }
     fn put_on<T: Serialize>(
@@ -199,6 +277,45 @@ impl AuthorityHistory {
             ],
         )? != 0)
     }
+    #[track_caller]
+    fn grant_page(
+        &self,
+        kind: i64,
+        account: &[u8; 32],
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> Result<GrantFactPage, LogError> {
+        self.read_current(|c| {
+            let scan = crate::eventlog::sync::network::scan_limit(limit)?;
+            let job = self.job.as_slice();
+            let channel = self.channel.as_bytes().as_slice();
+            let account = account.as_slice();
+            let mut query = c.prepare_cached(if after.is_some() {
+                MORE_GRANTS_SQL
+            } else {
+                FIRST_GRANTS_SQL
+            })?;
+            let mut rows = match after {
+                Some(key) => query.query(params![job, channel, kind, account, key, scan])?,
+                None => query.query(params![job, channel, kind, account, scan])?,
+            };
+            let mut grants = Vec::new();
+            let mut next = None;
+            while let Some(row) = rows.next()? {
+                let key: Vec<u8> = row.get(0)?;
+                let bytes: Vec<u8> = row.get(1)?;
+                grants.push((decode(&key)?, decode(&bytes)?));
+                if grants.len() == limit {
+                    // Only inspect existence, never decode or consume the next grant.
+                    if rows.next()?.is_some() {
+                        next = Some(key);
+                    }
+                    break;
+                }
+            }
+            Ok(GrantFactPage { grants, next })
+        })
+    }
     fn all_revocations_observed(
         &self,
         account: [u8; 32],
@@ -211,11 +328,26 @@ impl AuthorityHistory {
             graph,
             &key,
             |after| {
-                self.profile.database().read(|c| {
-                self.guard_on(c)?;
-                let row:Option<(Vec<u8>,Vec<u8>)>=c.query_row("SELECT key,value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=2 AND account=?3 AND key>COALESCE(?4,x'') ORDER BY key LIMIT 1",params![self.job.as_slice(),self.channel.as_bytes().as_slice(),account.as_slice(),after],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-                row.map(|(key,value)|Ok((key,decode::<EventId>(&value)?))).transpose()
-            })
+                // The graph charges and checkpoints one fact at a time. Preserve
+                // its empty initial cursor and release storage before descends.
+                self.read_current(|c| {
+                    let row: Option<(Vec<u8>, Vec<u8>)> = c
+                        .prepare_cached(MORE_GRANTS_SQL)?
+                        .query_row(
+                            params![
+                                self.job.as_slice(),
+                                self.channel.as_bytes().as_slice(),
+                                REVOKED,
+                                account.as_slice(),
+                                after.unwrap_or_default(),
+                                1
+                            ],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                        .optional()?;
+                    row.map(|(key, value)| Ok((key, decode::<EventId>(&value)?)))
+                        .transpose()
+                })
             },
             |removed| Ok(!graph.descends(event, removed)?),
         )?)
@@ -230,6 +362,7 @@ impl AccountAuthority {
     }
 }
 impl AccountAuthority {
+    #[track_caller]
     fn check_fact_source(&self) -> Result<(), LogError> {
         if let Some(history) = &self.history {
             history.profile.database().read(|c| history.guard_on(c))?;
@@ -237,15 +370,17 @@ impl AccountAuthority {
         Ok(())
     }
     pub(in crate::node) fn try_knows_authority(&self, event: EventId) -> Result<bool, LogError> {
-        self.check_fact_source()?;
-        Ok(self.valid_controls.contains(&event)
-            || self
-                .history
-                .as_ref()
-                .map(|h| h.get::<()>(CONTROL, event.as_bytes().to_vec()))
-                .transpose()?
-                .flatten()
-                .is_some())
+        if self.valid_controls.contains(&event) {
+            self.check_fact_source()?;
+            return Ok(true);
+        }
+        Ok(self
+            .history
+            .as_ref()
+            .map(|h| h.get::<()>(CONTROL, event.as_bytes().to_vec()))
+            .transpose()?
+            .flatten()
+            .is_some())
     }
     pub(super) fn known_control(&self, event: EventId) -> Result<bool, AuthorityError> {
         Ok(self.valid_controls.contains(&event)
@@ -438,6 +573,11 @@ impl AccountAuthority {
     }
 }
 
+struct GrantFactPage {
+    grants: Vec<(AccountGrantId, EventId)>,
+    next: Option<Vec<u8>>,
+}
+
 /// Bounded historical revocation page. The encoded grant key is a local cursor,
 /// never a wire identifier; its owner binds every read to the current source.
 pub(in crate::node) struct RevocationPage {
@@ -451,14 +591,16 @@ impl AccountAuthority {
         public: &PublicIdentity,
         proof: &Announce,
     ) -> Result<Option<[u8; 32]>, LogError> {
-        self.check_fact_source()?;
         if proof.public() != *public || !proof.valid_presence() {
+            self.check_fact_source()?;
             return Ok(None);
         }
         let Some(account) = proof.account_cert.as_ref().map(|c| c.account_ed25519_pub) else {
+            self.check_fact_source()?;
             return Ok(None);
         };
-        if self.registered_account(public, proof).is_some() {
+        if self.has_original(public, account) {
+            self.check_fact_source()?;
             return Ok(Some(account));
         }
         let original: Option<Announce> = self
@@ -473,25 +615,21 @@ impl AccountAuthority {
             .transpose()?
             .flatten();
         Ok(original
-            .filter(|p| {
-                p.public() == *public
-                    && p.account_cert
-                        .as_ref()
-                        .is_some_and(|c| c.account_ed25519_pub == account)
-            })
+            .filter(|p| Self::matches_original(p, public, account))
             .map(|_| account))
     }
     pub(in crate::node) fn has_revocation(&self, account: &[u8; 32]) -> Result<bool, LogError> {
-        self.check_fact_source()?;
         if self.revoked.keys().any(|id| &id.account_pub == account) {
+            self.check_fact_source()?;
             return Ok(true);
         }
         let Some(history) = &self.history else {
             return Ok(false);
         };
-        history.profile.database().read(|c| {
-            history.guard_on(c)?;
-            c.query_row("SELECT EXISTS(SELECT 1 FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=2 AND account=?3)",params![history.job.as_slice(),history.channel.as_bytes().as_slice(),account.as_slice()],|r|r.get(0)).map_err(Into::into)
+        history.read_current(|c| {
+            Ok(c.prepare_cached("SELECT EXISTS(SELECT 1 FROM channel_authority_facts
+                INDEXED BY channel_authority_account WHERE job=?1 AND channel=?2 AND kind=?3 AND account=?4)")?
+                .query_row(params![history.job.as_slice(),history.channel.as_bytes().as_slice(),REVOKED,account.as_slice()],|r|r.get(0))?)
         })
     }
     pub(in crate::node) fn revocation_page(
@@ -507,10 +645,15 @@ impl AccountAuthority {
         after: Option<&[u8]>,
         limit: usize,
     ) -> Result<RevocationPage, LogError> {
-        self.check_fact_source()?;
-        let limit = crate::eventlog::sync::network::scan_limit(limit.min(64))? - 1;
-        let Some(history) = &self.history else {
+        let limit = limit.min(64);
+        let GrantFactPage { grants, next } = if let Some(history) = &self.history {
+            history.grant_page(REVOKED, account, after, limit)?
+        } else {
+            if limit == 0 {
+                return Err(LogError::InvalidPageBudget);
+            }
             let mut selected = std::collections::BTreeMap::new();
+            let mut has_more = false;
             for (id, event) in &self.revoked {
                 if &id.account_pub != account {
                     continue;
@@ -520,26 +663,25 @@ impl AccountAuthority {
                     continue;
                 }
                 selected.insert(key, (*id, *event));
-                if selected.len() > limit as usize {
+                if selected.len() > limit {
+                    has_more = true;
                     selected.pop_last();
                 }
             }
-            let next = selected.last_key_value().map(|(key, _)| key.clone());
-            let grants: Vec<_> = selected.into_values().collect();
-            let events = grants.iter().map(|(_, event)| *event).collect();
-            return Ok(RevocationPage {
-                events,
-                grants,
+            let next = selected
+                .last_key_value()
+                .filter(|_| has_more)
+                .map(|(key, _)| key.clone());
+            GrantFactPage {
+                grants: selected.into_values().collect(),
                 next,
-            });
+            }
         };
-        history.profile.database().read(|c| {
-            history.guard_on(c)?;
-            let mut statement=c.prepare("SELECT key,value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=2 AND account=?3 AND (?4 IS NULL OR key>?4) ORDER BY key LIMIT ?5")?;
-            let mut rows=statement.query(params![history.job.as_slice(),history.channel.as_bytes().as_slice(),account.as_slice(),after,limit])?;
-            let mut events=Vec::new();let mut grants=Vec::new();let mut next=None;
-            while let Some(row)=rows.next()? {let key:Vec<u8>=row.get(0)?;let bytes:Vec<u8>=row.get(1)?;let event=decode(&bytes)?;grants.push((decode(&key)?,event));events.push(event);next=Some(key);}
-            Ok(RevocationPage{events,grants,next})
+        let events = grants.iter().map(|(_, event)| *event).collect();
+        Ok(RevocationPage {
+            events,
+            grants,
+            next,
         })
     }
 }
@@ -575,8 +717,21 @@ impl AccountAuthority {
         members: impl Iterator<Item = &'a LegacyAccountMember>,
         enabled: bool,
     ) -> Result<(), LogError> {
+        self.prepare_legacy_members_checked(members, enabled, None)
+    }
+
+    pub(in crate::node) fn prepare_legacy_members_checked<'a>(
+        &mut self,
+        members: impl Iterator<Item = &'a LegacyAccountMember>,
+        enabled: bool,
+        publication: Option<PublicationCheck<'_>>,
+    ) -> Result<(), LogError> {
         let Some(history) = &self.history else {
-            return Ok(());
+            return if publication.is_some() {
+                Err(LogError::StaleCursor)
+            } else {
+                Ok(())
+            };
         };
         let mut keys: HashSet<_> = members.map(lifetime_key).collect();
         keys.extend(
@@ -590,10 +745,39 @@ impl AccountAuthority {
         self.legacy_revoked.clear();
         // Grants and lifetimes have different cardinalities. Advance both
         // independently under one source check per page, even for empty cohorts.
+        const PAGE: usize = 8;
         let mut grants = self.initial_legacy.keys();
-        let mut read_revocations = |c: &Connection| -> Result<bool, LogError> {
-            history.guard_on(c)?;
-            for id in grants.by_ref().take(8) {
+        // A publication with no members still needs a final checked read.
+        let pages = grants
+            .len()
+            .max(keys.len())
+            .div_ceil(PAGE)
+            .max(usize::from(publication.is_some()));
+        let mut read_revocations = |c: &Connection| -> Result<(), LogError> {
+            let mut page = grants.by_ref().take(PAGE);
+            if page.len() >= 4 {
+                let mut query = c.prepare_cached(REVOKED_BATCH_SQL)?;
+                while page.len() >= 4 {
+                    let ids: [_; 4] =
+                        std::array::from_fn(|_| page.next().expect("four remaining grants"));
+                    let mut rows = query.query(params![
+                        history.job.as_slice(),
+                        history.channel.as_bytes().as_slice(),
+                        REVOKED,
+                        encode(ids[0])?,
+                        encode(ids[1])?,
+                        encode(ids[2])?,
+                        encode(ids[3])?,
+                    ])?;
+                    while let Some(row) = rows.next()? {
+                        let slot = usize::from(row.get::<_, u8>(0)?);
+                        // A malformed revocation must still fail the entire read.
+                        let _: EventId = decode(&row.get::<_, Vec<u8>>(1)?)?;
+                        self.legacy_revoked.insert(*ids[slot]);
+                    }
+                }
+            }
+            for id in page {
                 if history
                     .get_on::<EventId>(c, REVOKED, encode(id)?)?
                     .is_some()
@@ -601,19 +785,20 @@ impl AccountAuthority {
                     self.legacy_revoked.insert(*id);
                 }
             }
-            Ok(grants.len() != 0)
+            Ok(())
         };
-        let mut more_grants = !self.initial_legacy.is_empty();
         // Bound the connection hold and recheck the source between pages.
         // Explicit slots preserve the identity of sparse facts in any row order.
         let mut remaining = keys.into_iter();
-        while remaining.len() > 1 {
-            let page: Vec<_> = remaining.by_ref().take(8).collect();
-            let encoded = page.iter().map(encode).collect::<Result<Vec<_>, _>>()?;
-            let facts = history.profile.database().read(|c| {
-                more_grants = read_revocations(c)?;
-                let mut query = c.prepare_cached(
-                    "WITH requested(slot,lifetime) AS (VALUES
+        for index in 0..pages {
+            let check = publication.filter(|_| index + 1 == pages);
+            if remaining.len() > 1 {
+                let page: Vec<_> = remaining.by_ref().take(PAGE).collect();
+                let encoded = page.iter().map(encode).collect::<Result<Vec<_>, _>>()?;
+                let facts = history.read_member_page(check, |c| {
+                    read_revocations(c)?;
+                    let mut query = c.prepare_cached(
+                        "WITH requested(slot,lifetime) AS (VALUES
                        (0,?5),(1,?6),(2,?7),(3,?8),(4,?9),(5,?10),(6,?11),(7,?12))
                      SELECT slot,
                        (SELECT value FROM channel_authority_facts
@@ -621,71 +806,70 @@ impl AccountAuthority {
                        CASE WHEN ?4 THEN EXISTS(SELECT 1 FROM channel_legacy_candidates
                         WHERE job=?13 AND channel=?2 AND lifetime=r.lifetime) ELSE 0 END
                      FROM requested r WHERE lifetime IS NOT NULL",
-                )?;
-                let mut rows = query.query(params![
-                    history.job.as_slice(),
-                    history.channel.as_bytes().as_slice(),
-                    LEGACY_SEEN,
-                    enabled,
-                    encoded.first(),
-                    encoded.get(1),
-                    encoded.get(2),
-                    encoded.get(3),
-                    encoded.get(4),
-                    encoded.get(5),
-                    encoded.get(6),
-                    encoded.get(7),
-                    history.source_job.as_slice()
-                ])?;
-                let mut result = Vec::with_capacity(page.len());
-                while let Some(row) = rows.next()? {
-                    let slot = usize::from(row.get::<_, u8>(0)?);
-                    let value: Option<Vec<u8>> = row.get(1)?;
-                    result.push((page[slot], value, row.get::<_, bool>(2)?));
+                    )?;
+                    let mut rows = query.query(params![
+                        history.job.as_slice(),
+                        history.channel.as_bytes().as_slice(),
+                        LEGACY_SEEN,
+                        enabled,
+                        encoded.first(),
+                        encoded.get(1),
+                        encoded.get(2),
+                        encoded.get(3),
+                        encoded.get(4),
+                        encoded.get(5),
+                        encoded.get(6),
+                        encoded.get(7),
+                        history.source_job.as_slice()
+                    ])?;
+                    let mut result = Vec::with_capacity(page.len());
+                    while let Some(row) = rows.next()? {
+                        let slot = usize::from(row.get::<_, u8>(0)?);
+                        let value: Option<Vec<u8>> = row.get(1)?;
+                        result.push((page[slot], value, row.get::<_, bool>(2)?));
+                    }
+                    Ok(result)
+                })?;
+                for (key, value, candidate) in facts {
+                    if let Some(bytes) = value {
+                        self.legacy_seen.insert(key, decode(&bytes)?);
+                    }
+                    if candidate {
+                        self.legacy_candidate_lifetimes.insert(key);
+                    }
                 }
-                Ok(result)
-            })?;
-            for (key, value, candidate) in facts {
-                if let Some(bytes) = value {
-                    self.legacy_seen.insert(key, decode(&bytes)?);
+            } else if let Some(key) = remaining.next() {
+                // A single lifetime needs neither page allocation nor padded slots.
+                let (seen, candidate) = history.read_member_page(check, |c| {
+                    read_revocations(c)?;
+                    let mut query = c.prepare_cached(
+                        "SELECT (SELECT value FROM channel_authority_facts
+                               WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?4),
+                            CASE WHEN ?5 THEN EXISTS(SELECT 1 FROM channel_legacy_candidates
+                               WHERE job=?6 AND channel=?2 AND lifetime=?4) ELSE 0 END",
+                    )?;
+                    let (value, candidate): (Option<Vec<u8>>, bool) = query.query_row(
+                        params![
+                            history.job.as_slice(),
+                            history.channel.as_bytes().as_slice(),
+                            LEGACY_SEEN,
+                            encode(&key)?,
+                            enabled,
+                            history.source_job.as_slice()
+                        ],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )?;
+                    Ok((value.as_deref().map(decode).transpose()?, candidate))
+                })?;
+                if let Some(event) = seen {
+                    self.legacy_seen.insert(key, event);
                 }
                 if candidate {
                     self.legacy_candidate_lifetimes.insert(key);
                 }
+            } else {
+                history.read_member_page(check, &mut read_revocations)?;
             }
-        }
-        // A single lifetime needs neither page allocation nor padded slots.
-        if let Some(key) = remaining.next() {
-            let (seen, candidate) = history.profile.database().read(|c| {
-                more_grants = read_revocations(c)?;
-                let mut query = c.prepare_cached(
-                    "SELECT (SELECT value FROM channel_authority_facts
-                               WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?4),
-                            CASE WHEN ?5 THEN EXISTS(SELECT 1 FROM channel_legacy_candidates
-                               WHERE job=?6 AND channel=?2 AND lifetime=?4) ELSE 0 END",
-                )?;
-                let (value, candidate): (Option<Vec<u8>>, bool) = query.query_row(
-                    params![
-                        history.job.as_slice(),
-                        history.channel.as_bytes().as_slice(),
-                        LEGACY_SEEN,
-                        encode(&key)?,
-                        enabled,
-                        history.source_job.as_slice()
-                    ],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-                Ok((value.as_deref().map(decode).transpose()?, candidate))
-            })?;
-            if let Some(event) = seen {
-                self.legacy_seen.insert(key, event);
-            }
-            if candidate {
-                self.legacy_candidate_lifetimes.insert(key);
-            }
-        }
-        while more_grants {
-            more_grants = history.profile.database().read(&mut read_revocations)?;
         }
         Ok(())
     }
@@ -764,8 +948,8 @@ impl AccountAuthority {
         &self,
         id: AccountGrantId,
     ) -> Result<Option<EventId>, LogError> {
-        self.check_fact_source()?;
         if let Some(origin) = self.origins.get(&id) {
+            self.check_fact_source()?;
             return Ok(Some(*origin));
         }
         self.history
@@ -789,24 +973,19 @@ impl AccountAuthority {
         let Some(history) = &self.history else {
             return Ok(false);
         };
-        let mut after: Option<Vec<u8>> = None;
+        let mut after = None;
         loop {
-            let page:Vec<(Vec<u8>,AccountGrantId,EventId)>=history.profile.database().read(|c| {
-                history.guard_on(c)?;
-                let mut statement=c.prepare("SELECT key,value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND account=?4 AND (?5 IS NULL OR key>?5) ORDER BY key LIMIT 64")?;
-                let mut rows=statement.query(params![history.job.as_slice(),history.channel.as_bytes().as_slice(),ORIGIN,account.as_slice(),after])?;
-                let mut result=Vec::new();
-                while let Some(row)=rows.next()? {let key:Vec<u8>=row.get(0)?;let bytes:Vec<u8>=row.get(1)?;result.push((key.clone(),decode(&key)?,decode(&bytes)?));}
-                Ok(result)
-            })?;
-            if page.is_empty() {
-                return Ok(false);
+            let page = history.grant_page(ORIGIN, &account, after.as_deref(), 64)?;
+            if page
+                .grants
+                .into_iter()
+                .any(|(id, event)| matches(id, event))
+            {
+                return Ok(true);
             }
-            for (key, id, event) in page {
-                if matches(id, event) {
-                    return Ok(true);
-                }
-                after = Some(key);
+            after = page.next;
+            if after.is_none() {
+                return Ok(false);
             }
         }
     }
@@ -816,6 +995,16 @@ impl AccountAuthority {
         proof: &Announce,
     ) -> Result<Option<(AccountGrant, LegacyAccountMember, EventId)>, LogError> {
         self.check_fact_source()?;
+        self.retired_source_for_current(public, proof)
+    }
+    fn retired_source_for_current(
+        &self,
+        public: &PublicIdentity,
+        proof: &Announce,
+    ) -> Result<Option<(AccountGrant, LegacyAccountMember, EventId)>, LogError> {
+        if self.initial_legacy.is_empty() {
+            return Ok(None);
+        }
         let Some(value) = self.legacy_retired_source(public, proof) else {
             return Ok(None);
         };
@@ -833,6 +1022,20 @@ impl AccountAuthority {
         proof: &Announce,
     ) -> Result<Option<EventId>, LogError> {
         self.check_fact_source()?;
+        Ok(self
+            .omitted_departure_for_current(public, proof)?
+            .map(|(event, _)| event))
+    }
+    // A valid omission may still have a genesis origin. Remember that distinction
+    // during the existing scan so closing the cohort never scans it twice.
+    fn omitted_departure_for_current(
+        &self,
+        public: &PublicIdentity,
+        proof: &Announce,
+    ) -> Result<Option<(EventId, bool)>, LogError> {
+        if self.legacy_omitted.is_empty() {
+            return Ok(None);
+        }
         let Some(event) = self.omitted_legacy_departure(public, proof) else {
             return Ok(None);
         };
@@ -843,10 +1046,14 @@ impl AccountAuthority {
         else {
             return Ok(None);
         };
-        if self.historical_origin_matches(account, |_, origin| Some(origin) != self.genesis)? {
+        let mut has_origin = false;
+        if self.historical_origin_matches(account, |_, origin| {
+            has_origin = true;
+            Some(origin) != self.genesis
+        })? {
             return Ok(None);
         }
-        Ok(Some(event))
+        Ok(Some((event, has_origin)))
     }
     /// The immutable initial signed cohort bounds this selected terminal basis;
     /// repeated later grant history is tested through indexed origin facts.
@@ -857,9 +1064,12 @@ impl AccountAuthority {
     ) -> Result<Vec<EventId>, LogError> {
         self.check_fact_source()?;
         let retired = self
-            .try_legacy_retired_source(public, proof)?
+            .retired_source_for_current(public, proof)?
             .and_then(|(grant, _, _)| grant.id());
-        let omitted = self.try_omitted_legacy_departure(public, proof)?;
+        let omitted = self.omitted_departure_for_current(public, proof)?;
+        if retired.is_none() && omitted.is_none() {
+            return Ok(Vec::new());
+        }
         let account = proof
             .account_cert
             .as_ref()
@@ -879,13 +1089,10 @@ impl AccountAuthority {
                 );
             }
         }
-        let has_origin = if let Some(account) = account {
-            self.historical_origin_matches(account, |_, _| true)?
-        } else {
-            false
-        };
-        if !events.is_empty() || !has_origin {
-            events.extend(omitted);
+        if let Some((event, has_origin)) = omitted
+            && (!events.is_empty() || !has_origin)
+        {
+            events.push(event);
         }
         if !events.is_empty() {
             events.extend(self.genesis);
@@ -976,6 +1183,383 @@ mod tests {
     }
 
     #[test]
+    fn authority_probes_validate_once_and_reject_stale_memory_and_indexed_answers() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let dir = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let proof = Announce::new_with_account(&device, &account, "member", 1);
+        let (profile, job, channel) = indexed_profile(&dir, &device, &account);
+        let mut authority = AuthorityHistory::load(profile.clone(), job, channel).unwrap();
+        let id = AccountGrantId {
+            account_pub: proof.account_cert.as_ref().unwrap().account_ed25519_pub,
+            incarnation: [1; 16],
+        };
+        let event = EventId::new([2; 32]);
+        let source_runs = || {
+            profile
+                .database()
+                .read(|c| {
+                    Ok(
+                        c.prepare_cached(crate::node::channel::graph::REQUIRE_SOURCE_SQL)?
+                            .reset_status(rusqlite::StatementStatus::Run),
+                    )
+                })
+                .unwrap()
+        };
+        let probe = |authority: &AccountAuthority, hit: bool| {
+            let _ = source_runs();
+            let before = READ_GUARDS.get();
+            assert_eq!(authority.try_knows_authority(event).unwrap(), hit);
+            assert_eq!(authority.has_revocation(&id.account_pub).unwrap(), hit);
+            assert_eq!(
+                authority.try_grant_origin(id).unwrap(),
+                hit.then_some(event)
+            );
+            assert_eq!(
+                authority
+                    .try_registered_account(&device.public(), &proof)
+                    .unwrap(),
+                hit.then_some(id.account_pub)
+            );
+            assert!(
+                authority
+                    .try_legacy_closing_basis(&device.public(), &proof)
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(READ_GUARDS.get() - before, 5);
+            assert_eq!(source_runs(), 5);
+        };
+        probe(&authority, false);
+        profile
+            .database()
+            .transaction(|c| {
+                let history = authority.history.as_ref().unwrap();
+                history.put_on(c, CONTROL, event.as_bytes().to_vec(), None, &())?;
+                for kind in [ORIGIN, REVOKED] {
+                    history.put_on(c, kind, encode(&id)?, Some(id.account_pub), &event)?;
+                }
+                let key = (proof.ed25519_pub, proof.x25519_pub, id.account_pub);
+                history.put_on(c, ORIGINAL, encode(&key)?, Some(id.account_pub), &proof)?;
+                Ok(())
+            })
+            .unwrap();
+        probe(&authority, true);
+        authority.valid_controls.insert(event);
+        authority.revoked.insert(id, event);
+        authority.origins.insert(id, event);
+        authority.originals.push(proof.clone());
+        probe(&authority, true);
+
+        Arc::get_mut(authority.history.as_mut().unwrap())
+            .unwrap()
+            .source_revision += 1;
+        let other = DeviceIdentity::generate().public();
+        let mut indexed_only = authority.clone();
+        indexed_only.valid_controls.clear();
+        indexed_only.revoked.clear();
+        indexed_only.origins.clear();
+        indexed_only.originals.clear();
+        for authority in [&authority, &indexed_only] {
+            assert!(matches!(
+                authority.try_knows_authority(event),
+                Err(LogError::StaleCursor)
+            ));
+            assert!(matches!(
+                authority.has_revocation(&id.account_pub),
+                Err(LogError::StaleCursor)
+            ));
+            assert!(matches!(
+                authority.try_grant_origin(id),
+                Err(LogError::StaleCursor)
+            ));
+            for public in [device.public(), other.clone()] {
+                assert!(matches!(
+                    authority.try_registered_account(&public, &proof),
+                    Err(LogError::StaleCursor)
+                ));
+                assert!(matches!(
+                    authority.try_legacy_closing_basis(&public, &proof),
+                    Err(LogError::StaleCursor)
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn omitted_departure_distinguishes_absent_genesis_and_later_origins_in_one_pass() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let dir = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let proof = Announce::new_with_account(&device, &account, "member", 1);
+        let (profile, job, channel) = indexed_profile(&dir, &device, &account);
+        let mut authority = AuthorityHistory::load(profile.clone(), job, channel).unwrap();
+        let member = LegacyAccountMember {
+            public: device.public(),
+            membership_event: EventId::new([1; 32]),
+            acceptance_event: None,
+        };
+        let genesis = EventId::new([2; 32]);
+        let departure = EventId::new([3; 32]);
+        authority.genesis = Some(genesis);
+        authority
+            .legacy_seen
+            .insert(lifetime_key(&member), departure);
+        authority.legacy_omitted.push(member);
+        let closing = || {
+            let before = READ_GUARDS.get();
+            let result = authority
+                .try_legacy_closing_basis(&device.public(), &proof)
+                .unwrap();
+            assert_eq!(READ_GUARDS.get() - before, 2);
+            result
+        };
+        let add_origin = |index, event: EventId| {
+            let id = AccountGrantId {
+                account_pub: proof.account_cert.as_ref().unwrap().account_ed25519_pub,
+                incarnation: [index; 16],
+            };
+            profile
+                .database()
+                .transaction(|c| {
+                    authority.history.as_ref().unwrap().put_on(
+                        c,
+                        ORIGIN,
+                        encode(&id)?,
+                        Some(id.account_pub),
+                        &event,
+                    )
+                })
+                .unwrap();
+        };
+        assert_eq!(closing(), [genesis, departure]);
+        add_origin(1, genesis);
+        assert!(closing().is_empty());
+        assert_eq!(
+            authority
+                .try_omitted_legacy_departure(&device.public(), &proof)
+                .unwrap(),
+            Some(departure)
+        );
+        add_origin(2, EventId::new([4; 32]));
+        assert!(closing().is_empty());
+        assert_eq!(
+            authority
+                .try_omitted_legacy_departure(&device.public(), &proof)
+                .unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn authority_fact_pages_finish_on_the_last_grant_without_revisiting_the_prefix() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let dir = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let (profile, job, channel) = indexed_profile(&dir, &device, &Account::generate());
+        let indexed = AuthorityHistory::load(profile.clone(), job, channel).unwrap();
+        let mut memory = AccountAuthority::default();
+        let account = [8; 32];
+        let grants: Vec<_> = (0u16..512)
+            .map(|i| {
+                let mut incarnation = [0; 16];
+                incarnation[..2].copy_from_slice(&i.to_be_bytes());
+                let id = AccountGrantId {
+                    account_pub: account,
+                    incarnation,
+                };
+                let mut bytes = [0; 32];
+                bytes[..2].copy_from_slice(&i.to_be_bytes());
+                (id, EventId::new(bytes))
+            })
+            .collect();
+        profile
+            .database()
+            .transaction(|c| {
+                let history = indexed.history.as_ref().unwrap();
+                for &(id, event) in &grants {
+                    memory.revoked.insert(id, event);
+                    // These keys precede the requested account in the primary key.
+                    let other = AccountGrantId {
+                        account_pub: [7; 32],
+                        ..id
+                    };
+                    history.put_on(c, REVOKED, encode(&other)?, Some(other.account_pub), &event)?;
+                    for kind in [ORIGIN, REVOKED] {
+                        history.put_on(c, kind, encode(&id)?, Some(account), &event)?;
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+
+        for authority in [&memory, &indexed] {
+            assert!(matches!(
+                authority.revocation_page_with_limit(&account, None, 0),
+                Err(LogError::InvalidPageBudget)
+            ));
+            assert!(
+                authority
+                    .revocation_page(&[9; 32], None)
+                    .unwrap()
+                    .next
+                    .is_none()
+            );
+            let mut cursor = None;
+            let before = READ_GUARDS.get();
+            for (i, chunk) in grants.chunks(64).enumerate() {
+                let page = authority
+                    .revocation_page_with_limit(&account, cursor.as_deref(), usize::MAX)
+                    .unwrap();
+                assert_eq!(page.grants, chunk);
+                assert!(
+                    page.events
+                        .iter()
+                        .copied()
+                        .eq(chunk.iter().map(|pair| pair.1))
+                );
+                assert_eq!(page.next.is_some(), (i + 1) * 64 < grants.len());
+                cursor = page.next;
+            }
+            assert_eq!(
+                READ_GUARDS.get() - before,
+                if authority.history.is_some() { 8 } else { 0 }
+            );
+            let key = encode(&grants[508].0).unwrap();
+            let tail = authority
+                .revocation_page_with_limit(&account, Some(&key), 4)
+                .unwrap();
+            assert_eq!(tail.grants, &grants[509..]);
+            assert!(tail.next.is_none());
+        }
+        let before = READ_GUARDS.get();
+        assert!(
+            !indexed
+                .historical_origin_matches(account, |_, _| false)
+                .unwrap()
+        );
+        assert_eq!(READ_GUARDS.get() - before, 8);
+
+        let measure = |sql: &str| {
+            use rusqlite::StatementStatus;
+            profile
+                .database()
+                .read(|c| {
+                    let query = c.prepare_cached(sql)?;
+                    assert_eq!(query.reset_status(StatementStatus::Sort), 0);
+                    Ok(query.reset_status(StatementStatus::VmStep))
+                })
+                .unwrap()
+        };
+        for (sql, after) in [
+            (FIRST_GRANTS_SQL, None),
+            (MORE_GRANTS_SQL, Some(encode(&grants[509].0).unwrap())),
+        ] {
+            let _ = measure(sql);
+            let page = indexed
+                .revocation_page_with_limit(&account, after.as_deref(), 1)
+                .unwrap();
+            assert_eq!(page.grants, [grants[if after.is_some() { 510 } else { 0 }]]);
+            let steps = measure(sql);
+            assert!((1..150).contains(&steps), "one grant took {steps} VM steps");
+        }
+        let mut stale = indexed.clone();
+        Arc::make_mut(stale.history.as_mut().unwrap()).source_revision += 1;
+        let cursor = encode(&grants[62].0).unwrap();
+        for limit in [0, 64] {
+            assert!(matches!(
+                stale.revocation_page_with_limit(&account, Some(&cursor), limit),
+                Err(LogError::StaleCursor)
+            ));
+        }
+        // The lookahead must not decode the first row of a future page.
+        profile
+            .database()
+            .transaction(|c| {
+                c.execute(
+                    "UPDATE channel_authority_facts SET value=x'FF' WHERE kind=?1 AND key=?2",
+                    params![REVOKED, encode(&grants[64].0)?],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let first = indexed.revocation_page(&account, None).unwrap();
+        assert_eq!(first.grants, &grants[..64]);
+        assert!(matches!(
+            indexed.revocation_page(&account, first.next.as_deref()),
+            Err(LogError::CorruptFile(_))
+        ));
+    }
+
+    #[test]
+    fn legacy_member_final_page_rejects_old_and_changed_sources() {
+        use rusqlite::StatementStatus;
+        let dir = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let (profile, job, channel) = indexed_profile(&dir, &device, &Account::generate());
+        let authority = AuthorityHistory::load(profile.clone(), job, channel).unwrap();
+        let history = authority.history.as_ref().unwrap();
+        let check = |_: &ProfileStorage, _: &Connection| Ok(());
+        let mut stale = history.as_ref().clone();
+        stale.source_revision += 1;
+        assert!(matches!(
+            stale.read_member_page::<()>(Some(&check), |_| panic!("read a stale page")),
+            Err(LogError::StaleCursor)
+        ));
+
+        // A transaction has no committed-source stamp. It must still do the
+        // terminal SQL check even when the source did not change.
+        let source_runs = || {
+            profile
+                .database()
+                .read(|c| {
+                    Ok(
+                        c.prepare_cached(crate::node::channel::graph::REQUIRE_SOURCE_SQL)?
+                            .reset_status(StatementStatus::Run),
+                    )
+                })
+                .unwrap()
+        };
+        let _ = source_runs();
+        profile
+            .database()
+            .read(|c| {
+                c.execute_batch("BEGIN")?;
+                Ok(())
+            })
+            .unwrap();
+        let result = history.read_member_page(Some(&check), |_| Ok(()));
+        profile
+            .database()
+            .read(|c| {
+                c.execute_batch("ROLLBACK")?;
+                Ok(())
+            })
+            .unwrap();
+        result.unwrap();
+        assert_eq!(source_runs(), 2);
+
+        // Inject a MAIN mutation inside this disposable fixture. The check at
+        // entry alone cannot authorize the old result after this change.
+        assert!(matches!(
+            history.read_member_page(Some(&check), |c| {
+                assert_eq!(
+                    c.execute(
+                        "DELETE FROM event_order_current WHERE job=?1",
+                        [job.as_slice()]
+                    )?,
+                    1
+                );
+                Ok(())
+            }),
+            Err(LogError::StaleCursor)
+        ));
+        assert_eq!(source_runs(), 2);
+    }
+
+    #[test]
     fn legacy_member_pages_preserve_sparse_facts_and_source_guards() {
         let dir = tempfile::tempdir().unwrap();
         let device = DeviceIdentity::generate();
@@ -1000,6 +1584,37 @@ mod tests {
             history.get::<EventId>(LEGACY_SEEN, key.clone()).unwrap(),
             None
         );
+        // Check at the end of the actual final page, even when there are
+        // no facts, a scalar tail, or more grants than member lifetimes.
+        let check_pages = |authority: &mut AccountAuthority, count: usize, pages: usize| {
+            let before = READ_GUARDS.get();
+            let checked = std::cell::Cell::new(0);
+            authority
+                .prepare_legacy_members_checked(
+                    members[..count].iter(),
+                    true,
+                    Some(&|owner, _| {
+                        assert!(std::ptr::eq(owner.database(), profile.database()));
+                        assert_eq!(READ_GUARDS.get() - before, pages);
+                        checked.set(checked.get() + 1);
+                        Ok(())
+                    }),
+                )
+                .unwrap();
+            assert_eq!(checked.get(), 1);
+            assert_eq!(READ_GUARDS.get() - before, pages);
+        };
+        for count in [0_usize, 1, 2, 8, 9, 16, 17] {
+            check_pages(&mut authority, count, count.div_ceil(8).max(1));
+        }
+        assert!(matches!(
+            authority.prepare_legacy_members_checked(
+                members.iter(),
+                true,
+                Some(&|_, _| Err(LogError::StaleCursor))
+            ),
+            Err(LogError::StaleCursor)
+        ));
         let mut seen = HashMap::new();
         let mut candidates = HashSet::new();
         profile
@@ -1044,6 +1659,23 @@ mod tests {
             Some(EventId::new([0; 32]))
         );
         let original = Announce::new_with_account(&device, &Account::generate(), "legacy", 1);
+        let take_revocation_runs = || {
+            use rusqlite::StatementStatus;
+            profile
+                .database()
+                .read(|c| {
+                    let batch = c.prepare_cached(REVOKED_BATCH_SQL)?;
+                    assert_eq!(batch.reset_status(StatementStatus::FullscanStep), 0);
+                    assert_eq!(batch.reset_status(StatementStatus::Sort), 0);
+                    Ok((
+                        batch.reset_status(StatementStatus::Run),
+                        c.prepare_cached(GET_FACT_SQL)?
+                            .reset_status(StatementStatus::Run),
+                    ))
+                })
+                .unwrap()
+        };
+        let _ = take_revocation_runs();
         let mut revoked = HashSet::new();
         for i in 0..17 {
             let grant = AccountGrant {
@@ -1077,13 +1709,15 @@ mod tests {
                     .unwrap();
                 revoked.insert(id);
             }
-            if matches!(i, 0 | 7 | 8 | 16) {
+            if matches!(i, 0 | 1 | 3 | 7 | 8 | 16) {
                 let before = READ_GUARDS.get();
                 authority
                     .prepare_legacy_members(std::iter::empty(), true)
                     .unwrap();
                 assert_eq!(authority.legacy_revoked, revoked);
                 assert_eq!(READ_GUARDS.get() - before, usize::from(i) / 8 + 1);
+                let count = i32::from(i) + 1;
+                assert_eq!(take_revocation_runs(), (count / 4, count % 4));
             }
         }
         for cohort in authority.initial_legacy.values_mut() {
@@ -1095,7 +1729,18 @@ mod tests {
             .unwrap();
         assert_eq!(READ_GUARDS.get() - before, 3);
         assert_eq!(authority.legacy_revoked, revoked);
-        let id = *revoked.iter().next().unwrap();
+        assert_eq!(take_revocation_runs(), (4, 1));
+        check_pages(&mut authority, 0, 3);
+        check_pages(&mut authority, 1, 3);
+        assert_eq!(authority.legacy_revoked, revoked);
+        // Corrupt a batched value regardless of the map's iteration order.
+        let id = authority
+            .initial_legacy
+            .keys()
+            .take(16)
+            .copied()
+            .find(|id| revoked.contains(id))
+            .unwrap();
         profile.database().transaction(|c| {
             c.execute("UPDATE channel_authority_facts SET value=?1 WHERE job=?2 AND channel=?3 AND kind=?4 AND key=?5", params![vec![1u8], job.as_slice(),channel.as_bytes().as_slice(),REVOKED,encode(&id)?])?;
             Ok(())

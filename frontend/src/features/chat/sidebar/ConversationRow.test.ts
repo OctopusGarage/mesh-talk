@@ -3,6 +3,7 @@ import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { chat } from "@/lib/api/chat";
+import * as nativeWindow from "@/lib/nativeWindowVisibility";
 import { startConcealment } from "@/store/messageConcealment";
 import type { HistoryItem } from "@/lib/types";
 import { usePresence } from "@/store/presence";
@@ -43,6 +44,7 @@ beforeEach(async () => {
     active: null,
     unread: { [key]: 2 },
     messages: {},
+    historyRequests: {},
   });
   host = document.createElement("div");
   document.body.append(host);
@@ -314,7 +316,11 @@ function lastMessage(text: string): HistoryItem {
     sticker: null,
   };
 }
-async function renderContact(neverChatted = false, concealed = false) {
+async function renderContact(
+  neverChatted = false,
+  concealed = false,
+  accounts = ["bob"],
+) {
   useAuth.setState({
     user: { id: "owner", username: "alice", display_name: "Alice" },
   });
@@ -324,21 +330,27 @@ async function renderContact(neverChatted = false, concealed = false) {
   usePresence.setState({
     map: { bob: { online: false, last_seen_secs: 600 } },
   });
+  await renderContactRows(accounts, neverChatted);
+  return host.querySelector('[data-testid="conversation-row-bob"]')!;
+}
+async function renderContactRows(accounts: string[], neverChatted = false) {
   await act(async () =>
     root.render(
-      createElement(ConversationRow, {
-        conv: { kind: "account", id: "bob", name: "Bob" },
-        subtitle: "2 devices",
-        neverChatted,
-        pinned: false,
-        onTogglePin: () => {},
-        onRename: () => {},
-        listPosition: 1,
-        listSize: 1,
-      }),
+      accounts.map((id, index) =>
+        createElement(ConversationRow, {
+          key: id,
+          conv: { kind: "account", id, name: id === "bob" ? "Bob" : id },
+          subtitle: "2 devices",
+          neverChatted,
+          pinned: false,
+          onTogglePin: () => {},
+          onRename: () => {},
+          listPosition: index + 1,
+          listSize: accounts.length,
+        }),
+      ),
     ),
   );
-  return host.querySelector('[data-testid="conversation-row-bob"]')!;
 }
 it("hydrates only the last message for an unopened offline contact without opening or marking it read", async () => {
   const read = vi
@@ -362,6 +374,99 @@ it("hydrates only the last message for an unopened offline contact without openi
   expect(row.textContent).toContain("See you tomorrow");
   expect(read).toHaveBeenCalledTimes(1);
 });
+it("parks hidden contact previews and resumes only the latest mounted demand", async () => {
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("hidden");
+  const read = vi
+    .spyOn(chat, "ownerHistory")
+    .mockResolvedValue([lastMessage("latest")]);
+  const row = await renderContact(false, false, ["bob", "removed"]);
+  await act(async () => {
+    useChat.setState({ historyRequests: { "account:bob": 1 } });
+    window.dispatchEvent(new Event("focus"));
+  });
+  await renderContactRows(["bob"]);
+  expect(read).not.toHaveBeenCalled();
+  await act(async () => {
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledWith("owner", "bob", 1);
+  expect(row.textContent).toContain("latest");
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("releases the activation listener when the last hidden row leaves", async () => {
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("hidden");
+  const stop = vi.fn();
+  const subscribe = vi
+    .spyOn(nativeWindow, "subscribeNativeWindowMinimized")
+    .mockReturnValue(stop);
+  const read = vi.spyOn(chat, "ownerHistory").mockResolvedValue([]);
+  await renderContact(false, false, ["bob", "second"]);
+  expect(subscribe).toHaveBeenCalledTimes(1);
+  await renderContactRows(["second"]);
+  expect(stop).not.toHaveBeenCalled();
+  await renderContactRows([]);
+  expect(stop).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("holds the two preview slots until settlement and parks the queue on minimize", async () => {
+  const minimized = vi
+    .spyOn(nativeWindow, "isNativeWindowMinimized")
+    .mockReturnValue(false);
+  const observers = new Set<() => void>();
+  vi.spyOn(nativeWindow, "subscribeNativeWindowMinimized").mockImplementation(
+    (notify) => {
+      observers.add(notify);
+      return () => {
+        observers.delete(notify);
+      };
+    },
+  );
+  const done: Array<() => void> = [];
+  const read = vi.spyOn(chat, "ownerHistory").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        done.push(() => resolve([]));
+      }),
+  );
+  await renderContact(false, false, ["bob", "second", "third", "fourth"]);
+  try {
+    expect(read).toHaveBeenCalledTimes(2);
+    minimized.mockReturnValue(true);
+    await act(async () => done[0]());
+    expect(read).toHaveBeenCalledTimes(2);
+    minimized.mockReturnValue(false);
+    await act(async () => {
+      for (const notify of observers) notify();
+    });
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenLastCalledWith("owner", "third", 1);
+    await act(async () => done[1]());
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(read).toHaveBeenLastCalledWith("owner", "fourth", 1);
+    expect(observers.size).toBe(0);
+  } finally {
+    await act(async () => {
+      for (const finish of done) finish();
+    });
+  }
+});
+
 it("does not read history for a never-chatted contact", async () => {
   const read = vi.spyOn(chat, "ownerHistory");
   const row = await renderContact(true);

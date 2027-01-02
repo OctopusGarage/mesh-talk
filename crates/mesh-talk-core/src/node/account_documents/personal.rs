@@ -1752,11 +1752,31 @@ mod tests {
             "pending intent must never erase or hide the conversation"
         );
         assert!(!member.history(group, 10).unwrap().is_empty());
+        let pending = |node: &crate::node::Node| {
+            node.list_account_group_operations(
+                &account.account_id(),
+                crate::node::AccountGroupOperationQuery {
+                    group: Some(group),
+                    pending_only: true,
+                    after: None,
+                    limit: 1,
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(pending(&member)[0].id, id);
         for _ in 0..8 {
             member.maintain_account_group_operation_effects();
             super::super::tests::settle_group_metadata(&member, group);
-            member.retry_conversation_personal_cleanup().unwrap();
         }
+        let waiting = pending(&member);
+        assert_eq!(waiting[0].id, id);
+        assert_eq!(waiting[0].phase, AccountGroupOperationPhase::Committed);
+        for _ in 0..8 {
+            member.retry_conversation_personal_cleanup().unwrap();
+            super::super::tests::settle_group_metadata(&member, group);
+        }
+        assert!(pending(&member).is_empty());
         assert_eq!(
             member
                 .account_group_operation_status(&account.account_id(), id)
@@ -1787,6 +1807,7 @@ mod tests {
                 .hidden
         );
         super::super::tests::settle_group_metadata(&reopened, group);
+        assert!(pending(&reopened).is_empty());
         assert!(reopened.history(group, 10).unwrap().is_empty());
     }
 }

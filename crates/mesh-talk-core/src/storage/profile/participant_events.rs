@@ -64,21 +64,105 @@ pub(super) fn authenticate_legacy(
     authenticate(&copy, password)?;
     Ok(())
 }
-fn source(db: &EncryptedDatabase) -> Result<Option<Source>, LogError> {
+struct EventPublication {
+    source: Source,
+    pending: (bool, bool),
+}
+
+fn read_publication(db: &EncryptedDatabase) -> Result<Option<EventPublication>, LogError> {
     db.read(|c| {
-        let exists:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='participant_event_publication')",[],|r|r.get(0))?;
-        if !exists { return Ok(None); }
-        manifest::validate_ddl(c,SCHEMA)?;
-        let row = c.query_row("SELECT version,domain,locator,archive,work,raw_size,raw_hash,expected_stub,phase,authenticated_records FROM participant_event_publication WHERE singleton=1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,Vec<u8>>(1)?,r.get::<_,Vec<u8>>(2)?,r.get::<_,Option<Vec<u8>>>(3)?,r.get::<_,Option<Vec<u8>>>(4)?,r.get::<_,i64>(5)?,r.get::<_,Option<Vec<u8>>>(6)?,r.get::<_,Vec<u8>>(7)?,r.get::<_,i64>(8)?,r.get::<_,i64>(9)?))).optional()?.ok_or_else(||invalid("missing participant event publication authority"))?;
-        if row.0 != 1 || row.1 != DOMAIN.0 || row.7.len()!=54 || &row.7[..6]!=b"MTSDB1" || row.7[38..]!=DOMAIN.0 {return Err(invalid("incompatible participant event publication"));}
-        let uuid:Vec<u8>=c.query_row("SELECT store_uuid FROM mesh_database_metadata WHERE singleton=1",[],|r|r.get(0))?;
-        if row.7[6..22] != uuid {return Err(invalid("participant event barrier belongs to another store"));}
-        let recorded:Vec<u8>=c.query_row("SELECT locator FROM participant_sources WHERE domain=0",[],|r|r.get(0))?;
-        if row.2 != recorded {return Err(invalid("participant event source locator changed"));}
-        if !(0..=4).contains(&row.8) || row.9 < 0 || row.6.is_some() != row.3.is_some() || row.3.is_some()!=row.4.is_some() { return Err(invalid("invalid participant event source progress")); }
-        let (imported, unique):(i64,i64)=c.query_row("SELECT imported_records,unique_records FROM participant_event_publication WHERE singleton=1",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        if imported<0 || unique<0 || unique>imported || imported>row.9 || (row.8>=3 && imported!=row.9) || (row.6.is_none() && (row.9!=0 || row.5!=0)) {return Err(invalid("invalid participant event import coverage"));}
-        Ok(Some(Source {source:0,locator:manifest::decode(row.2)?,archive:row.3.map(manifest::decode).transpose()?,work:row.4.map(manifest::decode).transpose()?,raw_size:u64::try_from(row.5).map_err(|_|invalid("invalid event source size"))?,raw_hash:row.6,stub:row.7,phase:row.8,authenticated_records:row.9}))
+        let exists: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='participant_event_publication')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            return Ok(None);
+        }
+        manifest::validate_ddl(c, SCHEMA)?;
+        let (row, imported, unique, pending) = c
+            .query_row(
+                "SELECT version,domain,locator,archive,work,raw_size,raw_hash,expected_stub,
+                    phase,authenticated_records,imported_records,unique_records,
+                    staging_pending,cleanup_pending
+             FROM participant_event_publication WHERE singleton=1",
+                [],
+                |r| {
+                    Ok((
+                        (
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, Vec<u8>>(1)?,
+                            r.get::<_, Vec<u8>>(2)?,
+                            r.get::<_, Option<Vec<u8>>>(3)?,
+                            r.get::<_, Option<Vec<u8>>>(4)?,
+                            r.get::<_, i64>(5)?,
+                            r.get::<_, Option<Vec<u8>>>(6)?,
+                            r.get::<_, Vec<u8>>(7)?,
+                            r.get::<_, i64>(8)?,
+                            r.get::<_, i64>(9)?,
+                        ),
+                        r.get::<_, i64>(10)?,
+                        r.get::<_, i64>(11)?,
+                        (r.get(12)?, r.get(13)?),
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or_else(|| invalid("missing participant event publication authority"))?;
+        if row.0 != 1
+            || row.1 != DOMAIN.0
+            || row.7.len() != 54
+            || &row.7[..6] != b"MTSDB1"
+            || row.7[38..] != DOMAIN.0
+        {
+            return Err(invalid("incompatible participant event publication"));
+        }
+        let uuid: Vec<u8> = c.query_row(
+            "SELECT store_uuid FROM mesh_database_metadata WHERE singleton=1",
+            [],
+            |r| r.get(0),
+        )?;
+        if row.7[6..22] != uuid {
+            return Err(invalid(
+                "participant event barrier belongs to another store",
+            ));
+        }
+        let recorded: Vec<u8> = c.query_row(
+            "SELECT locator FROM participant_sources WHERE domain=0",
+            [],
+            |r| r.get(0),
+        )?;
+        if row.2 != recorded {
+            return Err(invalid("participant event source locator changed"));
+        }
+        if !(0..=4).contains(&row.8)
+            || row.9 < 0
+            || row.6.is_some() != row.3.is_some()
+            || row.3.is_some() != row.4.is_some()
+        {
+            return Err(invalid("invalid participant event source progress"));
+        }
+        if imported < 0
+            || unique < 0
+            || unique > imported
+            || imported > row.9
+            || (row.8 >= 3 && imported != row.9)
+            || (row.6.is_none() && (row.9 != 0 || row.5 != 0))
+        {
+            return Err(invalid("invalid participant event import coverage"));
+        }
+        let source = Source {
+            source: 0,
+            locator: manifest::decode(row.2)?,
+            archive: row.3.map(manifest::decode).transpose()?,
+            work: row.4.map(manifest::decode).transpose()?,
+            raw_size: u64::try_from(row.5).map_err(|_| invalid("invalid event source size"))?,
+            raw_hash: row.6,
+            stub: row.7,
+            phase: row.8,
+            authenticated_records: row.9,
+        };
+        Ok(Some(EventPublication { source, pending }))
     })
 }
 fn prepare(profile: &ProfileStorage, path: &Path, password: &str) -> Result<(), LogError> {
@@ -178,8 +262,11 @@ fn freeze(profile: &ProfileStorage, source: &Source, password: &str) -> Result<(
     publication::cut("participant-events-barrier")?;
     phase(profile.database(), 1)
 }
-fn cleanup(profile: &ProfileStorage, source: &Source) -> Result<(), LogError> {
-    let (staging,archives)=profile.database().read(|c|Ok(c.query_row("SELECT staging_pending,cleanup_pending FROM participant_event_publication WHERE singleton=1",[],|r|Ok((r.get::<_,bool>(0)?,r.get::<_,bool>(1)?)))?))?;
+fn cleanup(
+    profile: &ProfileStorage,
+    source: &Source,
+    (staging, archives): (bool, bool),
+) -> Result<(), LogError> {
     if staging && import::reclaim_step(profile.database())? {
         profile.database().transaction(|tx| {
             tx.execute(
@@ -225,12 +312,12 @@ fn cleanup(profile: &ProfileStorage, source: &Source) -> Result<(), LogError> {
     })
 }
 pub(super) fn maintenance(profile: &ProfileStorage) -> Result<(), LogError> {
-    let source = source(profile.database())?
+    let EventPublication { source, pending } = read_publication(profile.database())?
         .ok_or_else(|| invalid("missing participant event authority"))?;
     if source.phase != 4 {
         return Err(invalid("participant event publication is incomplete"));
     }
-    cleanup(profile, &source)
+    cleanup(profile, &source, pending)
 }
 pub(super) fn maintenance_pending(profile: &ProfileStorage) -> Result<(bool, bool), LogError> {
     profile.database().read(|c| {
@@ -242,17 +329,22 @@ pub(super) fn open(
     path: &Path,
     password: &str,
 ) -> Result<EventRepository, LogError> {
-    if source(profile.database())?.is_none() {
-        prepare(profile, path, password)?;
-    }
-    let mut current = source(profile.database())?
-        .ok_or_else(|| invalid("missing participant event authority"))?;
+    let mut current = match read_publication(profile.database())? {
+        Some(publication) => publication.source,
+        None => {
+            prepare(profile, path, password)?;
+            read_publication(profile.database())?
+                .ok_or_else(|| invalid("missing participant event authority"))?
+                .source
+        }
+    };
     import::validate(profile.database())?;
     EventRepository::validate_existing_domain(profile.database(), DOMAIN)?;
     if current.phase == 0 {
         freeze(profile, &current, password)?;
-        current = source(profile.database())?
-            .ok_or_else(|| invalid("missing participant event authority"))?;
+        current = read_publication(profile.database())?
+            .ok_or_else(|| invalid("missing participant event authority"))?
+            .source;
     }
     if !files::matches_stub(path, &current.stub)? {
         return Err(invalid("participant event barrier missing or changed"));
@@ -297,6 +389,8 @@ pub(super) fn open(
             Ok(())
         })?;
     }
-    cleanup(profile, &current)?;
+    // Publication and staging reclamation can both change the flags after
+    // the startup authority check. Read their committed state before cleanup.
+    cleanup(profile, &current, maintenance_pending(profile)?)?;
     Ok(repository)
 }

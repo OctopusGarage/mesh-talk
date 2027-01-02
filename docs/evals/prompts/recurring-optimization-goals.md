@@ -113,6 +113,7 @@ Deploy only to authorized targets.
 
 - Record the app and SDK commits, local patches, build profile, executable identity, PID, start time and helper membership. Verify the loaded image again at the end. On macOS compare the running image UUID with the built executable and the installed file. A replacement on disk can leave the old process running. Split results on a restart or helper change.
 - Record a monotonic timeline and align it with application log timestamps. Capture focus, visibility, user activity, pending work and peer changes throughout. Verify that background queues have settled even when the user is inactive. Keep catch-up and recovery costs, the time to the last required commit and any failure to settle.
+- Divide counter changes by actual monotonic elapsed time. If the sampler stalls, schedule the next sample from the new observation instead of collecting missed ticks back to back. Preserve the raw peak and its duration, report gaps and short intervals, and check the largest comparable interval before attributing a spike to application work. Compare physical reads during intervals with and without same-process swap-ins. Do not subtract swap counters from physical reads.
 - Keep short samples (for example, ten seconds) alongside five-minute averages. Report the mean, peak and number of samples above the target with the denominator. Distinguish process energy estimates from whole-device power, physical I/O from logical database work and unavailable counters from zero. Extend the run to cover repeated retry cycles when investigating long backoff. Observe a full hour for hourly claims.
 
 ### Run the six profiling tools
@@ -158,6 +159,70 @@ build with profilers and extra tracing disabled.
 2. Follow one wake through scheduling, admission, useful work and completion. Compare attempts with actual changes, rows, bytes or deliveries. For historical routes, distinguish scheduled probes, TCP connect failures, repeated failures, slot eviction and generation or network resets. Counters overlap. Count skipped scans separately from actual TCP attempts. Separate local capacity, remote failure and cancellation.
 3. Prefer event-driven invalidation, coalescing at the owner and bounded repair through the existing scheduler. Preserve fair progress, cancellation and prompt recovery on fresh evidence. Check that first-choice work starts without a redundant timer and that background work leaves capacity for both sending and receiving. Measure queue pressure before changing socket limits.
 4. For repeated reads, compare versions at the authoritative owner. Bound retained entries and bytes, define eviction and test source, scope, membership and permission changes. Reuse prepared SQL with fresh bindings. Verify unchanged work with operation counts and changed work with real results. For shared mechanisms follow the [SDK boundary](../../architecture/sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms) and verify the consumer actually uses the candidate SDK.
+
+For desktop mailbox bursts, feed one build's retained host logs oldest first
+to `node scripts/diagnostics/relay-review.mjs client`. Compare the two
+`consentWindows` groups only where the build supports the counters.
+Report excluded windows and gaps. For each nonempty group use
+`1000 × mailboxGuards / workMs` for mailbox database operations per second
+and `100 × cpuMs / hostMs` for host CPU. Check the watch causes, history
+checks, consent misses and independent visibility and disk traces before
+attributing a spike. A guard may execute several statements.
+
+Use the same client report to [classify historical dials and publication
+receipts](../../ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+Count completed historical failures once with `historical_spec_failed` plus
+`historical_standard_failed`. Report skips and backoff separately. Phase,
+schedule and prior-failure counts can overlap. Compare `probe_account` with
+`probe_account_budgeted` before attributing a burst to scheduled recovery.
+Compare `publication_refused` with `publication_reserved` and storage errors.
+One local receipt can contribute to both counters. Check the emitting build
+before treating a zero for a sparse counter as evidence of inactivity.
+
+Start with `ownerWindows.noIpcOrFileProbe`. Divide each `byOwner` count by
+`workMs / 1000` and compare with the other three activity groups. Check
+visibility, inbound work and scheduler activity before describing a window
+as idle. Compare `fileDispatchWindows.withEpoch` and `withoutEpoch` using
+`priorWindows`, `priorProbes` and `dmProbes`. Report `lossWithEpoch` and
+`lossWithoutEpoch` separately. Use one build with these counters per run.
+Check the relay's retention and delivery evidence before inferring a cause.
+
+Use `backgroundWindows` on a build with the corresponding counters to
+separate windows with negative custody replies from account or control
+replay probes without misses. Include `other` and `incomplete` when
+reconciling the window count with `ownerWindows.noIpcOrFileProbe`. Compare
+per-owner guards per second and page advances in the same groups. Inspect
+inbound dispatches and availability replies even with no outbound file
+probes. A negative reply may precede a repair in a later window.
+
+For suspected group history replay, isolate a diagnostic run with
+`MESH_TALK_TRACE_WORK=1`. Compare the deltas of `replay_repeat_probes`
+and `replay_probes` separately from `replay_repeat_acked_parts` and
+`replay_acked_parts` in successive `receive_work` records from the same
+node lifetime. Check for interrupted turns, relay resets and lost observations.
+The [bounded trace](../../ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+can miss repeats. Do not infer repeated uploads from negative replies, or
+count the two parts of a segmented message as two messages.
+
+For budgeted account fanout, compare the corresponding `account_`
+counters, `account_misses_after_ack` and `shared_recovery_probes` with
+page advancement, resets and office restarts. A shared observation can
+span two sampling windows. Do not assume that a miss identifies a retry.
+Use `relay-review.mjs client` to compare the `replay_roster` and
+`replay_maintenance` input counts with `replay_paced` where available.
+Report `replay_full`, `replay_quiet`, `replay_scoped` and `replay_retry`
+separately. Inputs may coalesce and one sweep can visit many groups.
+For budgeted cursor resets compare `budget_reset_plan`, `budget_reset_stale`,
+`budget_reset_shared` and `budget_reset_reopen` with the total. A nonzero
+`budget_cursor_refreshed` belongs to kept progress. Older builds omit these
+details. Match selection row changes to each owner before attributing a burst.
+
+For inbound work, compare the [frame and callback counters](../../ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+by tag over the same complete windows. Report dispatches separately from
+database callbacks. One frame can cause zero or many callbacks and straddle
+a window boundary. Exclude windows with lost observations when estimating
+callbacks per dispatch. On builds without `frames_*` counters, report the
+dispatch count as unavailable.
 
 ### Finish or resume
 

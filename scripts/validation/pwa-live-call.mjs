@@ -647,13 +647,35 @@ try {
     });
   }
   if (relayTest) {
-    for (const page of pages) {
-      assert.deepEqual(await page.evaluate(async () => {
+    // A peer-reflexive candidate describes how ICE learned the address.
+    // Verify both ends of the selected transport, including the actual TURN
+    // allocation, before accepting that label. Never print endpoint values.
+    const pairs = await Promise.all(pages.map(page =>
+      page.evaluate(async () => {
         const stats = await window.connection.getStats();
         const transport = [...stats.values()].find((row) => row.selectedCandidatePairId);
         const pair = stats.get(transport.selectedCandidatePairId);
-        return [stats.get(pair.localCandidateId).candidateType, stats.get(pair.remoteCandidateId).candidateType];
-      }), ["relay", "relay"]);
+        const endpoint = id => {
+          const { candidateType, address, port, protocol } = stats.get(id);
+          return { type: candidateType, address, port, protocol };
+        };
+        return {
+          policy: window.connection.getConfiguration().iceTransportPolicy,
+          local: endpoint(pair.localCandidateId),
+          remote: endpoint(pair.remoteCandidateId),
+        };
+      })
+    ));
+    assert.equal(pairs.length, 2);
+    for (const [i, { policy, local, remote }] of pairs.entries()) {
+      assert.equal(policy, "relay");
+      assert.equal(local.type, "relay");
+      assert.ok(remote.type === "relay" || remote.type === "prflx");
+      const other = pairs[1 - i].local;
+      assert.ok(remote.address && remote.address === other.address &&
+        remote.port > 0 && remote.port === other.port &&
+        remote.protocol && remote.protocol === other.protocol,
+        "Remote ICE endpoint did not match the peer's selected relay");
     }
     nat?.check(true);
     console.log("Verified relay-only selected ICE pairs and advancing audio on both phones.");

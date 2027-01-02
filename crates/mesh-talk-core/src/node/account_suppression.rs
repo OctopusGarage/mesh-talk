@@ -57,6 +57,12 @@ impl AccountSuppression {
 pub(super) struct IndexedAccountSuppression {
     repository: super::transcript_repository::TranscriptRepository,
 }
+
+static SUPPRESSED: crate::node::transcript_repository::EventMembership =
+    crate::node::transcript_repository::EventMembership::new(|slot| {
+        format!("EXISTS(SELECT 1 FROM transcript_suppression WHERE conversation=?1 AND id=?{slot})")
+    });
+
 impl IndexedAccountSuppression {
     pub(crate) fn authenticate_legacy(
         profile: &crate::storage::profile::context::ProfileStorage,
@@ -133,37 +139,14 @@ impl IndexedAccountSuppression {
         conversation: ConversationId,
         id: EventId,
     ) -> Result<bool, LogError> {
-        self.repository
-            .profile
-            .database()
-            .read(|c| Self::contains_on(c, conversation, id))
-    }
-    fn contains_on(
-        c: &rusqlite::Connection,
-        conversation: ConversationId,
-        id: EventId,
-    ) -> Result<bool, LogError> {
-        Ok(c.prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM transcript_suppression WHERE conversation=?1 AND id=?2)",
-        )?
-        .query_row(
-            rusqlite::params![conversation.as_bytes().as_slice(), id.as_bytes().as_slice()],
-            |r| r.get(0),
-        )?)
+        SUPPRESSED.contains(&self.repository.profile, conversation, id)
     }
     pub(in crate::node) fn contains_page(
         &self,
         conversation: ConversationId,
         ids: &[EventId],
     ) -> Result<Vec<bool>, LogError> {
-        if ids.len() > crate::node::transcript_repository::MAX_PAGE_ROWS {
-            return Err(LogError::InvalidPageBudget);
-        }
-        self.repository.profile.database().read(|c| {
-            ids.iter()
-                .map(|&id| Self::contains_on(c, conversation, id))
-                .collect()
-        })
+        SUPPRESSED.contains_page(&self.repository.profile, conversation, ids)
     }
     pub(super) fn suppress(
         &mut self,

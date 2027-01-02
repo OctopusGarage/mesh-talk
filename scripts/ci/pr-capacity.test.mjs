@@ -53,6 +53,53 @@ test("truncated, ambiguous and unavailable snapshots cannot grant a quiet pool",
   assert.equal(calls.length, 2);
 });
 
+test("capacity fallback distinguishes missing evidence without logging untrusted details", async () => {
+  const secret = "private-input";
+  const env = { GITHUB_REPOSITORY: "octo/repo", PR_HEAD_SHA: head, GH_TOKEN: secret, UI_LINUX_MAX_PARALLEL: "1" };
+  const ok = value => ({ ok: true, json: async () => value });
+  for (const [read, reason] of [
+    [() => ({ ok: false, status: 403, statusText: secret }), "queued HTTP 403"],
+    [() => ({ ok: false, status: secret }), "queued HTTP error"],
+    [() => { throw Error(secret); }, "request failed"],
+    [() => { throw new DOMException(secret, "TimeoutError"); }, "deadline exceeded"],
+    [() => ({ ok: true, json: async () => { throw SyntaxError(secret); } }), "invalid JSON"],
+    [() => ok({ workflow_runs: secret }), "invalid inventory"],
+    [() => ok({ ...page(pr), total_count: 101 }), "page limit exceeded"],
+    [() => ok({ ...page(pr), total_count: 2 }), "inventory count mismatch"],
+    [() => ok(page({ ...pr, head_sha: secret })), "missing PR identity"],
+  ]) {
+    const reasons = [];
+    const result = await snapshot(env, async url => url.includes("status=queued") ? read() : ok(page(pr)),
+      message => reasons.push(message));
+    assert.deepEqual(result, { windows: 2, asan: 2, macos: 1, chromium: 1 });
+    assert.deepEqual(reasons, ["incomplete snapshot (" + reason + ")"]);
+  }
+});
+
+test("an expired untouched feature push cannot permanently throttle the PR matrices", () => {
+  const created = "2026-10-07T15:08:49Z";
+  const stale = { event: "push", path: ".github/workflows/ci.yml", head_branch: "fix/old", status: "queued",
+    run_attempt: 1, conclusion: null, run_started_at: created, created_at: created, updated_at: created };
+  const limit = Date.parse(created) + 35 * 86400_000;
+  const evaluate = (patch, now = limit + 1) => capacity([page(pr), page({ ...stale, ...patch })], head, "", now);
+  assert.deepEqual(evaluate({}), capacity([page(pr), page()], head));
+  const reasons = [];
+  capacity([page(pr), page(stale)], head, "", limit + 1, reason => reasons.push(reason));
+  assert.deepEqual(reasons, ["single candidate (expired queued pushes excluded: 1)"]);
+  assert.equal(evaluate({}, limit).asan, 3);
+  assert.equal(capacity([page(stale), page(pr)], head, "", limit + 1).asan, 3);
+  for (const stamp of ["0", "2025-02-31T12:00:00Z", "unavailable"])
+    assert.equal(evaluate({ created_at: stamp, updated_at: stamp, run_started_at: stamp }).asan, 3);
+  for (const change of [{ status: "in_progress" }, { run_attempt: 2 }, { updated_at: "2026-10-08T15:08:49Z" },
+    { run_started_at: null }, { created_at: "unknown" }, { path: ".github/workflows/other.yml" }])
+    assert.equal(evaluate(change).asan, 3);
+  for (const change of [{ head_branch: "main" }, { head_branch: "maintenance/v1" },
+    { path: ".github/workflows/release.yml" }, { event: "merge_group" }])
+    assert.equal(evaluate(change).asan, 2);
+  assert.equal(capacity([page(pr), { ...page(stale), total_count: 2 }], head).asan, 2);
+  assert.equal(capacity([page(pr), page(stale, { ...pr, head_sha: "b".repeat(40) })], head, "", limit + 1).asan, 3);
+});
+
 test("public forks can use a bounded anonymous inventory and never send a token", async () => {
   const env = { GITHUB_REPOSITORY: "octo/repo", PR_HEAD_SHA: head, PUBLIC_FORK: "true" };
   const requests = [];

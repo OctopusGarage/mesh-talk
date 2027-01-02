@@ -1,6 +1,7 @@
 //! Starts the account-scoped node runtime and publishes its inbound events.
 //! Session authority and runtime installation stay together at this boundary.
 
+mod device_info;
 pub(crate) mod phone_tls;
 mod publication;
 
@@ -44,6 +45,12 @@ fn select_desktop_discovery_port(
             (fallback, None)
         }
     }
+}
+
+// A packaged acceptance build uses the normal optimized desktop and lock
+// authorization. An inherited build flag must never opt a published tag in.
+fn forum_acceptance_build(version: &str, opt_in: Option<&str>) -> bool {
+    version.ends_with("-dev") && opt_in == Some("1")
 }
 
 /// Spawn the node runtime in the background, wiring its inbound callbacks to the
@@ -163,6 +170,16 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                 let session = integration_state.session().clone();
                 let generation = authority.lease.generation();
                 let lock = integration_state.app_lock().clone();
+                let discussions = if cfg!(any(debug_assertions, test))
+                    || forum_acceptance_build(
+                        crate::updates::current_build_version(),
+                        option_env!("MESH_TALK_FORUM_ACCEPTANCE"),
+                    ) {
+                    lock.subscribe_authorization().ok()
+                } else {
+                    None
+                };
+                runtime.handle().set_discussion_authorization(discussions);
                 runtime.handle().set_direct_host_guard(move || {
                     session.generation() == generation && !lock.is_locked()
                 });
@@ -176,15 +193,21 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                     &app_handle.state::<crate::settings::SettingsState>(),
                 )
                 .await;
-                let _ = authority.current(|_| {
-                    if runtime
-                        .handle()
-                        .set_device_hostname(Some(runtime.handle().device_label().display()))
-                        .is_err()
-                    {
-                        log::warn!("Private device hostname publication failed");
-                    }
-                });
+                let publisher = authority.clone();
+                let node = runtime.handle();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let info = device_info::current();
+                    let _ = publisher.current(|_| {
+                        if node
+                            .set_device_hostname(Some(node.device_label().display()))
+                            .is_err()
+                        {
+                            log::warn!("Private device hostname publication failed");
+                        }
+                        let _ = node.publish_desktop_info(info);
+                    });
+                })
+                .await;
                 // Upgrade an original, still-unlinked desktop profile once. A
                 // joining device already has both certified devices and must
                 // never seed its previous local nickname into the kept account.
@@ -339,6 +362,27 @@ fn bind_account_profile(
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProfileCheck {
+    Verify,
+    Repair,
+}
+
+async fn wait_for_profile_check(
+    changes: &mut tokio::sync::watch::Receiver<()>,
+    stopping: &mut tokio::sync::oneshot::Receiver<()>,
+    deadline: (tokio::time::Instant, ProfileCheck),
+) -> Option<ProfileCheck> {
+    tokio::select! {
+        biased;
+        _ = stopping => None,
+        // changed() marks the selected revision seen. A timer must never
+        // mark a later commit seen on behalf of a header-only repair.
+        changed = changes.changed() => changed.ok().map(|()| ProfileCheck::Verify),
+        _ = tokio::time::sleep_until(deadline.0) => Some(deadline.1),
+    }
+}
+
 /// The authenticated account profile is authoritative across device linking and restarts.
 /// Only nickname needs projection into host credentials; bio/avatar remain core-owned.
 async fn reconcile_account_profile<R: tauri::Runtime>(
@@ -349,22 +393,13 @@ async fn reconcile_account_profile<R: tauri::Runtime>(
     mut changes: tokio::sync::watch::Receiver<()>,
     mut stopping: tokio::sync::oneshot::Receiver<()>,
 ) {
-    use tokio::time::{Duration, Instant, sleep_until};
+    use tokio::time::{Duration, Instant};
 
     const REPAIR: Duration = Duration::from_secs(300);
     const RETRY: Duration = Duration::from_millis(500);
-    let mut next = Instant::now();
-    loop {
-        tokio::select! {
-            biased;
-            _ = &mut stopping => return,
-            changed = changes.changed() => if changed.is_err() { return; },
-            _ = sleep_until(next) => {},
-        }
-        // Reconcile the latest committed value after a burst. Arrivals during
-        // the read or the owned credential write retain a follow-up wake.
-        changes.borrow_and_update();
-        next = Instant::now() + REPAIR;
+    let mut deadline = (Instant::now(), ProfileCheck::Verify);
+    while let Some(check) = wait_for_profile_check(&mut changes, &mut stopping, deadline).await {
+        deadline = (Instant::now() + REPAIR, ProfileCheck::Repair);
         let auth = tokio::select! {
             _ = &mut stopping => return,
             auth = state.auth_operation.clone().lock_owned() => auth,
@@ -373,18 +408,31 @@ async fn reconcile_account_profile<R: tauri::Runtime>(
         let Some(runtime) = guard.as_ref() else {
             return;
         };
-        let card = match runtime.handle().account_profile(runtime.account_id()) {
-            Ok(Some(card)) => card,
+        // On a repair only, a matching header is sufficient to do nothing.
+        // A drift in either projection requires the verified signed card.
+        let projected = if check == ProfileCheck::Repair {
+            let name = runtime.display_name();
+            let Ok(aligned) = authority.current(|info| info.user.display_name == name) else {
+                return;
+            };
+            aligned.then_some(name)
+        } else {
+            None
+        };
+        let name = match runtime
+            .handle()
+            .own_profile_name_for_projection(projected.as_deref())
+        {
+            Ok(Some(name)) => name,
             Ok(None) => continue,
             Err(error) => {
                 log::warn!(
                     "Account profile reconciliation deferred after storage failure: {error}"
                 );
-                next = Instant::now() + RETRY;
+                deadline = (Instant::now() + RETRY, ProfileCheck::Verify);
                 continue;
             }
         };
-        let name = card.display_name;
         if mesh_talk_core::identity::user::User::validate_display_name(&name).as_ref()
             != Some(&name)
         {
@@ -425,7 +473,7 @@ async fn reconcile_account_profile<R: tauri::Runtime>(
                 );
             });
         } else {
-            next = Instant::now() + RETRY;
+            deadline = (Instant::now() + RETRY, ProfileCheck::Verify);
         }
     }
 }
@@ -549,13 +597,22 @@ async fn forward_state_changes<R: tauri::Runtime>(
     mut changes: tokio::sync::watch::Receiver<u64>,
 ) {
     use tokio::time::{Duration, Instant};
-    let mut focus = roster_scope.as_ref().and_then(|_| {
-        app.try_state::<crate::window_visibility::MainFocus>()
-            .map(|state| state.0.subscribe())
-    });
+    let presentation = roster_scope
+        .as_ref()
+        .and_then(|_| app.try_state::<crate::window_visibility::MainPresentation>());
+    let hidden = || presentation.as_ref().is_some_and(|state| !state.is_shown());
+    let mut focus = presentation.as_ref().map(|state| state.focus.subscribe());
     let mut next_unfocused = Instant::now();
     let batch = Duration::from_millis(if kind == "roster" { 1000 } else { 100 });
     while changes.changed().await.is_ok() {
+        // Activation reads the current roster. Hidden renewals have no
+        // durable work and need neither a timer nor a WebView dispatch.
+        if hidden() {
+            if authority.current(|_| ()).is_err() {
+                return;
+            }
+            continue;
+        }
         let ordinary = Instant::now() + batch;
         // A renewal storm must not wake the WebView just to discard a hint.
         // Keep the first batch prompt, and never extend a pending deadline.
@@ -568,13 +625,15 @@ async fn forward_state_changes<R: tauri::Runtime>(
         if ordinary > Instant::now() {
             tokio::time::sleep_until(ordinary).await;
         }
-        if focus.is_some() {
-            next_unfocused = Instant::now() + Duration::from_secs(3);
-        }
         changes.borrow_and_update();
         if authority
             .current(|_| {
                 if let Some(scope) = &roster_scope {
+                    // Recheck after both waits and acquiring session authority.
+                    if hidden() {
+                        return;
+                    }
+                    next_unfocused = Instant::now() + Duration::from_secs(3);
                     // Renewals describe current presence. The next renewal or
                     // startup snapshot repairs a lost hint without a receipt.
                     if !crate::app_lock::app_locked(&app)
@@ -606,6 +665,23 @@ mod tests {
     use super::*;
     use mesh_talk_core::eventlog::event::ConversationId;
     use tauri::Listener;
+
+    #[test]
+    fn packaged_forum_acceptance_requires_an_explicit_development_build() {
+        let base = env!("CARGO_PKG_VERSION");
+        let dev = format!("{base}-dev");
+        assert!(forum_acceptance_build(&dev, Some("1")));
+        for flag in [None, Some(""), Some("0"), Some("true")] {
+            assert!(!forum_acceptance_build(&dev, flag));
+        }
+        for tag in [
+            base.to_owned(),
+            format!("{base}.1"),
+            format!("{base}-nightly.1.1"),
+        ] {
+            assert!(!forum_acceptance_build(&tag, Some("1")));
+        }
+    }
 
     #[tokio::test]
     async fn discovery_port_override_owns_the_socket_and_falls_back_if_unavailable() {
@@ -1108,6 +1184,42 @@ mod tests {
         assert!(node.0.read().await.is_none());
         assert_eq!(reception.scope(), Some(existing));
         assert!(wakes.try_recv().is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn profile_repair_leaves_a_racing_commit_for_full_verification() {
+        use tokio::time::{Duration, Instant};
+        let (commit, mut changes) = tokio::sync::watch::channel(());
+        let (stop, mut stopping) = tokio::sync::oneshot::channel();
+        let repair = (Instant::now(), ProfileCheck::Repair);
+        assert_eq!(
+            wait_for_profile_check(&mut changes, &mut stopping, repair).await,
+            Some(ProfileCheck::Repair)
+        );
+        // The repair already owns its turn. A later commit must survive it,
+        // even if another repair is also due when the owner returns.
+        commit.send(()).unwrap();
+        commit.send(()).unwrap();
+        assert_eq!(
+            wait_for_profile_check(&mut changes, &mut stopping, repair).await,
+            Some(ProfileCheck::Verify)
+        );
+        assert!(!changes.has_changed().unwrap());
+        let retry = (
+            Instant::now() + Duration::from_millis(500),
+            ProfileCheck::Verify,
+        );
+        assert_eq!(
+            wait_for_profile_check(&mut changes, &mut stopping, retry).await,
+            Some(ProfileCheck::Verify)
+        );
+        assert!(Instant::now() >= retry.0);
+        commit.send(()).unwrap();
+        stop.send(()).unwrap();
+        assert_eq!(
+            wait_for_profile_check(&mut changes, &mut stopping, repair).await,
+            None
+        );
     }
 
     #[tokio::test]
@@ -1675,6 +1787,7 @@ mod tests {
     async fn state_invalidations_coalesce_and_stop_after_authority_replacement() {
         let (session, node, authority) = authority();
         let app = tauri::test::mock_builder()
+            .manage(crate::window_visibility::MainPresentation::default())
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
@@ -1715,6 +1828,83 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn roster_watch_skips_hidden_renewals_and_checks_visibility_at_dispatch() {
+        use crate::window_visibility;
+        use std::time::Duration;
+
+        let (session, node, authority) = authority();
+        let app = tauri::test::mock_builder()
+            .manage(window_visibility::MainPresentation::default())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        #[cfg(target_os = "linux")]
+        app.manage(window_visibility::HiddenPositions::default());
+        let view = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .visible(false)
+            .build()
+            .unwrap();
+        let window = view.as_ref().window();
+        let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+        app.listen("node-roster-changed", move |_| {
+            events.send(()).unwrap();
+        });
+        let scope = crate::reception_host::Scope {
+            owner: authority.lease.owner().to_owned(),
+            account_id: "account".into(),
+            device_id: "device".into(),
+            runtime_id: authority.runtime_id().unwrap(),
+        };
+        let (changes, receiver) = tokio::sync::watch::channel(0);
+        let task = tokio::spawn(forward_state_changes(
+            app.handle().clone(),
+            authority.clone(),
+            scope.account_id.clone(),
+            scope.device_id.clone(),
+            "roster",
+            Some(scope),
+            receiver,
+        ));
+
+        // Autostart does not necessarily get a blur event.
+        for i in 1..=30 {
+            changes.send_replace(i);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        assert!(
+            received.try_recv().is_err(),
+            "hidden startup woke the WebView"
+        );
+        window_visibility::show(&window).unwrap();
+        changes.send_replace(31);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), received.recv()).await,
+            Ok(Some(()))
+        );
+
+        changes.send_replace(32);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        window_visibility::hide(&window).unwrap();
+        window_visibility::observe_window_event(&window, &tauri::WindowEvent::Focused(false));
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert!(received.try_recv().is_err(), "an old batch crossed a hide");
+        window_visibility::show(&window).unwrap();
+        changes.send_replace(33);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), received.recv()).await,
+            Ok(Some(()))
+        );
+        window_visibility::hide(&window).unwrap();
+        let _replacement =
+            RuntimeAuthority::request(session, authority.lease.clone(), node).unwrap();
+        changes.send_replace(34);
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(received.try_recv().is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn roster_watch_coalesces_outside_reception_and_rejects_retired_authority() {
         let (session, node, authority) = authority();
         let app = tauri::test::mock_builder()
@@ -1741,9 +1931,16 @@ mod tests {
         let reception = crate::reception_host::ReceptionHostState::default();
         reception.install(scope.clone());
         app.manage(reception);
-        app.manage(crate::window_visibility::MainFocus::default());
-        let focus = app.state::<crate::window_visibility::MainFocus>();
-        focus.0.send_replace(false);
+        app.manage(crate::window_visibility::MainPresentation::default());
+        let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .visible(false)
+            .build()
+            .unwrap();
+        #[cfg(target_os = "linux")]
+        app.manage(crate::window_visibility::HiddenPositions::default());
+        crate::window_visibility::show(&main.as_ref().window()).unwrap();
+        let presentation = app.state::<crate::window_visibility::MainPresentation>();
+        presentation.focus.send_replace(false);
         let start = tokio::time::Instant::now();
         let expected = serde_json::to_value(&scope).unwrap();
         let (changes, receiver) = tokio::sync::watch::channel(0);
@@ -1785,7 +1982,7 @@ mod tests {
                 .await
                 .is_err()
         );
-        focus.0.send_replace(true);
+        presentation.focus.send_replace(true);
         assert_eq!(
             received.recv().await,
             Some(("node-roster-changed", expected))

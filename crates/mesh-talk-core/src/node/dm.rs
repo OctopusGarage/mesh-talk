@@ -599,13 +599,7 @@ impl Node {
             let mut peers = self
                 .cached_peer_snapshot()
                 .map_err(|error| NodeError::Log(crate::eventlog::LogError::Io(error)))?;
-            let mut seen: std::collections::HashSet<_> =
-                peers.iter().map(|peer| peer.public.user_id()).collect();
-            peers.extend(
-                self.cached_routing_peers()
-                    .into_iter()
-                    .filter(|peer| seen.insert(peer.public.user_id())),
-            );
+            self.extend_with_cached_routes(&mut peers);
             let dests = self.select_account_fanout_targets(target_account, peers);
             if target_account != self.account_id()
                 && !dests

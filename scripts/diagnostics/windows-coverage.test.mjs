@@ -14,6 +14,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   windowsPartitions,
+  nextestFeedback,
   command,
   consumerFailurePolicy,
   inventory,
@@ -77,6 +78,26 @@ test("actual Windows consumer collects all selected cases after a failure", () =
     ?.split("      - name:")[0];
   assert.match(consumer, /MESH_WINDOWS_FAIL_FAST: '0'/u);
   assert.match(workflow, /fail-fast: false/u);
+});
+
+test("live Nextest feedback reports only the first failed case without waiting for exit", () => {
+  const chunks = [];
+  const publish = nextestFeedback(chunk => chunks.push(Buffer.from(chunk)));
+  const failed = (name) => JSON.stringify({ type: "test", event: "failed", name, stdout: "raw content" });
+  const first = failed("mesh-talk-core::mesh_talk_core$node::check");
+  const second = failed("other::pkg$b");
+  const noise = [
+    "malformed", failed("bad\n::error::injection"), first.replace('"test"', '"suite"'),
+    " ".repeat(256 * 1024 + 1) + first, first.replace('"failed"', '"ok"'),
+  ].join("\n") + "\n";
+  publish(Buffer.from(noise.slice(0, -first.length - 2)));
+  publish(Buffer.from(noise.slice(-first.length - 2) + first.slice(0, 20)));
+  assert.equal(Buffer.concat(chunks).toString(), noise + first.slice(0, 20));
+  publish(Buffer.from(first.slice(20) + "\r\n" + second.slice(0, 5)));
+  const warning = "::warning::First failed Nextest case mesh-talk-core::mesh_talk_core$node::check. See the execution log for details.\n";
+  assert.equal(Buffer.concat(chunks).toString(), noise + first + "\r\n" + warning + second.slice(0, 5));
+  publish(Buffer.from(second.slice(5) + "\n"));
+  assert.equal(Buffer.concat(chunks).toString(), noise + first + "\r\n" + warning + second + "\n");
 });
 
 function commandFixture(t) {
@@ -441,7 +462,7 @@ test("archive layout bounds v1 binaries and v2 Cargo object metadata", () => {
 
 test("Windows cache compatibility overrides stay outside runtime execution", () => {
   const source = readFileSync(
-    new URL("../../.github/workflows/windows-workspace.yml", import.meta.url),
+    new URL("../../.github/workflows/windows-build.yml", import.meta.url),
     "utf8",
   );
   const globals = source.split("\njobs:")[0];
@@ -844,12 +865,12 @@ test("Windows shard reruns retain the trusted producer attempt and reject future
     "utf8",
   );
   assert.match(
-    workflow,
+    readFileSync(new URL("../../.github/workflows/windows-build.yml", import.meta.url), "utf8"),
     /producer_attempt: \$\{\{ steps\.compiler\.outputs\.attempt \}\}/u,
   );
   assert.match(
     workflow,
-    /MESH_WINDOWS_PRODUCER_ATTEMPT: \$\{\{ needs\.build\.outputs\.producer_attempt \}\}/u,
+    /MESH_WINDOWS_PRODUCER_ATTEMPT: \$\{\{ inputs\.producer_attempt \}\}/u,
   );
 });
 

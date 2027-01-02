@@ -21,6 +21,7 @@ mod member_voice;
 #[path = "tests/message_action_reference.rs"]
 mod message_action_reference;
 
+pub(in crate::node) use message_action_reference::ColdReferencePair;
 pub(in crate::node) use selected_same_source_control_latency::ControlTestPages;
 
 // Cold authenticated fixture arrival is established before operation admission.
@@ -107,22 +108,20 @@ struct SelectedPeerRecovery {
 }
 
 impl SelectedPeerRecovery {
-    fn receipt_settled(&self, other_clean: bool, selected_clean: bool) -> bool {
+    // Both directions must wait for a Directory retry even when neither
+    // Optional profile was interrupted. Control failures stay independently fatal.
+    fn settled(&self, other_clean: bool, selected_clean: bool) -> bool {
         self.other.control_completed
             && other_clean
             && selected_clean
-            && self.settled(other_clean, selected_clean)
+            && !self.other.control_retry_pending
+            && !self.selected.control_retry_pending
+            && (!self.other.interrupted || self.other.recovered)
+            && (!self.selected.interrupted || self.selected.recovered)
     }
 
     fn control_failed(&self) -> bool {
         self.other.control_failed || self.selected.control_failed
-    }
-
-    fn settled(&self, other_clean: bool, selected_clean: bool) -> bool {
-        !self.other.control_retry_pending
-            && !self.selected.control_retry_pending
-            && (!self.other.interrupted || self.other.recovered && other_clean)
-            && (!self.selected.interrupted || self.selected.recovered && selected_clean)
     }
 }
 
@@ -693,7 +692,11 @@ fn configured_announcement(host: &Node, port: u16) -> Option<Announce> {
 
 // A full host must advertise the same proof on discovery, renewal and Noise.
 // Finish reading the host's configuration before taking the observer's lock.
-fn advertise_configured_peer(observer: &Node, host: &Node, address: std::net::SocketAddr) {
+pub(in crate::node) fn advertise_configured_peer(
+    observer: &Node,
+    host: &Node,
+    address: std::net::SocketAddr,
+) {
     let announcement = configured_announcement(host, address.port())
         .expect("the fixture must advertise the configured listener");
     observer
@@ -701,6 +704,17 @@ fn advertise_configured_peer(observer: &Node, host: &Node, address: std::net::So
         .lock()
         .unwrap()
         .update(&announcement, address.ip(), &observer.user_id());
+}
+
+async fn cache_selected_source_peers(listeners: &[(Arc<Node>, TcpListener)]) {
+    for (observer, _) in listeners {
+        for (host, listener) in listeners {
+            if observer.user_id() != host.user_id() {
+                advertise_configured_peer(observer, host, listener.local_addr().unwrap());
+            }
+        }
+        observer.cached_peer_snapshot_async().await.unwrap();
+    }
 }
 
 fn link(left: &Node, right: &Node) {
@@ -1692,7 +1706,6 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
         left.set_device_sync_category(SyncCategory::History, false)
             .unwrap();
     }
-    let mut servers = tokio::task::JoinSet::new();
     let mut addresses = Vec::new();
     let mut listeners = Vec::new();
     for (name, target) in [
@@ -1712,69 +1725,83 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
             .into_iter()
             .zip(&addresses)
         {
-            if left.user_id() != right.user_id() {
-                left.roster.lock().unwrap().update(
-                    &right.signed_announce("Rename peer", address.port()),
-                    address.ip(),
-                    &left.user_id(),
-                );
+            if left.user_id() == right.user_id() {
+                continue;
             }
+            // Keep all sibling routes. The outside member has exactly one
+            // public path, through the original owner, in either direction.
+            if (Arc::ptr_eq(left, &external) || Arc::ptr_eq(right, &external))
+                && !(Arc::ptr_eq(left, &owner) || Arc::ptr_eq(right, &owner))
+            {
+                continue;
+            }
+            advertise_configured_peer(left, right, *address);
         }
+        left.cached_peer_snapshot_async().await.unwrap();
     }
-    // The first scheduler tick must see the real listening routes. This is
-    // setup, distinct from the action's unchanged eight-second deadline.
+    let owner_peer = external.routing_peer(&owner.user_id()).unwrap();
+    assert_eq!(owner_peer.public, owner.identity.public());
+    assert_eq!(owner_peer.addr, addresses[0]);
+    let source_proof = configured_announcement(&owner, addresses[0].port()).unwrap();
+    for requester in [&reference, &member] {
+        let cached = requester.historical_author(&source_proof.ed25519_pub);
+        assert!(
+            cached.as_ref() == Some(&source_proof),
+            "both role requests must discover the exact owner proof used by Noise"
+        );
+    }
+    // Publish before any host can serve its first Control response. Both
+    // requesters must learn this signed row over their real connections.
+    owner.publish_account_group_access(&mut None);
+    let role = crate::node::AccountDocumentKey::GroupControl {
+        channel: hex::encode(group.as_bytes()),
+        source_device: owner.user_id(),
+    };
+    assert!(
+        owner
+            .account_document_meta(&role)
+            .is_some_and(|meta| !meta.tombstone && meta.writer_device == owner.user_id())
+    );
+    assert!(reference.account_document_meta(&role).is_none());
+    assert!(member.account_document_meta(&role).is_none());
+
     let mut peer_runtimes = Vec::new();
-    let mut reference_launch = None;
-    let mut external_runtime = None;
     for (target, listener) in [&owner, &member, &reference, &external]
         .into_iter()
         .zip(listeners)
     {
-        if target.user_id() != reference.user_id() {
-            let runtime = message_action_reference::ActionPeerRuntime::start_multithreaded(
-                target.clone(),
-                listener,
-            )
-            .await;
-            if target.user_id() == external.user_id() {
-                external_runtime = Some(runtime.runtime_handle());
-            }
-            peer_runtimes.push(runtime);
-        } else {
-            let (launch, launched) = tokio::sync::oneshot::channel();
-            let target = target.clone();
-            servers.spawn(async move {
-                launched.await.unwrap();
-                Box::pin(target.run_accept_loop(listener)).await;
-            });
-            reference_launch = Some(launch);
+        let runtime = message_action_reference::ActionPeerRuntime::start_multithreaded(
+            target.clone(),
+            listener,
+        )
+        .await;
+        peer_runtimes.push(runtime);
+    }
+    {
+        // Both role pulls use the owner. Let each pair finish its startup
+        // Wake exchanges before an explicit pull can occupy a peer socket.
+        let reference_pair =
+            message_action_reference::ColdReferencePair::install(&reference, &owner);
+        let member_pair = message_action_reference::ColdReferencePair::install(&member, &owner);
+        for runtime in &mut peer_runtimes {
+            runtime.launch();
         }
+        cold_account_control_setup(
+            observe_account_fixture_condition(|| {
+                let rename = Some(AccountGroupOperationKind::Rename);
+                reference_pair.ready()
+                    && member_pair.ready()
+                    && has_account_group_operation_support(&reference, &owner, rename)
+                    && has_account_group_operation_support(&owner, &reference, rename)
+                    && has_account_group_operation_support(&member, &owner, None)
+            }),
+            async {
+                pull_group_control(&reference, &owner, addresses[0], group).await;
+                pull_group_control(&member, &owner, addresses[0], group).await;
+            },
+        )
+        .await;
     }
-    for runtime in &mut peer_runtimes {
-        runtime.launch();
-    }
-    if let Some(launch) = reference_launch {
-        launch.send(()).unwrap();
-    }
-    let external_runtime =
-        external_runtime.expect("the external owner-rename peer owns its runtime");
-    owner.publish_account_group_access(&mut None);
-    cold_account_control_setup(
-        observe_account_fixture_condition(|| {
-            [
-                (&reference, &owner),
-                (&member, &owner),
-                (&owner, &reference),
-            ]
-            .into_iter()
-            .all(|(node, peer)| has_account_group_operation_support(node, peer, None))
-        }),
-        async {
-            pull_group_control(&reference, &owner, addresses[0], genesis.conversation_id).await;
-            pull_group_control(&member, &owner, addresses[0], genesis.conversation_id).await;
-        },
-    )
-    .await;
     assert_eq!(
         reference.account_group_access(group).unwrap().role,
         AccountGroupRole::Owner
@@ -1997,29 +2024,10 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
         "owner rename private receipt elapsed_ms={}",
         private_started.elapsed().as_millis()
     );
-    // Observe public receipt through its authenticated owner within the same
-    // functional convergence bound as durable private commitment.
-    {
-        let observing = external.clone();
-        let owner_public = owner.identity.public();
-        let public_receipt = async move {
-            let peer = observing.routing_peer(&owner_public.user_id()).unwrap();
-            assert_eq!(peer.public, owner_public);
-            let mut connection = observing
-                .fixture_sync_dial(peer.addr, &peer.public)
-                .await
-                .expect("the real external member must authenticate the original owner");
-            let store = observing.pull_sync_store(connection.peer_identity());
-            crate::node::session::request_round(&mut connection, &store, group)
-                .await
-                .expect("authorized public sync must retain the original owner rename");
-            drop(store);
-            observing.recycle_sync_channel(connection);
-            observing.emit_new_messages(group);
-        };
-        external_runtime.spawn(public_receipt).await.unwrap();
-        loop {
-            if reference
+        // Observe live fanout and recovery inside the original deadline. A
+        // second manual sync would race the hosts' own public exchange.
+        observe_account_fixture_condition(|| {
+            reference
                 .channel_shared_reference(group)
                 .is_some_and(|view| {
                     view.name == "After account rename" && !view.directory_reconciling
@@ -2030,12 +2038,8 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
                     .unwrap()
                     .state(&group)
                     .is_some_and(|state| state.name() == "After account rename")
-            {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    }
+        })
+        .await;
         committed
     })
     .await
@@ -2092,11 +2096,6 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
         reference.channel_members(group).is_empty(),
         "delegation cannot install a public membership grant"
     );
-    reference.runtime_work.close();
-    servers.abort_all();
-    while servers.join_next().await.is_some() {}
-    reference.sessions.clear();
-    reference.runtime_work.drain().await;
     for runtime in peer_runtimes {
         runtime.stop().await;
     }
@@ -2310,6 +2309,67 @@ mod selected_same_source_control_latency;
 
 mod selected_queued_source_control_latency;
 
+#[test]
+fn temporary_chat_listing_pages_live_deadlines_and_retries_storage_errors() {
+    use crate::storage::database::observations::READ_GUARDS;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = node(dir.path(), &Account::generate());
+    let database = owner.storage.database();
+    let id = |index: u8| {
+        let mut key = [0; 32];
+        key[..8].copy_from_slice(b"MTTEMP01");
+        key[31] = index;
+        ConversationId::new(key)
+    };
+    let now = owner.expiry_now() as i64;
+    database
+        .transaction(|c| {
+            for index in 1..=33 {
+                let until = if index == 2 { now } else { now + 600_000 };
+                c.execute(
+                    "INSERT INTO temporary_chats VALUES(?1,?2,0,?3,?3,0,0)",
+                    rusqlite::params![id(index).as_bytes().as_slice(), now - 1, until],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let list = |count: u8| {
+        let mut rows = vec![(ConversationId::new([0; 32]), true, 90)];
+        rows.extend((1..=count).map(|index| (id(index), false, index)));
+        rows.push((id(35), true, 35));
+        rows.push((ConversationId::new([255; 32]), false, 91));
+        owner.visible_channel_rows(rows.into_iter())
+    };
+    for (count, pages) in [(0, 0), (1, 1), (32, 1), (33, 2), (34, 2)] {
+        let before = READ_GUARDS.get();
+        let visible = list(count).unwrap();
+        let reads = READ_GUARDS.get() - before;
+        let mut expected = vec![90];
+        expected.extend((1..=count).filter(|&i| i != 2 && i != 34));
+        expected.push(91);
+        assert_eq!(visible, expected);
+        assert_eq!(reads, pages, "eligible temporary IDs: {count}");
+    }
+    let update = |value: &dyn rusqlite::ToSql| {
+        database
+            .transaction(|c| {
+                c.execute(
+                    "UPDATE temporary_chats SET deadline=?1 WHERE channel=?2",
+                    rusqlite::params![value, id(33).as_bytes().as_slice()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    };
+    update(&"invalid");
+    assert!(list(33).is_err());
+    update(&now);
+    assert!(!list(33).unwrap().contains(&33));
+    update(&(now + 600_000));
+    assert!(list(33).unwrap().contains(&33));
+}
+
 #[tokio::test]
 async fn temporary_chat_rules_and_terminal_cleanup() {
     use crate::node::TemporaryChat;
@@ -2338,6 +2398,19 @@ async fn temporary_chat_rules_and_terminal_cleanup() {
     .await
     .unwrap();
     let info = |id| owner.temporary_chat_info(id).unwrap().unwrap();
+    let visible = |node: &Node| {
+        let ids = node.listed_channel_ids().unwrap();
+        assert_eq!(
+            ids,
+            node.list_channels()
+                .unwrap()
+                .into_iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>()
+        );
+        ids
+    };
+    assert_eq!(visible(&owner).len(), 3);
     let before = info(idle);
     assert_eq!(info(until).expires_at_ms, end);
     assert_eq!(before.hard_deadline_ms, Some(before.created_at_ms + 180000));
@@ -2358,9 +2431,11 @@ async fn temporary_chat_rules_and_terminal_cleanup() {
     owner.dissolve_channel(idle).await.unwrap();
     owner.await_channel_metadata(idle).await.unwrap();
     assert_eq!(info(idle).expires_at_ms, 0);
+    assert!(!visible(&owner).contains(&idle));
     assert!(owner.channel_history(idle, 10).unwrap().is_empty());
     let deadline = info(fixed).expires_at_ms;
     Arc::get_mut(&mut owner).unwrap().expiry_clock_start = (std::time::Instant::now(), deadline);
+    assert_eq!(visible(&owner), vec![until]);
     assert!(owner.channel_history(fixed, 10).unwrap().is_empty());
     assert!(
         owner

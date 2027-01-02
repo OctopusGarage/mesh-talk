@@ -248,6 +248,42 @@ fn runtime_leaf_gap_recovered_ids_do_not_replay_on_warm_open() {
 }
 
 #[test]
+fn transcript_point_reads_report_the_calling_operation() {
+    use crate::storage::work_summary::LAST_SITE;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut outgoing =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    let mut incoming =
+        ReceivedStore::from_profile(owner, &dir.path().join("received.log"), "pw").unwrap();
+    outgoing.record_durable(&sent(2)).unwrap();
+    incoming.record_durable(&received(3)).unwrap();
+    let id = received(3).event_id;
+    let mut lines = std::collections::HashSet::new();
+    let mut check = || {
+        let site = LAST_SITE.take().expect("measured database call");
+        assert_eq!(site.file(), file!());
+        assert!(
+            lines.insert(site.line()),
+            "distinct callers must stay distinct"
+        );
+    };
+    LAST_SITE.set(None);
+    assert_eq!(outgoing.entry(&conv(1), 2).unwrap(), Some(sent(2)));
+    check();
+    assert!(outgoing.account_entry(&conv(1), [7; 32]).unwrap().is_none());
+    check();
+    assert_eq!(incoming.entry(id).unwrap(), Some(received(3)));
+    check();
+    assert!(incoming.entry_in(&conv(2), id).unwrap().is_none());
+    check();
+}
+
+#[test]
 fn metadata_pages_select_keys_before_exact_ordinal_body_fetch() {
     let dir = tempfile::tempdir().unwrap();
     let identity = DeviceIdentity::generate();
@@ -313,6 +349,47 @@ fn metadata_pages_select_keys_before_exact_ordinal_body_fetch() {
 }
 
 #[test]
+fn metadata_page_misses_seek_past_concentrated_history() -> rusqlite::Result<()> {
+    use rusqlite::StatementStatus::{RePrepare, Sort, VmStep};
+    let c = Connection::open_in_memory()?;
+    c.execute_batch(SCHEMA)?;
+    c.execute_batch(
+        "INSERT INTO transcript_sources(kind,locator,stub,raw_size,raw_hash,published)
+         VALUES(3,x'03',zeroblob(54),0,zeroblob(32),1);
+         WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<2048)
+         INSERT INTO transcript_rows(kind,conversation,row_key,clock,sequence,sender_bytes,
+             body_bytes,plaintext_sha256,file_conversation,sender,route_present)
+         SELECT 3,zeroblob(32),CAST(printf('%032d',n) AS BLOB),zeroblob(8),zeroblob(8),
+             1,0,zeroblob(32),zeroblob(32),'a',0 FROM ids;",
+    )?;
+    for analyze in [false, true] {
+        if analyze {
+            c.execute_batch("ANALYZE")?;
+        }
+        for (sql, kind, scope) in [
+            (&*pages::ALL_HEADERS_SQL, RECEIVED, None),
+            (&*pages::FILE_HEADERS_SQL, FILES, Some([1_u8; 32])),
+            (&*pages::CONVERSATION_HEADERS_SQL, FILES, Some([2_u8; 32])),
+        ] {
+            let mut query = c.prepare(sql)?;
+            for (after, limit) in [(0, 2), (0, 129), (2047, 129)] {
+                assert!(!query.exists(params![
+                    kind,
+                    scope.as_ref().map(|id| id.as_slice()),
+                    after,
+                    limit
+                ])?);
+                // An ordinal range walk is not counted as a full table scan.
+                assert!(query.reset_status(VmStep) < 100, "{sql}, analyze={analyze}");
+                assert_eq!(query.reset_status(Sort), 0);
+                assert_eq!(query.reset_status(RePrepare), 0);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn file_selector_is_scoped_metadata_and_deleted_ordinals_cascade() {
     let dir = tempfile::tempdir().unwrap();
     let identity = DeviceIdentity::generate();
@@ -343,6 +420,13 @@ fn file_selector_is_scoped_metadata_and_deleted_ordinals_cascade() {
     files.record_file_alias_durable(&row).unwrap();
     messages.record_durable(&row).unwrap();
     files.record_durable(&received(2)).unwrap();
+    owner
+        .database()
+        .read(|c| {
+            c.flush_prepared_statement_cache();
+            Ok(())
+        })
+        .unwrap();
     let page = files
         .file_headers(&conv(9), None, TranscriptPageLimit::new(1, 256).unwrap())
         .unwrap();
@@ -355,6 +439,41 @@ fn file_selector_is_scoped_metadata_and_deleted_ordinals_cascade() {
         .unwrap();
     assert_eq!(tail.rows.len(), 1);
     assert_eq!(tail.rows[0].conversation, conv(2));
+    let limit = TranscriptPageLimit::new(1, 256).unwrap();
+    assert!(
+        files
+            .file_headers(&conv(8), None, limit)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    for scope in [None, Some(conv(1))] {
+        let row = files.header_scan_page(scope.as_ref(), None, limit).unwrap();
+        assert_eq!(row.rows[0].ordinal, ordinal);
+        let empty = files
+            .header_scan_page(scope.as_ref(), Some(i64::MAX), limit)
+            .unwrap();
+        assert!(empty.rows.is_empty());
+    }
+    owner
+        .database()
+        .read(|c| {
+            use rusqlite::StatementStatus::{FullscanStep, RePrepare, Run, Sort, VmStep};
+            for (sql, runs) in [
+                (&*pages::FILE_HEADERS_SQL, 3),
+                (&*pages::CONVERSATION_HEADERS_SQL, 2),
+                (&*pages::ALL_HEADERS_SQL, 2),
+            ] {
+                let q = c.prepare_cached(sql)?;
+                assert_eq!(q.get_status(Run), runs, "{sql}");
+                assert_eq!(q.get_status(RePrepare), 0, "{sql}");
+                assert_eq!(q.get_status(Sort), 0, "{sql}");
+                assert_eq!(q.get_status(FullscanStep), 0, "{sql}");
+                assert!(q.get_status(VmStep) < 150 * runs, "{sql}");
+            }
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(files.body_reads(), 0);
     let manifests = files
         .authored_manifest_page("alice", None, TranscriptPageLimit::default())
@@ -656,9 +775,12 @@ fn received_lookup_alias_and_conflicts_remain_exact() {
         rows.entry(original.event_id).unwrap(),
         Some(original.clone())
     );
-    let mut files =
-        ReceivedStore::file_cards_from_profile(owner, &dir.path().join("received_files.log"), "pw")
-            .unwrap();
+    let mut files = ReceivedStore::file_cards_from_profile(
+        owner.clone(),
+        &dir.path().join("received_files.log"),
+        "pw",
+    )
+    .unwrap();
     files.record_durable(&original).unwrap();
     files.record_file_alias_durable(&alias).unwrap();
     files.record_file_alias_durable(&alias).unwrap();
@@ -674,6 +796,56 @@ fn received_lookup_alias_and_conflicts_remain_exact() {
             .populated_file_hosts(&[conv(1); MAX_PAGE_ROWS + 1])
             .is_err()
     );
+
+    // Alternate hits and misses on the same statements. A cached VM can
+    // still recompile after each bind even when its run count is correct.
+    let mut other = received(2);
+    other.conversation = conv(3);
+    files.record_durable(&other).unwrap();
+    owner
+        .database()
+        .read(|c| {
+            c.flush_prepared_statement_cache();
+            Ok(())
+        })
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            files.entry(original.event_id).unwrap().as_ref(),
+            Some(&original)
+        );
+        assert_eq!(files.entry(other.event_id).unwrap().as_ref(), Some(&other));
+        assert!(files.entry(EventId::new([99; 32])).unwrap().is_none());
+        assert_eq!(
+            files
+                .entry_in(&conv(2), original.event_id)
+                .unwrap()
+                .as_ref(),
+            Some(&alias)
+        );
+        assert!(
+            files
+                .entry_in(&conv(3), original.event_id)
+                .unwrap()
+                .is_none()
+        );
+    }
+    owner
+        .database()
+        .read(|c| {
+            use rusqlite::StatementStatus::{RePrepare, Run, Sort, VmStep};
+            for (scoped, runs) in [(false, 6), (true, 4)] {
+                let sql = header_lookup_sql(scoped);
+                let q = c.prepare_cached(sql)?;
+                assert_eq!(q.get_status(Run), runs, "{sql}");
+                assert_eq!(q.get_status(RePrepare), 0, "{sql}");
+                assert_eq!(q.get_status(Sort), 0, "{sql}");
+                assert!(q.get_status(VmStep) < 100 * runs, "{sql}");
+            }
+            Ok(())
+        })
+        .unwrap();
+
     alias.from = "mallory".into();
     assert!(files.record_file_alias_durable(&alias).is_err());
     assert_eq!(
@@ -1396,19 +1568,23 @@ fn warm_metadata_reads_reuse_statements_and_observe_current_rows() {
         owner.database().read(|c| Ok(c.total_changes())).unwrap(),
         before
     );
-    let runs = owner.database().read(|c| {
-        let mut runs = Vec::new();
-        for scoped in [false, true] {
-            let host = if scoped {" AND conversation=?2"} else {" AND ?2 IS NULL"};
-            let scan = format!("SELECT {HEADER_COLUMNS} FROM transcript_rows WHERE kind=?1{host} AND ?5 IS NULL AND ordinal>?3 ORDER BY ordinal LIMIT ?4");
-            let host = if scoped {" AND conversation=?3"} else {" AND ?3 IS NULL"};
-            let lookup = format!("SELECT {HEADER_COLUMNS} FROM transcript_rows WHERE kind=?1 AND row_key=?2{host} ORDER BY ordinal LIMIT 1");
-            for sql in [scan, lookup] {
-                runs.push(c.prepare_cached(&sql)?.get_status(StatementStatus::Run));
+    let runs = owner
+        .database()
+        .read(|c| {
+            let mut runs = Vec::new();
+            for scoped in [false, true] {
+                let scan = if scoped {
+                    &*pages::CONVERSATION_HEADERS_SQL
+                } else {
+                    &*pages::ALL_HEADERS_SQL
+                };
+                for sql in [scan.as_str(), header_lookup_sql(scoped)] {
+                    runs.push(c.prepare_cached(sql)?.get_status(StatementStatus::Run));
+                }
             }
-        }
-        Ok(runs)
-    }).unwrap();
+            Ok(runs)
+        })
+        .unwrap();
     assert_eq!(
         runs,
         [4, 4, 8, 8],
@@ -1495,6 +1671,505 @@ fn warm_metadata_reads_reuse_statements_and_observe_current_rows() {
         })
         .unwrap();
     assert_eq!(runs, [8, 4], "point reads must reuse both SQL programs");
+}
+
+#[test]
+fn phone_history_rechecks_misses_after_commit_and_schema_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    let keys: Vec<_> = (1..=128).map(conv).collect();
+    let runs = |width| {
+        owner
+            .database()
+            .read(|c| {
+                Ok(c.prepare_cached(metadata::history_lookup_sql(width))?
+                    .reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let history = PhoneHistory::new(owner.clone());
+    let read = |keys: &[ConversationId]| history.checked_page(|page| page.read(keys));
+    let _ = runs(128);
+    assert!(read(&keys).unwrap().is_empty());
+    assert_eq!(runs(128), 1);
+    for _ in 0..7 {
+        assert!(read(&keys).unwrap().is_empty());
+    }
+    assert_eq!(
+        runs(128),
+        0,
+        "an unchanged phone refresh must not repeat the index query"
+    );
+    let passes = std::cell::Cell::new(0);
+    let current = history
+        .checked_page(|page| -> Result<_, LogError> {
+            passes.set(passes.get() + 1);
+            let result = page.read(&keys)?;
+            if passes.get() == 1 {
+                assert!(result.is_empty());
+                store.record_durable(&sent(1)).unwrap();
+            }
+            Ok(result)
+        })
+        .unwrap();
+    assert_eq!(
+        passes.get(),
+        2,
+        "discard the provisional negative page once"
+    );
+    assert_eq!(current, std::collections::HashSet::from([conv(1)]));
+    assert_eq!(runs(128), 1);
+    // The replay learned 127 misses. Only the positive key needs a new probe.
+    let _ = runs(1);
+    assert_eq!(
+        read(&keys).unwrap(),
+        std::collections::HashSet::from([conv(1)])
+    );
+    assert_eq!(runs(1), 1);
+    assert_eq!(runs(128), 0);
+    assert!(read(&keys[1..]).unwrap().is_empty());
+    assert_eq!(runs(1), 0);
+    assert_eq!(runs(128), 0);
+    owner
+        .database()
+        .transaction(|c| {
+            c.execute_batch(
+                "ALTER TABLE transcript_conversations RENAME TO unavailable_conversations",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(history.checked_page(|page| page.read(&keys[1..])).is_err());
+    assert!(read(&keys[1..]).is_err());
+    owner
+        .database()
+        .transaction(|c| {
+            c.execute_batch(
+                "ALTER TABLE unavailable_conversations RENAME TO transcript_conversations",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        history
+            .checked_page(|page| page.read(&keys[1..]))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        history
+            .checked_page(|page| page.read(&[conv(2); 129]))
+            .is_err()
+    );
+    assert!(read(&[conv(2); 129]).is_err());
+
+    // A commit already visible before selection must not cause a second
+    // traversal of the directory. Only a racing change needs a retry.
+    store
+        .record_durable(&SentEntry {
+            conversation: conv(2),
+            ..sent(2)
+        })
+        .unwrap();
+    passes.set(0);
+    let current = history
+        .checked_page(|page| {
+            passes.set(passes.get() + 1);
+            page.read(&keys[1..])
+        })
+        .unwrap();
+    assert_eq!(passes.get(), 1);
+    assert_eq!(current, std::collections::HashSet::from([conv(2)]));
+}
+
+fn phone_miss_keys() -> Vec<ConversationId> {
+    (0..1024_u32)
+        .map(|n| {
+            let mut bytes = [0; 32];
+            bytes[..4].copy_from_slice(&n.to_le_bytes());
+            ConversationId::new(bytes)
+        })
+        .collect()
+}
+
+#[test]
+fn phone_history_sparse_page_avoids_rebinding_every_absent_batch() {
+    use crate::storage::database::observations::READ_GUARDS;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    store.record_durable(&sent(1)).unwrap();
+    let history = PhoneHistory::new(owner.clone());
+    let keys = phone_miss_keys();
+    let runs = || {
+        owner
+            .database()
+            .read(|c| {
+                Ok(c.prepare_cached(metadata::history_lookup_sql(128))?
+                    .reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let refresh = || {
+        let _ = runs();
+        let before = READ_GUARDS.get();
+        history
+            .checked_page(|page| -> Result<(), LogError> {
+                for batch in keys.chunks(128) {
+                    assert!(page.read(batch)?.is_empty());
+                }
+                Ok(())
+            })
+            .unwrap();
+        (READ_GUARDS.get() - before, runs())
+    };
+    let cold = refresh();
+    let warm = refresh();
+    eprintln!("sparse phone history (guards, exact lookups) cold={cold:?}, warm={warm:?}");
+    assert_eq!(cold, (4, 2));
+    assert_eq!(warm, (1, 0));
+}
+
+#[test]
+fn phone_history_sparse_page_survives_unrelated_writes_without_replaying_batches() {
+    use crate::storage::database::observations::READ_GUARDS;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    store.record_durable(&sent(1)).unwrap();
+    let history = PhoneHistory::new(owner.clone());
+    let keys: Vec<_> = (0..12_544_u32)
+        .map(|n| {
+            let mut id = [0; 32];
+            id[..4].copy_from_slice(&n.to_le_bytes());
+            ConversationId::new(id)
+        })
+        .collect();
+    let mut passes = 0;
+    let before = READ_GUARDS.get();
+    history
+        .checked_page(|page| -> Result<(), LogError> {
+            passes += 1;
+            for (i, batch) in keys.chunks(128).enumerate() {
+                assert!(page.read(batch)?.is_empty());
+                if passes == 1 && matches!(i, 3 | 65) {
+                    owner.database().transaction(|c| {
+                        c.execute(
+                            "UPDATE transcript_conversations SET revision=revision+1",
+                            [],
+                        )?;
+                        Ok(())
+                    })?;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    let guards = READ_GUARDS.get() - before;
+    assert_eq!((passes, guards), (1, 4));
+}
+
+#[test]
+fn phone_history_rejects_same_prefix_replacement_during_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let _store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    let keys = phone_miss_keys();
+    let replacement = keys[319];
+    let mut prior = *replacement.as_bytes();
+    prior[31] ^= 1;
+    // A cleared conversation still qualifies. Replacing it preserves both
+    // the cardinality and every four-byte prefix in the sampled index.
+    owner.database().transaction(|c| {
+        c.execute(
+            "INSERT INTO transcript_conversations(kind,conversation,record_count,body_bytes,revision) VALUES(?1,?2,0,0,1)",
+            params![SENT, prior.as_slice()],
+        )?;
+        Ok(())
+    }).unwrap();
+    let history = PhoneHistory::new(owner.clone());
+    let mut passes = 0;
+    let found = history
+        .checked_page(|page| -> Result<_, LogError> {
+            passes += 1;
+            assert!(page.read(&keys[..128])?.is_empty());
+            assert!(page.read(&keys[128..256])?.is_empty());
+            let matches = page.read(&keys[256..320])?;
+            if passes == 1 {
+                assert!(matches.is_empty());
+                owner.database().transaction(|c| {
+                    c.execute(
+                        "UPDATE transcript_conversations SET conversation=?1 WHERE kind=?2",
+                        params![replacement.as_bytes().as_slice(), SENT],
+                    )?;
+                    Ok(())
+                })?;
+            }
+            Ok(matches)
+        })
+        .unwrap();
+    assert_eq!(passes, 2);
+    assert_eq!(found, std::collections::HashSet::from([replacement]));
+}
+
+#[test]
+fn phone_history_sparse_index_checks_possible_hits_and_rejects_late_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    store.record_durable(&sent(1)).unwrap();
+    let history = PhoneHistory::new(owner.clone());
+    let read_runs = |sql: &str| {
+        owner
+            .database()
+            .read(|c| {
+                Ok(c.prepare_cached(sql)?
+                    .reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let _ = read_runs(metadata::PHONE_HISTORY_KEYS);
+    let _ = read_runs(metadata::history_lookup_sql(2));
+    let passes = std::cell::Cell::new(0);
+    let mut collision = [1; 32];
+    collision[31] = 2;
+    let mixed = [conv(1), ConversationId::new(collision)];
+    let keys = phone_miss_keys();
+    let result = history
+        .checked_page(|page| -> Result<_, LogError> {
+            passes.set(passes.get() + 1);
+            for batch in keys[..512].chunks(128) {
+                assert!(page.read(batch)?.is_empty());
+            }
+            assert_eq!(
+                page.read(&mixed)?,
+                std::collections::HashSet::from([conv(1)])
+            );
+            let latest = page.read(&[conv(2)])?;
+            if passes.get() == 1 {
+                assert!(latest.is_empty());
+                assert_eq!(read_runs(metadata::PHONE_HISTORY_KEYS), 1);
+                assert_eq!(read_runs(metadata::history_lookup_sql(2)), 1);
+                store
+                    .record_durable(&SentEntry {
+                        conversation: conv(2),
+                        ..sent(2)
+                    })
+                    .unwrap();
+            }
+            Ok(latest)
+        })
+        .unwrap();
+    assert_eq!(passes.get(), 2);
+    assert_eq!(result, std::collections::HashSet::from([conv(2)]));
+    assert_eq!(
+        read_runs(metadata::PHONE_HISTORY_KEYS),
+        1,
+        "one comparison at validation and no sample on the fallback"
+    );
+}
+
+#[test]
+fn phone_history_final_sample_is_checked_even_without_a_following_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    let history = PhoneHistory::new(owner.clone());
+    let mut keys = phone_miss_keys();
+    keys[319] = conv(1);
+    let mut passes = 0;
+    let result = history
+        .checked_page(|page| -> Result<_, LogError> {
+            passes += 1;
+            assert!(page.read(&keys[..128])?.is_empty());
+            assert!(page.read(&keys[128..256])?.is_empty());
+            let tail = page.read(&keys[256..320])?;
+            if passes == 1 {
+                assert!(tail.is_empty());
+                store.record_durable(&sent(1)).unwrap();
+            }
+            Ok(tail)
+        })
+        .unwrap();
+    assert_eq!(passes, 2);
+    assert_eq!(result, std::collections::HashSet::from([conv(1)]));
+}
+
+#[test]
+fn phone_history_full_index_sample_never_hides_the_tail() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let _store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    // Cleared conversations still count. Keep the positive key past LIMIT.
+    owner.database().transaction(|c| {
+        let mut put = c.prepare(
+            "INSERT INTO transcript_conversations(kind,conversation,record_count,body_bytes,revision) VALUES(?1,?2,0,0,1)"
+        )?;
+        for i in 1..=129 {
+            put.execute(params![SENT,conv(i).as_bytes().as_slice()])?;
+        }
+        Ok(())
+    }).unwrap();
+    let keys = phone_miss_keys();
+    let history = PhoneHistory::new(owner.clone());
+    let result = history
+        .checked_page(|page| -> Result<_, LogError> {
+            for batch in keys.chunks(128) {
+                assert!(page.read(batch)?.is_empty());
+            }
+            page.read(&[conv(129)])
+        })
+        .unwrap();
+    assert_eq!(result, std::collections::HashSet::from([conv(129)]));
+    owner
+        .database()
+        .read(|c| {
+            let stmt = c.prepare_cached(metadata::PHONE_HISTORY_KEYS)?;
+            assert_eq!(stmt.reset_status(rusqlite::StatementStatus::Run), 1);
+            assert_eq!(
+                stmt.reset_status(rusqlite::StatementStatus::FullscanStep),
+                0
+            );
+            assert_eq!(stmt.reset_status(rusqlite::StatementStatus::Sort), 0);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn phone_history_bounds_negative_keys_across_sparse_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let _store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    let history = PhoneHistory::new(owner.clone());
+    let runs = || {
+        owner
+            .database()
+            .read(|c| {
+                Ok(c.prepare_cached(metadata::history_lookup_sql(128))?
+                    .reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let keys: Vec<_> = (0..8320_u64)
+        .map(|n| {
+            let mut id = [0; 32];
+            id[..8].copy_from_slice(&n.to_le_bytes());
+            ConversationId::new(id)
+        })
+        .collect();
+    let _ = runs();
+    let (batches, remainder) = keys.as_chunks::<128>();
+    assert!(remainder.is_empty());
+    for batch in batches {
+        assert!(
+            history
+                .checked_page(|page| page.read(batch))
+                .unwrap()
+                .is_empty()
+        );
+    }
+    assert_eq!(runs(), 65);
+    for batch in batches {
+        assert!(
+            history
+                .checked_page(|page| page.read(batch))
+                .unwrap()
+                .is_empty()
+        );
+    }
+    assert_eq!(runs(), 1, "the 65th batch exceeds the bounded memo");
+    // Another gateway has no shared answers, even for the same profile.
+    let fresh = PhoneHistory::new(owner.clone());
+    assert!(
+        fresh
+            .checked_page(|page| page.read(&keys[..128]))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(runs(), 1);
+}
+
+#[test]
+fn ever_history_roster_sample_rejects_stale_exclusions() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    let sample = || HistoryPrefixes::for_roster(&owner).unwrap();
+    let empty = sample().unwrap();
+    assert!(empty.is_empty());
+    assert!(!empty.may_contain(&conv(1)));
+    store.record_durable(&sent(1)).unwrap();
+    assert!(!empty.still_current(&owner).unwrap());
+
+    let mut bytes = [1; 32];
+    bytes[31] = 2;
+    let collision = ConversationId::new(bytes);
+    let current = sample().unwrap();
+    assert!(current.may_contain(&conv(1)));
+    assert!(current.may_contain(&collision));
+    assert_eq!(
+        ever_history_conversations(&owner, &[collision, conv(1)]).unwrap(),
+        std::collections::HashSet::from([conv(1)])
+    );
+    assert!(current.still_current(&owner).unwrap());
+    // A full sample cannot prove absence, even at the exact row limit.
+    owner.database().transaction(|c| {
+        let mut put = c.prepare(
+            "INSERT INTO transcript_conversations(kind,conversation,record_count,body_bytes,revision) VALUES(?1,?2,0,0,1)"
+        )?;
+        for i in 2..=128 {
+            put.execute(params![SENT,conv(i).as_bytes().as_slice()])?;
+        }
+        Ok(())
+    }).unwrap();
+    assert!(sample().is_none());
 }
 
 #[test]
@@ -1639,5 +2314,91 @@ fn ever_history_metadata_survives_clear_for_sent_received_and_files() {
         ever_history_conversations(&owner, &[conv(1)])
             .unwrap()
             .contains(&conv(1))
+    );
+}
+
+#[test]
+fn event_mark_pages_rebind_keys_and_recheck_each_owner() {
+    use crate::node::{account_suppression::IndexedAccountSuppression, recall::IndexedRecallLog};
+    use rusqlite::StatementStatus::Run;
+
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut deleted = IndexedAccountSuppression::from_profile(
+        owner.clone(),
+        &dir.path().join("account-suppression.log"),
+        "pw",
+    )
+    .unwrap();
+    let mut recalled =
+        IndexedRecallLog::from_profile(owner.clone(), &dir.path().join("recalls.log"), "pw")
+            .unwrap();
+    let a = EventId::new([4; 32]);
+    let b = EventId::new([5; 32]);
+    let host = conv(1);
+    let keys = [a, b, a, b];
+    let site = || {
+        crate::storage::work_summary::LAST_SITE
+            .take()
+            .unwrap()
+            .file()
+    };
+    assert!(deleted.contains_page(host, &[]).unwrap().is_empty());
+    assert!(matches!(
+        recalled.contains_page(host, &[b; MAX_PAGE_ROWS + 1]),
+        Err(LogError::InvalidPageBudget)
+    ));
+    deleted.suppress(host, a).unwrap();
+    recalled.record(host, b, 1).unwrap();
+    assert_eq!(
+        deleted.contains_page(host, &keys).unwrap(),
+        [true, false, true, false]
+    );
+    assert!(site().ends_with("account_suppression.rs"));
+    assert_eq!(
+        recalled.contains_page(host, &keys).unwrap(),
+        [false, true, false, true]
+    );
+    assert!(site().replace('\\', "/").ends_with("recall/indexed.rs"));
+    assert_eq!(
+        deleted.contains_page(conv(2), &keys[..3]).unwrap(),
+        [false; 3]
+    );
+    assert_eq!(
+        recalled.contains_page(host, &[b, b, a]).unwrap(),
+        [true, true, false]
+    );
+    // Three and four keys must use the same statement exactly once per page.
+    owner
+        .database()
+        .read(|c| {
+            for (table, key) in [("transcript_suppression", "id"), ("recall_marks", "target")] {
+                let columns = (2..=5)
+                    .map(|slot| {
+                        format!(
+                            "EXISTS(SELECT 1 FROM {table} WHERE conversation=?1 AND {key}=?{slot})"
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let statement = c.prepare_cached(&format!("SELECT {}", columns.join(",")))?;
+                assert_eq!(statement.get_status(Run), 2);
+            }
+            Ok(())
+        })
+        .unwrap();
+    recalled.record(host, a, 2).unwrap();
+    assert_eq!(recalled.contains_page(host, &keys).unwrap(), [true; 4]);
+    assert_eq!(
+        deleted.contains_page(host, &[b; MAX_PAGE_ROWS]).unwrap(),
+        vec![false; MAX_PAGE_ROWS]
+    );
+    deleted.suppress(host, b).unwrap();
+    assert_eq!(
+        deleted.contains_page(host, &[b; MAX_PAGE_ROWS]).unwrap(),
+        vec![true; MAX_PAGE_ROWS]
     );
 }

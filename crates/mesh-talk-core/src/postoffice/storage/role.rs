@@ -1,7 +1,7 @@
 //! Internal indexed relay policy and bounded reclamation. Network serving and
 //! scheduler/runtime adoption remain separate owner work.
 use super::*;
-use crate::postoffice::diagnostics::RelayCounters;
+use crate::postoffice::{diagnostics::RelayCounters, live::ArrivalSource};
 use crate::{
     eventlog::{
         AppendOutcome, ConversationId, Event, EventId,
@@ -25,6 +25,15 @@ pub(crate) struct MailboxMetadata {
     /// Physical row count/charge, preserved by future logical retirement until GC.
     pub retained: ConversationChargeMetadata,
 }
+
+// A retired mailbox can have no arrival row and still have a nonzero
+// version. Only a never-seen scope defaults to (0, 0).
+struct MailboxObservation {
+    metadata: Option<MailboxMetadata>,
+    epoch: i64,
+    revision: i64,
+}
+
 #[cfg(test)]
 impl MailboxMetadata {
     pub(crate) fn expiry_deadline(&self) -> Option<u64> {
@@ -76,6 +85,7 @@ pub(crate) struct IndexedRelayState {
     changes: tokio::sync::watch::Sender<u64>,
     limits: capacity::RelayLimits,
     work_changes: tokio::sync::watch::Sender<u64>,
+    pub(in crate::postoffice) live: crate::postoffice::live::LiveMail,
     federation_order: std::sync::Mutex<FederationOrder>,
     ingest_health: std::sync::Mutex<super::super::diagnostics::FailureSeries>,
     pub(in crate::postoffice) counters: Option<Box<RelayCounters>>,
@@ -90,6 +100,13 @@ impl IndexedRelayState {
         validate(profile.database())?;
         profile.database().transaction(|c| {
             require_ready(c)?;
+            c.execute_batch("CREATE TABLE IF NOT EXISTS relay_pressure_retired(
+                id BLOB PRIMARY KEY CHECK(length(id)=32), expires INTEGER NOT NULL
+            ) STRICT;
+            CREATE INDEX IF NOT EXISTS relay_pressure_expiry ON relay_pressure_retired(expires);
+            CREATE TABLE IF NOT EXISTS relay_pressure_target(
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1), cost INTEGER NOT NULL CHECK(cost>0)
+            ) STRICT;")?;
             policy::initialize_short_retention(c)
         })?;
         let repository = profile.events()?;
@@ -102,6 +119,7 @@ impl IndexedRelayState {
             changes: tokio::sync::watch::channel(0).0,
             limits: capacity::RelayLimits::default(),
             work_changes: tokio::sync::watch::channel(0).0,
+            live: Default::default(),
             federation_order: Default::default(),
             ingest_health: Default::default(),
             counters: (std::env::var_os("MESH_TALK_TRACE_WORK").as_deref()
@@ -301,6 +319,13 @@ impl IndexedRelayState {
         c: &Connection,
         conversation: &ConversationId,
     ) -> Result<Option<MailboxMetadata>, LogError> {
+        Ok(self.observe_mailbox_on(c, conversation)?.metadata)
+    }
+    fn observe_mailbox_on(
+        &self,
+        c: &Connection,
+        conversation: &ConversationId,
+    ) -> Result<MailboxObservation, LogError> {
         let arrival = self.arrival_on(c, conversation)?;
         self.mailbox_with_arrival_on(c, conversation, arrival)
     }
@@ -311,25 +336,27 @@ impl IndexedRelayState {
         c: &Connection,
         conversation: &ConversationId,
         arrival: Option<ArrivalState>,
-    ) -> Result<Option<MailboxMetadata>, LogError> {
-        let retained = self
-            .repository
-            .conversation_charge_on(c, conversation)?
-            .filter(|m| m.count > 0 || m.retiring);
-        match (arrival, retained) {
-            (None, None) => Ok(None),
+    ) -> Result<MailboxObservation, LogError> {
+        let charge = self.repository.conversation_charge_on(c, conversation)?;
+        let metadata = match (arrival, charge.filter(|m| m.count > 0 || m.retiring)) {
+            (None, None) => None,
             (Some(arrival), Some(retained)) => {
                 if arrival.pending != retained.retiring {
                     return Err(invalid("relay pending and repository lifecycle disagree"));
                 }
-                Ok(Some(MailboxMetadata {
+                Some(MailboxMetadata {
                     first_seen: arrival.first_seen,
                     touched: arrival.touched,
                     retained,
-                }))
+                })
             }
-            _ => Err(invalid("relay arrival and retained mailbox disagree")),
-        }
+            _ => return Err(invalid("relay arrival and retained mailbox disagree")),
+        };
+        Ok(MailboxObservation {
+            metadata,
+            epoch: charge.map_or(0, |scope| scope.destructive_epoch),
+            revision: charge.map_or(0, |scope| scope.revision),
+        })
     }
     /// Exact physically retained row, revalidated on the shared current connection.
     /// This does NOT assert expiry-safe positive custody; no runtime may serve it yet.
@@ -345,6 +372,24 @@ impl IndexedRelayState {
             Ok(event)
         })
     }
+    /// A full direct deposit may spend one existing maintenance slice and
+    /// retry once. Never wait for a sweeper under the caller's grant lock.
+    /// Larger deficits stay with the durable maintenance owner.
+    pub(crate) fn record_with_reclaim(
+        &self,
+        event: &Event,
+        origin: Option<u64>,
+    ) -> Result<AppendOutcome, LogError> {
+        let now = crate::postoffice::network::unix_now;
+        match self.record(event, now(), origin) {
+            Err(LogError::RelayCapacityUnavailable) => {
+                self.maintenance_step_at(now(), maintenance::RelayMaintenanceBudget::default())?;
+                self.record(event, now(), origin)
+            }
+            result => result,
+        }
+    }
+
     /// `origin` is a session hint from an authenticated trusted federation peer.
     /// Unknown inventory alone has no durable-write operation. Validate again at
     /// actual acceptance; an earlier origin can correct a signed duplicate.
@@ -358,27 +403,52 @@ impl IndexedRelayState {
             self.record_on(c, cutoff, event, now, origin)
         });
         self.observe_ingest(&result);
-        let id = event.conversation_id;
-        if matches!(result, Ok(AppendOutcome::Appended))
-            && origin.is_none()
-            && super::super::opaque::RelayMailbox::is_federated_id(&id)
-            && super::super::opaque::RelayMailbox::short_expiry(&id).is_none()
+        if matches!(result, Ok(AppendOutcome::Appended)) {
+            let source = if origin.is_none() {
+                ArrivalSource::Participant
+            } else {
+                ArrivalSource::Federation
+            };
+            self.notify_committed_mail(event, source);
+        }
+        result
+    }
+    // An import can race a directed offer or inventory repair. Only the
+    // first durable append publishes the hint. Replicas never start a search.
+    fn notify_committed_mail(&self, event: &Event, source: ArrivalSource) {
+        use crate::postoffice::opaque::RelayMailbox;
+        let mailbox = event.conversation_id;
+        if !RelayMailbox::is_federated_id(&mailbox)
+            || RelayMailbox::short_expiry(&mailbox).is_some()
         {
+            return;
+        }
+        if source == ArrivalSource::Participant {
+            self.live
+                .note_participant(mailbox, std::time::Instant::now());
+        }
+        if source != ArrivalSource::Federation {
             let mut order = self
                 .federation_order
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let generation = order.recent.map_or(1, |(last, _)| last.wrapping_add(1));
-            order.recent = Some((generation, id));
+            order.recent = Some((generation, mailbox));
         }
-        result
+        let _ = self.live.arrivals.send(crate::postoffice::live::Arrival {
+            mailbox,
+            id: event.id,
+            source,
+        });
     }
+
     pub(crate) fn record_upstream(
         &self,
         upstream: &crate::postoffice::office_ingress::OfficeIngress,
         event: &Event,
         previous: i64,
         cursor: i64,
+        expires_ms: u64,
     ) -> Result<(), LogError> {
         if !upstream.matches(&self.profile, event.conversation_id.as_bytes()) {
             return Err(LogError::StaleCursor);
@@ -388,7 +458,16 @@ impl IndexedRelayState {
             // The policy owner may commit housekeeping on a stale cursor.
             // Check it before accepting mail under the same write transaction.
             upstream.validate_import_on(c, previous, cursor)?;
-            let outcome = self.record_on(c, cutoff, event, now, None)?;
+            let origin = super::super::indexed::custody_origin(expires_ms, now)?;
+            let outcome = match self.record_on(c, cutoff, event, now, Some(origin)) {
+                // A verified replay of an intentionally discarded envelope
+                // must not pin the import cursor ahead of newer mail.
+                Err(LogError::RelayCopyRetired) => {
+                    upstream.advance_on(c, previous, cursor)?;
+                    return Ok(AppendOutcome::Duplicate);
+                }
+                result => result?,
+            };
             if self
                 .eligible_on(c, &event.conversation_id, cutoff)?
                 .is_none()
@@ -402,6 +481,9 @@ impl IndexedRelayState {
             Ok(outcome)
         });
         self.observe_ingest(&result);
+        if matches!(result, Ok(AppendOutcome::Appended)) {
+            self.notify_committed_mail(event, ArrivalSource::Upstream);
+        }
         result.map(|_| ())
     }
 
@@ -469,6 +551,18 @@ impl IndexedRelayState {
                     .checked_add(1)
                     .ok_or(LogError::RepositoryCounterExhausted)?,
             );
+            if c.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM relay_pressure_retired WHERE id=?1 AND expires>?2)",
+            )?
+            .query_row(
+                params![
+                    event.id.as_bytes().as_slice(),
+                    i64::try_from(now).unwrap_or(i64::MAX)
+                ],
+                |r| r.get::<_, bool>(0),
+            )? {
+                return Err(LogError::RelayCopyRetired);
+            }
             self.capacity_gate_on(c, cost)
         })?;
         let outcome = match outcome {

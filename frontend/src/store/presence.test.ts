@@ -136,6 +136,94 @@ it("keeps unchanged records stable and retains missing peers only as offline his
   }
 });
 
+it("compares a renewed presence row once and expires it from the new observation", async () => {
+  getPresence.mockResolvedValue({
+    bob: {
+      online: true,
+      last_seen_secs: 0,
+      devices: [
+        {
+          user_id: "device",
+          evidence: [
+            { source: "local", last_seen_secs: 0, expires_in_secs: 1 },
+          ],
+        },
+      ],
+    },
+    group: { online: false, last_seen_secs: null, member_keys: ["bob"] },
+  });
+  setPushStateSupport("alice");
+  const stop = usePresence.getState().start();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const first = usePresence.getState();
+    expect(first.map.group.online_count).toBe(1);
+    await vi.advanceTimersByTimeAsync(500);
+    const serialize = vi.spyOn(JSON, "stringify");
+    try {
+      notifySyncInvalidation({ owner: "alice", kind: "roster" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(
+        serialize.mock.calls.filter(([value]) => value === first.map.bob)
+          .length,
+      ).toBeLessThanOrEqual(1);
+    } finally {
+      serialize.mockRestore();
+    }
+    expect(getPresence).toHaveBeenCalledTimes(2);
+    expect(usePresence.getState()).toBe(first);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(usePresence.getState()).toBe(first);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(usePresence.getState().map.bob.online).toBe(false);
+    expect(usePresence.getState().map.group.online_count).toBe(0);
+    expect(first.map.bob.online).toBe(true);
+    expect(first.map.group.online_count).toBe(1);
+  } finally {
+    stop();
+  }
+});
+
+it("keeps a quiet recovery tick silent while continuing to refresh", async () => {
+  getPresence.mockResolvedValue({
+    bob: { online: false, last_seen_secs: null },
+  });
+  const stop = usePresence.getState().start();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const changed = vi.fn();
+    const unsubscribe = usePresence.subscribe(changed);
+    try {
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(getPresence).toHaveBeenCalledTimes(3);
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  } finally {
+    stop();
+  }
+});
+
+it("clears a failed observation even when the recovered map is still empty", async () => {
+  getPresence.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({});
+  setPushStateSupport("alice");
+  const stop = usePresence.getState().start();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const failed = usePresence.getState();
+    expect(failed.unavailable).toBe(true);
+    expect(failed.failure?.kind).toBe("request");
+    notifySyncInvalidation({ owner: "alice", kind: "roster" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usePresence.getState().map).toBe(failed.map);
+    expect(usePresence.getState().unavailable).toBe(false);
+    expect(usePresence.getState().failure).toBeNull();
+  } finally {
+    stop();
+  }
+});
+
 it("ignores a late poll after the account changes", async () => {
   let finish!: (snapshot: Record<string, unknown>) => void;
   getPresence.mockReturnValue(new Promise((resolve) => (finish = resolve)));
@@ -975,40 +1063,138 @@ it("retains delta group metadata, recomputes counts, and honors full withdrawal"
   }
 });
 
-it("late full withdrawal removes incomplete groups while retaining fresher people", async () => {
+it("counts retained group members once per roster result and once at expiry", async () => {
   const revision = "a".repeat(64);
-  let complete!: (value: unknown) => void;
-  getPresence
-    .mockResolvedValueOnce({
-      people: {},
-      groups: { partial: { online: false, last_seen_secs: null } },
-      groups_revision: revision,
-    })
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          complete = resolve;
-        }),
-    )
-    .mockResolvedValueOnce({
-      people: { fresh: { online: true, last_seen_secs: 0 } },
-      groups_revision: revision,
-    });
+  const keys = Array.from({ length: 256 }, (_, i) => `member-${i}`);
+  let visits = 0;
+  const members = new Proxy(keys, {
+    get(target, key, receiver) {
+      // Equality checks serialize the row separately from counting its members.
+      if (key === "toJSON") return () => target;
+      if (typeof key === "string" && /^\d+$/.test(key)) visits++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const filter = vi.spyOn(members, "filter");
+  getPresence.mockResolvedValue({
+    people: {},
+    groups: {
+      team: { online: false, last_seen_secs: null, member_keys: members },
+    },
+    groups_revision: revision,
+  });
+  groupsIfChanged.mockResolvedValue({ unchanged: true });
   setPushStateSupport("alice");
   const stop = usePresence.getState().start();
   try {
     await vi.advanceTimersByTimeAsync(0);
-    notifySyncInvalidation({ owner: "alice", kind: "roster" });
-    notifySyncInvalidation({ owner: "alice", kind: "roster" });
+    const first = usePresence.getState().map.team;
+    expect(first.online_count).toBe(0);
+    visits = 0;
+    filter.mockClear();
+    notifySyncInvalidation({
+      owner: "alice",
+      kind: "roster",
+      rosterObservation: createRosterObservation("alice", async () => ({
+        identity: { owner: "alice", account_id: "self", device_id: "device" },
+        peers: [],
+        people: {
+          "member-1": {
+            online: true,
+            last_seen_secs: 0,
+            online_expires_in_secs: 1,
+          },
+        },
+      })),
+    });
     await vi.advanceTimersByTimeAsync(0);
-    complete({ people: {}, groups: {}, groups_revision: "b".repeat(64) });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(usePresence.getState().map.partial).toBeUndefined();
-    expect(usePresence.getState().map.fresh.online).toBe(true);
+    const renewed = usePresence.getState().map.team;
+    expect(renewed.online_count).toBe(1);
+    expect(first.online_count).toBe(0);
+    expect({ visits, filters: filter.mock.calls.length }).toEqual({
+      visits: keys.length,
+      filters: 0,
+    });
+    visits = 0;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(usePresence.getState().map.team.online_count).toBe(0);
+    expect(renewed.online_count).toBe(1);
+    expect(visits).toBe(keys.length);
+    expect(filter).not.toHaveBeenCalled();
+    expect(groupsIfChanged).toHaveBeenCalledExactlyOnceWith("alice", revision);
+    expect(getPresence).toHaveBeenCalledOnce();
   } finally {
+    filter.mockRestore();
     stop();
   }
 });
+
+it.each([true, false])(
+  "late full withdrawal removes incomplete groups while retaining fresher people (replacement: %s)",
+  async (replacement) => {
+    const revision = "a".repeat(64);
+    let complete!: (value: unknown) => void;
+    getPresence
+      .mockResolvedValueOnce({
+        people: {},
+        groups: { partial: { online: false, last_seen_secs: null } },
+        groups_revision: revision,
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            complete = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        people: {
+          fresh: { online: true, last_seen_secs: 0, online_expires_in_secs: 2 },
+        },
+        groups_revision: revision,
+      })
+      .mockResolvedValue({ people: {}, groups_revision: "b".repeat(64) });
+    setPushStateSupport("alice");
+    const stop = usePresence.getState().start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      notifySyncInvalidation({ owner: "alice", kind: "roster" });
+      notifySyncInvalidation({ owner: "alice", kind: "roster" });
+      await vi.advanceTimersByTimeAsync(750);
+      complete({
+        people: {},
+        groups: replacement
+          ? {
+              team: {
+                online: false,
+                last_seen_secs: null,
+                member_keys: ["fresh", "absent"],
+                online_count: 0,
+              },
+            }
+          : {},
+        groups_revision: "b".repeat(64),
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(usePresence.getState().map.partial).toBeUndefined();
+      expect(usePresence.getState().map.fresh.online).toBe(true);
+      expect(usePresence.getState().map.team?.online_count).toBe(
+        replacement ? 1 : undefined,
+      );
+      await vi.advanceTimersByTimeAsync(1249);
+      expect(usePresence.getState().map.fresh.online).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(usePresence.getState().map.fresh.online).toBe(false);
+      expect(usePresence.getState().map.team?.online_count).toBe(
+        replacement ? 0 : undefined,
+      );
+      notifySyncInvalidation({ owner: "alice", kind: "roster" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getPresence).toHaveBeenLastCalledWith("b".repeat(64));
+    } finally {
+      stop();
+    }
+  },
+);
 
 it("forces group repair on the sparse recovery refresh and rejects cancelled owners", async () => {
   let complete!: (value: unknown) => void;
@@ -1829,4 +2015,132 @@ it("skips invalid, duplicate and older device evidence without checkpoint churn"
   await vi.advanceTimersByTimeAsync(0);
   expect(observations).toHaveBeenCalledTimes(1);
   expect(publish).toHaveBeenCalledExactlyOnceWith(new Map([[id, 100]]));
+});
+
+it.each(["same", "insert", "failure", "timeout"] as const)(
+  "keeps the contact layout stable across foreground recovery until %s",
+  async (outcome) => {
+    const { selectContactGroups, conversationList } =
+      await import("@/features/chat/sidebar/conversationList");
+    const page = Object.assign(new EventTarget(), {
+      visibilityState: "visible",
+    });
+    vi.stubGlobal("document", page);
+    vi.stubGlobal("window", new EventTarget());
+    setPushStateSupport("alice");
+    const ids = ["d", "r", "c", "a", "b"];
+    const { accountRows } = conversationList(
+      ids.map((account_id) => ({
+        account_id,
+        names: [account_id],
+        device_count: 1,
+      })),
+      [],
+      {},
+      i18n.getFixedT("en"),
+    );
+    const select = selectContactGroups(accountRows);
+    const online = {
+      online: true,
+      last_seen_secs: 0,
+      online_expires_in_secs: 15,
+    };
+    const offline = { online: false, last_seen_secs: 900 };
+    const first = { r: online, c: online, d: offline, a: offline, b: offline };
+    let resolve!: (result: PresenceMap) => void;
+    let reject!: (error: Error) => void;
+    getPresence.mockResolvedValueOnce(first).mockImplementationOnce(
+      () =>
+        new Promise<PresenceMap>((ok, fail) => {
+          resolve = ok;
+          reject = fail;
+        }),
+    );
+    const stop = usePresence.getState().start();
+    await vi.advanceTimersByTimeAsync(0);
+    const groups = () => select(usePresence.getState());
+    const initial = groups();
+    const seen = new Set([initial]);
+    const unsubscribe = usePresence.subscribe(() => seen.add(groups()));
+    try {
+      expect(initial.folded).toHaveLength(3);
+      page.visibilityState = "hidden";
+      page.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(620_000);
+      expect(usePresence.getState().map.r.online).toBe(false);
+      page.visibilityState = "visible";
+      page.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(80);
+      expect(getPresence).toHaveBeenCalledTimes(2);
+      expect(groups()).toBe(initial);
+      if (outcome === "failure") reject(new Error("offline"));
+      else if (outcome === "timeout") await vi.advanceTimersByTimeAsync(420);
+      else resolve(outcome === "same" ? first : { ...first, d: online });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(groups().folded).toHaveLength(
+        outcome === "same" ? 3 : outcome === "insert" ? 2 : 5,
+      );
+      expect(seen.size).toBe(outcome === "same" ? 1 : 2);
+      if (outcome === "timeout") {
+        resolve(first);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(groups().folded).toHaveLength(3);
+      }
+    } finally {
+      unsubscribe();
+      stop();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("keeps a focus-only repair ahead of older reads and retires the layout with its owner", async () => {
+  vi.stubGlobal("window", new EventTarget());
+  setPushStateSupport("alice");
+  const first = {
+    r: { online: true, last_seen_secs: 0, online_expires_in_secs: 15 },
+  };
+  let older!: (result: PresenceMap) => void;
+  let repair!: (result: PresenceMap) => void;
+  getPresence
+    .mockResolvedValueOnce(first)
+    .mockImplementationOnce(
+      () =>
+        new Promise<PresenceMap>((resolve) => {
+          older = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise<PresenceMap>((resolve) => {
+          repair = resolve;
+        }),
+    );
+  const stop = usePresence.getState().start();
+  const now = vi.spyOn(performance, "now");
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const original = usePresence.getState().map;
+    notifySyncInvalidation({ owner: "alice", kind: "roster" });
+    await vi.advanceTimersByTimeAsync(0);
+    // A suspended renderer resumes on focus before overdue timers have run.
+    now.mockReturnValue(performance.now() + 620_000);
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usePresence.getState().map.r.online).toBe(false);
+    older({});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usePresence.getState().contactLayout).toBe(original);
+    stop();
+    repair(first);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usePresence.getState().map).toEqual({});
+    expect(usePresence.getState().contactLayout).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    now.mockRestore();
+    stop();
+    vi.unstubAllGlobals();
+  }
 });

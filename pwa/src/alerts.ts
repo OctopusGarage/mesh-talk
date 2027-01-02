@@ -12,7 +12,7 @@ type Selection = {
 };
 
 const random = (n: number) => crypto.getRandomValues(new Uint8Array(n));
-const decode = (s: string) =>
+export const decode = (s: string) =>
   Uint8Array.from(atob(s.replaceAll("-", "+").replaceAll("_", "/")), (c) =>
     c.charCodeAt(0),
   );

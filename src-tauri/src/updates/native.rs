@@ -16,6 +16,12 @@ use super::{
 mod cache;
 #[path = "delta_prepare.rs"]
 mod delta;
+#[cfg(target_os = "macos")]
+#[path = "macos_bundle.rs"]
+mod macos_bundle;
+#[cfg(target_os = "macos")]
+#[path = "permission_signing.rs"]
+pub(crate) mod permission_signing;
 
 struct StagedUpdate {
     update: Update,
@@ -346,7 +352,7 @@ pub async fn install_update<R: tauri::Runtime>(
     update_channel: Option<UpdateChannel>,
     on_progress: Channel<InstallProgress>,
 ) -> Result<(), String> {
-    let _guard = DOWNLOAD_LOCK
+    let mut guard = DOWNLOAD_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .try_lock()
         .map_err(|_| "An update is already in progress")?;
@@ -372,13 +378,41 @@ pub async fn install_update<R: tauri::Runtime>(
                 .map_err(|_| "Could not save the window state before updating. Retry or use the manual installer")?;
         }
         let update = staged.update.clone();
-        tokio::task::spawn_blocking(move || update.install(bytes)).await.map_err(|_| "Update installation was interrupted")?.map_err(|error| {
-            log::warn!("native update installation failed: {error}");
-            "Could not install the update. Authorization may have been canceled or the installation folder may be read-only. Retry or use the manual installer".to_string()
-        })?;
+        // A dropped IPC waiter must not release the installation lock while
+        // a worker is still replacing the bundle.
+        let (returned, result) = tokio::task::spawn_blocking(move || {
+            let result = install_payload(update, bytes);
+            (guard, result)
+        })
+        .await
+        .map_err(|_| "Update installation was interrupted")?;
+        guard = returned;
+        result?;
         staged.installed = true;
     }
     let _ = on_progress.send(InstallProgress::Restarting);
+    restart(app).await;
+    drop(guard);
+    Ok(())
+}
+
+fn install_payload(update: Update, bytes: Vec<u8>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if permission_signing::requires_local_install()? {
+        // The plugin's ordinary install path verifies again before unpacking.
+        // Keep that same boundary for a locally signed installation.
+        update
+            .verify(&bytes)
+            .map_err(|_| "The update signature or signed version is invalid")?;
+        return permission_signing::install(&bytes);
+    }
+    update.install(bytes).map_err(|error| {
+        log::warn!("native update installation failed: {error}");
+        "Could not install the update. Authorization may have been canceled or the installation folder may be read-only. Retry or use the manual installer".to_string()
+    })
+}
+
+async fn restart<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
     // Tauri relaunches macOS bundles through LaunchServices and emits Exit so
     // single-instance resources and window state are released before reopening.
     // Tauri restart requests cannot be vetoed in ExitRequested.
@@ -389,7 +423,6 @@ pub async fn install_update<R: tauri::Runtime>(
         exit.retire(&node).await;
     }
     app.request_restart();
-    Ok(())
 }
 
 #[cfg(all(test, target_os = "windows"))]

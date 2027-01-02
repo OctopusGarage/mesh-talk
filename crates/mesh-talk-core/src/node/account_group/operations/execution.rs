@@ -5,7 +5,7 @@ use super::{
     *,
 };
 use crate::node::{
-    channels::FanoutProgress,
+    channels::{ControlReplayTargets, FanoutProgress},
     delivery_store::{DeliveryTransaction, RequestRecord},
 };
 use std::{collections::BTreeSet, sync::Arc};
@@ -85,13 +85,24 @@ impl Node {
         Ok(())
     }
 
-    /// Distribute every control while confirming the latest exact source
-    /// message on that same bounded sync exchange, without a second fanout.
-    /// Coalesced earlier messages remain eligible for ordinary custody repair.
+    #[cfg(test)]
     pub(in crate::node) async fn distribute_account_group_effects(
         self: &std::sync::Arc<Self>,
         group: ConversationId,
         members: &[crate::identity::device::PublicIdentity],
+    ) -> FanoutProgress {
+        let recovery = ControlReplayTargets::account_turn(&Default::default(), 0);
+        self.distribute_account_group_effects_with_recovery(group, members, &recovery)
+            .await
+    }
+
+    /// A journal replay can carry an old confirmation target. Only the
+    /// original live request gets an unthrottled publication turn.
+    pub(in crate::node) async fn distribute_account_group_effects_with_recovery(
+        self: &std::sync::Arc<Self>,
+        group: ConversationId,
+        members: &[crate::identity::device::PublicIdentity],
+        recovery: &ControlReplayTargets,
     ) -> FanoutProgress {
         let message = match self.account_group_fanout_message(group) {
             Ok(message) => message,
@@ -127,12 +138,21 @@ impl Node {
                     .lock()
                     .expect("group operation journal mutex")
                     .take_live_fanout(group, event);
-                let turn = self.distribute_channel_confirming(group, members, Some(event));
-                return match deadline {
-                    Some(until) => crate::node::session_pool::live_chat_until(until, turn).await,
-                    None if self.sessions.group_repair_busy() => FanoutProgress::Deferred,
-                    None => turn.await,
-                };
+                if let Some(until) = deadline {
+                    let turn = self.distribute_channel_confirming(group, members, Some(event));
+                    return crate::node::session_pool::live_chat_until(until, turn).await;
+                }
+                if self.sessions.group_repair_busy() {
+                    return FanoutProgress::Deferred;
+                }
+                return self
+                    .distribute_channel_confirming_with_recovery(
+                        group,
+                        members,
+                        Some(event),
+                        Some(recovery),
+                    )
+                    .await;
             }
         }
         if self.sessions.group_repair_busy() {
@@ -140,7 +160,7 @@ impl Node {
         }
         // Controls still reach every member, including departure/dissolution
         // effects and coalesced controls in groups larger than message fanout.
-        self.distribute_channel_confirming(group, members, None)
+        self.distribute_channel_confirming_with_recovery(group, members, None, Some(recovery))
             .await
     }
 

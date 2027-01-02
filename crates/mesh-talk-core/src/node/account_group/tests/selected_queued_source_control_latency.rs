@@ -125,7 +125,7 @@ fn queued_setup_ready(comparison: &Mutex<QueuedSetupComparison>) -> bool {
     comparison.ready(comparison.lifetime.as_ref())
 }
 
-// SessionReady is observed before commit. Bind the accepted revision trace to
+// Both Wake transports are observed before commit. Bind the accepted revision trace to
 // the exact authenticated receiving task/frame, retaining the first receipt of
 // each token so a duplicate delivery cannot manufacture a new setup boundary.
 #[derive(Default)]
@@ -1054,6 +1054,85 @@ fn install_owner_group(owner: &Node, external: &Node, group: ConversationId) {
     }
 }
 
+// A selected child can be deferred before opening a socket. Only B's
+// nonce-matched response can offer a continuation, and only that child's
+// successful partial page can release the held source intent.
+#[derive(Default)]
+struct QueuedForeground {
+    offered: Option<(tokio::task::Id, crate::node::AccountDocumentKey)>,
+    validated: Option<crate::node::AccountDocumentKey>,
+}
+
+impl QueuedForeground {
+    fn offer(&mut self, task: tokio::task::Id, after: crate::node::AccountDocumentKey) -> bool {
+        if self.validated.is_some() {
+            return false;
+        }
+        self.offered = Some((task, after));
+        true
+    }
+
+    fn observe_end(&mut self, task: tokio::task::Id, phase: &str) -> bool {
+        let Some((_, after)) = self.offered.take_if(|(owner, _)| *owner == task) else {
+            return false;
+        };
+        if ![
+            "outcome=ok",
+            "scope=Control",
+            "completed=true",
+            "pending=true",
+            "after=true",
+            "deferred=false",
+        ]
+        .iter()
+        .all(|field| phase.split_ascii_whitespace().any(|part| part == *field))
+        {
+            return false;
+        }
+        self.validated = Some(after);
+        true
+    }
+}
+
+#[tokio::test]
+async fn queued_foreground_accepts_only_the_validated_retry_after_local_deferral() {
+    let first = tokio::spawn(async {});
+    let retry = tokio::spawn(async {});
+    let after = crate::node::AccountDocumentKey::GroupOperation {
+        channel: "03".repeat(32),
+        source_device: "04".repeat(32),
+    };
+    let busy = "page_end outcome=capacity_busy pending=false after=false deferred=true scope=Control completed=false";
+    let partial =
+        "page_end outcome=ok pending=true after=true deferred=false scope=Control completed=true";
+    let mut foreground = QueuedForeground::default();
+    assert!(!foreground.observe_end(first.id(), busy));
+    assert!(
+        !foreground.observe_end(first.id(), partial),
+        "no response yet"
+    );
+    assert!(foreground.offer(retry.id(), after.clone()));
+    assert!(!foreground.observe_end(first.id(), partial), "wrong child");
+    assert!(foreground.observe_end(retry.id(), partial));
+    assert!(
+        !foreground.observe_end(retry.id(), partial),
+        "already validated"
+    );
+    assert!(!foreground.offer(first.id(), after.clone()));
+    assert_eq!(foreground.validated.as_ref(), Some(&after));
+
+    // A response offered by the server can still fail on the requester.
+    let mut failed = QueuedForeground::default();
+    assert!(failed.offer(first.id(), after));
+    assert!(!failed.observe_end(first.id(), &partial.replace("outcome=ok", "outcome=error")));
+    assert!(
+        !failed.observe_end(first.id(), partial),
+        "failed offer expired"
+    );
+    first.await.unwrap();
+    retry.await.unwrap();
+}
+
 fn queued_background_resume(dispatch: ControlTestDispatch, paid_pair_resume: bool) -> bool {
     dispatch.resumed
         && !dispatch.replacement
@@ -1129,6 +1208,57 @@ async fn queued_setup_requires_both_startup_routes_on_the_shared_requester() {
         .take()
         .unwrap();
     assert!(Arc::ptr_eq(&restored, &incumbent));
+}
+
+#[tokio::test]
+async fn queued_setup_wake_waits_for_both_directions_after_startup_acknowledgements() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let requester = node(&dir.path().join("requester"), &account);
+    let source = node(&dir.path().join("source"), &account);
+    let other = node(&dir.path().join("other"), &account);
+    let route = ColdReferencePair::install(&requester, &source);
+    let emit = |sender: &Node, peer: &Node, phase: &str| {
+        sender.trace_account_client(&peer.identity.public(), || phase.to_owned());
+    };
+    emit(&requester, &source, "wake_send_ack revision=1");
+    assert!(!route.ready_for_setup());
+    emit(&source, &requester, "wake_send_ack revision=1");
+    assert!(route.ready_for_setup());
+
+    emit(
+        &source,
+        &requester,
+        "page_begin scope=Directory pending=false",
+    );
+    emit(
+        &requester,
+        &source,
+        "page_begin scope=Optional pending=false",
+    );
+    emit(&source, &requester, "page_end scope=Directory pending=true");
+    emit(&requester, &source, "page_end scope=Optional pending=false");
+    emit(&requester, &source, "page_end scope=Control pending=false");
+    emit(&source, &other, "page_end scope=Directory pending=false");
+    assert!(route.ready(), "the startup receipts are still valid");
+    assert!(!route.ready_for_setup(), "the source still owes a page");
+    emit(
+        &requester,
+        &source,
+        "page_begin scope=Optional pending=false",
+    );
+    emit(
+        &source,
+        &requester,
+        "page_end scope=Directory pending=false",
+    );
+    assert!(!route.ready_for_setup(), "the requester still owns a page");
+    emit(
+        &requester,
+        &source,
+        "page_end scope=Optional pending=false deferred=true",
+    );
+    assert!(route.ready_for_setup(), "a future retry owns no socket");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1324,8 +1454,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
     let pages = Arc::new(Mutex::new(ControlTestPages::default()));
     let demand_dispatch = Arc::new(Mutex::new(None));
     let b_readiness = Arc::new(Mutex::new(QueuedSetupComparison::default()));
-    let first_foreground = Arc::new(Mutex::new(None::<tokio::task::Id>));
-    let foreground_after = Arc::new(Mutex::new(None::<crate::node::AccountDocumentKey>));
+    let foreground = Arc::new(Mutex::new(QueuedForeground::default()));
     let release_intent = Arc::new(Semaphore::new(0));
     let _release_intent = ReleaseQueuedReads(release_intent.clone());
     let intent_held = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1415,8 +1544,8 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
                         *epoch,
                         *revision,
                     );
-                    // SessionReady authenticated the frame; actual Wake commit
-                    // and WakeAck remain behind this owned preparation gate.
+                    // Hold both authenticated transports before Wake commit
+                    // and WakeAck, including direct requests without SessionReady.
                     let _ = queued_a_wakes.acquire().await;
                 }
                 if observed == peer
@@ -1481,7 +1610,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         let recovery_changed = recovery_changed.clone();
         let trace = trace.clone();
         let admitted = admitted.clone();
-        let first_foreground = first_foreground.clone();
+        let foreground = foreground.clone();
         let release_intent = release_intent.clone();
         let terminal_published = terminal_published.clone();
         let intent_held = intent_held.clone();
@@ -1627,20 +1756,9 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
                 }
             }
             if gate_terminal && peer == peer_b {
-                if phase.starts_with("control_task ")
-                    && operation
-                        .lock()
-                        .unwrap()
-                        .is_some_and(|id| phase.contains(&format!("{id:?}")))
-                {
-                    let mut first = first_foreground.lock().unwrap();
-                    if first.is_none() {
-                        *first = tokio::task::try_id();
-                    }
-                }
-                if phase.starts_with("page_end")
-                    && phase.contains("pending=true after=true")
-                    && tokio::task::try_id() == *first_foreground.lock().unwrap()
+                if phase.starts_with("page_end ")
+                    && let Some(task) = tokio::task::try_id()
+                    && foreground.lock().unwrap().observe_end(task, &phase)
                 {
                     record_b_trace(
                         &trace,
@@ -1977,7 +2095,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         let operation = operation.clone();
         let terminal_wake = terminal_wake.clone();
         let wake_changed = wake_changed.clone();
-        let foreground_after = foreground_after.clone();
+        let foreground = foreground.clone();
         let pages = pages.clone();
         let demand_dispatch = demand_dispatch.clone();
         let intent_entered = intent_entered.clone();
@@ -1996,7 +2114,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             let operation = operation.clone();
             let terminal_wake = terminal_wake.clone();
             let wake_changed = wake_changed.clone();
-            let foreground_after = foreground_after.clone();
+            let foreground = foreground.clone();
             let pages = pages.clone();
             let demand_dispatch = demand_dispatch.clone();
             let intent_entered = intent_entered.clone();
@@ -2202,18 +2320,24 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
                     if complete["domain"] == "group_control"
                         && let Some(page) = page
                     {
-                        let last = Some(effective_after(&page.request));
-                        if last == Some(None)
+                        let after = effective_after(&page.request);
+                        if after.is_none()
                             && !complete["next"].is_null()
-                            && foreground_after.lock().unwrap().is_none()
+                            && operation
+                                .lock()
+                                .unwrap()
+                                .is_some_and(|id| page.contains_demand(id))
+                            && pages.lock().unwrap().is_active(page.task)
+                            && foreground.lock().unwrap().offer(
+                                page.task,
+                                serde_json::from_value(complete["next"].clone()).unwrap(),
+                            )
                         {
-                            *foreground_after.lock().unwrap() =
-                                Some(serde_json::from_value(complete["next"].clone()).unwrap());
                             // Establish the intended interleaving with real
                             // frames, without depending on which route wins.
                             let _ = intent_entered.acquire().await;
                         }
-                        if last.is_some_and(|after| after.is_some())
+                        if after.is_some()
                             && complete["next"].is_null()
                             && !terminal_wake.load(std::sync::atomic::Ordering::Acquire)
                         {
@@ -2267,8 +2391,8 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
     b.publish_account_group_access(&mut None);
     super::cold_account_control_setup(
         super::observe_account_fixture_condition(|| {
-            route_a.ready()
-                && route_b.ready()
+            route_a.ready_for_setup()
+                && route_b.ready_for_setup()
                 && [
                     (&reference, &a),
                     (&a, &reference),
@@ -2311,9 +2435,6 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         },
     )
     .await;
-    // Both traces chain the requester's incumbent hook. Unwind in reverse.
-    drop(route_b);
-    drop(route_a);
     assert_eq!(
         reference.account_group_access(group_b).unwrap().role,
         AccountGroupRole::Owner
@@ -2322,6 +2443,9 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
 
     let mut queued_a_sender = Box::pin(send_boundary_wake(&a, &reference));
     let (first_task, first_task_lifetime) = super::cold_account_setup(async {
+        // The explicit role pulls can overlap new Directory or Optional
+        // passes in either direction. Recheck before publishing each Wake.
+        super::observe_account_fixture_condition(|| route_a.ready_for_setup()).await;
         // A real setup Wake may replace an active natural comparison. Let
         // that exact signed comparison and its pair finish while the hold is
         // unarmed, then open the original through receiver-owned demand only.
@@ -2352,7 +2476,8 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         loop {
             let a_ready = a_settled();
             let b_ready = queued_input_ready(&b, &reference, &padding_key, &b_readiness, None);
-            if a_ready && b_ready && reference.account_document_meta(&key) == a.account_document_meta(&key) {
+            if a_ready && b_ready && route_b.ready_for_setup()
+                && reference.account_document_meta(&key) == a.account_document_meta(&key) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -2374,9 +2499,13 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             let received = b_setup_wake_observed.lock().unwrap().receipt(b_setup_epoch, b_setup_revision);
             received.is_some_and(|(_, at)| queued_input_ready(&b, &reference, &padding_key, &b_readiness, Some(at)))
                 && a_settled()
+                && route_a.ready_for_setup() && route_b.ready_for_setup()
                 && reference.account_document_meta(&key) == a.account_document_meta(&key)
         }).await;
-        record_b_trace(&causal_trace, clock, "B_setup_receiver_retired", format!("epoch={} requested_revision={b_setup_revision} accepted={:?} task={:?}", hex::encode(b_setup_epoch), b_setup_wake_observed.lock().unwrap().receipt(b_setup_epoch, b_setup_revision), b_readiness.lock().unwrap().task));
+        // Unwind the shared requester's hooks in reverse before any hold.
+        drop(route_b);
+        drop(route_a);
+        record_b_trace(&causal_trace, clock, "B_setup_receiver_retired", format!("requested_revision={b_setup_revision} accepted={:?} task={:?}", b_setup_wake_observed.lock().unwrap().receipt(b_setup_epoch, b_setup_revision), b_readiness.lock().unwrap().task));
         // Do not start the protected B turn while cold setup still occupies
         // every socket to B. Admission itself remains with the real scheduler.
         assert!(reference.sessions.wait_for_peer_socket(&b.identity.public()).await);
@@ -2387,8 +2516,8 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         let expected_a_wake = a.account_wake_token_for_test();
         super::cold_account_setup(async {
             tokio::select! {
-                token = queued_a_sender.as_mut() => {
-                    panic!("the gated Wake cannot acknowledge before receiver commit: {token:?}");
+                _ = queued_a_sender.as_mut() => {
+                    panic!("the gated Wake cannot acknowledge before receiver commit");
                 }
                 _ = super::observe_account_fixture_condition(|| {
                     queued_a_wake_observed.lock().unwrap().receiving.values()
@@ -2818,9 +2947,10 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             b_dispatches.lock().unwrap(),
             trace.lock().unwrap()
         );
-        let saved_foreground = foreground_after
+        let saved_foreground = foreground
             .lock()
             .unwrap()
+            .validated
             .clone()
             .expect("first fresh foreground has a real continuation");
         assert!(

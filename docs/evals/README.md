@@ -87,6 +87,11 @@ runner includes each supporting source in the model prompt and records its path
 in the report. This lets the model assess delegated production validation without
 requiring duplicated guards in an orchestration module. Unprovided dependencies
 remain unverified; minimum passing scores and security requirements still apply.
+For large Rust support files, `context_skip_test_modules` lists paths where
+the runner can omit trailing, conventionally indented `#[cfg(test)]` modules
+named `tests` or ending in `_tests`. The report records that selection.
+The subject always stays intact. Measure the full rendered prompt, including
+the rubric and framing, against the federation case's 1 MiB input limit.
 When ownership moves behind a helper, update the affected case contexts with the
 implementation that proves its rubric guarantees. A facade or re-export alone
 does not establish the delegated behavior; report missing context separately
@@ -143,6 +148,14 @@ even if all recorded assertions passed. Inspect both the process exit and
 the report. Discard empty or malformed files after interruption. Existing
 files are never reused. Keep screenshots, model verdicts and device reviews
 separate.
+
+The enrollment report records `foregroundPaintMs` as four elapsed times
+in milliseconds from one simulated foreground event. They mark the return from dispatch, two
+successive animation callbacks and the visible composer layout check. Refresh
+must start during dispatch. The final offset must be below 300 ms. A slower
+sample is retained with its failure. Missing offsets in older reports or
+earlier failures give no timing evidence. Keep the actual native reply and
+duplicate checks independent of these browser timings.
 
 Use a fresh `PWA_EVAL_DIR` per browser, synthetic accounts, and both office
 fixtures. The capture helper checks horizontal overflow and 44 CSS pixel
@@ -290,7 +303,9 @@ node scripts/evals/product.mjs native
 
 Rebuild on the candidate and repeat with a fresh `tmp/evals/candidate.json`.
 Run `node scripts/evals/product.mjs compare tmp/evals/base.json tmp/evals/candidate.json`.
-Repeat separately with `PWA_TEST_BROWSER_CHANNEL=webkit`. Compare only runs
+Repeat separately with `PWA_TEST_BROWSER_CHANNEL=webkit`. Set `PWA_TEST_DEV=1`
+to exercise the installed development build, including its offline icon budget.
+Compare only runs
 with matching engines, platforms, enrollment settings, capture options and
 registry. Re-run both sides under one harness if the contract changes.
 Use clean, distinct source commits and matching toolchains for release
@@ -834,7 +849,7 @@ outside the repository. A source review cannot certify an OS gesture.
 | LICENSE | MIT reference. Keep attribution with any redistributed material. |
 | docs/app-like-experience.md §§1–3 | Check the scoped start URL and standalone state. Use the interaction matrix below on every view, including sheets, errors and empty states. |
 | docs/app-like-experience.md §§4–7 and desktop | Rotate with a keyboard open, scroll each panel, check safe areas and persistent controls. Back closes camera, actions, details or find before leaving the chat. Check focus, previous list position, unsent drafts within a tab, queued sends after relaunch, sharing and offline fallback. |
-| docs/distribution-and-installation.md §§1–5 | Share only the stable HTTPS directory. Test cancellation and denied clipboard. Decode the desktop's private single-use QR locally. Never distribute it as an install QR. Decode both static installation cards independently, match the public URL and verify four modules of white margin. Inspect scope, icons, maskable crop and installed launch. Check Safari, Android, desktop and embedded-browser instructions, prompt dismissal and suppression once installed. |
+| docs/distribution-and-installation.md §§1–5 | Share only the public directory of the current site. Check the stable and preview PNGs at full size and after JPEG compression, plus the link-only path on other hosts. Exercise cancellation, retry, denied clipboard access, language changes and panel reopening during a pending export. Decode the desktop's private single-use QR locally. Never distribute it as an install QR. Decode both static installation cards independently, match the public URL and verify four modules of white margin. Inspect scope, icons, maskable crop and installed launch. Check Safari, Android, desktop and embedded-browser instructions, prompt dismissal and suppression once installed. |
 | docs/local-data-and-sync.md §§1–2 | Inspect IndexedDB device ownership, same-origin reload, separate storage containers, multi-tab exclusion, replay and retry deduplication. Keep presentation preferences local. Check encrypted text and quote restoration, quota errors, draft limit, other-window refresh, stale-window writes, reading anchors, saved sends, custody and delivery. No file import or cloud backup in this preview. |
 | docs/localization.md §§1–4 | Test English, Chinese and unsupported locales. Chinese locales share Simplified Chinese. Other locales fall back to English. Check date formatting, mixed-direction content, wrapping, install and recovery text, and offline strings. Switch languages in place and return to the system setting. No RTL interface or notification catalog. |
 | docs/offline-updates-and-recovery.md §§1–3 | Start online, reload offline, reject a bad revision, keep live drafts during an update, block activation with a second window or active edit, then apply and reopen. Corrupt a present public asset, evict another one, check readiness and repair online without deleting the binding. Corrupt a cached startup module, reconnect and use the independent recovery page. Return offline with the same device and unsent draft. |
@@ -843,6 +858,14 @@ outside the repository. A source review cannot certify an OS gesture.
 | docs/passkeys-and-face-id.md §§1–7 | Verify cancellation, denied user verification, local PRF rotation, unlock and removal, plus office registration and assertion. Verify separate phone and tablet identities, a simulated synced office credential, replay rejection, credential loss and locked storage after reload. The request fixture signs for the original authorized device. The tablet contributes only a WebAuthn assertion. Build the development site into `tmp/site` and run `PWA_TEST_AUTHENTICATOR=1 node --test services/public-post-office/custody.test.mjs`. Virtual authentication cannot certify Face ID. |
 | docs/push-notifications.md §§1–2 | Verify opt-in, per-chat mute, private alerts, tap after lock, provider switch, expiry and revocation. The custody suite tests encrypted dispatch with a simulated push service. The Chromium standalone shell injects push and click events into the installed service worker and intercepts notification display and window opening. Verify malformed inputs are ignored and only an opaque token reaches the alert link. Require physical background delivery evidence separately. |
 | docs/ai-integration.md §§1–3 | Evaluation is external to the product. No assistant handoff, client entry or model call. Keep private user messages and pairing data out of evaluations. |
+
+For MT-PWA-026, inspect `share-image-en` and `share-image-zh` alongside
+`public-sharing`. Check that people can distinguish opening the web app,
+downloading the desktop app and privately pairing their own computer.
+The hosted pages are served from the local candidate under intercepted
+origins. Chromium also checks downloaded bytes against the preview. File
+sharing is simulated. Verify the system share sheet, photo-library actions
+and scanning a forwarded image with a physical camera separately.
 
 ### Interaction matrix
 
@@ -871,9 +894,11 @@ latency measurements.
 Each denial requires an actual challenge 403 and a fresh visible warning.
 Use the local Worker for repetition. Keep live grants separate.
 
-- In standalone mode try double tap, pinch, trackpad zoom, Ctrl/Cmd plus,
-  minus and reset. Expect scale 1 where the browser allows cancellation.
-  Confirm a regular tab still zooms. Check that legacy text preferences have no effect after reload. Test enlarged default text and rotation.
+- In standalone mode, pinch, double-tap and focus small inputs. Check the
+  page stays at its initial scale. Repeat in a regular tab and the repair
+  page, where pinch zoom remains available. Keep Ctrl/Cmd plus, minus and
+  reset available. Test enlarged default text and rotation, and confirm
+  legacy text preferences have no effect after reload.
 - Long-press headings, icons, buttons, contact rows and bubbles. Expect no
   selection handles or drag preview. Open a message and select its text,
   copy a diagnostic, open a link menu and replace part of an input.

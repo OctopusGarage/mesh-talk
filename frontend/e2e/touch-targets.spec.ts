@@ -174,10 +174,40 @@ test("form inputs and selects keep 44px touch targets", async ({
   await expect(page.getByTestId("sidebar-overflow-menu")).toBeVisible();
   const linkAction = page.getByTestId("sidebar-action-link");
   await linkAction.click();
-  const link = page.getByTestId("link-device-dialog");
+  await page.locator("#link-view-computer").click();
+  await page.evaluate(() => {
+    const host = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args: unknown) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const original = host.invoke;
+    host.invoke = async (cmd, args) => {
+      if (cmd === "begin_device_enrollment") return { id: "touch" };
+      if (cmd === "probe_device_enrollment")
+        return [
+          {
+            id: "source",
+            nickname: "Alex",
+            device_id: "source-device",
+            account_id: "source-account",
+            addresses: [],
+          },
+        ];
+      return original(cmd, args);
+    };
+  });
+  await page.locator("#link-pane-computer summary").tap();
+  await page.getByTestId("sign-out-to-pair").tap();
+  const link = page.getByTestId("device-enrollment-dialog");
+  const computer = link.getByRole("combobox", { name: "Computer" });
+  await computer.selectOption("source");
   for (const control of [
-    link.getByRole("combobox", { name: "Device" }),
-    link.getByRole("textbox", { name: "pairing code" }),
+    computer,
+    link.getByRole("textbox", { name: "Pairing code" }),
+    link.getByRole("button", { name: "Choose QR image" }),
   ]) {
     // Observe the newly opened surface through the normal assertion budget.
     await expect

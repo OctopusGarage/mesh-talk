@@ -61,6 +61,7 @@ export function sameForumBoard(a: NearbyBoard | null, b: NearbyBoard) {
   return (
     a !== null &&
     a.scope === b.scope &&
+    a.discussions === b.discussions &&
     a.hosting === b.hosting &&
     a.sharing === b.sharing &&
     a.more === b.more &&

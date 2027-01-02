@@ -10,6 +10,7 @@ import {
 } from "../appearancePersistence";
 import { errorMessage } from "../error";
 import { startRecoveryRefresh } from "../recoveryRefresh";
+import { readLinkedSyncPolicy, type LinkedPolicyTrigger } from "./syncPolicy";
 import {
   startLinkedCustomizationPacks,
   publishCustomizationPacksBeforeLink,
@@ -307,9 +308,12 @@ export function startLinkedAppearance(owner: string): () => void {
       useTheme.setState({ restoredScope: installedPackScope });
     }
   };
-  const reconcile = async () => {
+  const reconcile = async (trigger?: LinkedPolicyTrigger) => {
     if (!current()) return;
     if (polling) {
+      // A queued invalidation can revoke sync permission while a read or
+      // theme load is pending. Hold edits and re-read before applying more.
+      publisher.setEnabled(false);
       dirty = true;
       return;
     }
@@ -319,10 +323,13 @@ export function startLinkedAppearance(owner: string): () => void {
       if (native && !restored) {
         await restore();
         if (!current()) return;
+        trigger = undefined;
       }
-      const [policy, records, settings] = await Promise.all([
-        readWithDeadline(() => chat.getDeviceSyncPolicy(owner)),
-        readWithDeadline(() => chat.getAccountPreferences("appearance", owner)),
+      // A failed policy refresh must not leave the last opt-in in effect.
+      // Native settings still reconcile local runtime state while sync is off.
+      publisher.setEnabled(false);
+      const [policy, settings] = await Promise.all([
+        readLinkedSyncPolicy(owner, accountId!, trigger),
         readWithDeadline(() => reconcileAccountSettings(owner, accountId!)),
       ]);
       if (!current()) return;
@@ -333,9 +340,14 @@ export function startLinkedAppearance(owner: string): () => void {
         store.setRingtone(asRingtoneId(settings.ringtone));
         store.setPrivacy(privacyFromSettings(settings));
       }
-      publisher.setEnabled(policy.appearance);
-      if (policy.appearance) {
+      if (policy.appearance && !dirty) {
+        publisher.setEnabled(true);
+        const records = await readWithDeadline(() =>
+          chat.getAccountPreferences("appearance", owner),
+        );
+        if (!current() || dirty) return;
         for (const record of records) {
+          if (!current() || dirty) return;
           if (
             !publisher.shouldApply(
               record.key,
@@ -362,7 +374,7 @@ export function startLinkedAppearance(owner: string): () => void {
           ) {
             continue;
           }
-          if (!current()) return;
+          if (!current() || dirty) return;
           if (
             !publisher.shouldApply(
               record.key,
@@ -387,7 +399,7 @@ export function startLinkedAppearance(owner: string): () => void {
             if (value !== undefined)
               await save({ kind: "project", key: record.key, value });
           }
-          if (!current()) return;
+          if (!current() || dirty) return;
           publisher.markApplied(record.key, record.revision, record.device_id);
         }
       }
@@ -403,11 +415,11 @@ export function startLinkedAppearance(owner: string): () => void {
       }
     }
   };
-  const unlisten = subscribeDocumentInvalidation(owner, () => {
-    void reconcile();
+  const unlisten = subscribeDocumentInvalidation(owner, (change) => {
+    void reconcile(change);
   });
   void reconcile();
-  const stopRecovery = startRecoveryRefresh(() => void reconcile());
+  const stopRecovery = startRecoveryRefresh(() => void reconcile("recovery"));
   return () => {
     active = false;
     for (const key of ["theme", "language"] as const) {

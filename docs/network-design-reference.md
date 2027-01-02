@@ -221,7 +221,11 @@ Legacy completion records stay readable. Older builds cannot read the new
 outbox variant. Replayed controls cannot advance the first confirmation.
 The message time disclosure uses existing account-authorized status batches
 of at most 256 identifiers and local reception metadata. Missing facts stay
-absent. Opening details creates no network requests or timer.
+absent. Opening details creates no network requests or timer. While a
+delivered DM is open, a delivery invalidation or a legacy unscoped reset
+refreshes that single message even if the summary has not changed. Coalesce
+overlapping reads into one trailing read and recheck the current owner,
+runtime and account conversation before rendering additional confirmations.
 
 For newly received private messages the signed confirmation and local reception
 share one acceptance timestamp, including journal recovery. Older senders of
@@ -469,6 +473,12 @@ If the transport closes before the first reply on a Directory v4 inventory
 page or an Optional v2 control or v3 custody page, the worker preserves the
 same page and digest for one retry after 250 ms. The first close still counts
 toward exchange backoff. A second close uses the existing domain cooldown.
+Two v2 DM control closes also defer v3 channel custody for a peer that has
+never completed authenticated GroupControl. If that exact device has already
+completed GroupControl, keep the DM cooldown and upgrade hint but leave
+custody on its own schedule. A previous GroupControl reply cannot clear
+a subsequent custody failure or authorize a custody read. The History
+policy and the authenticated v3 exchange still govern that read.
 A successful exchange restores the retry allowance. The lane retains its
 existing worker and deadline timer.
 The full identity, effective route set and network/privacy generation qualify
@@ -498,15 +508,21 @@ entries and saved endpoints cannot start a member retry. Local projection
 continues offline. Count local pressure and deferred attempts separately from
 remote failures. For ordinary speculative authentication, a current route
 that fails slowly (at least two seconds before a timeout or selected socket
-error) gets a three to sixty second pause keyed by device keys, endpoint,
-session generation and network. Only sustained failures reach the one-minute
-cap. Scheduled probes skip reservation and launch when every candidate is
+error) gets a pause keyed by device keys, endpoint, session generation
+and network. The first seven slow failures use three to sixty seconds.
+From the eighth, a failed TCP connect can back off to five minutes.
+A failure after TCP establishment keeps the one-minute ceiling.
+Scheduled probes skip reservation and launch when every candidate is
 paused. A skipped attempt never renews the pause. Success clears it. Foreground work and
 alternate endpoints remain eligible under their own admission rules.
+Treat a host or network unreachable error as a slow route failure only
+before TCP connects and after the same two-second threshold. Local admission
+failures and errors on protected delivery paths cannot spend this retry budget.
 After two slow failures on that route, limit only speculative TCP establishment
 to four seconds. Leave the enclosing adaptive authentication deadline intact.
-Every fourth failure allows a full attempt next time. Forget the streak after
-two minutes without another qualifying failure. Keep historical probes on
+Every fourth failure allows a full attempt next time. Forget the streak
+after two minutes or one minute past the scheduled pause, whichever is
+later, without another qualifying failure. Keep historical probes on
 their separate deadline. Count shorter TCP expirations as a subset of slow
 connect failures and never use them to evict a historical address.
 
@@ -522,6 +538,25 @@ of polling and suppresses the stranded prompt while a recently observed
 cross-network peer remains Online under the bounded tolerance. Shell, group
 counts, member headers and diagnostics consume the same account projection.
 Known names and signed avatars persist independently of these observation leases.
+
+For an ordinary participant, prefer the live signed name from direct
+discovery or authenticated public presence over a conflicting directory
+copy while that exact source and endpoint still have fresh public evidence.
+This requires the same device keys, account certificate and nonzero advertised
+port. Validate both proofs and keep the chosen announcement intact. A
+directory still updates its own route and lease. Transport success alone
+cannot extend the preference. Once the observation expires or is removed,
+the next valid directory name can replace it. Direct renames and changes
+to the binding, role or port still take their ordinary admission path.
+
+When only directories introduce the device, the supplying relay retains
+its name against a different relay while its own committed public lease
+is fresh. An equal copy does not move that preference. Renew each route
+independently. A missing lease, expired lease or removed route gives no
+preference. The supplying relay may rename immediately. A direct
+observation still takes precedence. After verification, an otherwise
+identical announcement with a different outer signature can renew routes
+while the roster and peer directory retain their existing complete proofs.
 
 A gateway hint contains a port on the responding office's host. Combine it
 with the authenticated socket IP only when the exact winning endpoint has direct
@@ -739,6 +774,13 @@ owners share the 32 total/30 outbound TCP slots and admission
 waits. No new producer, durable queue, timer or independent deadline is added;
 actual connections retain their permits until retirement. These are concurrency
 bounds, not guarantees of progress while unrelated owners exhaust capacity.
+
+A desktop may include a preferred public transfer in the two active
+custody slots. A successful LAN transfer leaves at most three seconds
+for the already running public transfer within the parent deadline.
+[Same-office delivery](network/post-office-federation.md#address-mail-within-one-public-office)
+binds a destination to a certified deposit. It adds neither a discovery route
+nor evidence that a recipient is online.
 
 ### Runtime delivery observations
 
@@ -976,7 +1018,7 @@ sequenceDiagram
 2. Account-addressed work can include multiple per-device destinations and own-device copies. A single account conversation in the UI does not collapse their delivery obligations.
 3. When permitted routes exist, direct transfer and post-office custody run concurrently; recipient presence is not a prerequisite for relay upload. Immediate best-effort delivery reuses the background worker's bounded exchange rules, with one maximum control deadline across its entire network fanout. Expiry drops unfinished channels and leaves the immutable destinations queued for recovery; synchronous local recovery and lookup are outside this network deadline. A completed TCP/sync exchange or relay copy is not sufficient to mark the recipient delivered.
 4. The recipient validates cryptographic and conversation authority, installs its receive transition and produces eligible confirmation. The sender validates and durably applies it.
-5. Retries retain immutable event identity. A stale work snapshot must recheck outstanding state before opening another relay connection. A confirmed destination does not retire another device's work.
+5. Retries retain immutable event identity. A stale work snapshot must recheck outstanding state before opening another relay connection. A confirmed destination does not retire another device's work. When a relay accepts another copy after account confirmation, stop retransmitting that upload and keep the exact device reference for a later receipt. Direct durable storage at the addressed device remains independent evidence.
 
 The useful conceptual states are **accepted locally**, **held somewhere**, **recipient confirmed** and **read**. These are distinct evidence types; they are not a requirement that the UI expose four enum values or that every message pass through a relay-held state. Read status requires its own supported user/protocol action.
 
@@ -1061,9 +1103,13 @@ remain independent; no per-message path UI is added.
 
 For a relay-only device with bridge discovery enabled, an unexpired zero-hop
 introduction can move its reporting office into the second upload slot within
-the chosen batch. Keep the ranked leader and all permission and cooldown
-checks. After the first positive custody result, only an outstanding attempt
-to this origin may continue under the original deadline. Use 750 ms for
+the chosen batch. Keep the ranked leader when both slots are available to
+LAN offices. If the destination has a preferred public upload, use the other
+initial slot for the zero-hop office and retain the ranked leader as fallback.
+Keep all permission and cooldown checks. After the first positive custody
+result, only the already admitted priority transfer may continue under the
+original deadline. This is the preferred public upload when configured for
+the destination and otherwise the recipient's introducing office. Use 750 ms for
 cold routes and routes with outstanding timeout penalties. A successful
 route estimate less than 120 seconds old can extend that window to at
 most three seconds. A timeout penalty alone can never extend it.
@@ -1106,7 +1152,18 @@ Custody retains its own next-work deadlines, one serial retry/recheck turn and
 existing rotating cursors. A held history or fallback
 exchange cannot prevent a healthy peer's exact durable-have report. Custody
 uses the existing transport admission and peer deadlines; it adds no task,
-queue or connection allowance. During an ordinary recovery network turn, the
+queue or connection allowance.
+
+When a missing sibling report encounters the local per-device socket limit
+before sending its exact query, wait once for that device to release or return
+a socket. The session pool bounds this wait to two seconds inside the existing
+15-second peer deadline. Release all dial permits first. Repeat ordinary
+authenticated admission only if the report is still missing and the same
+certified sibling and endpoint are current. A second denial or a failed query
+leaves recovery to the existing group backoff. Confirmed-holder rechecks and
+replication keep their original admission rules.
+
+During an ordinary recovery network turn, the
 same parent polls its
 existing local-work notification alongside the pinned network future. Each local
 wake advances one bounded checkpoint/presentation turn and yields. The network
@@ -1172,6 +1229,13 @@ include retained policy-maintenance changes. Participant scheduling deadlines ar
 even for unchanged observations, so a return after the continuity window at
 the same endpoint retains recovery credit. During an active exchange, input observations
 coalesce one follow-up without restarting transport.
+
+When the shared control history allowance is exhausted, retain a single
+full repair for changes confined to post-office routes. Use the earliest
+observed budget release. A later address change cannot postpone it.
+Keep member changes, metadata, network or policy changes, sibling
+availability and incomplete change histories on their existing paths.
+Every resumed sweep still checks live authority and current destinations.
 
 The inbound listener runs as one separately scheduled, parent-owned child of the
 accept-loop host. Synchronous maintenance in the parent's other branches cannot
@@ -1278,7 +1342,10 @@ this document scheduler. Notifications received during that turn retain one
 follow-up; completing a no-op turn alone does not schedule another. The actual
 blocking closure owns its runtime retirement permit through cancellation, so
 shutdown cannot reopen stores before that work retires. Source execution and
-signed publication retain their existing durable order. Ordinary and legacy
+signed publication retain their existing durable order. Source turns and remote
+executor selection use the journal's ordered nonterminal IDs. Recompute remote
+priorities after waits when the mandatory control lane needs them. Publication
+and file-copy recovery still include eligible terminal records. Ordinary and legacy
 operation-document publishers share a feature-owned per-Node unit guard. Each
 group pass acquires it before projection capture and retains it through the
 signed store merge, so an older snapshot cannot overwrite a newer published
@@ -1411,7 +1478,14 @@ See the [attachment transfer architecture](architecture/attachment-transfer.md) 
 end-to-end behavior shared by both modes and their payload-specific implementations.
 
 The durable download queue owns receive consent, bounded work admission and
-exact-revision completion for both attachment modes. A fresh eligible small
+exact-revision completion for both attachment modes. One offer decision
+commits its ticket and advances a matching scan generation atomically,
+preserving the cursor and completion flag. A missed preference change
+still requires discovery. One transaction checks the account owner,
+reads current policy, advances at most one policy page and captures the next
+demand ticket before rotating a contested page. Rotation and discovery
+reserve contiguous ticket ranges. Workers check current consent after the
+transaction and acknowledge only the selected revision. A fresh eligible small
 download can yield one bulk attempt per running pass. Cancellation preserves
 the bulk ticket and durable checkpoints. Actual file workers hold their
 runtime admission until they retire. The native and signed readers own
@@ -1419,11 +1493,28 @@ framing, storage and resume evidence. Immediate and
 background private sends use the same exact-device and eligible-relay route
 selection. Optional capacity previews affect route choice when an alternate
 exists. The selected relay applies its payload-specific write admission.
+
+A durable manifest can be visible to a second connection before the receiver
+has opened the offer. For an encrypted copy to the sender's own account or a
+plain TCP transfer, the first pending answer without a signed decision permits
+one earlier consent query. The [delivery scheduler](../crates/mesh-talk-core/src/node/delivery_runtime.rs)
+uses its existing 500 ms tick. A repeated pending answer or an explicit
+decision keeps the ordinary 30-second fallback. Each attempt checks the exact
+destination and current permission. The copy cannot confirm delivery to a
+different account.
+
 Signed payload capacity estimates share the same per-record allowance, with
 receiver-specific write margin applied separately. Incoming private completion
 controls and subsequent completion queries use the same manifest-bound proof
 selection. Attachment progress and save readiness share the retained-byte
 observation while leaving each payload reader in charge of its durable evidence.
+
+Select the signed download source during the queue's consent scan. Use the
+lowest eligible manifest event ID across equivalent offers for routing.
+After dialing, repeat the full decision and use the first exact sender
+match in offer order for identity exchange. An eligible replica without
+a matching offer skips that exchange. A pending offer or a read failure
+blocks the attempt even after a match. Check again before chunk admission.
 
 Direct attachment recovery assigns bounded, disjoint signed sequence attempts
 or plaintext range pages to authorized device sources. An exact response must match the requested file,
@@ -1653,6 +1744,9 @@ once per 30 seconds. Eviction or restart can replay pages from the last durable
 hint. Every turn still validates the current source, account incarnation and
 durable cursor. A required checkpoint failure retains the previous progress;
 an independent writer's newer durable cursor supersedes the runtime hint.
+For the same profile and account incarnation, a revision-checked short first
+page can share the cursor guard when empty or ending at the current position.
+Any movement still requires independent validation before advancing.
 Decisions and completion remain freshly selected before sending signed controls.
 Repeated selected consent reads reuse intrinsic signature verification through a
 store-owned positive memo capped at 1,024 entries. Its key hashes the complete
@@ -1664,6 +1758,10 @@ bodies or authorization snapshots. Eviction requires verification again; failed
 verification is not cached, and successful owner recapture clears the memo.
 Outgoing reuse compares that verified value with the complete freshly computed
 Decision and current durable policy generation under their existing guards.
+Verify a new control once before opening the write transaction. The transaction
+rechecks the current owner and policy generation and writes that same immutable
+event. Derive the queue entry from the prepared decision. Before sending, select
+the current offer again and require the exact event ID.
 
 This worker deposits the original sender's retained chunks. Existing authorized
 sharing-member recovery still works over reachable application routes; it does
@@ -1705,7 +1803,14 @@ to an owned head on each read and never retained in this memo. This cache never
 supplies current membership authority.
 
 The desktop's channel-copy status query admits at most 256 message IDs. The core
-computes member and post-office counts together and may reuse intrinsic device
+derives both counts from one held-peer lookup and one read per positive
+signed witness for each eligible row. Up to 32 observations on one row can
+share a media locator lookup. Resolve the live key before reading each blob
+and verify its size and hash. Missing, ambiguous or stale locators retain
+exact lookup. An unreadable relay leaves the
+post-office count unknown. A positive member count can still stand, while
+a zero with unreadable evidence remains unknown. Repeated IDs take fresh
+observations. The core may reuse intrinsic device
 certificate verification within that request, retaining at most 256 complete
 fixed-size certificate keys. The request drops this state on completion or error;
 it does not persist permission decisions. Each observation still reads its current
@@ -1737,6 +1842,10 @@ groups and unfinished local pages bypass deferred groups; once all remaining
 work is deferred, the owner sleeps until the earliest deadline. Meaningful input
 generations invalidate old waits without resetting fair history positions.
 Waiting never establishes a completed sweep, custody, delivery or permission.
+Member repair observes live endpoint and lease changes for ordinary devices.
+Changes only to the live paths of an existing post office leave these waits
+intact. Signed metadata, private route changes and policy observations remain
+independent. Control publication still observes post-office paths.
 
 Signed name, owner, membership, invitation and sharing changes also publish bounded local group invalidations. The desktop forwards them only under the originating runtime authority. The frontend coalesces bursts, refreshes affected member details with at most four concurrent queries, and updates the open group's name, owner and members together with its avatar cache. Failed queries preserve the last successful details. A five-minute modern-host metadata fallback and foreground activation repair missed events; older hosts retain compatibility polling; event-buffer lag requests a full reconciliation. Presence leases and delivery status retain their separate timing contracts. Contact aliases are private account preferences; they synchronize between certified devices without changing public nicknames or membership authority.
 
@@ -2176,6 +2285,17 @@ they know the account ID and establish a Noise connection. The version-5 documen
 domain has an independent legacy-peer cooldown; older peers keep ordinary sync
 and existing device labels. Unavailable hostnames fall back to the existing labels.
 
+The same encrypted session carries version-10 installation reports when a
+completion advertises a populated directory. Older completions skip this
+domain. Each desktop writes its own record. A gateway can also project a
+phone's signed report from its existing directory request. Bind it to the
+current phone grant revision, writer and hash. Recheck the grant at commit
+and display, so withdrawal and re-enrollment suppress old reports. A current
+grant can identify a PWA before a sibling has seen that phone directly.
+These hints never establish presence, grant access or enter public profiles.
+Keep only coarse platform, optional product version, client, build channel
+and app version. Exclude user agents, origins and hardware identifiers.
+
 Public contact profiles and group activity use optional version-6 document domains
 on the same certified sibling sessions. Existing domain identifiers, request versions,
 and signed inventory encodings remain unchanged. An older peer's pre-header close
@@ -2325,7 +2445,7 @@ to a metadata-losing response after connection, protocol or capability failure.
 Responders still accept frozen V1/V2 request layouts and preserve their exact
 response bytes; old clients do not gain new account metadata implicitly.
 
-Desktop pairing requires `MTPQ4` / `MTPS4`: the response includes a validated
+The existing full-access exchange uses `MTPQ4` / `MTPS4`: the response includes a validated
 signed private account-access snapshot before the joining node adopts account
 keys, together with optional signed account profile and immutable creation
 metadata. It never falls back to V1/V2/V3, including when history is enabled. An older
@@ -2344,8 +2464,10 @@ One runtime-owned essential worker shares transport capacity and the adaptive
 control deadline (initially 15 seconds, bounded to 60 seconds), independently of
 bulk history and optional profile/preferences. Transient failures retry after
 2, 5, 15 then 30 seconds; unsupported or invalid protocol responses cool down for
-60 seconds. A verified route, key or privacy-generation change resets cooldown;
-ordinary presence heartbeats do not. Typed per-device status exposes phase,
+60 seconds. Changes to participant listeners, identity, account binding,
+role or privacy generation reset cooldown. Ordinary heartbeats, preference
+renewals and changes to introducing offices preserve it. Every attempt uses
+the current routes and authorization. Typed per-device status exposes phase,
 revision, static failure reason, attempts and retry delay, never payloads or raw
 errors. Runtime retirement cancels the worker and its admitted operation.
 `identity/account_login.rs` maps the shared login to the retained local-user UUID
@@ -2359,7 +2481,41 @@ only for a matching persisted, device-bound explicit adoption intent.
 
 Signed-out enrollment uses `node/enrollment.rs` with only a device identity to
 send anonymous discovery queries and pin a signed source announcement before
-the same V4 pairing exchange. It creates no temporary account or public presence.
+a purpose-specific pairing exchange. It creates no temporary account or public presence.
+A source need not have issued a code for discovery. Match the verified
+account IDs in one namespace read against the local account login envelopes.
+Only a matching source receives a local sign-in hint in the WebView. An
+ambiguous match leaves the name empty. The hint never leaves the receiver,
+unlocks a session or modifies a profile. A confirmed returning login uses
+`MTPQ5` / `MTPS5`. Its separate proof binds the source and temporary
+Noise identity. The only response is a bounded, signed access snapshot for
+the pinned account. Consume the exact invitation without issuing a device
+certificate, registering a device, sending account keys or streaming history.
+The host verifies the unique local envelope, account keystore and any second
+factor. No failure can retry as a full enrollment.
+
+A new desktop installation uses a distinct `MTPQ6` proof including the
+history choice. Reuse the signed V4 response and backfill framing. The
+source authorizes the transfer and retires the code before releasing data.
+It waits for `MTPA6` on that same authenticated channel before adding the
+device to its durable inventory. Only successful local publication may send
+that receipt. Abandonment, a conflicting login and failed staging drop the
+channel. Registration rechecks channel admission and replies `MTPD6`.
+The receipt is evidence of publication, never a means to retract keys already
+delivered. If the connection breaks after publication, the receiver keeps
+its verified profile and the source can lack the new entry. Check both
+inventories and sync separately. Never replay the invitation. Stage a
+secret-free, owner-scoped reminder with the new profile before publication.
+Clear it on a confirmed receipt or explicit dismissal by the authenticated
+owner. A cancelled or expired second factor, ordinary sign-in or a WebView
+reload must not discard it. The reminder cannot authorize access. Older source
+builds require an update for these two requests. Legacy V4 clients retain
+the original registration timing. Names and public
+nicknames cannot establish an account match. Check again before spending a
+code and at publication under the namespace lock so a concurrent local
+installation of the same account never creates a duplicate login. Unbound
+legacy logins retain the existing no-overwrite rule.
+
 A pending explicit code permits an authenticated accountless device only on a
 pairing-restricted channel; code proof still binds both device keys and history
 selection before any account data is released. Anonymous discovery queries carry
@@ -2381,19 +2537,44 @@ domain. Old unscoped preference journals are preserved rather than guessed to
 belong to an adopted account. Explicit source preparation republishes its saved
 portable choices; a joining device cannot seed unrelated local defaults.
 
-The device dialog names the enrollment direction before either action: the code
-issuer keeps its account, and the code submitter adopts it. The submitter sees the
-selected device, current/target account IDs, and explicit consent to replace this
-device's account login name and password with the source account's credentials.
-The source shows its login name separately from its account nickname.
-Consent is invalidated by a different selection, account binding, route removal or
-new dialog lifetime. A checked complete-sync option enables all five supported
-categories on each participating UI before its code/request; opting out retains
-saved category choices without changing global defaults. Source contact and
+On a first history page with no known digest, send mutually enabled Appearance
+and Contacts preferences after the device certificates and before selecting
+the archive. Recheck the exact sibling, policy revision and recall state on
+every frame. The receiver still checks the author and local policy at commit.
+If the archive changes, retain accepted preferences and fail the page without
+advancing history. A known digest still requires comparison before sending
+preferences. Continuations never repeat them.
+
+Issuing a desktop or browser code replaces the current invitation and its
+local observer together. Only successful registration under the matching
+pending code consumes it. After releasing the pending and privacy guards,
+notify that observer once. Cancellation, replacement, expiry and rejected
+proofs cannot signal authorization. A dropped sender retires an invalid
+code immediately and offers a fresh attempt. Withdrawal returns whether it
+removed a pending invitation under the same lock. When it did not, only the
+invitation's observer can distinguish invalidation from authorization. Drop
+the observer when an undisplayed issuance fails, before requesting cleanup.
+The signal never carries a code or identity and requires no wire change.
+A dismissed cancellation retains only an opaque receipt identity in the
+login owner. A lost withdrawal reports uncertainty until the matching
+receipt arrives or the deadline passes. A delayed success can notify that
+login without closing a new visit. Successful withdrawal or a new issuance
+retire the prior receipt. The source warns about possible durable sync
+changes if prepared full-sync issuance fails.
+Authorization closes the issuing dialog. Only
+the receiving device can confirm transfer, local publication and sign-in.
+
+A signed-in computer issues invitations and shows the login name separately
+from the account nickname. The desktop receiver starts at sign-in, after
+confirmed logout if launched from chat. The WebView passes an opaque source
+selection, the code and a history choice to the native enrollment owner.
+Changing the selection or probing again clears the code and consent. Editing
+the code requires fresh confirmation. A local QR image supplies only the code.
+The source can enable all five sync categories explicitly. Source contact and
 appearance snapshots are durably prepared before category enablement/code
 issuance. Joiners never seed their unrelated local defaults over source data.
-Explicit joining-device category choices are captured with device-bound adoption
-intent and survive credential installation. Signed-out enrollment stages its
+The older native adoption path retains its device-bound intent for compatibility.
+The desktop pairing UI never invokes it. Signed-out enrollment stages its
 chosen history policy and application marker with the verified profile; a source
 full-sync default cannot silently enable declined history after startup.
 
@@ -2421,17 +2602,26 @@ uses the shared signed account profile. It never derives a nickname from a login
 name or a contact remark. Credential synchronization preserves the private local
 storage username while presenting the canonical shared login name.
 
-The device-link picker excludes peers explicitly reported as having no known direct
-application route. Mailbox-only presence is not pairing eligibility. A selected
-peer that disappears or loses its direct route cannot be submitted; discovery can
-make it selectable again. A discovered LAN or routed/VPN candidate still requires
-transport verification. Older hosts without route provenance retain dial-time
-validation.
+The signed-out picker uses only signed direct probe results for this
+enrollment attempt. Starting a probe retires the previous selection before
+address parsing. Only the latest probe may install results. Publication
+checks the same opaque source ticket again under the enrollment lock.
+Roster and mailbox presence cannot authorize a source.
+The native host authenticates the selected device on a fresh connection
+before exchanging account data. A conflicting login preserves the existing
+local user. Successful publication retires the ticket before sign-in, even
+when another authentication factor is required.
 
 Each pairing dial, including permit/admission waiting and staggered candidates,
-has a 25-second ceiling; individual route authentication retains the transport
-owner's adaptive deadline. The authenticated request/response shares one
-adaptive control budget (15–60 seconds) for both send and receive. Timeout drops
+has a 25-second ceiling. The shared dialer also caps the entire route race at
+20 seconds. Before sending a pairing proof, the joining device can wait
+behind an active handshake for the same identity, endpoint and privacy
+generation. It uses the existing RouteProgress wait within both deadlines,
+holds no TCP permit while queued and keeps Ordinary priority. After admission
+it must still authenticate the pinned peer on a fresh connection. Individual
+route authentication retains the transport owner's adaptive deadline.
+Sending the request and receiving the authenticated response share one
+adaptive control budget (15–60 seconds). Timeout drops
 the attempt and its socket/permits. It never retries a possibly consumed code.
 The host preserves typed route, connection, response-timeout, clean-close,
 history-capability and protocol failures for localized inline recovery guidance;
@@ -2450,6 +2640,9 @@ history work while retaining the favorites error. Without pending history work,
 that error waits for the next normal wake or repair tick instead of creating a
 busy retry loop. Saved Messages participates in the same bounded UI history
 reconciliation even when the own account is absent from the contact roster.
+An unreadable Favorites protection source aborts the page before either
+peer can claim a complete comparison. Retain the current exclusion of known
+protected sources. See [Favorites synchronization](features/favorites.md#synchronization).
 
 Every account-target enqueue persists verified recipient and sibling fanout
 bindings before constructing immutable delivery destinations. Acceptance cannot
@@ -2508,6 +2701,13 @@ only that local-admission cooldown through the existing notification/debounce;
 remote exchange or capability failures retain their sixty-second cooldown even
 when another local publication occurs. Neither path adds a sender or TCP slot.
 
+An authenticated Wake can arrive between document pages, including during
+local admission backoff. When a directed pull reaches a queued comparison,
+the receiver keeps the checkpoint and its retry deadline. One pending
+refresh per peer and lane revisits earlier domains after that comparison
+finishes. Repeated requests share the same queue entry. An unrelated
+maintenance notification cannot grant this follow-up to a queued page.
+
 The two existing mandatory account-document workers reserve one slot for
 GroupControl and one for GroupInventory/DeviceHostname. Their independent
 per-peer cursors preserve partial pages and retry deadlines; neither lane can
@@ -2555,6 +2755,14 @@ neither retires protocol support nor reports a network failure. An active select
 executor is not restarted by repeated status polling. Terminal operations retire
 that priority, allowing unrelated sibling metadata to resume. Accepted mutations
 are never cancelled by this scheduling rule, and worker/TCP limits do not increase.
+
+A Control reply can restore an operation capability without changing any
+document. Compare the authenticated kinds with the same device's unexpired
+60-second observation. When the reply adds support and a local request selects
+that executor, the sync owner schedules one coalesced local maintenance turn.
+The publisher rechecks current support before including a request body.
+Renewals with unchanged live kinds, deferred pages and unselected devices
+do not request this work. Only a changed publication needs a new sibling Wake.
 
 An initial Control dial timeout owns no response bytes or continuation. If the
 original operation still selects that full device identity, a strictly newer
@@ -2638,6 +2846,12 @@ exchange also preserves the negotiated Control version, the exact role or
 operation cursor and both comparison digests. A v7 peer needs no new v5
 capability probe when a local socket becomes available. The existing retry deadline
 still applies. An admitted attempt spends that priority even on remote failure.
+On the isolated Control lane, the first transport close before `SessionReady`
+after negotiating v7 preserves the page for the next scheduled attempt. The
+failure still retires operation support and counts toward worker backoff.
+The retry uses a fresh nonce and requires a new authenticated completion.
+A second consecutive close or a close after acknowledgement resets the
+comparison for a v5 probe. Session negotiation performs no extra replay.
 Partial-page and parked-comparison retry deadlines remain in force,
 and policy/identity changes retire stale tokens. Hints confer no read or mutation
 authority; every replacement exchange performs normal session admission.
@@ -3378,8 +3592,9 @@ before advertising a count or matching a remote inventory.
 | Client directory scheduling | At most eight concurrent queries across five-second refresh waves; duplicate exact-relay queries suppressed. | Later eligible relays are visited, not permanently skipped after the first eight. Successful results publish without waiting for every stalled candidate. |
 | Directory presence | At most 15 seconds. | Origin freshness is not renewed by forwarding. Refresh and network delays can still affect observed liveness. |
 | Relay seed probes / reconciliation | Eight concurrent probes and eight relay sync operations, separately. Coalesced durable/directory/route wakes. Local deferrals back off per peer from 100 ms to 5 s until success, independently of route failures. Bounded-batch continuation and jittered idle fallback. | Not a fixed five-second end-to-end convergence promise or a global eight-socket cap for the relay process. |
-| Relay storage | Soft limits of 100,000 events and 512 MiB (1 GiB for opt-in indexed builds), with 5,000-event / 16 MiB compaction slack. | Storage can temporarily exceed soft limits; capacity may evict younger copies before their age limit. |
+| Relay storage | Soft limits of 100,000 events and 512 MiB (1 GiB for opt-in indexed builds), with 5,000-event / 16 MiB compaction slack. | After expiry, [capacity eviction](network/post-office-federation.md#ciphertext-eviction) uses local admission order. Offline devices may miss evicted copies. |
 | Indexed relay Have memory | Four shared, nonwaiting 32 MiB logical reservations per endpoint. | Reservations span receive/conversion/use; overload is retryable. The 128 MiB accounting budget excludes other process memory and is not an RSS measurement. |
+| [Live federation handoff](network/post-office-federation.md#directed-live-handoff) | 64 arrival hints, two outbound slots for distinct neighbours and mailboxes, at most two 1.2 s attempts per hint, two inbound handlers (3 s each), 256 learned mailbox routes for 120 s. Expiry, signed custody and history repair remain independent. |
 | Indexed federation staging | 512 outstanding sessions, 262,144 entries and 64 MiB accounted storage; 256 current inbound/eight outbound directions. | Remote inventory and selected local snapshots share charges. Cancellation revokes authority immediately; bounded cleanup releases charges later. |
 | Indexed relay maintenance | Separate slices of up to 512 raw producer rows and 512 retained IDs hashed per pass; minimum 10 ms pause and three times slice duration; retry backoff 100 ms–5 s. | Interleaves retention, preparation and cleanup. Pacing is not a total service CPU or hard transaction latency cap. |
 | Indexed physical page reclamation | Mode 2; start at 256 free pages, drain to at most 64, up to 64 iterations per eligible slice; 100 ms successful cooldown plus measured duty. | Only already-free pages. One background PASSIVE completion attempt can copy uncapped WAL work; partial transfer/typed contention retries independently at 100 ms–5 s. Page counts and file lengths are distinct from filesystem block release. |
@@ -3407,8 +3622,8 @@ it current; repository owner/epoch validation still precedes lifecycle and cutof
 interpretation. Retained/arrival consistency, missing-mailbox semantics and source
 failures remain checked on every operation. No observation survives the guard.
 
-Post offices answer capability and whole-mailbox fingerprint probes through the
-persistent event log's indexed metadata and cached digest. A probe for unchanged
+Post offices answer whole-mailbox fingerprint probes through the persistent
+event log's indexed metadata and cached digest. A probe for unchanged
 mail must not export or clone ciphertext history. Appends, retention rewrites and
 reopening retain the persistent log's existing cache invalidation rules. Unknown
 and empty mailbox probes do not populate the retained digest cache.
@@ -3454,6 +3669,16 @@ requalifies ownership and authority without certifying readiness. Partial
 range work and ordered repair continue the captured prefix under a fresh
 lease and live view validation. They need no comparison with the latest
 append position. Completed independent answers still require exact stamps.
+After a signed chunk or availability reply, validate the participant again.
+A node-owned independent file selection can return to a vacant slot with
+its original cutoff. The next independent checkout compares that cutoff
+after activation and again after validating the live view. A mismatch
+requires fresh preparation. Never keep a bitmap or a grant across requests.
+A late ordinary return may yield to a parked complete source only for the
+same scope, nonempty metadata stamp and repository binding, with no returning
+snapshot or repair checkpoint. An in-progress receiver also requires a
+complete parked receiver. A source subset alone cannot replace that work.
+Compare in-memory state under the cache lock and release the loser outside it.
 Compatibility
 rounds and exact-custody responses enter through the backend's prepared-view
 operation, which resumes cached preparation under the same validation,
@@ -3530,7 +3755,7 @@ receive cursor nor acknowledges custody or delivery. Existing `MTOM1` exchanges
 still validate and ingest every event.
 
 The receiver observes before draining all captured peers, then waits with that
-observation. Arrivals during the drain therefore retain a follow-up. The relay
+observation. Unprocessed arrivals during the drain retain a follow-up. The relay
 subscribes before comparing its committed predicate, filters unrelated wakes,
 and holds no database guard or watch borrow while waiting. A quiet wait expires
 after five minutes for bounded reconciliation. EOF and cancellation retire the
@@ -3544,6 +3769,14 @@ selection after its proof is persisted and policy rechecked. The existing receiv
 owner coalesces these notifications and rebuilds the scope set. Renewing a live
 lease or changing only the gateway port adds no receive work.
 
+An ordinary local commit starts a fixed one-second coalescing window. A
+remote wake can already complete a full pass at the new source epoch before
+the window ends. Keep such a watch, including any pending remote change, when
+the connection owner still confirms that epoch without blocking. An active
+drain retains one follow-up. A busy or faulted owner or a changed epoch keeps
+the normal repair path. Explicit, membership and network restarts remain
+independent.
+
 After a successful full drain the receive owner retains the exact ordered
 device list, history-only roles, federation mode, local source epoch and
 token-to-peer mapping in the watch. A changed snapshot may select only
@@ -3554,6 +3787,35 @@ regression or a different source require full coverage. A changed scope set
 requires fresh observation. Never renew the five-minute full reconciliation
 deadline on a delta. Discard the partial socket at the deadline and schedule
 a new observation. Incomplete work cannot supply a baseline.
+
+During peer selection, a group whose candidates all have independently
+verified DM coverage cannot add a device. Confirm that its projection
+needs no repair before skipping repeated checks. Reuse that result only
+for the same open owner, group and unchanged work stamp within the
+[receive budget](performance-requirements.md). Recompute DM coverage
+from both device keys every turn. Mixed groups, stale projections and
+uncertain evidence take the ordinary path. This hint grants no permission.
+
+Admit the first changed peer set immediately. After a successful delta,
+another revision-only notification for that same set can wait until one
+second after rearming. Require the same local source under a nonblocking
+writer fence. A changed peer set, eligibility floor or source, a reset
+and unavailable evidence bypass this delay. The existing abortable watch
+owns the wait, releases its socket first and keeps the observed tokens.
+The next pass still checks both applicable mailboxes for each selected
+peer, including current consent. Arrivals after the snapshot remain
+visible to the next watch. Never delay past the full repair deadline.
+
+During a changed-peer pass, the final fully consumed MTOM1 cursor may
+already include a revision newer than the triggering WAIT. Advance only
+the matching MTOW1 revision on the same store, mailbox, destructive epoch
+and eligibility floor. Require a normal resumed delta with an exact final
+cursor and saved receipt, no deferred or session-only work, and no pending
+retry or repair. Discard all advances on interruption. Apply them only
+after the entire pass succeeds under the original local source fence and
+before the original repair deadline. Initial coverage, disconnect recovery
+and legacy receive keep the original predicate. Never observe again to
+bridge this gap. An append beyond the consumed page must still wake WAIT.
 
 Each pass captures its starting offset once and visits at most eight scopes per
 connection batch. The last batch stops at the captured count. Record the next
@@ -3568,7 +3830,18 @@ entry at processing time, before another request can suspend the turn.
 Negotiation, retries and empty pages do not renew it. Both mailbox forms
 share a cap of three allowances, at most sixty seconds. Expiry during progress
 drops the stream without penalizing relay health. Foreground pulls and
-sibling-only history cannot renew the idle allowance.
+sibling-only history cannot renew the idle allowance. Pass the original
+drain deadline through sibling history so a local yield or preparation
+overrun defers locally. Preserve the history timeout for stalled I/O.
+After successful negotiation, share the remaining deadline across lease
+admission, plan retirement and checkpoint loading. Check it before starting
+the read and before advancing to the first delta. Apply the same local
+expiry rule to a retry checkpoint save before selecting controls.
+An empty control selection still spends local time. Carry its live deadline
+through local receipt processing, never across a network wait. Defer before
+the next exchange if it expires. Keep a committed mailbox successful even
+when the final save exhausts the allowance. A subsequent mailbox then yields
+locally without penalizing the relay.
 Before a first or retry body GET, check the live idle deadline across
 local preparation, including the source binding read. If that work consumes
 the allowance, defer locally without counting a GET or advancing that ID.
@@ -3587,7 +3860,27 @@ peers keep their existing three-second completion-based cadence. A failed watch
 falls back to bounded ordinary receive while capability retry is deferred; only
 explicit unsupported responses receive the longer compatibility retry delay.
 
+A transport disconnect during WAIT on a negotiated watch keeps one chance to
+rearm after the next scheduled **full** receive. Discard the socket and delta
+mask. Keep the last validated tokens only for the same live source, ordered
+peers, roles and federation mode within the original repair deadline. A known
+watch slot and a complete receive are required. Reauthenticate on a fresh
+socket and compare against the pre-receive tokens so arrivals during recovery
+remain visible. Spend at most the ordinary three-second delay on rearm.
+Failure leaves the next ordinary receive due from full receive completion.
+Allow one such attempt per 30-second cooldown and require a valid WAIT reply
+before another attempt on that observation. Busy, malformed, truncated,
+denied and timed-out requests retain ordinary fallback.
+
 ### Incremental opaque mailbox synchronization
+
+The authenticated capability probe checks current role readiness, retention,
+arrival and repository lifecycle in one policy transaction. It advertises
+support for one scope on that connection. An empty mailbox may receive its
+first event while the reply is in flight. Open no finite history view for
+this exchange and carry no eligibility result into a later request. Each
+delta page and body fetch checks current availability and its own cursor.
+Finite history views retain their original first-arrival and epoch checks.
 
 When bridge discovery is enabled and the exact recipient has only relay routes,
 publish the federated mailbox first for a targeted history confirmation. This
@@ -3605,15 +3898,115 @@ the canonical scan reaches its rank. Keep the final fresh custody check and
 both mailbox scopes. The receiver still enforces dependencies, so a missing
 parent may delay admission even when the wrapper arrives first.
 
+After a budgeted priority send and ordinary progress, remember only which
+inner ID took the early slot on that pending dispatch. Resume the ordinary
+order for the same target only after validating the selection, relay binding,
+order and both remote floors. Another target can go first. Live sends retain
+their priority. The hint cannot answer a probe, advance progress or suppress
+ordinary dispatch, repair or final confirmation.
+
+A saturated background selection can [combine nearby releases](architecture/scheduled-work.md)
+when the interrupted page is dense. A rank bound estimates scheduling
+opportunity only. The next stream must validate its view, select rows and
+reserve actual probes again.
+
+For modern group control recovery, the worker admits at most 64 selected
+history IDs and 64 pre-upload wrapper checks per rolling 30 seconds in total.
+Start both limits at 32. Only an acknowledged history upload permits the
+full allowance for the next 30 seconds. Retain both queues on every rate
+change, even when occupancy exceeds the reduced allowance. A successful
+existence probe alone leaves the lower rate in force. After 128 contiguous
+acknowledged ranks, quiet recovery admits one full 16-row intermediate
+page per rolling window. Use the same limit for a continuation after
+eight full held pages across that worker, even with a short prefix.
+Only the current order's verified ranks establish progress. The shared
+count expires after 90 seconds without such a page and clears on an
+acknowledged upload. First pages, sparse pages, priority targets and
+terminal pages retain the ordinary allowance. Keep probe reservations
+independent so a two-part record can complete. The lower rate never certifies a missing rank.
+After 16 full held pages across a worker, space ordinary dense middle
+pages with more than 32 remaining ranks at least 60 seconds apart.
+A reservation consumes this allowance. A new group can still start, and
+an actual upload clears the limit. See the
+[scheduling rules](architecture/scheduled-work.md).
+After 256 contiguous acknowledgements a quiet group may yield one
+additional window on a refused middle page under the
+[background history limits](performance-requirements.md). Keep the
+shared release and all authority and receipt requirements unchanged.
+Reserve an entire batch before the first request, including both parts
+of a segmented record on first upload or repair. Each newly written part
+still requires its own durable HAVE acknowledgement outside the check
+budget. A refused batch leaves
+the group pending and releases the connection. Reuse only acknowledged
+ranks with a current local selection, matching remote binding and
+nonregressing floors. Preserve holes in the selection. No budget state
+survives worker retirement. Direct synchronization, explicit confirmation,
+profile publication, inbox drains and file dispatch have separate owners.
+
+The account operation queue has an independent window of the same size
+shared by both workers. Apply it to background publication on both mailbox
+generations, including when the latest committed message still needs a
+custody check. Only the matching, unexpired live request bypasses this
+history window. Use the original 15-second deadline across preparation and
+all relay recipients. On expiry stop polling that publication, release the
+unfinished connection and defer the revision to budgeted recovery. Let
+direct delivery finish independently. A [bounded relay cursor](architecture/scheduled-work.md)
+can skip previously finished recipients of that interrupted traversal.
+It never establishes custody or relaxes checks for remaining recipients.
+Local expiry proves neither custody nor peer
+failure. Preserve the final exact confirmation and the original fanout
+revision across local refusals. The account queue retains a starting
+recipient index only while pending. It never infers custody from that index.
+
+The runtime profile publisher uses the peer's device DM for relay fallback.
+Its concurrent attempts share a third independent window of the same size
+for modern history work. Preserve the order, receipt and quiet-proof rules
+of both mailbox generations. Return a local refusal to the profile owner
+with its release time. Direct profile delivery retains its own admission.
+
+For a known contact, keep the IDs returned while preparing the current
+signed card, its dependent avatar and any publishable status or clear.
+On a modern mailbox with a larger selection and no active history cursor,
+check those IDs against the recipient's ready export. Deliver just the
+authorized records in dependency order. A contact publication may reuse
+an inactive publisher's ready local export after rechecking the exact
+recipient, source and selection. Keep progress, remote evidence and
+admission separate for each mailbox. Each required mailbox must finish
+its own publication or have a matching completion. Leave ordinary DM ranks
+and whole-history receipts untouched. An older interrupted history cut
+can still finish, but its unrelated results cannot settle a newer profile.
+Keep sibling reconciliation, legacy negotiation and missing prerequisites
+on their existing paths.
+
+When the runtime history cache is full, first find an eligible inactive
+owner. If admission would block, leave both hint queues untouched.
+Otherwise claim the incoming scope's completion or continuation before
+retiring the victim. This preserves the FIFO head on a full rotation.
+An entry still needs the usual source, selection and remote checks.
+
 Modern history publication on a host TCP connection may send up to eight
 existing durable HAVE requests for consecutive selected single-part wrappers
-before reading their replies. Match each answer to its ordered mailbox and
-outer ID, with live source and permission checks. Discard the stream and any
-uncommitted window on failure. Only a fully checked window may advance the
+before reading their replies. Check the live source before every send.
+Match each answer to its ordered mailbox and outer ID and recheck transport
+and sender permission after each wait. Stage only the answers. Check the
+current source and permission again once all answers arrive, before recording
+any miss or progress. Discard the stream and the entire uncommitted window
+on failure. Only a fully checked window may advance the
 consecutive positive prefix. Repair misses through the normal upload path and
 recheck positives beyond a gap. Stop before an early target or an uncertain
 wrapper shape. Keep controls, files, segmented bodies, legacy exchanges,
 unbuffered streams and final exact custody checks sequential.
+
+For an individual negative reply, check sender permission immediately.
+When the reply requires a fresh body, the selected event reader checks
+the current history view before reading. For one wrapper, include local
+wrapping in the same synchronous step and check the view again at its
+end. Release the log and selection locks before wrapping. Discard the
+result if the export changed. Do not yield, send or advance the cursor
+during this step. Keep sender permission live before sending and recheck
+the view and permission after acknowledgement. Segmented uploads still
+require separate admission for each part. A missing upload view requires
+a fresh selection.
 
 Modern participant-to-post-office exchanges negotiate the optional `MTOM1`
 mailbox capability on the authenticated Noise connection before requesting
@@ -3632,6 +4025,11 @@ body. An incoming page can advance up to 16 consecutive IDs already backed by
 retained local events in one bounded lookup turn. A missing or unreadable hint,
 pending ID or active repair owner returns control to the existing per-event
 path. The exact retained-event lookup also checks its conversation lifecycle.
+If the lookup proves a miss, the receiver may claim that exact mailbox and
+outer ID before releasing the receive cache and log. Only the immediately
+following individual receive may skip the duplicate lookup. A failed probe,
+busy claim or retry requires fresh evidence. Direct, semantic and session
+checks remain independent. A miss never advances a cursor.
 Optional retained mapping inserts and their bounded counters share the
 transport-hint write scope. These writes preserve existing consent quiet
 evidence. The guard denies changes to the cache owner identity and any
@@ -3652,16 +4050,25 @@ The legacy membership prepass may classify consecutive raw header kinds
 under one validated guard. Check each rank and cutoff, reject holes, and stop
 at the first event requiring the membership reducer. Keep the cursor and any
 pending control header in the existing preparation progress. The repository
-never evaluates membership policy. See the [turn limits](performance-requirements.md).
+never evaluates membership policy. During selection the legacy reducer may
+also skip consecutive excluded headers up to the first required control,
+charging the same [turn limits](performance-requirements.md).
 Public selection can collect a bounded run of headers that cannot be sealed
 receipts. Stop before a possible receipt or control and retain that header
 for individual processing. After releasing storage, apply live policy and the
 profile size limit in rank order. Only the existing selection owns progress.
-For ordinary message runs in selection, the repository returns persisted
+For content runs in selection, the repository returns persisted
 parent membership and the unresolved parent identity. The participant checks
 earlier accepted rows in the same turn before deciding each child. Release
 storage before evaluating live authority. No run crosses a preparation step,
 a receipt classification or a membership change.
+In a non-closing Modern run, use one source check for the bounded set of
+historical event permissions. Match the exact event ID and retain live device
+checks for each row. Discard all answers on return. Closing views retain
+individual ancestry checks.
+Index parent and permission results by input position within the current
+run. An absent permission denies that slot. A missing or extra parent
+relative to any header invalidates the page before policy evaluation.
 Requested exports and receiver range preparation validate the view on entry
 before checking readiness. A nested preparation step in that same synchronous
 turn compares the validated observation with the resulting state and checks
@@ -3682,20 +4089,34 @@ existing post-office policy owner; a cursor cannot extend retention.
 
 Paged fingerprint metadata keeps the newest admitted revision per principal,
 conversation and sync mode within the shared cache bound. Reuse still requires
-the exact fresh authority stamp. With no retired selection work, admission
+the exact fresh authority stamp. When returning a validated finite view's own
+metadata, the captured stamp may only suppress a duplicate cache insertion.
+It cannot supply the response or qualify a new entry. With no retired selection work, admission
 skips the separate guarded cleanup transaction. Outgoing history warms authenticated wrapper hints for one page of up to
 16 selected IDs. The page holds both hits and misses to avoid a second
 storage lookup. Misses expire with the page. Selected controls and history
 share up to 12,288 mailbox/inner/outer ID mappings (2,048 per admitted owner
-in a single lazily allocated FIFO) from
+in a single lazily allocated cache) from
 authenticated mappings or accepted uploads. Both paths recheck current
-permission and relay custody. At capacity, inserting a new pair evicts the
-oldest pair. The mappings survive upload-view eviction and expire on node exit. Each mapping may also retain the envelope shape and one tail ID from local
+permission and relay custody. At capacity, each new pair replaces one
+slot. Disperse replacement groups across alternating halves of the cache
+and keep up to 16 consecutive replacements together. Hits and changes to
+an existing mapping leave the replacement position unchanged. The mappings
+survive upload-view eviction and expire on node exit. Each mapping may
+also retain the envelope shape and one tail ID from local
 segmentation. A warm two-part upload probes the tail and head independently
 under current authority. A miss returns to the selected body and repairs
-missing parts. Eviction discards the shape with its mapping. File dispatch retains the last accepted row when a competing upload
+missing parts. For file dispatch, publication and duplex exchange, match
+both reconstructed IDs and continue in tail-first order without repeating
+earlier probes in that exchange. Each newly written
+part still needs its own durable confirmation. Eviction discards the shape
+with its mapping. File dispatch retains the last accepted row when a competing upload
 evicts its prepared view. It shares the existing 64-prefix limit with history
-publication. Resumption requires the same ready selection, source stamp and
+publication. Park a resumable plan under its local selection ID in the
+existing bounded plan cache. Ordinary checkouts for the same recipient and
+conversation cannot consume that plan. Cancellation before checkout returns
+the unused prefix on eviction. File dispatch resumption requires the same
+ready selection, source stamp and
 authenticated relay binding, with both relay progress counters at or above
 their saved floors. Replacement, rollback or a changed source restarts the scan. The target still requires an authenticated custody check. A missing or unreadable hint follows
 the existing authenticated send path.
@@ -3738,6 +4159,15 @@ receive-only owners, with at most 16 selected outgoing history IDs and 64 recent
 result hints per exchange. Receive-only owners never acquire a history view;
 large outgoing history cannot consume their admission capacity. Each lane
 enforces its own bound and preserves busy ownership through cancellation.
+On successful receive admission, reclaim the incoming key before displacing
+the oldest idle owner. Keep at most eight displaced, settled cursors in
+FIFO order per node, each with an exact relay, recipient and mailbox key
+of up to 256 bytes. Exclude partial windows, pending IDs, repair work,
+session exceptions and upload state. Discard on a privacy generation
+mismatch, explicit invalidation, overflow or restart. The ordinary hot
+receipt checks and fresh remote delta still apply. These positions carry
+no lease, payload, authorization or delivery evidence.
+
 Outgoing message, group-control and group-file custody use an explicit
 history-publication intent on indexed relays.
 It probes fresh remote incarnation/destructive metadata and publishes authorized
@@ -3777,38 +4207,91 @@ Terminal export preparation rechecks selection and network authority without
 rewriting an unchanged export cursor. Direct framed export and incremental
 mailbox upload share this repository rule; consuming another ID page does not
 restart or republish completed preparation.
-Supplemental identity and consent controls retain their independent bounded selectors. Incremental
-control queues retain only selected IDs and consent offer references. Before
-sending, resolve the selected identity bundle or single consent offer through
-its current authorization owner and require the event ID to remain unchanged.
-A changed or revoked control is omitted from that queue; the next operation
-rediscovers its replacement. Revalidating one selected control must not rebuild
-every other control in the batch. This selection does not certify an unchanged
-control sweep or replace current send authorization.
+Supplemental identity and consent controls retain independent bounded selectors.
+The incremental queue holds identity bundle IDs and references to at most eight
+consent offers. Reopen the exact identity binding at dequeue. For consent,
+resolve current authority, completion and policy only as far as the first
+sendable offer. Start with consent and alternate while both queues have
+work so a slow backlog of identity checks cannot consume every turn.
+Create the signed selection at dequeue. The remaining
+references have no selected decision yet and must observe intervening changes.
+Storage errors leave the unselected suffix untouched. A revoked stream drops
+outstanding work and cannot certify it. A missing HAVE after a network wait
+requires a fresh check of the same event ID before upload. Omit a changed or
+revoked selection and rediscover the replacement through the next operation.
+Legacy rounds retain their fixed page and current binding checks.
 
 Individually confirmed consent offers may skip repeated preparation and HAVE
 queries. Fully checked Pending offers with no previously published control may
 also skip background preparation through an explicit NoControlDue scheduling
 hint; generic empty, missing/deferred evidence and errors never create one.
-Both variants share at most 256 runtime hints, with at most 512 scope bytes each.
-NoControlDue admission never evicts a live confirmed hint; positive admission
-reclaims NoControlDue hints first. Direct include-pending requests remain fresh.
-When every slot holds a confirmation, each new confirmed admission evicts
-one rank in bit-reversed byte order (0, 128, 64, 192, ...). This spreads
-evictions across the queue without retaining a second history. Hits never
-extend lifetime. Eviction re-enables preparation only.
-Each hint matches the full relay/recipient/mailbox/intent scope, a conservative
-local producer fingerprint and the exact freshly observed remote binding and
-mailbox revision. The window upper is a relay-domain commit cut: unrelated
-mailboxes may advance it while this mailbox is unchanged. Reuse permits only a
-nondecreasing upper with the same mailbox revision, store UUID, conversation,
-physical epoch and first-seen identity. An upper rollback, mailbox append,
-deletion/reset or replacement restores normal preparation. The fingerprint includes relevant certificate and runtime
+Both variants share up to 512 runtime offers. Intern identical full scope
+observations within that queue. Charge the scope data, reference counters
+and key capacity once per allocation, at most 128 KiB combined and 512
+bytes per key. The last offer releases that charge. Distinct remote floors
+retain distinct observations even when a newer floor would pass a lookup.
+NoControlDue admission never evicts a live confirmed hint. Prefer reclaiming
+a negative entry. Under byte pressure, refuse a new scope if replacing one
+eligible entry cannot make space. Refusal preserves live entries and permits
+normal preparation. Direct include-pending requests remain fresh.
+At the offer limit a confirmed admission can replace a confirmation in
+bit-reversed rank order (0, 256, 128, 384, ...). Hits never extend lifetime.
+Use an independent rank sequence scaled to the number of eligible
+NoControlDue entries when reclaiming one. Keep expiry order even when a
+sweep has one more pending offer than there are replaceable entries.
+An expired interval kept for comparison is reclaimed before live entries
+under pressure. Eviction re-enables preparation only.
+Match the full relay/recipient/mailbox/intent key, local producer fingerprint,
+store UUID, conversation, physical epoch and first-seen identity. The upper
+uses relay-domain ordinals. Admission and skipping HAVE for a confirmed
+control require the same mailbox revision and a nondecreasing upper.
+Only NoControlDue on an established mailbox remains a cache hit
+when both values advance. An append cannot create a local decision or
+first publication. A delta reset disables reuse for the entire offer page.
+
+When both values advance on an established mailbox, a confirmed head offer
+can nominate its previous inner ID and exact wrapper for a durable HAVE.
+Check the unchanged local producer and binding again at dequeue. This
+probe carries no decision body. A positive reply under the same source
+and binding moves only that entry's remote floor. Match its IDs, prior
+floor and original check time again after the wait. Leave the local
+five-minute deadline and sibling floors unchanged. An append after that
+deadline always requires full selection. On a negative reply,
+reopen and authorize the exact current signed event before sending.
+Drop superseded selections. Missing evidence, rollback, expiry or replacement
+restore ordinary preparation. External files and elapsed time remain
+subject to the original finite local recheck interval.
+
+After a positive recheck, another append during a watch delta may defer
+the same wrapper's HAVE for 30 seconds from that reply. Require the exact
+live recheck proof, including the full producer clock, identity, established
+mailbox and unexpired original deadline. Initial confirmation alone is
+insufficient. Keep the last observed upper and revision separately to
+reject regressions and revision changes without growth. Deferral advances
+neither confirmed custody nor a timer. Never delay incoming entries.
+A new probe disarms the interval before I/O. A reset or unavailable scope
+clears it for that mailbox. A full pass always compares against the last
+confirmed floor and bypasses deferral. The next eligible pass after 30
+seconds may probe again. If the burst stops, the original five-minute
+repair still bounds silent loss. No additional wake is scheduled.
+
+At the end of a duplex drain on a guarded TCP connection, the client
+may pipeline up to eight consecutive confirmed consent probes once
+incoming work, retries and identity controls have drained. Select each
+ID against the live producer after the preceding send. Consume every
+reply in request order and verify its mailbox and wrapper. Retire an
+incomplete or mismatched stream without advancing any offer in the window.
+Share one final producer observation across the positive replies, matching
+each original proof separately. Queue only the offer and exact decision ID
+for each miss. Reopen one per turn and skip a superseded decision.
+Other streams and competing queues retain single-request turns.
+
+The fingerprint includes certificate and runtime
 policy generations. An owner-qualified runtime work clock observes the current profile's MAIN file
 version and non-reset dirty-page write count under its exclusive connection
 mutex. Default writes, including legacy mutations through read closures, remain
 conservative invalidations. The owner acknowledges only the write interval of
-an explicitly guarded disposable selection, transport-hint or channel-scheduling transaction; preceding
+an explicitly guarded derived transaction; preceding
 ordinary writes are observed first under the same guard. SQLite authorization
 allows that transaction to read current authority and use TEMP scratch, but write
 MAIN only through the purpose's closed table set. Selection work owns its nine
@@ -3820,14 +4303,48 @@ Pager setup completes before connection publication and restores TEMP-MEMORY
 before opaque hint initialization. Connection close discards query progress;
 reopen rebuilds it from current authority. MAIN FULL durability, canonical ordering,
 policy and mailbox recovery checkpoints are unchanged. Optional transport-hint work owns
-`opaque_checkpoints`, `opaque_publication_reserve`, `opaque_wrapper_ids` and
-`opaque_checkpoint_usage` only.
-Channel scheduling owns `channel_runtime_work` only; account, source and reopen-owner changes retain their ordinary fence. The three purposes cannot write each other's tables. Other MAIN writes, including trigger side effects and previously cached
+`opaque_checkpoints`, `opaque_publication_reserve`, `opaque_publication_prefixes`,
+`opaque_wrapper_ids` and
+`opaque_checkpoint_usage`, plus insert-only retained hints and their usage
+columns. Three writers have separate direct MAIN permissions. The checkpoint
+writer owns the three checkpoint buckets and their usage table. The retained
+hint writer can append bindings and update only the owner's usage counts.
+The wrapper writer can insert, replace a value or evict a mapping and update
+usage counts. Before each mutation it forgets the affected key, including
+each FIFO victim returned by the existing eviction query, in both batches.
+All three preserve unaffected cached results only if the prior stamp still
+matches under the writer guard and the commit succeeds. An earlier unknown
+write invalidates the entire cache. No writer publishes a speculative value.
+Only the session
+progress purpose may write the TEMP
+`opaque_runtime_session_hints` and `opaque_runtime_session_usage` tables
+among derived writers. It cannot write MAIN or other scratch tables. Its
+commit generation and the source epoch qualify duplicate-write suppression
+independently of durable cursor progress.
+Media locator transactions may insert or delete `media_files` rows,
+update their file, legacy flag, partial flag or revision, and change only
+entries and revision in `media_namespaces`. They cannot run indirect writes.
+Changed commits still advance the database source epoch and notify media
+observers. The scheduling clock for consent, covered groups and empty
+file identity scans excludes those writes. Offer bindings, completion
+records and local policy changes keep their normal invalidation.
+Channel scheduling owns `channel_runtime_work` only; account, source and reopen-owner changes retain their ordinary fence. The purposes cannot write each other's tables. Other MAIN writes, including trigger side effects and previously cached
 statements, are rejected and rolled back. Schema/kind backfill, events, controls, receipts and other business facts
 retain the default fence. A transport checkpoint is not an authoritative delivery
 receipt: saving another mailbox's cursor must not force settled consent offers
 through history preparation again. The real mailbox regression advances such an
 independent checkpoint while retaining policy and remote-reset controls.
+
+The local profile publisher is a source writer. Its checked Profile append
+advances the general work clock and wakes subscribers. Only the lookup of
+an already checked attachment offer can ignore that change. The repository
+supplies the typed operation and the connection observes direct and trigger
+writes through commit. Schema creation or an unexpected action invalidates
+the offer too. An intervening ordinary write remains visible. Still compare
+owner, offer evidence, policy, remote progress and expiry. Keep the full
+clock for learning a decision, revalidation and publication. A hit never
+renews the five-minute repair deadline.
+
 Restore normal SQL authority before releasing the
 connection; commit/rollback failure preserves the database fault fence.
 Unknown observations, owner changes or exhausted runtime generations cannot
@@ -3842,13 +4359,31 @@ cold/active cost requires native validation.
 Only actual HAVE/upload success under an unchanged captured producer scope
 creates a confirmed hint. NoControlDue requires the explicit Pending/no-published
 outcome and qualified fallible source/mailbox observations before and after preparation.
+For a mixed page, defer the pending prefix until the selected upload or
+durable HAVE succeeds. Recheck its scope together with the confirmation.
+Failed or revoked turns discard the prefix.
 The per-offer owner releases delivery, consent and publication guards before
 scope recapture or cache admission; no I/O runs under the cache guard.
-NoControlDue is neither consent nor custody evidence. Reads never renew either
-variant's five-minute expiry, which bounds fallback rechecks of external files
-and time conditions when no invalidation event is available.
-Local mutations, remote replacement or revision changes immediately restore
-normal preparation and current send checks. Hints contain no event bodies and
+NoControlDue is neither consent nor custody evidence. Reads never renew a
+deadline. Pending decisions, uploads and transfers whose completion can
+depend on external files keep the five-minute fallback.
+
+Only a fresh positive durable HAVE after full preparation of a non-pending
+encrypted attachment decision on an established mailbox can start a longer
+interval. Start at five minutes. Once due, double up to 30 minutes if the
+previous such check had identical offer, inner and wrapper IDs, producer
+(including the full work stamp), mailbox incarnation and revision, with no
+upper regression. Recheck local inputs after the wait. Reset, missing scope,
+changed evidence and a remote-only recheck discard the longer interval.
+Without a signal, silent loss can therefore wait up to 25 additional minutes
+for eligibility, plus the usual offer rotation. Explicit queries, changed
+decisions and actual sends retain their live checks.
+
+The due interval itself can inform the next comparison for up to one hour
+from confirmation in the same bounded queue. It cannot suppress preparation
+after its deadline. Reclaim it on admission at the limit, on replacement or
+under pressure. Local mutations and remote replacement restore normal preparation.
+Always check current send permission. Hints contain no event bodies and
 never skip the rotating offer selector, so later unseen offers retain their turn.
 Legacy exchanges and the three-second receive cadence remain unchanged.
 A broad source invalidation wakes an already owned mailbox scope. An empty
@@ -3856,6 +4391,34 @@ receive turn retains its next eligible deadline even if that invalidation
 arrives during the turn. Group mailbox candidates need an exact historical
 device proof before canonical membership is checked, and each identity is
 qualified once per selection turn.
+
+On account or control replay without a view, check the four upload
+slots for an unleased publication with the same recipient and exact
+history stamp. A completed publication with a matching receipt can
+transfer its ready local export. An interrupted publication with at
+least one acknowledged row can share that export read-only while
+retaining its cursor. A displaced prefix requires its exact selection
+ID. Release the entry and cache locks before rechecking the stamp,
+participant policy and logical order. A busy owner, unknown source
+or unfinished export leaves normal preparation in charge.
+
+Each mailbox negotiates its own delta, advances its own confirmed
+ranks and performs its own custody checks. A shared export stays at
+its original cutoff. If a sender needs a new cutoff while another
+reader remains, open a separate selection. Only the last reader may
+park the export in the existing bounded history cache. No new
+persistent state or background work is required.
+
+Only a displaced cursor can reclaim the interrupted SQL selection by
+its runtime ID. Observe the full history stamp before and after activation.
+Require both observations to agree, the captured repository binding to
+match exactly, and the participant policy, authority and logical order to
+remain valid. An unrelated ordinary device rename or nonzero port update
+can then leave the in-memory page usable. A change of full stamp discards
+priority evidence. File dispatch still requires the original full stamp for
+its cursor. Check the remote binding and floors before reusing dispatch
+evidence. Completion still requires its own current full stamp. Never
+apply this exception to an ordinary parked plan or a different selection.
 
 Completed upload qualifications are kept in the existing bounded signed
 checkpoint store independently of those four heavyweight views. Rotating through
@@ -3880,26 +4443,34 @@ fresh remote binding and nonregressing floor qualify reuse across an ordinary
 local append. After a selection gap the sender still traverses the authorized
 selection. It can skip individual selected ranks covered by acknowledged runs
 in the same order job and within the current count. A signed MTHP2 envelope
-carries these runs only for completed background history publication.
+carries these runs for completed background history publication and, under
+a separate key, the private manifest phase described below.
 When the local destructive epoch advances, reject the old completion, cursor,
-repair and target evidence. For background publication only, a signed
+repair and target evidence. A signed
 completed checkpoint with no receive or session state may contribute its
 acknowledged ranks to this attempt. Require a nonnegative earlier epoch,
 a nonregressing source, valid mailbox scope and shape, and the same remote
-binding and floors as for an append. Prepare a fresh authorized selection
-and verify the logical order job and count before skipping any rank.
+binding and floors as for an append. Keep that signed hint in its existing
+bounded slot until replacement or eviction. Cancellation before the first
+remote page must leave it readable on retry. An empty current receipt must
+not hide it. Prepare a fresh authorized selection and verify the logical
+order job and count before skipping any rank.
 Deleting or reordering this history replaces its order job. A change in an
 unrelated conversation can preserve the job. No prior rank authorizes an
 upload, certifies completion or answers a target request. Plain
 and MTHP1 receipts retain their encodings. Unknown evidence, replaced order
-jobs, relay replacement or floor rollback require ordinary work. Neither
-duplex nor file transfers use these runs. Skipping prior dispatch returns no
+jobs, relay replacement or floor rollback require ordinary work. Duplex
+exchange, chunk and group file transfers never reuse these runs. Skipping prior dispatch returns no
 selected IDs and cannot confirm an explicit target. When cancellation splits
 a dense publication page, the exclusive upload owner may retain the last
 acknowledged rank, its order job and the observed relay binding and floors.
 A displaced owner transfers this evidence only with the same qualified
-selection. Reuse requires a matching local stamp, order job, rank within
-the current order, authenticated relay binding and nonregressing floors.
+selection and local stamp. An interrupted publication still holding its
+live view can keep acknowledged ranks across an append when both stamps
+are known and that view validates or resumes. Drop the priority hint on
+a stamp change. Finish the old cutoff under its original stamp. Verify
+the order job, rank bounds, authenticated relay binding and nonregressing
+floors before reusing ranks in either case.
 Only completed publication can update the signed checkpoint. The local history/authority
 stamp captured before target resolution must still match before and after HAVE
 and repair; unknown or changed evidence defers confirmation. Legacy negotiation
@@ -3921,6 +4492,34 @@ it must recover all signed chunks for its current retained receiver demand, not
 reuse an archival dispatch watermark. Its local key remains in the bounded
 publication-hint class and cannot evict receive checkpoints. The owning durable
 file-demand settlement still controls whether this work can be scheduled.
+In the private manifest phase, limit the authorized topological order to
+the requested outgoing manifest, inclusive. Check selection before dispatch
+when the first page ends before that target. Preserve earlier authorized
+parents and recall rules. An absent target or incomplete required upload
+cannot establish completion. The DM shares one bounded local publication
+hint under a separate prefix key. Changing targets drops the interrupted
+cursor. A matching completion must contain the exact target pair.
+When retargeting, merge confirmed pairs into the same 64-entry FIFO only
+under the same current local stamp, relay binding and nonregressing floors.
+On a local epoch change discard every pair. A signed prefix receipt can
+contribute only its sparse positions after the checks above. A disconnect
+before observing the remote must leave that evidence available for retry.
+A changed local history stamp still requires current DM selection and
+parent checks. Filter previously acknowledged
+non-target ranks using the completed file dispatch's sparse runs only with a
+known local stamp, matching relay incarnation, nonregressing floors and the
+same logical order job. Always process a selected target on that page.
+The exclusive upload owner keeps bounded acknowledgements alongside the
+unfinished cursor. After a reconnect, only the completed selection can
+publish those ranks in the receipt. Partial ranks cannot filter another
+page. Reset or rollback discards those runs. Neither archival progress nor a chunk
+receipt can qualify a DM manifest.
+Only a committed change to a recipient's dispatch demand emits file progress.
+An unchanged confirmation can retire the exact queued job. Removing the last
+job for a group manifest also clears its pending indicator, with one combined
+notification if settlement changed. A superseding demand keeps its job.
+An absent offer or failed settlement does not establish custody. The private
+repair deadline and recipient completion checks remain independent.
 Group-file consent uses the same verified checkpoint state to establish event
 visibility and current membership. The active account, published order, pending
 recalls, acceptance root and event ancestry are checked under the connection
@@ -3938,9 +4537,11 @@ Each qualification retains at most 64 exact selected inner/wrapper pairs. An
 explicit target can reuse that membership only after comparing the current local
 stamp and freshly authenticated remote binding and floors. A missing target
 lazily prepares the existing bounded selection before extending the same valid
-qualification. A view created solely for an already finished confirmation is
-retired after its validated lookup; it must not occupy a protected unfinished
-upload slot. A retained admission lease retires newly ready repair-only views
+qualification. A view created solely for an already finished upload can serve
+lookup and repair in the same confirmation. Keep only the admission lease
+across the remote check. Validate the current source before and after HAVE
+and the selected body read. Retire the temporary view at the end of that
+request. A retained admission lease retires newly ready repair-only views
 even when the caller is cancelled; the scope remains busy until that cleanup
 finishes. Existing incomplete upload views and interrupted preparation keep
 their original progress protection. This retirement never claims bulk completion.
@@ -3959,6 +4560,31 @@ old absence and synchronize normally.
 Older signed checkpoints preserve incoming cursor and pending retry evidence;
 unsupported completion qualifications are discarded and rebuilt normally.
 
+A live participant view observes the directory revision of the last
+selection change. Updating an existing ordinary device's signed name or
+nonzero port preserves that revision only with both pinned device keys,
+the same full account certificate and the same non-office role. New entries,
+browser identities, explicit binding updates, role changes, transitions
+and linked devices retain invalidation. The peer's exact roster digest,
+current policy, routing revision and the persisted history stamp remain
+independent checks. The selection revision exists only in memory.
+
+For a target-free control replay, a warm completion remembers the directory
+revision at its final exact check and the last revision checked for unrelated
+changes. Both start at the same revision. After a route change, validate the
+current V3 inputs twice as usual. Require the same remote binding and
+nonregressing floors, a settled exclusive lease, drained control and receive
+queues, no pending final probe and an unbroken journal since the last check.
+Reject selection changes since the original revision, resets, gaps and
+updates to the local device, peer or relay. Substituting the original revision
+into the current observation must reproduce the original V3 fingerprint
+byte for byte. Only advance the last checked revision on the matching warm
+receipt. Keep the completed selection and its original proof intact. Process
+controls and deltas normally. Do not replace the stored receipt or certify
+a quiet publication. Profile publication, file dispatch, explicit targets and
+duplex exchanges use their existing exact checks. Neither revision is
+serialized or reconstructed from a cold checkpoint.
+
 Optional checkpoints and inner-to-wrapper mappings live on the existing
 encrypted profile connection. Checkpoints are locally signed and bind the full
 relay, recipient and mailbox identities, the local incoming repair revision and
@@ -3971,12 +4597,22 @@ exact history stamps. Unrelated prepared views survive this classified work;
 actual retirement, erasure and other destructive rewrites retain the global fence,
 including a file's inherited parent authority. Missing or corrupt classification
 fails closed rather than supplying reusable evidence. The private outgoing history
-fingerprint uses the V2 authority hash domain: a legacy full-counter fingerprint
+fingerprint uses the V3 authority hash domain. A legacy full-counter fingerprint
 cannot regain completion qualification when a later classified counter has the
 same numeric value. Checkpoint decoding, receive cursors and pending retries keep
 their existing representation; old outgoing completion proofs requalify through
 normal synchronization. The primary bucket holds at most 512 checkpoints in 8 MiB; each
-blob is limited to 16 KiB. History-publication hints cannot evict receive
+blob is limited to 16 KiB. A first complete, non-reset probe with no IDs,
+no mailbox creation time, no continuation and position zero saves only
+the runtime cursor for a receive scope without a conversation. Its generation
+counters are both zero for a new mailbox. A fully retired mailbox keeps a
+positive destructive epoch and a revision at least as large. Keep both
+counters intact for the next remote check in that lease. This requires
+a successful lookup with no prior cursor, pending work, repair or upload
+proof. Eviction or restart can repeat the empty probe. New arrivals, resets
+and empty pages after progress still use normal checkpoint rules.
+
+History-publication hints cannot evict receive
 checkpoints: receiver admission first reclaims publication hints, while publication
 admission declines if its own class cannot release enough count or bytes. Victims
 are planned before deletion so refusal preserves rows and accounting. An impossible
@@ -3999,7 +4635,26 @@ unchanged sealed envelope in a separate FIFO of 128 entries and 2 MiB total
 key and value bytes. Each envelope remains at most 16 KiB. This reserve cannot
 take a receive slot. Opening validates its additive table and scalar usage
 without scanning history. Failure to open it leaves the primary path available.
-A cold publication checks the primary key first, then the reserve on a miss.
+A cold publication checks the primary key first, then the reserve and
+finally the prefix table, all under the same read guard. An error at
+any level stops lookup. The optional prefix table has its own schema
+and usage checks. Failure to open it leaves both completed paths usable.
+At a control or account history budget stop, an initial send-only publication
+without a completion can retain a signed `MTIP1` hint in that table.
+Use the existing publication key and store only the local epoch and source
+floor, remote binding and floors, and acknowledged order ranks. Recheck
+capacity in the write transaction. Evict only other prefixes, in FIFO
+order, at 64 entries or 128 KiB of keys and values. Limit each value to
+2 KiB. Move an authenticated old reserve hint only on subsequent progress
+and only if the original bytes still match. A completion removes its
+prefix in the same transaction. No migration scan runs at open.
+Only a current selection on the same order job, with matching remote
+incarnation and nonregressing floors, may skip those ranks. Until the
+office has reported a creation time, a new mailbox has no reusable hint.
+A restart
+discards priority, explicit confirmations and all unacknowledged positions.
+No partial hint certifies completion, grants access or advances receive state.
+Older readers discard this optional envelope and perform normal selection.
 On replacement, the same transaction retires the other copy and updates
 both charges. A rollback preserves the previous proof. Downgraded clients can
 ignore the reserve. A miss or invalid receipt still requires ordinary recovery.
@@ -4064,6 +4719,12 @@ evicted or failed optional mappings fall back to the original authenticated GET;
 a failed authoritative fact read cannot acknowledge an event. Unchanged hits
 perform no writes, and warm open does not load historical mappings.
 
+An ordinary paired miss shares one SQL read. On a Profile candidate, stop
+before reading an uncached consent key if possible. Release the guard before
+checking the Profile. If it does not qualify, read any deferred consent
+key independently and validate that classification under current authority.
+An unexamined key cannot populate the negative cache.
+
 Exact consent classifications use a separate namespace in the same bounded signed
 wrapper bucket. A successfully opened signed control qualifies only while its
 exact current received-control event remains stored, or when its full recipient
@@ -4083,6 +4744,24 @@ both lifecycle transitions of queued retirement. A gap starts a new interval.
 Reopen forgets it. No persisted revision changes meaning. Receipt cursors,
 pending work, dependency repair, selection views and custody retain their
 original checks. A failed authoritative revision read still fails the lookup.
+
+An exportable media copy can precede the recipient's completion record.
+For accepted encrypted downloads requiring that record, select sources,
+advance signed windows and decide relay fallback from the retained chunks.
+If a concurrent save reclaims them, require the verified completion and
+the managed file before treating the transfer as complete. UI availability
+alone cannot retire the receive job or grant a receipt.
+
+For a managed copy still missing signed chunks, pace repeated background
+attempts against the same unproductive peer. Check consent and select eligible
+sources on each turn. A wait applies only to the matching file, work revision,
+retained count, file-specific demand and network generations, peer identity, account,
+route set, availability and direct recovery observation. Explicit pulls and
+short-lived post-office custody bypass this wait. For files over 64 MiB,
+delay a direct peer only after a valid empty window and a completed
+ordinary reconciliation without progress. Range repair remains independent.
+A new source can proceed even when every previously selected peer is waiting. See the
+[receive schedule](architecture/scheduled-work.md) for retry limits.
 
 Replaying an incoming media chunk through incremental receive can re-create
 ciphertext that verified completion already reclaimed. Before ordinary admission,
@@ -4113,8 +4792,27 @@ Pending capacity exhaustion fails before
 advancing the page. Uninvited channel ancestry retains the existing 8-MiB
 operation-local staging budget across frames. Staging remains retry evidence,
 never a session-only success hint; cancellation can therefore replay it safely.
-Receive revocation interrupts processing without consuming the current ID. Session-only transport and control evidence is fenced by a fresh runtime ID
-and cannot justify skipping data after restart. This volatile evidence uses
+Receive revocation interrupts processing without consuming the current ID.
+Session-only transport and control evidence expires with the runtime.
+A signed local `MTRC1` receipt may retain the exact outer IDs of up to 64
+exceptions in a committed prefix with no pending IDs or repair. The existing
+profile checkpoint owner retains its 16 KiB envelope cap. A new runtime
+discards all volatile classifications and checks the local revision fences.
+Only a matching relay delta permits rechecking those IDs before the new page,
+using normal body claims, permissions and admission. Keep the original hint
+until the page commits. A repair save during rechecks drops the old cursor.
+A relay reset discards the list. Legacy session-only receipts, overflow,
+untracked repair or invalid evidence retain conservative replay. Older
+readers reject the local tag and recover normally. Wire cursors are unchanged.
+
+A group file manifest can have several independent recipient decisions.
+For an incoming consent hint, use the authenticated mailbox peer to select
+the current signed decision for that manifest and require the exact event ID.
+A different device or a replacement decision cannot cover this wrapper.
+An authenticated local echo still checks the current account and storage
+generation. Neither classification grants custody or permits file transfer.
+
+Volatile classification uses
 explicitly named TEMP tables on the existing serialized profile connection,
 whose `temp_store=MEMORY` configuration is checked before use. Fixed-width rows
 retain the 250,000-entry limit and 128-row cleanup/page budget. TEMP state may
@@ -4273,6 +4971,14 @@ commit, so a completed privacy change cannot be followed by an old attempt's
 identity disclosure. Cancellation drops all racing sockets, their permits and
 the authentication lease before releasing the gate.
 
+On a delayed wake, check the deadline before resuming a dial, a shorter
+TCP probe or a handshake. A ready socket cannot grant another turn after
+expiry. Check again after synchronous route preparation before starting
+TCP or Noise. The original whole-dial deadline takes precedence when it
+coincides with a route deadline. An active poll can still block past its
+deadline. A control exchange can use an increased allowance only from its
+original start, including when work and the previous timer wake together.
+
 Discovery owns each visibility guard together with its UDP operation. One second
 bounds the complete announcement or routed probe, including guard acquisition;
 socket backpressure cannot retain the guard indefinitely. A timeout cancels the
@@ -4351,7 +5057,23 @@ proofs, durable linked-device pins (including pins without cached announcements)
 and account or role transitions still reject the older identity-only channel.
 Endpoint, privacy generation, I/O admission and conversation scope checks remain
 mandatory, including for bare Noise reuse when no announcement or pin exists.
-These compatibility checks apply to generic sync only. Negotiated account-session
+These compatibility checks apply to generic sync only.
+
+The dedicated office listener sends the same signed office announcement
+it publishes for discovery, using the existing optional presence extension
+after authenticating the caller. Its device keys, account certificate, role,
+name and bound port must agree. Keep the original handshake deadline and
+per-request authorization. The separate drive-only listener has no office
+announcement. Older office binaries can still authenticate only their device.
+
+A completed drain can lend its socket only to another drain. Require a current
+signed office announcement for that exact identity at checkout. An identity-only
+connection also requires an accountless office and no conflicting historical
+proof or sibling pin. A missing role announcement forces a fresh handshake.
+Mailbox and ordinary sync cannot check out each other's connections. They
+share the existing single idle slot per endpoint, expiry and socket budgets.
+
+Negotiated account-session
 reuse retains its existing independent certified-sibling admission and account
 scope checks; an identity-only generic session cannot substitute for that owner.
 An SDK peer without an in-band announcement may retain its already negotiated,
@@ -4433,8 +5155,15 @@ seconds without adding negative route evidence. A changed route or generation
 can proceed immediately.
 
 The Node's `SyncExchange` owns one fresh replacement allowance per direct
-reconciliation, channel control fanout peer or channel recovery peer. The
-business caller owns replay safety. A recovery peer may replace a reused
+reconciliation, channel control fanout peer, channel recovery peer or background
+mailbox drain batch. A drain can replace a reused stream only on closure while
+waiting for the first capability reply of the current peer. A legacy or modern
+reply ends eligibility for both mailbox generations. Drop the old socket,
+recheck receive and peer authority before and after fresh mailbox admission,
+and keep the original deadline and cursor. Sibling and foreground pulls keep
+their existing failure paths.
+
+The business caller owns replay safety. A recovery peer may replace a reused
 stream only if its opening fingerprint probe fails with a closed transport
 before receiving any reply or dispatching accepted data. Even a continuation
 without applied records closes that window. The old reception scope and
@@ -4532,16 +5261,18 @@ The gate registry retains at most 256 live keys, prunes only expired weak entrie
 and never evicts an active owner into a duplicate gate. Ordinary callers retain
 two-second local-backpressure admission, so account negotiation can observe local
 contention before its own deadline and preserve verified progress. Bounded
-delivery exchanges explicitly select RouteProgress admission: at most the exact
-route's adaptive authentication deadline plus the two-second outbound TCP
-capacity wait, while their enclosing dial/control deadlines remain authoritative.
+delivery exchanges and device pairing explicitly select RouteProgress
+admission. They wait at most the exact route's adaptive authentication
+deadline plus the two-second outbound TCP capacity wait. The enclosing
+dial and control deadlines still apply.
 Immediate direct channel fanout uses this budget inside its 15-second peer
 turn. An ordinary dial can own the same endpoint for the entire TCP capacity
 wait before the live sender can request its reserved slot. Background channel
 repair retains ordinary backpressure. Both paths still check for reuse first.
-This policy is separate from priority and does not apply to unrelated account,
-background or interactive consumers. Generic TCP capacity admission retains its
-two-second wait; the actual handshake retains its adaptive route deadline.
+Calls, background repair and ordinary account negotiation keep the
+two-second local wait. The wait policy is independent of queue priority.
+Generic TCP capacity admission retains its two-second wait. The actual
+handshake retains its adaptive route deadline.
 Dropping a waiter, race loser or caller releases its owned state.
 Network/session clearing cannot discard an active gate; old work must retire or
 cancel before another request for that same key begins. These hints authorize
@@ -4810,6 +5541,12 @@ stop with their exact runtime authority. Invalidations carry host owner, account
 device and domain; locked sessions suppress emission and frontend consumers reject
 retired scopes. Boot/unlock and periodic reconciliation repair missed notifications.
 
+Linked readers ready during the same notification or recovery dispatch share
+one device-policy read, deadline and admission slot for that runtime and account.
+Retire the shared reference at the microtask boundary. Later notifications,
+deferred initialization, retries and explicit settings reads fetch fresh policy.
+Each reader independently checks its lifetime before using the result.
+
 The bounded reception bridge preserves eight fixed invalidation domains
 covering state, roster, delivery, files, documents, sync status, read receipts
 and private delivery. Private delivery and file progress leave channel custody
@@ -4843,6 +5580,16 @@ their two-second compatibility reads; watched-file legacy reads use five seconds
 Actual expiry/quality deadlines and pending boot/group-control recovery are
 independent of these fallback intervals. Available receipt pages continue in
 bounded batches rather than waiting for another fallback tick.
+
+Linked contacts and appearance check the device policy before fetching account
+preferences. Hold outgoing edits while the check is unresolved or fails. A
+joining device captures its local contacts once so pre-existing choices do not
+become edits. While paused, keep that baseline and compare it with the latest
+committed choices on resumption. Acknowledge equal values without rewriting
+them. Favorites and hidden contacts advance their baselines independently
+after each native commit. Explicit source preparation before pairing remains
+separate. Native settings still recover local runtime state while appearance
+sync is paused.
 
 The desktop advertises push support through its owner identity snapshot. Supported
 clients refresh roster, delivery, file availability and sibling preferences on
@@ -4956,10 +5703,10 @@ Each retry revalidates durable readiness. Route and full-batch deadlines remain
 in force. Fixed per-edge fields require no new polling or persistent storage.
 
 Federation wakes on durable mailbox, directory and effective route changes,
-coalesces bursts and caches unchanged inventories. Consecutive full mailbox
-batches continue with a per-edge delay growing from 100 milliseconds to at most
-five seconds, so inconsistent inventories or retention churn cannot create
-unbounded immediate reconciliation. A drained batch resets that delay. Mail and
+coalesces bursts and caches unchanged inventories. Full or deferred batches
+and local failures each accumulate a separate per-edge delay from 100 milliseconds
+to five seconds. Alternating between these outcomes preserves both histories.
+Only a successful short batch with no deferred work resets both delays. Mail and
 presence notifications do not bypass a saturated edge's continuation deadline;
 other healthy edges retain independent progress. Complete outgoing and inbound exchanges
 have absolute deadlines and rotate mailbox attempts across failures. Bridge

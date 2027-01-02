@@ -5,7 +5,7 @@
 //! one-shot push. Split out of `node.rs` (one `impl Node` block per domain).
 
 use super::*;
-use crate::discovery::roster::PeerRecord;
+use crate::discovery::roster::{DirectSchedulingRoutes, PeerRecord};
 use crate::eventlog::event::{Author, ConversationId, Event, EventId, EventKind};
 use crate::eventlog::{LogError, PersistentEventLog};
 use crate::identity::device::PublicIdentity;
@@ -25,6 +25,7 @@ pub(super) enum ProfilePublicationLookup {
 const PROFILE_COMPACTION_INTERVAL: Duration = Duration::from_secs(3);
 
 const PROFILE_REPAIR_INTERVAL: Duration = Duration::from_secs(300);
+
 struct ProfileRetrySweep {
     upper: Option<(i64, EventId)>,
     after: (i64, EventId),
@@ -50,6 +51,39 @@ enum ProfileTurn {
     Retry,
 }
 
+/// A retry retains only the IDs sealed for this peer and revision. Other
+/// profile shapes continue through ordinary history reconciliation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::node) struct PreparedProfile {
+    pub conversation: ConversationId,
+    pub contact: Option<ContactProfileIds>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::node) struct ContactProfileIds {
+    pub pair: [EventId; 2],
+    pub status: Option<EventId>,
+}
+
+impl ContactProfileIds {
+    pub(in crate::node) fn ids(self) -> impl Iterator<Item = EventId> {
+        self.pair.into_iter().chain(self.status)
+    }
+
+    pub(in crate::node) fn len(self) -> usize {
+        self.pair.len() + usize::from(self.status.is_some())
+    }
+}
+
+impl PreparedProfile {
+    pub(in crate::node) fn history(conversation: ConversationId) -> Self {
+        Self {
+            conversation,
+            contact: None,
+        }
+    }
+}
+
 /// Optional sender provenance at the existing local event-allocation owner.
 pub(super) struct LocalProfilePublication<'a> {
     pub required_parent: Option<EventId>,
@@ -57,14 +91,26 @@ pub(super) struct LocalProfilePublication<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::node) enum ProfileCompletion {
+    Direct,
+    Relay,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::node) enum ProfilePublicationOutcome {
-    Complete,
+    Complete(ProfileCompletion),
     QualifiedQuiet,
+    LimitedUntil(std::time::Instant),
     Retry,
 }
+#[cfg(test)]
 impl From<bool> for ProfilePublicationOutcome {
     fn from(value: bool) -> Self {
-        if value { Self::Complete } else { Self::Retry }
+        if value {
+            Self::Complete(ProfileCompletion::Direct)
+        } else {
+            Self::Retry
+        }
     }
 }
 
@@ -77,7 +123,7 @@ fn profile_relay_outcome(
 ) -> ProfilePublicationOutcome {
     match observation {
         super::opaque_relay::PublicationObservation::SelectedResults => {
-            ProfilePublicationOutcome::Complete
+            ProfilePublicationOutcome::Complete(ProfileCompletion::Relay)
         }
         super::opaque_relay::PublicationObservation::QualifiedUnchanged
             if node.publication_proofs_current(&proofs).unwrap_or(false) =>
@@ -253,20 +299,24 @@ impl Node {
     pub(in crate::node) async fn deliver_profile_to(
         self: &std::sync::Arc<Self>,
         peer: &PeerRecord,
-        conv: ConversationId,
+        prepared: PreparedProfile,
     ) -> bool {
-        Box::pin(self.deliver_profile_observing(peer, conv)).await
-            == ProfilePublicationOutcome::Complete
+        matches!(
+            Box::pin(self.deliver_profile_observing(peer, prepared, &Default::default())).await,
+            ProfilePublicationOutcome::Complete(_)
+        )
     }
 
     // A contact may have more missing history than a single compatibility
     // turn can drain. Send the current signed card and its avatar projection
-    // in order, using only records already sealed for this particular peer.
+    // in order, followed by any prepared status or clear for this peer.
     pub(super) fn contact_profile_records(
         &self,
         peer: &PeerRecord,
-        conv: ConversationId,
-    ) -> Option<[Event; 2]> {
+        prepared: PreparedProfile,
+    ) -> Option<Vec<Event>> {
+        let conv = prepared.conversation;
+        let expected = prepared.contact?;
         if peer.post_office
             || peer.account_id.as_deref()? == self.account_id()
             || conv != dm_conversation_id(&self.identity.public(), &peer.public)
@@ -296,22 +346,41 @@ impl Node {
         };
         let primary = load(&card.encode(), None)?;
         let projection = load(&avatar.encode(), Some(primary.id))?;
-        Some([primary, projection])
+        if [primary.id, projection.id] != expected.pair {
+            return None;
+        }
+        let mut records = vec![primary, projection];
+        if let Some(id) = expected.status {
+            let status = self
+                .profiles
+                .lock()
+                .expect("profiles mutex")
+                .status(&self.account_id())
+                .ok()??;
+            if !self.feature_enabled(super::OptionalFeature::Status)
+                || !status.publishable(super::node::now_millis())
+            {
+                return None;
+            }
+            records.push(load(&status.wire(), None).filter(|event| event.id == id)?);
+        }
+        Some(records)
     }
 
     async fn deliver_current_profile(
         self: &Arc<Self>,
         peer: &PeerRecord,
-        conv: ConversationId,
+        prepared: PreparedProfile,
     ) -> Result<(), super::session::SessionError> {
         if peer.post_office {
             return Err(super::session::SessionError::UnexpectedMessage);
         }
         // Failed routes need neither the card nor its sealed projection. Resolve
         // the current pair after dialing, before sending anything on this channel.
+        let conv = prepared.conversation;
         let mut exchange = super::session_pool::SyncExchange::default();
         let (mut channel, origin) = exchange.dial(self, peer).await?;
-        if let Some(records) = self.contact_profile_records(peer, conv) {
+        if let Some(records) = self.contact_profile_records(peer, prepared) {
             for event in &records {
                 if !self.known_account_allowed(&peer.public) {
                     return Err(super::session::SessionError::ResourceUnavailable);
@@ -334,27 +403,27 @@ impl Node {
     pub(in crate::node) async fn deliver_profile_observing(
         self: &std::sync::Arc<Self>,
         peer: &PeerRecord,
-        conv: ConversationId,
+        prepared: PreparedProfile,
+        history: &super::opaque_relay::ControlHistoryBudget,
     ) -> ProfilePublicationOutcome {
         let direct = async {
-            let delivered =
-                Box::pin(self.adaptive_control_timeout(
-                    &peer.public,
-                    self.deliver_current_profile(peer, conv),
-                ))
-                .await
-                .is_some_and(|result| result.is_ok());
+            let delivered = Box::pin(self.adaptive_control_timeout(
+                &peer.public,
+                self.deliver_current_profile(peer, prepared),
+            ))
+            .await
+            .is_some_and(|result| result.is_ok());
             if delivered {
                 // Reconciliation can pull a newer sibling profile while pushing
                 // ours. Apply it before recording this publication as complete.
-                self.process_profile_events(conv);
+                self.process_profile_events(prepared.conversation);
             }
             delivered
         };
         let relay = async {
             tokio::time::timeout(
                 super::route_timing::MAX_CONTROL_DEADLINE,
-                self.observe_profile_relay(&peer.public, conv),
+                self.observe_profile_relay(&peer.public, prepared, history),
             )
             .await
             .ok()
@@ -364,7 +433,17 @@ impl Node {
                 Vec::new(),
             ))
         };
+        let finish_relay = |result| {
+            let outcome = profile_relay_outcome(self, result);
+            if outcome == ProfilePublicationOutcome::Retry
+                && let Some(at) = history.refused_at()
+            {
+                return ProfilePublicationOutcome::LimitedUntil(at.into_std());
+            }
+            outcome
+        };
         tokio::pin!(direct, relay);
+        let direct_success = ProfilePublicationOutcome::Complete(ProfileCompletion::Direct);
         // Give fast, recently observed routes a bounded head start. Unknown
         // or penalized routes keep the concurrent relay path.
         if let Some(cost) = self.sessions.routing_cost(&peer.public, peer.addr)
@@ -372,8 +451,8 @@ impl Node {
         {
             let grace = (cost * 2).max(std::time::Duration::from_millis(20));
             match tokio::time::timeout(grace, &mut direct).await {
-                Ok(true) => return ProfilePublicationOutcome::Complete,
-                Ok(false) => return profile_relay_outcome(self, relay.await),
+                Ok(true) => return direct_success,
+                Ok(false) => return finish_relay(relay.await),
                 Err(_) => {}
             }
         }
@@ -381,12 +460,13 @@ impl Node {
         // future closes its channel; retries reconstruct any round-local state.
         tokio::select! {
             delivered = &mut direct => {
-                if delivered { ProfilePublicationOutcome::Complete } else { profile_relay_outcome(self, relay.await) }
+                if delivered { direct_success } else { finish_relay(relay.await) }
             },
             published = &mut relay => {
-                if published.0 == super::opaque_relay::PublicationObservation::SelectedResults || direct.await {
-                    ProfilePublicationOutcome::Complete
-                } else { profile_relay_outcome(self, published) }
+                if published.0 == super::opaque_relay::PublicationObservation::SelectedResults {
+                    return finish_relay(published);
+                }
+                if direct.await { direct_success } else { finish_relay(published) }
             },
         }
     }
@@ -495,16 +575,20 @@ impl Node {
                 if sweep.upper.is_none() {
                     sweep.upper = work.retry_upper()?;
                 }
-                let page = match sweep.upper {
-                    Some(upper) => work.retry_page(sweep.after, upper)?,
-                    None => Vec::new(),
+                let Some(upper) = sweep.upper else {
+                    // Discovery is already committed. No candidate ran between
+                    // this empty observation and finishing the captured sweep.
+                    sweep.finished = true;
+                    sweep.resweep = false;
+                    return Ok(discovering);
                 };
+                let page = work.retry_page(sweep.after, upper)?;
                 let short = page.len() < 16;
                 for (ticket, candidate) in page {
                     self.process_profile_reception_candidate(&work, candidate)?;
                     sweep.after = ticket;
                 }
-                sweep.finished = short || sweep.upper.is_none_or(|upper| sweep.after >= upper);
+                sweep.finished = short || sweep.after >= upper;
             }
             if sweep.finished {
                 let latest = work.retry_upper()?;
@@ -667,12 +751,14 @@ impl Node {
     }
 
     /// Drain one deferred profile compaction without holding any async/network state.
+    #[cfg(test)]
     pub(in crate::node) fn drain_profile_compaction(
         &self,
     ) -> Result<Option<usize>, crate::eventlog::LogError> {
-        self.drain_profile_storage().map(|(dropped, _)| dropped)
+        self.drain_profile_storage(false)
+            .map(|(dropped, _)| dropped)
     }
-    fn drain_profile_storage(&self) -> Result<(Option<usize>, bool), LogError> {
+    fn drain_profile_storage(&self, background: bool) -> Result<(Option<usize>, bool), LogError> {
         // Watchdog retries may retain a bounded repair lease between exchanges.
         // Revoked or abandoned jobs must not indefinitely pin Profile storage.
         self.opaque_upload_cache
@@ -702,32 +788,25 @@ impl Node {
         self.log
             .lock()
             .expect("log mutex not poisoned")
-            .drain_one_profile_compaction()
-            .map(|dropped| (dropped, cleanup_more))
+            .drain_profile_compaction_turn(background)
+            .map(|(dropped, scan_more)| (dropped, cleanup_more || scan_more))
     }
 
     fn profile_dependency_input(
         &self,
     ) -> (
         Vec<crate::discovery::Announce>,
-        Vec<(
-            PublicIdentity,
-            crate::discovery::roster::SchedulingEndpoints,
-        )>,
+        Vec<(PublicIdentity, DirectSchedulingRoutes)>,
         u64,
     ) {
         // Capture the complete cache input under one short in-memory guard.
-        // Signed facts and canonical endpoints exclude lease/preference churn.
+        // Keep full signed facts, including renames and signed port changes.
         let roster = self.roster.lock().expect("roster lock");
         let mut announcements = roster.announcements();
         announcements.sort_by_key(|proof| (proof.ed25519_pub, proof.x25519_pub));
         let mut routes: Vec<_> = roster
-            .peers()
-            .into_iter()
-            .map(|peer| {
-                let endpoints = peer.scheduling_endpoints();
-                (peer.public, endpoints)
-            })
+            .peer_records()
+            .map(|peer| (peer.public.clone(), peer.direct_scheduling_routes()))
             .collect();
         routes.sort_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
         let generation = self
@@ -749,19 +828,9 @@ impl Node {
             .map_err(|error| NodeError::Log(LogError::Io(error)))?;
         self.observe_order_work();
         let discovering = self.drain_profile_receptions_turn(None, Some(sweep))?;
-        let before = self
-            .log
-            .lock()
-            .expect("log lock")
-            .repository()?
-            .observe_profile_work()?;
-        let dropped = self.drain_profile_compaction()?;
-        let cleanup_more = self
-            .log
-            .lock()
-            .expect("log lock")
-            .repository()?
-            .selection_cleanup_pending()?;
+        // Scan progress, including stale cleanup with an unchanged cursor,
+        // explicitly schedules the next turn. New demand has its own wake.
+        let (dropped, storage_more) = self.drain_profile_storage(true)?;
         let attachment_work = {
             let log = self.log.lock().expect("log lock");
             let repo = log.repository()?;
@@ -773,12 +842,6 @@ impl Node {
             }
         };
         let (staging, archive) = self.storage.participant_event_maintenance_pending()?;
-        let after = self
-            .log
-            .lock()
-            .expect("log lock")
-            .repository()?
-            .observe_profile_work()?;
         let deadline = self
             .opaque_upload_cache
             .lock()
@@ -801,7 +864,7 @@ impl Node {
         if discovering
             || !sweep.finished
             || attachment_work
-            || cleanup_more
+            || storage_more
             || staging
             || dropped.is_some_and(|count| count > 0)
         {
@@ -824,12 +887,15 @@ impl Node {
                 tokio::time::Instant::now() + PROFILE_REPAIR_INTERVAL,
             ));
         }
-        if after.job.as_ref().is_some_and(|job| !job.complete) {
-            return Ok(if before != after {
-                ProfileTurn::Continue
-            } else {
-                ProfileTurn::Retry
-            });
+        use crate::eventlog::repository::maintenance::ProfileScanStatus;
+        let scan = self
+            .log
+            .lock()
+            .expect("log lock")
+            .repository()?
+            .profile_scan_status()?;
+        if scan == ProfileScanStatus::Retry {
+            return Ok(ProfileTurn::Retry);
         }
         let pending = self
             .profile_receive_work
@@ -837,7 +903,7 @@ impl Node {
             .expect("profile receive owner")
             .retry_upper()?
             .is_some();
-        if pending || after.requests_pending {
+        if pending || scan == ProfileScanStatus::Waiting {
             Ok(ProfileTurn::Blocked(
                 tokio::time::Instant::now() + PROFILE_REPAIR_INTERVAL,
             ))
@@ -1033,10 +1099,7 @@ mod compaction_lease_tests {
         let socket = tokio::net::TcpSocket::new_v4().unwrap();
         socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
         peer.addr = socket.local_addr().unwrap();
-        let conv = node
-            .prepare_current_profile_delivery(&peer)
-            .unwrap()
-            .unwrap();
+        let prepared = node.prepare_current_profile(&peer).unwrap().unwrap();
         let reads = || {
             node.log
                 .lock()
@@ -1046,11 +1109,11 @@ mod compaction_lease_tests {
                 .body_read_counts()
         };
         let cold = reads();
-        assert!(node.contact_profile_records(&peer, conv).is_some());
+        assert!(node.contact_profile_records(&peer, prepared).is_some());
         let warm = reads();
         assert_eq!(warm.0, cold.0 + 2);
         for _ in 0..3 {
-            assert!(node.deliver_current_profile(&peer, conv).await.is_err());
+            assert!(node.deliver_current_profile(&peer, prepared).await.is_err());
         }
         assert_eq!(reads(), warm, "failed dials must not fetch retained bodies");
     }
@@ -1785,12 +1848,25 @@ mod compaction_lease_tests {
         let initial = settle_owner(&mut idle).await;
         let before = turns.load(Ordering::SeqCst);
         let mut observed = true;
-        for ip in ["127.0.0.1", "127.0.0.2"] {
+        for step in 0..5 {
             let prior = seen.load(Ordering::SeqCst);
-            node.roster
-                .lock()
-                .unwrap()
-                .update(&proof, ip.parse().unwrap(), &node.user_id());
+            {
+                let mut roster = node.roster.lock().unwrap();
+                let own = node.user_id();
+                match step {
+                    0 | 1 => {
+                        let ip = std::net::Ipv4Addr::new(127, 0, 0, step + 1);
+                        roster.update(&proof, ip.into(), &own);
+                    }
+                    2 => {
+                        roster.update_authenticated(&proof, "127.0.0.1".parse().unwrap(), &own);
+                    }
+                    3 => {
+                        roster.update_relayed(&proof, "127.0.0.4:21213".parse().unwrap(), &own);
+                    }
+                    _ => roster.forget_relayed(&proof.user_id),
+                }
+            }
             let until = std::time::Instant::now() + Duration::from_secs(5);
             while seen.load(Ordering::SeqCst) == prior && std::time::Instant::now() < until {
                 tokio::task::yield_now().await;
@@ -1840,6 +1916,84 @@ mod compaction_lease_tests {
                 && stored_route,
             "cache facts need actual work, heartbeat preference must stay quiet: initial={initial} observed={observed} quiet={quiet} renamed_done={renamed_done} stored_name={stored_name} expanded_done={expanded_done} stored_route={stored_route}"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn active_compaction_lease_defers_an_idle_profile_turn_for_the_repair_interval() {
+        let directory = tempfile::tempdir().unwrap();
+        let node = owner_node(directory.path());
+        let mut sweep = ProfileRetrySweep::default();
+        let _lease = node.acquire_profile_compaction_lease().unwrap();
+        let now = tokio::time::Instant::now();
+        assert!(matches!(
+            node.profile_maintenance_turn(&mut sweep).unwrap(),
+            ProfileTurn::Blocked(at) if at == now + PROFILE_REPAIR_INTERVAL
+        ));
+    }
+
+    #[tokio::test]
+    async fn quiet_profile_turn_checks_cleanup_and_empty_retry_cut_once() {
+        use crate::eventlog::repository::selection::CLEANUP_PROBES;
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let directory = tempfile::tempdir().unwrap();
+        let node = owner_node(directory.path());
+        let mut sweep = ProfileRetrySweep::default();
+        let before = CLEANUP_PROBES.get();
+        node.profile_maintenance_turn(&mut sweep).unwrap();
+        assert_eq!(CLEANUP_PROBES.get() - before, 1);
+
+        // A fresh empty cut needs the same reads as checking an already
+        // finished sweep for newly discovered tickets.
+        let reads = |sweep: &mut ProfileRetrySweep| {
+            let before = READ_GUARDS.get();
+            assert!(
+                !node
+                    .drain_profile_receptions_turn(None, Some(sweep))
+                    .unwrap()
+            );
+            assert!(sweep.finished && sweep.upper.is_none() && !sweep.resweep);
+            READ_GUARDS.get() - before
+        };
+        let mut fresh = ProfileRetrySweep::default();
+        let initial = reads(&mut fresh);
+        assert_eq!(initial, reads(&mut fresh));
+
+        // Validate the source and observe cleanup demand under one read
+        // guard. The owner still reads the actual post-cleanup state.
+        let storage = &node.storage;
+        let pending = || storage.participant_event_maintenance_pending().unwrap();
+        let before = READ_GUARDS.get();
+        storage.maintain_participant_events().unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 1);
+        assert_eq!(pending(), (false, false));
+
+        // An incomplete publication must leave staging intact for recovery.
+        let db = storage.database();
+        db.transaction(|tx| {
+            tx.execute(
+                "UPDATE participant_event_publication SET phase=3,staging_pending=1 WHERE singleton=1",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(matches!(
+            storage.maintain_participant_events(),
+            Err(LogError::CorruptFile(message))
+                if message == "participant event publication is incomplete"
+        ));
+        assert_eq!(pending(), (true, false));
+        db.transaction(|tx| {
+            tx.execute(
+                "UPDATE participant_event_publication SET phase=4 WHERE singleton=1",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        storage.maintain_participant_events().unwrap();
+        assert_eq!(pending(), (false, false));
     }
 
     #[tokio::test(start_paused = true)]

@@ -4,10 +4,20 @@ import test from "node:test";
 
 const read = name => readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
 
-test("the weekly sanitizer sweep starts separately from Monday CI and Health", () => {
-  const schedule = read("sanitizers").match(/^    - cron: "([^"]+)"/mu)?.[1];
-  assert.equal(schedule, "17 7 * * 1");
-  for (const workflow of ["ci", "check-health", "scorecard"]) assert.ok(!read(workflow).includes(schedule));
+test("weekly assurance retains Monday frequency and daily UI starts well before Nightly", () => {
+  const start = (name, day) => {
+    const cron = [...read(name).matchAll(/^    - cron: ["'](\d+) (\d+) \* \* (\*|\d)["']/gmu)];
+    assert.equal(cron.length, 1, name);
+    const [, minute, hour, weekday] = cron[0];
+    assert.equal(weekday, day, name);
+    return Number(hour) * 60 + Number(minute);
+  };
+  const monday = ["ci", "sanitizers", "check-health", "scorecard"].map(name => start(name, "1"));
+  assert.equal(monday[1], 7 * 60 + 17);
+  for (const [index, minutes] of monday.entries()) {
+    if (index) assert.ok(minutes - monday[index - 1] >= 45, "stagger weekly workers");
+  }
+  assert.ok(start("release", "*") - start("e2e-ui", "*") >= 120);
 });
 
 for (const [name, expectsPush] of [
@@ -115,8 +125,11 @@ test("draft transitions start fresh candidates and never emit skipped required c
     }
   }
   assert.equal(condition(job("ci", "frontend")), "!(" + draft + ")");
-  for (const [file, id] of [["ci", "checks"], ["ci", "windows"], ["e2e-backend", "native-core"]])
+  for (const [file, id] of [["ci", "checks"], ["ci", "windows-build"], ["e2e-backend", "native-core"]])
     assert.equal(condition(job(file, id)), admitted);
+  assert.equal(condition(job("ci", "windows")),
+    "!cancelled() && needs.windows-build.result == 'success' && needs.checks.result == 'success' && !(" + draft + ")");
+  assert.doesNotMatch(job("ci", "windows-build"), /secrets:/);
   assert.match(job("ci", "windows"), /secrets:\n      CODECOV_TOKEN: \x24\{\{ secrets.CODECOV_TOKEN \}\}/);
   assert.doesNotMatch(job("e2e-ui", "health"), /secrets|\.draft/);
   assert.doesNotMatch(job("e2e-ui", "scope").split("    steps:")[0], /    if:/);
@@ -166,4 +179,32 @@ test("matrix pressure affects width only and never changes partition identity or
   }
   for (const file of ["release", "release-maintenance", "prepare-stable"])
     assert.doesNotMatch(read(file), /pr-capacity|scope.outputs.limits|cancel-in-progress: true/);
+});
+
+test("three PR revisions only replace the same caller and cannot cancel sibling PRs, queue or main", () => {
+  const workflows = ["ci", "e2e-ui", "e2e-backend", "check-health", "codeql", "dependency-review", "mutants", "gitleaks", "sanitizers"];
+  const seen = new Set();
+  for (const name of workflows) {
+    const yaml = read(name);
+    const caller = name === "check-health" ? read("e2e-ui") : yaml;
+    const workflow = caller.match(/^name: (.+)$/m)[1];
+    const expression = yaml.match(/^concurrency:\n  group: (.+)$/m)?.[1];
+    assert.match(yaml, /^  cancel-in-progress: \$\{\{ github.event_name == 'pull_request' \|\| github.event_name == 'merge_group' \}\}$/m);
+    const group = (event, ref, id) => {
+      const value = expression.replace("${{ github.workflow }}", workflow)
+        .replace("${{ github.event_name }}", event)
+        .replace("${{ github.event.pull_request.number || github.ref }}", ref)
+        .replace("${{ github.event_name == 'push' && github.run_id || 'candidate' }}", event === "push" ? id : "candidate");
+      assert.ok(!value.includes("${{"));
+      return value.toLowerCase();
+    };
+    const revisions = [101, 102, 103].map(id => group("pull_request", "41", id));
+    assert.equal(new Set(revisions).size, 1);
+    for (const key of [revisions[0], group("pull_request", "42", 104),
+      group("merge_group", "refs/heads/gh-readonly-queue/main/pr-41", 105),
+      group("push", "refs/heads/main", 106), group("push", "refs/heads/main", 107)]) {
+      assert.ok(!seen.has(key), name + " shared another run's cancellation key");
+      seen.add(key);
+    }
+  }
 });

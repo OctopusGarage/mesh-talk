@@ -258,6 +258,13 @@
       "name": "linked appearance does not overwrite a fresh device with defaults",
       "subject_file": "frontend/src/lib/linkedDevices/appearance.ts",
       "context_files": [
+        "frontend/src/App.tsx",
+        "frontend/src/lib/linkedDevices/syncPolicy.ts",
+        "frontend/src/lib/recoveryRefresh.ts",
+        "frontend/src/lib/syncInvalidation.ts",
+        "frontend/src/lib/api/chat.ts",
+        "frontend/src/lib/api/sensitiveInvoke.ts",
+        "src-tauri/src/chat_commands/account.rs",
         "frontend/src/lib/theme.ts",
         "frontend/src/lib/linkedDevices/preferencePublisher.ts",
         "frontend/src/features/chat/LinkDeviceDialog.tsx",
