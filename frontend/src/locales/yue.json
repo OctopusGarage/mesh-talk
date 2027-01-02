@@ -3442,6 +3442,7 @@
   "groupVoice": {
     "startHint": "開始群組語音 · 按右鍵或 Shift+F10 睇選項",
     "distributed": "開啟多人語音 · 最多 8 部裝置",
+    "retryCompatible": "有人加入唔到？結束會議後，喺電話掣撳右鍵，揀「兼容舊版程式」（最多 4 部裝置）。",
     "compatible": "兼容舊版程式 · 最多 4 部裝置",
     "shareMedia": "分享我嘅網絡轉發語音",
     "relayOff": "關閉",

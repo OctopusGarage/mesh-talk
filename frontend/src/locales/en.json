@@ -3452,6 +3452,7 @@
   "groupVoice": {
     "startHint": "Start group voice · Right-click or press Shift+F10 for options",
     "distributed": "Start a group call · Up to 8 devices",
+    "retryCompatible": "Someone can’t join? End the meeting, then right-click the phone button and choose “Call with older clients” (up to 4 devices).",
     "compatible": "Call with older clients · Up to 4 devices",
     "shareMedia": "Share my connection",
     "relayOff": "Off",

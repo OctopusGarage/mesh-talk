@@ -27,6 +27,7 @@ import {
   shareGroupVoice,
   useGroupVoice,
 } from "@/store/groupVoice";
+import type { VoiceTarget } from "@/store/groupVoice/selection";
 import { useCalls } from "@/store/calls";
 import { useSettings } from "@/store/settings";
 
@@ -64,7 +65,7 @@ export function GroupVoiceEntry({
   group: string;
   self: string;
   owner: string;
-  memberDevices: () => string[];
+  memberDevices: () => VoiceTarget[];
 }) {
   const { t } = useTranslation();
   const enabled = useSettings((state) => state.callsEnabled);
@@ -284,6 +285,11 @@ export function GroupVoiceControls() {
                 </p>
               </div>
             </details>
+          )}
+          {active.host && extended && !active.joining && !connected && (
+            <p className="w-full text-xs text-muted-foreground">
+              {t("groupVoice.retryCompatible")}
+            </p>
           )}
           <div className="flex w-full flex-wrap items-center gap-2">
             <Button

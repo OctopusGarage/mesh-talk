@@ -31,7 +31,8 @@ export type Packet = {
   meeting: string;
 } & (
   | { kind: "track"; control: TrackControl }
-  | { kind: "announce" | "join" | "leave" | "end" }
+  | { kind: "announce" | "leave" | "end" }
+  | { kind: "join"; supportsDistributed?: boolean }
   | {
       kind: "assist";
       target: string;
@@ -187,8 +188,13 @@ export function parseGroupVoice(raw: string): Packet | null {
                 ...(ending === true ? { ending } : {}),
               }
             : null;
+        case "join": {
+          const { supportsDistributed } = value as Record<string, unknown>;
+          return !extended && typeof supportsDistributed === "boolean"
+            ? { group, meeting, kind, supportsDistributed }
+            : { group, meeting, kind };
+        }
         case "announce":
-        case "join":
         case "leave":
         case "end":
           return { group, meeting, kind };

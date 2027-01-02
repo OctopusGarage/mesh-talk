@@ -167,7 +167,7 @@ function reachableGroupVoiceDevices(members: readonly ChannelMemberInfo[]) {
         (devices.has(peer.user_id) ||
           (peer.account_id && accounts.has(peer.account_id))),
     )
-    .map((peer) => peer.user_id);
+    .map(({ user_id, account_id }) => ({ user_id, account_id }));
 }
 
 export function ConversationView() {

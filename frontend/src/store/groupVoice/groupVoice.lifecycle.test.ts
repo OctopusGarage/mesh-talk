@@ -1985,3 +1985,229 @@ it("withdraws an active relay when assistance is paused and ignores retired stat
   report(true, true);
   expect(useGroupVoice.getState().forwardingAudio).toBe(false);
 });
+
+describe("automatic group voice selection before announcement", () => {
+  const peers = ["a", "b", "c", "d"];
+  const start = (devices = peers) =>
+    startGroupVoice("g", "local", "owner", devices);
+  beforeEach(() => {
+    vi.stubGlobal("AudioContext", class {});
+    vi.stubGlobal("AudioWorkletNode", class {});
+    vi.mocked(openVoiceFanout).mockResolvedValue({
+      sync: vi.fn(),
+      close: vi.fn(),
+      setSharing: vi.fn(),
+      control: vi.fn(),
+    });
+  });
+  it("counts accounts including the host once, keeps every device and rechecks access", async () => {
+    membership.set("removed", null);
+    await startGroupVoice("g", "local", "owner", [
+      "local",
+      "a",
+      "a",
+      { user_id: "b", account_id: "peer" },
+      { user_id: "c", account_id: "peer" },
+      { user_id: "d", account_id: "account:local" },
+      { user_id: "removed", account_id: null },
+    ]);
+    expect(openVoiceFanout).not.toHaveBeenCalled();
+    expect(sent().map(({ to }) => to)).toEqual(peers);
+    expect(
+      sent().every(
+        ({ packet }) => packet?.kind === "announce" && !packet.extended,
+      ),
+    ).toBe(true);
+  });
+  it("retains unknown devices, bounds invitations and respects local support", async () => {
+    vi.stubGlobal("AudioWorkletNode", undefined);
+    await start(Array.from({ length: 80 }, (_, i) => String(i)));
+    expect(openVoiceFanout).not.toHaveBeenCalled();
+    expect(sent()).toHaveLength(64);
+    stopGroupVoice(true);
+    vi.stubGlobal("RTCPeerConnection", undefined);
+    vi.stubGlobal("AudioWorkletNode", class {});
+    await start(["a"]);
+    expect(lastPacket("a", "announce")?.extended).toBe(true);
+    expect(vi.mocked(openVoiceFanout).mock.calls[0][6]?.requireCandidate).toBe(
+      false,
+    );
+  });
+  it("reuses capture when startup fails and announces only mesh", async () => {
+    vi.mocked(openVoiceFanout).mockRejectedValueOnce(Error("worklet failed"));
+    await start();
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce();
+    expect(track.stop).not.toHaveBeenCalled();
+    expect(sent()).toHaveLength(4);
+    expect(
+      sent().every(
+        ({ packet }) => packet?.kind === "announce" && !packet.extended,
+      ),
+    ).toBe(true);
+    expect(useGroupVoice.getState()).toMatchObject({
+      extended: false,
+      error: null,
+    });
+  });
+  it("never silently downgrades manual starts or incoming rooms", async () => {
+    vi.mocked(openVoiceFanout).mockRejectedValue(Error("failed"));
+    await startGroupVoice("g", "local", "owner", peers, "distributed");
+    await joinGroupVoice({ ...invite(), extended: true }, "local", "owner");
+    expect(sent()).toEqual([
+      {
+        to: "host",
+        packet: expect.objectContaining({ kind: "leave", extended: true }),
+      },
+    ]);
+    expect(track.stop).toHaveBeenCalledTimes(2);
+    expect(useGroupVoice.getState().active).toBeNull();
+  });
+  it("does not revive a retired call when distributed startup rejects", async () => {
+    let reject!: (e: Error) => void;
+    vi.mocked(openVoiceFanout).mockReturnValueOnce(
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+    );
+    const pending = start();
+    await flush();
+    stopGroupVoice();
+    reject(Error("late"));
+    await pending;
+    expect(sent()).toEqual([]);
+    expect(track.stop).toHaveBeenCalledOnce();
+  });
+  it("reports missing local support only on a compatible join", async () => {
+    vi.stubGlobal("AudioWorkletNode", undefined);
+    await joinGroupVoice(invite(), "local", "owner");
+    expect(lastPacket("host", "join")).toMatchObject({
+      supportsDistributed: false,
+    });
+  });
+  it.each([
+    [false, false],
+    [true, true],
+    [undefined, true],
+    ["false", true],
+  ])(
+    "uses only an admitted client's explicit incompatibility (%s)",
+    async (hint, large) => {
+      await startGroupVoice("g", "local", "owner", peers, "mesh");
+      const meeting = lastPacket("a", "announce")!.meeting;
+      membership.set("outsider", null);
+      signal("outsider", "join", { supportsDistributed: false }, meeting);
+      signal("a", "join", { supportsDistributed: hint }, meeting);
+      await flush();
+      stopGroupVoice(true);
+      await start();
+      expect(useGroupVoice.getState().extended).toBe(large);
+    },
+  );
+  async function admitted() {
+    await start();
+    const meeting = lastPacket("a", "announce")!.meeting;
+    expect(lastPacket("a", "announce")?.extended).toBe(true);
+    signal("a", "join", { protocol: "group-voice-3" }, meeting);
+    await flush();
+    return vi.mocked(openVoiceFanout).mock.calls[0];
+  }
+  it("keeps capacity after five participants even when audio stalls", async () => {
+    const call = await admitted();
+    const meeting = lastPacket("a", "announce")!.meeting;
+    for (let i = 1; i < peers.length; i++) {
+      signal(peers[i], "join", { protocol: "group-voice-3" }, meeting);
+      await flush();
+      for (const id of peers.slice(0, i))
+        signal(
+          id,
+          "ready",
+          { protocol: "group-voice-3", revision: i + 1 },
+          meeting,
+        );
+      await flush();
+    }
+    expect(lastPacket("d", "roster")).toMatchObject({
+      devices: ["local", ...peers],
+    });
+    call[4](true);
+    call[4](false);
+    call[6]!.congested();
+    stopGroupVoice(true);
+    await start();
+    expect(useGroupVoice.getState().extended).toBe(true);
+  });
+
+  it("ignores a join directed to a non-host", async () => {
+    await joinGroupVoice(invite(), "local", "owner");
+    signal("a", "join", { supportsDistributed: false });
+    await flush();
+    expect(lastPacket("a", "roster")).toBeUndefined();
+  });
+
+  it.each(["leave", "stop"])(
+    "discards pending admission on %s during roster delivery",
+    async (action) => {
+      await startGroupVoice("g", "local", "owner", peers, "mesh");
+      const meeting = lastPacket("a", "announce")!.meeting;
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      relayBackend((command, args) =>
+        command === "send_call_signal" &&
+        parseGroupVoice(String(args.payload))?.kind === "roster"
+          ? pending
+          : undefined,
+      );
+      signal("a", "join", { supportsDistributed: false }, meeting);
+      await flush();
+      expect(lastPacket("a", "roster")).toBeDefined();
+      if (action === "stop") stopGroupVoice();
+      else signal("a", "leave", {}, meeting);
+      await flush();
+      finish();
+      await flush();
+      expect(vi.getTimerCount()).toBe(0);
+      stopGroupVoice(true);
+      await start();
+      expect(useGroupVoice.getState().extended).toBe(true);
+    },
+  );
+
+  it.each(["small", "stalled", "congested"])(
+    "tries mesh once after a %s distributed meeting without switching live",
+    async (reason) => {
+      const call = await admitted();
+      if (reason !== "stalled") call[4](true);
+      if (reason === "congested") call[6]!.congested();
+      else vi.advanceTimersByTime(30_000);
+      expect(useGroupVoice.getState().extended).toBe(true);
+      stopGroupVoice(true);
+      await start([...peers].reverse());
+      expect(useGroupVoice.getState().extended).toBe(false);
+      stopGroupVoice(true);
+      await start();
+      expect(useGroupVoice.getState().extended).toBe(true);
+    },
+  );
+  it.each(["expired", "changed", "locked", "override", "recovered"])(
+    "ignores an inapplicable congestion hint (%s)",
+    async (reason) => {
+      const call = await admitted();
+      call[4](true);
+      call[6]!.congested();
+      if (reason === "recovered") vi.advanceTimersByTime(21_000);
+      stopGroupVoice(true);
+      if (reason === "locked") stopGroupVoice();
+      if (reason === "expired") vi.advanceTimersByTime(600_000);
+      await startGroupVoice(
+        "g",
+        "local",
+        "owner",
+        reason === "changed" ? [...peers, "e"] : peers,
+        reason === "override" ? "distributed" : "auto",
+      );
+      expect(useGroupVoice.getState().extended).toBe(true);
+    },
+  );
+});

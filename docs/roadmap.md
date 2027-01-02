@@ -389,12 +389,12 @@ distributed audio for larger groups. Keep the one-call override available.
    and CPU per device. Define acceptance thresholds from repeated baseline
    runs. Verify codec negotiation and fallback with existing clients before
    changing the default.
-2. **Improve automatic selection.** At call start, consider client capabilities,
-   expected attendance, available relays and recent network quality. Test large
-   groups with few callers, mixed versions and unreachable relays. Compare
-   expected and actual attendance, join success and time to first audio against
-   today's reachable-device rule. Keep the selected mode fixed after invitations
-   go out. Explain how to retry when a participant cannot join.
+2. **Validate automatic selection on real networks.** The [automatic
+   choice](help/topics/calls.md#group-voice-meetings) uses reachable accounts,
+   local audio and publication support, and recent meeting observations.
+   Compare expected and actual attendance, join success and time to first
+   audio against the reachable-device rule across mixed releases, sparse
+   attendance and advertised relays that cannot be reached.
 3. **Validate larger calls in stages.** Establish an eight-device baseline on
    real hardware, then evaluate 16 devices and, if successful, 32. Verify every
    speaker reaches every other participant on LAN and across sites. Measure

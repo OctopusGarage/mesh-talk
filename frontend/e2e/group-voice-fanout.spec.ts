@@ -6,6 +6,7 @@ test.use({
     args: [
       "--autoplay-policy=no-user-gesture-required",
       "--disable-audio-output",
+      "--use-fake-device-for-media-stream",
     ],
   },
 });
@@ -263,6 +264,9 @@ test("sharing consent is visible and reversible while the host waits alone", asy
     .click();
   const status = host.getByRole("status");
   await expect(status).toHaveText(/groupVoice.waiting|Waiting for others/i);
+  await expect(
+    host.getByText(/Someone can’t join|groupVoice.retryCompatible/),
+  ).toBeVisible();
   await expect(host.getByRole("switch")).toBeHidden();
   await host.locator("summary").click();
   const share = host.getByRole("switch", {
@@ -284,4 +288,108 @@ test("sharing consent is visible and reversible while the host waits alone", asy
   await share.press("Space");
   await expect(share).not.toBeChecked();
   await expect.poll(thumbOffset).toBeCloseTo(off, 0);
+});
+
+test("without publication routes a large group can reach a mesh-only listener on the first invitation", async ({
+  page,
+}) => {
+  await page.context().grantPermissions(["microphone"]);
+  const pair = devices.slice(0, 2).map((id) => page.frame({ name: id })!);
+  await page.evaluate(() => {
+    const net = window.fanoutFixture;
+    const invoke = net.invoke.bind(net);
+    net.invoke = (self, command, args) =>
+      command === "group_voice_fanout_candidates" ||
+      command === "call_ice_servers"
+        ? []
+        : invoke(self, command, args);
+    const signal = net.signal.bind(net);
+    net.signal = (from, to, data) => {
+      const packet = JSON.parse(data);
+      if (packet.kind === "announce") net.observed.add(packet.protocol);
+      // An older app ignores unknown protocols and sends no capability hint.
+      if (packet.protocol !== "group-voice-1") return;
+      delete packet.supportsDistributed;
+      signal(from, to, JSON.stringify(packet));
+    };
+  });
+  for (const frame of pair)
+    await frame.evaluate(() => {
+      const peers: RTCPeerConnection[] = [];
+      window.RTCPeerConnection = class extends RTCPeerConnection {
+        constructor(config?: RTCConfiguration) {
+          super(config);
+          peers.push(this);
+        }
+      };
+      Reflect.set(window, "samples", async () => {
+        let samples = 0;
+        for (const pc of peers)
+          (await pc.getStats()).forEach((s) => {
+            if (s.type === "inbound-rtp" && s.kind === "audio")
+              samples += s.totalSamplesReceived;
+          });
+        return samples;
+      });
+    });
+  const start = pair[0].getByRole("button", {
+    name: /groupVoice.start|Start group voice/i,
+  });
+  const join = pair[1].getByRole("button", {
+    name: /groupVoice.join|Join group voice/i,
+  });
+  const end = pair[0].getByRole("button", {
+    name: /groupVoice.end|End meeting/i,
+  });
+  // Reproduce the old eight-device decision using the one-call override.
+  await start.click({ button: "right" });
+  await pair[0]
+    .getByRole("menuitem", {
+      name: /groupVoice.distributed|Start a group call/i,
+    })
+    .click();
+  await expect(pair[0].getByRole("status")).toHaveText(
+    /groupVoice.waiting|Waiting for others/i,
+  );
+  expect(await page.evaluate(() => [...window.fanoutFixture.observed])).toEqual(
+    ["group-voice-3"],
+  );
+  await expect(join).toBeHidden();
+  await end.click();
+  await page.evaluate(() => window.fanoutFixture.observed.clear());
+
+  const started = Date.now();
+  await start.click();
+  await join.click();
+  const samples = () =>
+    Promise.all(
+      pair.map((f) =>
+        f.evaluate(() => Reflect.get(window, "samples")() as Promise<number>),
+      ),
+    );
+  await expect
+    .poll(async () => Math.min(...(await samples())), { timeout: 15000 })
+    .toBeGreaterThan(0);
+  const first = await samples();
+  await test.info().attach("Mixed-client call", {
+    contentType: "application/json",
+    body: JSON.stringify({
+      reachableDevices: 8,
+      participants: 2,
+      firstBidirectionalSamplesMs: Date.now() - started,
+      first,
+    }),
+  });
+  await expect
+    .poll(async () => (await samples()).every((n, i) => n > first[i]))
+    .toBe(true);
+  expect(await page.evaluate(() => [...window.fanoutFixture.observed])).toEqual(
+    ["group-voice-1"],
+  );
+  await end.click();
+  await expect
+    .poll(() =>
+      Promise.all(pair.map((f) => f.evaluate(() => window.captureEnded()))),
+    )
+    .toEqual([true, true]);
 });
