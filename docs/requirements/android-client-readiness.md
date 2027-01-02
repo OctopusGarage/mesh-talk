@@ -789,10 +789,24 @@ or account secret appears in application logs or exports.
 Run `desktop_voice_envelopes_have_one_audio_track_and_a_bounded_unique_roster`,
 `group_voice_rechecks_membership_and_keeps_the_meeting_out_of_direct_calls`,
 `MeetingTest` and the desktop `src/store/groupVoice` tests. Require a
-fresh accepted member, one device per account, a unique four-device
-roster, matching acknowledgements, rollback on lost confirmation and
+fresh accepted member, one device per account, a unique roster within
+the selected four- or eight-device limit, matching acknowledgements, rollback on lost confirmation and
 no stale answer after repair. Remove a member while a send is reserved
 and require rejection at release. Check direct calling separately.
+
+For distributed audio, run the `mesh-talk-protocol` filter `group_voice::`
+and mobile `distributed_voice_uses` tests. Check the desktop WebCrypto
+fixture, mixed PCM levels, bounded playout, independent office permissions
+and rejection of delayed roster updates after removal. For the full
+capacity check use
+`cargo test -p mesh-talk-mobile-ffi --lib eight_device_conference_delivers -- --ignored --test-threads=1`.
+Require eight separate profiles, seven authenticated remote publishers
+per profile and mixed frames with the expected sample values. Repeat
+after changing route consent and cancellation handling.
+Run the same command with `conference_recovers_directly` to exercise
+an enrolled distribution office. Stop it during audio, observe a loss
+only in the selected direction and require direct recovery. Revoking
+the office must retire the old publisher even after fallback.
 
 On the isolated Wi-Fi emulator from the direct call check, enable multicast
 loopback and grant microphone access to the internal application. Run
@@ -802,12 +816,17 @@ discover each other, create and accept the group, decline permission without
 announcing, then host and join through real signaling. Verify mute,
 removal, refusal of a competing direct call, audio release and lock reset.
 The media fixture above also opens three WebRTC connections, replaces
-one and restores the audio mode before a subsequent personal call. On
-each receiving peer check that both packet and decoded sample counters
-increase after connection.
+one and restores the audio mode before a subsequent personal call. Both
+before and after replacement, wait for new packets and decoded samples
+at each receiving peer, then require three concurrent connections.
+Repeat with relay-only candidates.
 
-Across a phone and independent desktops, use the four-device meeting
-format. Verify bidirectional audio samples, a simultaneous join, a removed
+With only local discovery, check the eight-device explanation before
+permission or signaling. Then grant shared routing on both temporary
+profiles. Verify authenticated audio in both directions, mute, end for
+everyone and restoration of the previous audio mode.
+
+Across a phone and independent desktops, use both meeting formats. Verify bidirectional audio samples, a simultaneous join, a removed
 member, leave versus end, a broken pair, Wi-Fi replacement and a foreground
 lock. Repeat with an authorized office and an unreachable office. Inspect
 CPU, battery and granted resources during use and at idle. Loopback and

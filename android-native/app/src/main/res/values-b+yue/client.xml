@@ -306,6 +306,12 @@
     <string name="share_stop">停止分享</string>
     <string name="share_failed">無法開始或繼續分享，請再試。</string>
     <string name="share_return">返去 Mesh Talk</string>
+    <string name="meeting_routes_required">8 部裝置通話要開啟跨網絡探索，並喺「郵局」允許傳送、接收、探索同通話邀請。亦可發起最多 4 部裝置嘅通話。</string>
+    <string name="meeting_routes_detail">允許通話邀請後可用 8 部裝置通話。其他人可以經郵局分發加密語音。你部手機預設直接傳送，亦可喺下面揀一個郵局。</string>
+    <string name="meeting_distributor">經呢個郵局分發我嘅加密群組語音</string>
+    <string name="meeting_auto">按裝置數量自動揀</string>
+    <string name="meeting_four">最多 4 部裝置 · 兼容模式</string>
+    <string name="meeting_eight">最多 8 部裝置</string>
     <string name="meeting_title">群組語音通話</string>
     <string name="meeting_start">發起群組語音通話</string>
     <string name="meeting_join">加入語音通話</string>

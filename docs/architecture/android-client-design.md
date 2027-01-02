@@ -1591,7 +1591,10 @@ with direct calls.
 
 ### Join a group voice call
 
-Open the menu in a connected group and choose **Start a group voice call**.
+Use the phone button in a connected group. Choose automatic selection
+or set a four- or eight-device limit for this call. Automatic uses the
+eight-device format when at least four other devices are reachable and
+shared routes are enabled. Otherwise it starts a four-device call.
 An invitation adds a quiet **Join voice call** action to that group and a
 label in the group directory. There is no automatic pickup. An accepted
 member can enter from one device per account. Invitations expire after
@@ -1600,12 +1603,13 @@ groups in the current foreground session. No microphone, durable message,
 history entry, wake service or periodic scan is needed to receive one.
 
 [Mobile signaling](../../crates/mesh-talk-mobile-ffi/src/chat/voice.rs)
-uses the desktop four-device `group-voice-1` meeting format. With desktop
-clients, choose the four-device mode for this path. Each of the up to
-three pairs on a phone exchanges one audio section over WebRTC. Reject
-unknown versions, parallel route probes and mixed direct-call packets.
-The distributed eight-device format, member-carried routes and adaptive
-route selection require independent negotiation.
+keeps the invitation format fixed through the end of a call. In the
+four-device `group-voice-1` format each of up to three pairs exchanges
+one audio section over WebRTC. Reject unknown versions, parallel route
+probes and mixed direct-call packets. Compatibility mode works with
+local discovery alone. An explicit eight-device choice or a matching
+invitation explains missing permissions before requesting the microphone.
+Never change the format of an incoming meeting.
 
 Use the Core sender proof, current local group access and
 `Node::group_voice_member` for the exact group. Limit announcements to
@@ -1627,13 +1631,50 @@ two minutes. A joining device waits up to twenty seconds for its roster.
 
 Request audio access only after resolving targets or checking the chosen
 invitation. Keep one microphone, audio focus owner, output selection and
-WebRTC factory. An invitation can show waiting after a successful send.
-Only a connected peer shows connected. Share an in-flight TURN request
+audio engine. An invitation can show waiting after a successful send.
+Only a connected peer shows connected. In a four-device call, use a
+single WebRTC factory. Share an in-flight TURN request
 across simultaneous connections. A pair gets eight seconds to recover
 a brief disconnection, then one negotiated repair with fresh ICE settings.
 A twenty-second connection deadline and a cooldown after replacement
 bound retries. Preserve healthy pairs. Release all tracks, callbacks and
 deadlines on retirement. Opening another app ends a foreground meeting.
+
+#### Eight-device meetings
+
+Enable cross-network discovery and the [call invitation grant](#set-up-calls-through-a-post-office)
+on each participating phone. Core requires these routes for distributed
+audio. Members with direct connectivity can run the call without a
+post office. Each speaker can optionally select one discovered office
+to distribute their encrypted audio. Other speakers can choose their
+own office. This selection is independent of TURN, ends on disconnect
+and clears when the invitation grant is revoked. A failed office can
+fall back to direct distribution. The phone offers no forwarding capacity
+for other members. Member assistance and downstream site aggregation
+remain desktop functions.
+
+The [native endpoint](../../crates/mesh-talk-mobile-ffi/src/chat/voice/conference.rs)
+uses the [shared track format](../network-design-reference.md) and
+Core's authenticated UDP endpoints. Send one `group-voice-3` publication
+to the chosen distributor or the local fanout. Each of up to seven
+listeners gets an individual ticket and a wrapped track key. Verify each
+incoming track against its publisher, group, meeting, generation and
+listener. Reject legacy raw keys. The existing inbox demultiplexes
+controls, with up to 32 pending and 16 concurrent outbound operations
+sharing the call permits. Roster changes revoke old keys, queued controls
+and playback immediately, before asynchronous membership checks. Only
+the latest revision can restart audio. Changing office policy, locking
+or disconnecting ends the lease.
+
+[Audio capture and playback](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/ConferenceAudio.kt)
+share one 20 ms clock while another seat is present. Use 8 kHz mono
+PCM16 and the desktop G.711 µ-law profile. Muting substitutes silence.
+Prime each playout buffer with three frames and cap it at seven (140 ms).
+Mix with saturation. Show a connected speaker only after authenticated
+audio arrives. Request missing tracks every six seconds, renew active
+publications after twenty minutes and end after thirty seconds without
+any received audio while peers remain. Stop capture, playback, route
+callbacks and control work when the call closes. No idle audio timer.
 
 ### Set up calls through a post office
 

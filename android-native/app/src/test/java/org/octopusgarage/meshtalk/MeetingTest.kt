@@ -133,6 +133,32 @@ class MeetingTest {
         assertFalse(pair.beginRepair("replacement", 3u))
     }
 
+    @Test fun localCallsStayCompatibleAndExtendedInvitesNeverDowngradeSilently() {
+        assertEquals(MeetingMode.Four, MeetingMode.Automatic.choose(9, sharedRoutes = false))
+        assertEquals(MeetingMode.Four, MeetingMode.Four.choose(8, sharedRoutes = false))
+        assertNull(MeetingMode.Eight.choose(1, sharedRoutes = false))
+    }
+
+    @Test fun formatFollowsReachableDeviceCountUnlessTheHostChoosesOneCallOnly() {
+        assertEquals(MeetingMode.Four, MeetingMode.Automatic.choose(3, sharedRoutes = true))
+        assertEquals(MeetingMode.Eight, MeetingMode.Automatic.choose(4, sharedRoutes = true))
+        assertEquals(MeetingMode.Four, MeetingMode.Four.choose(8, sharedRoutes = true))
+        assertEquals(MeetingMode.Eight, MeetingMode.Eight.choose(2, sharedRoutes = true))
+        val host = MeetingRoster("h", "H", "h", "H", 8) { device, packet -> mail.add(device to packet) }
+        repeat(7) { index ->
+            val id = "guest$index"
+            val existing = host.seats.keys - "h"
+            host.join(id, "account$index")
+            val proposed = checkNotNull(host.pending).roster
+            existing.forEach { host.ready(it, proposed.revision) }
+            assertEquals(id to proposed, mail.last())
+            host.sent(id, proposed, true)
+        }
+        host.join("extra", "ninth")
+        assertEquals(8, host.seats.size)
+        assertNull(host.pending)
+    }
+
     @Test fun removedParticipantCannotReturnOnAnotherDeviceDuringThisMeeting() {
         val host = room()
         host.join("a", "A")

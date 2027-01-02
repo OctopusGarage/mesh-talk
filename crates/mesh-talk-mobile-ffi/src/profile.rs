@@ -36,6 +36,7 @@ pub(super) struct State {
     pub node: Arc<Node>,
     pub lan: Option<ParticipantRuntime>,
     pub offices: super::OfficePolicy,
+    pub conference: std::sync::Weak<super::MobileConference>,
     pub call_ice: std::sync::Weak<super::CallIceSetup>,
     pub group_creation: std::sync::Weak<std::sync::atomic::AtomicBool>,
     pub transfer: std::sync::Weak<super::MobileTransfer>,
@@ -207,6 +208,7 @@ impl State {
             trust: None,
             lan: None,
             offices,
+            conference: std::sync::Weak::new(),
             call_ice: std::sync::Weak::new(),
             group_creation: std::sync::Weak::new(),
             transfer: std::sync::Weak::new(),
@@ -431,6 +433,7 @@ impl State {
         reconcile: bool,
     ) -> Result<(LocalProfile, Zeroizing<String>, Option<LocalLogin>)> {
         self.cancel_security_editor();
+        self.retire_conference();
         self.retire_ice();
         if let Some(transfer) = self.transfer.upgrade() {
             transfer.retire();

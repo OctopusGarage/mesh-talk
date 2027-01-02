@@ -9,6 +9,12 @@ part of Mesh Foundation's generic replication or transport interfaces.
   existing bounded synchronization protocol. Use `Event::verify_signed_event`
   after bounding input to check canonical parents, content and signature.
   Enforce recipient scope and authorization separately.
+- `group_voice` preserves the desktop `group-voice-3` WebCrypto profile for
+  native clients. The authenticated meeting supplies scope, publisher and
+  listener identity. Each publication owns a fresh key and a strictly
+  increasing frame counter. The transport owns duplicate rejection.
+  Compare the native fixtures with
+  [desktop distribution](../../frontend/src/store/groupVoice/distribution.ts).
 - `device` and `account`: existing Mesh Talk device/account identifiers,
   certificate signing domains and account creation metadata. The local
   Foundation SDK implements fingerprinting and certificate input construction

@@ -157,9 +157,17 @@ class CallMediaDeviceTest {
         val media = CallMedia(app, false, {}, {}, { failures.offer("focus") }, { released.countDown() })
         val remotes = mutableListOf<Receiver>()
         try {
+            fun requireRoomAudio() {
+                // The local callback can precede the last receiver's DTLS
+                // transition. Check each end and require concurrent connections.
+                remotes.forEach { it.awaitAudio() }
+                assertEquals(3, remotes.count { it.connected() })
+                assertTrue(failures.isEmpty())
+            }
             media.startMeeting()
             for (index in 0..3) {
                 if (index == 3) {
+                    requireRoomAudio()
                     media.dropVoice(1)
                     remotes.removeAt(1).close()
                     media.microphone(false)
@@ -185,8 +193,7 @@ class CallMediaDeviceTest {
                 assertTrue(failures.isEmpty())
             }
             media.microphone(true)
-            assertEquals(3, remotes.count { it.connected() })
-            remotes.forEach { it.awaitAudio() }
+            requireRoomAudio()
         } finally {
             media.close()
             remotes.forEach { it.close() }
@@ -438,9 +445,9 @@ class CallMediaDeviceTest {
             do {
                 Thread.sleep(150)
                 val now = progress()
-                if (now.first > baseline.first && now.second > baseline.second) return
+                if (connected() && now.first > baseline.first && now.second > baseline.second) return
             } while (android.os.SystemClock.elapsedRealtime() < until)
-            fail("Audio packets and decoded samples did not advance")
+            fail("Expected connected receiver with advancing packets and samples, state=${peer.connectionState()}")
         }
 
         fun connected() = peer.connectionState() == PeerConnection.PeerConnectionState.CONNECTED

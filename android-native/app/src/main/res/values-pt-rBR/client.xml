@@ -306,6 +306,12 @@
     <string name="share_stop">Parar de compartilhar</string>
     <string name="share_failed">Não foi possível iniciar ou manter o compartilhamento. Tente novamente.</string>
     <string name="share_return">Voltar ao Mesh Talk</string>
+    <string name="meeting_routes_required">Para usar 8 dispositivos, ative a descoberta entre redes e permita o envio, o recebimento, a descoberta e os convites para chamadas em Agências. Você também pode ligar com até 4 dispositivos.</string>
+    <string name="meeting_routes_detail">Os convites também permitem chamadas com 8 dispositivos. Outros participantes podem distribuir áudio criptografado por agências. Seu celular envia diretamente se você não escolher uma agência abaixo.</string>
+    <string name="meeting_distributor">Distribuir meu áudio de grupo criptografado por esta agência</string>
+    <string name="meeting_auto">Automático pelo número de dispositivos</string>
+    <string name="meeting_four">Até 4 dispositivos · Compatível</string>
+    <string name="meeting_eight">Até 8 dispositivos</string>
     <string name="meeting_title">Chamada de voz em grupo</string>
     <string name="meeting_start">Iniciar chamada de voz em grupo</string>
     <string name="meeting_join">Entrar na chamada de voz</string>

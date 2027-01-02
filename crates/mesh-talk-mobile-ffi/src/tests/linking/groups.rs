@@ -424,7 +424,7 @@ fn group_creation_invitation_and_account_messages_use_the_participant() {
     peer.lock().unwrap();
 }
 
-fn joined_group(
+pub(super) fn joined_group(
     a: &tempfile::TempDir,
     b: &tempfile::TempDir,
 ) -> (Arc<MobileSession>, Arc<MobileSession>, String) {
@@ -464,91 +464,6 @@ fn joined_group(
             .is_ok_and(|rows| rows.iter().any(|r| r.account_id == account))
     });
     (owner, phone, group)
-}
-
-#[test]
-fn group_voice_rechecks_membership_and_keeps_the_meeting_out_of_direct_calls() {
-    use crate::VoiceSignal;
-
-    let a = tempfile::tempdir().unwrap();
-    let b = tempfile::tempdir().unwrap();
-    let (owner, peer, group) = joined_group(&a, &b);
-    let sender = owner.identity().unwrap();
-    let member = peer.identity().unwrap();
-    let meeting = "group-call".to_owned();
-    let announce = || {
-        owner.begin_voice_signal(
-            group.clone(),
-            meeting.clone(),
-            member.device_id.clone(),
-            VoiceSignal::Announce,
-        )
-    };
-    wait_for(|| {
-        owner
-            .voice_targets(group.clone())
-            .is_ok_and(|targets| targets.contains(&member.device_id))
-    });
-    assert_eq!(
-        owner
-            .voice_member(group.clone(), member.device_id.clone())
-            .unwrap(),
-        Some(member.account_id.clone())
-    );
-    let cancelled = announce().unwrap();
-    cancelled.cancel();
-    assert!(cancelled.finish().is_err());
-    announce().unwrap().finish().unwrap();
-    let mut calls = Vec::new();
-    wait_for(|| {
-        let inbox = peer.inbox().unwrap();
-        assert!(inbox.call_signals.is_empty());
-        calls.extend(inbox.voice_signals);
-        !calls.is_empty()
-    });
-    assert_eq!(calls.len(), 1);
-    let incoming = calls.pop().unwrap();
-    assert_eq!(incoming.group, group);
-    assert_eq!(incoming.meeting, meeting);
-    assert_eq!(incoming.account, sender.account_id);
-    assert_eq!(incoming.device, sender.device_id);
-    assert_eq!(incoming.signal, VoiceSignal::Announce);
-    peer.begin_voice_signal(
-        group.clone(),
-        meeting.clone(),
-        sender.device_id.clone(),
-        VoiceSignal::Join,
-    )
-    .unwrap()
-    .finish()
-    .unwrap();
-    wait_for(|| {
-        owner
-            .inbox()
-            .unwrap()
-            .voice_signals
-            .iter()
-            .any(|frame| frame.device == member.device_id && frame.signal == VoiceSignal::Join)
-    });
-    let staged = announce().unwrap();
-    owner
-        .group_action(
-            group.clone(),
-            owner.group_operation_id().unwrap(),
-            GroupAction::Remove,
-            Some(member.account_id.clone()),
-        )
-        .unwrap();
-    wait_for(|| {
-        owner
-            .voice_member(group.clone(), member.device_id.clone())
-            .is_ok_and(|account| account.is_none())
-    });
-    assert!(staged.finish().is_err());
-    assert!(announce().is_err());
-    assert!(owner.voice_targets(group.clone()).unwrap().is_empty());
-    peer.lock().unwrap();
-    owner.lock().unwrap();
 }
 
 #[test]
@@ -1175,16 +1090,24 @@ fn group_on_a_linked_device_uses_the_owner_account_without_a_second_membership()
     wait_for(|| {
         phone.group_operation(id.clone(), op.clone()).unwrap().state == OperationState::Committed
     });
-    let members = desktop.group_members(id.clone()).unwrap();
-    assert_eq!(
-        members.iter().filter(|member| member.self_account).count(),
-        1
-    );
-    assert!(
-        members
-            .iter()
-            .any(|member| member.owner && member.self_account)
-    );
+    // A committed rename can still invalidate the member projection. Wait
+    // only for a readable snapshot and assert its contents on the first read.
+    let account = desktop.identity().unwrap().account_id;
+    for session in [&desktop, &phone] {
+        wait_for(|| {
+            let members = match session.group_members(id.clone()) {
+                Err(MobileError::Unavailable) => return false,
+                result => result.unwrap(),
+            };
+            let mut own = members.iter().filter(|m| m.self_account);
+            let owner = own.next().expect("missing local membership");
+            assert_eq!(owner.account_id, account);
+            assert!(owner.owner);
+            assert!(own.next().is_none());
+            assert_eq!(members.iter().filter(|m| m.owner).count(), 1);
+            true
+        });
+    }
     phone.lock().unwrap();
     desktop.lock().unwrap();
     bob.lock().unwrap();

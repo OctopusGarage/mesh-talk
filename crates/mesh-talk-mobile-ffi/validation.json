@@ -61,6 +61,10 @@
             "reference": "docs/architecture/android-client-design.md#join-a-group-voice-call"
           },
           {
+            "name": "Require shared routing for eight-device calls. Retire the old roster before asynchronous revalidation, keep TURN consent separate and count only verified incoming audio.",
+            "reference": "docs/architecture/android-client-design.md#eight-device-meetings"
+          },
+          {
             "name": "Accept call signaling only from the verified peer device. Select one answering sibling before media, reject stale work and release capture on retirement.",
             "reference": "docs/architecture/android-client-design.md#make-and-answer-direct-calls"
           },

@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.*
 import org.webrtc.*
 import uniffi.mesh_talk_mobile.CallIceEndpoint
+import uniffi.mesh_talk_mobile.MobileConference
 
 internal class CallVideo : VideoSink {
     private var output: VideoSink? = null
@@ -37,6 +38,7 @@ internal class CallMedia(
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val closed = AtomicBoolean()
+    private var conference: ConferenceAudio? = null
     private var direct: CallPeer? = null
     private val voices = mutableMapOf<Any, CallPeer>()
     private var boardChannel: CallBoardChannel? = null
@@ -148,6 +150,19 @@ internal class CallMedia(
         }
     }
 
+    fun startConference(room: MobileConference, audible: (ULong, Set<String>) -> Unit) = execute {
+        check(factory == null && conference == null && !video)
+        stage = CallFault.Audio
+        takeFocus()
+        conference = ConferenceAudio(app, worker, room, { revision, ids -> post { audible(revision, ids) } }, { fail(CallFault.Audio) })
+    }
+
+    fun conferenceActive(revision: ULong, enabled: Boolean) = execute {
+        val audio = checkNotNull(conference)
+        audio.revision = revision
+        if (enabled) audio.start() else audio.stop()
+    }
+
     fun startMeeting() = execute {
         check(!video)
         prepare()
@@ -211,7 +226,10 @@ internal class CallMedia(
         direct?.answer(sdp)
     }
 
-    fun microphone(enabled: Boolean) = execute { mic?.setEnabled(enabled) }
+    fun microphone(enabled: Boolean) = execute {
+        conference?.muted = !enabled
+        mic?.setEnabled(enabled)
+    }
 
     fun beginCapture(capture: CaptureRun, data: android.content.Intent) = execute {
         val access = sharing ?: return@execute
@@ -306,6 +324,8 @@ internal class CallMedia(
             if (Looper.myLooper() == Looper.getMainLooper()) it.close() else main.post { it.close() }
         }
         worker.launch {
+            conference?.stop()
+            conference = null
             presentation?.close()
             presentation = null
             runCatching { mic?.setEnabled(false) }

@@ -168,6 +168,64 @@ class MeetingDeviceTest {
                 assertTrue(meetings.invites.isEmpty())
                 until("Participant audio release") { audio.mode == mode }
             }
+            withContext(main) { meetings.enter(group, "Meeting", null, MeetingMode.Eight) }
+            await(CallPhase.Ended)
+            assertEquals(R.string.meeting_routes_required, meetings.view?.message)
+            assertTrue(other.inbox().voiceSignals.isEmpty())
+            withContext(main) { meetings.leave() }
+            for (phone in listOf(first, other)) {
+                phone.setRoutedDiscovery(true)
+                phone.setOfficePolicy(noOfficeAccess().copy(enabled = true, send = true,
+                    receive = true, introductions = true, callSignals = true))
+                phone.rescan()
+            }
+            until("Routes after enabling group calls") {
+                peer.deviceId in first.voiceTargets(group) && me.deviceId in other.voiceTargets(group)
+            }
+            withContext(main) { meetings.enter(group, "Meeting", null, MeetingMode.Eight) }
+            val announced = take(VoiceSignal.Announce::class.java)
+            assertTrue(announced.distributed)
+            val conference = announced.meeting
+            other.beginDistributedSignal(group, conference, me.deviceId, VoiceSignal.Join).use { it.finish() }
+            val admitted = take(VoiceSignal.Roster::class.java)
+            assertTrue(admitted.distributed)
+            val roster = (admitted.signal as VoiceSignal.Roster).devices
+            assertEquals(setOf(peer.deviceId, me.deviceId), roster.toSet())
+            other.beginConference(group, conference).use { remote ->
+                assertTrue(remote.activateRoster(remote.reviseRoster(), roster))
+                val samples = ByteArray(320)
+                val streaming = scope.launch(Dispatchers.IO) {
+                    while (isActive) {
+                        remote.capture(samples)
+                        remote.playback()
+                        delay(20)
+                    }
+                }
+                try {
+                    until("Both participants must receive authenticated audio") {
+                        pump()
+                        other.inbox()
+                        val call = checkNotNull(meetings.view)
+                        check(call.phase != CallPhase.Ended) { "Distributed call ended" }
+                        call.phase == CallPhase.Live && call.people.single().connected &&
+                            remote.audible() == listOf(me.deviceId)
+                    }
+                    withContext(main) {
+                        meetings.toggleMute()
+                        assertTrue(checkNotNull(meetings.view).muted)
+                        meetings.leave(everyone = true)
+                    }
+                    until("Distributed end") {
+                        other.inbox().voiceSignals.any {
+                            it.distributed && it.meeting == conference && it.signal == VoiceSignal.End
+                        }
+                    }
+                } finally {
+                    streaming.cancelAndJoin()
+                    remote.stop()
+                }
+            }
+            until("Distributed audio release") { audio.mode == mode }
         } finally {
             withContext(main) { calls.reset(); scope.cancel(); activity.setContent {} }
             withContext(io) { first.lock(); other.lock() }

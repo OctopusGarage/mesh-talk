@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -172,6 +173,18 @@ internal fun GroupChat(
                     Text(stringResource(label), color = colors.muted_foreground, style = MaterialTheme.typography.bodySmall)
                 }
             }
+            if (online && info?.role?.active == true && info.id !in meetings.invites) Box {
+                var choosing by remember(info.id) { mutableStateOf(false) }
+                IconButton(onClick = { choosing = true }, enabled = available) {
+                    Icon(Icons.Default.Call, stringResource(R.string.meeting_start))
+                }
+                DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                    for (mode in MeetingMode.entries) {
+                        DropdownMenuItem(text = { Text(stringResource(mode.label())) },
+                            onClick = { choosing = false; meetings.enter(info.id, info.name, null, mode) })
+                    }
+                }
+            }
             if (info?.role?.readable == true) IconButton(onClick = { searching = true }, enabled = available) {
                 Icon(Icons.Default.Search, stringResource(R.string.search_chat))
             }
@@ -181,10 +194,6 @@ internal fun GroupChat(
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     if (info.role.active) {
-                        if (online && info.id !in meetings.invites) {
-                            DropdownMenuItem(text = { Text(stringResource(R.string.meeting_start)) },
-                                onClick = { menu = false; meetings.enter(info.id, info.name, null) })
-                        }
                         DropdownMenuItem(text = { Text(stringResource(R.string.group_members)) },
                             onClick = { menu = false; members = true })
                         if (info.temporary == null) {

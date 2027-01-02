@@ -12,6 +12,8 @@ pub struct OfficePolicy {
     pub call_issuers: Vec<String>,
     /// Allow sealed signaling over an explicitly enabled office directory.
     pub call_signals: bool,
+    /// Optional preferred outbound conference distributor for this connection.
+    pub conference_host: Option<String>,
 }
 
 impl OfficePolicy {
@@ -59,7 +61,10 @@ impl MobileSession {
             {
                 return Err(MobileError::InvalidInput);
             }
-            if !policy.call_issuers.is_empty() {
+            if policy.conference_host.is_some() && !policy.call_signals {
+                return Err(MobileError::InvalidInput);
+            }
+            if !policy.call_issuers.is_empty() || policy.conference_host.is_some() {
                 if !policy.send
                     || s.node.physical_lan_only()
                     || policy.call_issuers.len() > 2
@@ -74,16 +79,24 @@ impl MobileSession {
                     .node
                     .cached_peer_snapshot()
                     .map_err(|_| MobileError::Network)?;
-                if !policy.call_issuers.iter().all(|id| {
-                    s.offices.call_issuers.contains(id)
-                        || peers
-                            .iter()
-                            .any(|peer| peer.post_office && peer.public.user_id() == *id)
-                }) {
+                let known = |id: &String| {
+                    peers
+                        .iter()
+                        .any(|peer| peer.post_office && peer.public.user_id() == *id)
+                };
+                if !policy
+                    .call_issuers
+                    .iter()
+                    .all(|id| s.offices.call_issuers.contains(id) || known(id))
+                    || policy.conference_host.as_ref().is_some_and(|id| {
+                        s.offices.conference_host.as_ref() != Some(id) && !known(id)
+                    })
+                {
                     return Err(MobileError::InvalidInput);
                 }
             }
             if s.offices != policy {
+                s.retire_conference();
                 s.retire_ice();
             }
             policy.apply(&s.node);

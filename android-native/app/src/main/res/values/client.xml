@@ -306,6 +306,12 @@
     <string name="share_stop">Stop sharing</string>
     <string name="share_failed">Couldn’t start or continue sharing. Try again.</string>
     <string name="share_return">Return to Mesh Talk</string>
+    <string name="meeting_routes_required">For 8 devices, enable cross-network discovery, then allow sending, receiving, discovery and call invitations under Post offices. You can also start a call for up to 4 devices.</string>
+    <string name="meeting_routes_detail">Call invitations also enable 8-device meetings. Other speakers may use post offices to distribute encrypted audio. Your phone sends directly unless you choose a distributor below.</string>
+    <string name="meeting_distributor">Distribute my encrypted group audio through this office</string>
+    <string name="meeting_auto">Automatic by device count</string>
+    <string name="meeting_four">Up to 4 devices · Compatible</string>
+    <string name="meeting_eight">Up to 8 devices</string>
     <string name="meeting_title">Group voice call</string>
     <string name="meeting_start">Start a group voice call</string>
     <string name="meeting_join">Join voice call</string>

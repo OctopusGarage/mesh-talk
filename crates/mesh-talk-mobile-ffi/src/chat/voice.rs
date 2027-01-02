@@ -1,10 +1,14 @@
 //! Authenticated group meeting controls. The sending device comes from Core,
 //! never a roster entry or a self-reported identity inside the JSON.
+mod conference;
 use super::*;
 use crate::MobileSession;
+pub use conference::MobileConference;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
 
+const DISTRIBUTED: &str = "group-voice-3";
+const DISTRIBUTED_CAPACITY: usize = 8;
 const PROTOCOL: &str = "group-voice-1";
 const MAX_PACKET: usize = 32768;
 const MAX_TARGETS: usize = 64;
@@ -52,6 +56,7 @@ pub enum VoiceSignal {
 
 #[derive(uniffi::Record)]
 pub struct IncomingVoiceSignal {
+    pub distributed: bool,
     pub group: String,
     pub meeting: String,
     pub device: String,
@@ -86,7 +91,20 @@ fn valid_devices(devices: &[String], limit: usize) -> bool {
 }
 
 impl VoiceSignal {
-    fn valid(&self) -> bool {
+    fn valid(&self, distributed: bool) -> bool {
+        if distributed
+            && matches!(
+                self,
+                Self::Offer { .. } | Self::Answer { .. } | Self::Repair { .. }
+            )
+        {
+            return false;
+        }
+        let capacity = if distributed {
+            DISTRIBUTED_CAPACITY
+        } else {
+            CAPACITY
+        };
         let revision_ok = |number: &u64| (1..=9_007_199_254_740_991).contains(number);
         match self {
             Self::Offer {
@@ -114,7 +132,7 @@ impl VoiceSignal {
                 connection,
             } => revision_ok(revision) && calls::valid_id(connection),
             Self::Roster { revision, devices } => {
-                revision_ok(revision) && !devices.is_empty() && valid_devices(devices, CAPACITY)
+                revision_ok(revision) && !devices.is_empty() && valid_devices(devices, capacity)
             }
             Self::Introduce { devices } => valid_devices(devices, MAX_TARGETS),
             Self::Ready { revision } => revision_ok(revision),
@@ -134,10 +152,10 @@ impl VoicePacket {
     }
 
     fn valid(&self) -> bool {
-        self.protocol == PROTOCOL
+        matches!(self.protocol.as_str(), PROTOCOL | DISTRIBUTED)
             && groups::channel(&self.group).is_ok()
             && calls::valid_id(&self.meeting)
-            && self.signal.valid()
+            && self.signal.valid(self.protocol == DISTRIBUTED)
     }
 
     fn encode(&self) -> Result<Vec<u8>> {
@@ -160,7 +178,7 @@ impl VoicePacket {
         // A probe is a parallel trial. Treating one as a repair would
         // replace working audio without a negotiated route decision.
         if bytes > MAX_PACKET
-            || raw["protocol"] != PROTOCOL
+            || !matches!(raw["protocol"].as_str(), Some(PROTOCOL | DISTRIBUTED))
             || raw.get("callId").is_some()
             || raw.get("probe").is_some()
         {
@@ -189,12 +207,21 @@ impl State {
         raw: serde_json::Value,
         bytes: usize,
     ) -> Option<IncomingVoiceSignal> {
+        if raw["protocol"] == DISTRIBUTED && raw["kind"] == "track" {
+            if bytes <= MAX_PACKET
+                && let Some(room) = self.conference.upgrade()
+            {
+                room.ingest(device, raw);
+            }
+            return None;
+        }
         let packet = VoicePacket::parse(raw, bytes)?;
         let account = self.voice_device(&packet.group, device).ok()??;
         if account == self.node.account_id() {
             return None;
         }
         Some(IncomingVoiceSignal {
+            distributed: packet.protocol == DISTRIBUTED,
             group: packet.group,
             meeting: packet.meeting,
             device: device.to_owned(),
@@ -249,11 +276,31 @@ impl MobileSession {
         device: String,
         signal: VoiceSignal,
     ) -> Result<Arc<CallDispatch>> {
+        self.dispatch_voice(device, VoicePacket::new(group, meeting, signal))
+    }
+
+    pub fn begin_distributed_signal(
+        &self,
+        group: String,
+        meeting: String,
+        device: String,
+        signal: VoiceSignal,
+    ) -> Result<Arc<CallDispatch>> {
+        let mut message = VoicePacket::new(group, meeting, signal);
+        message.protocol = DISTRIBUTED.into();
+        self.dispatch_voice(device, message)
+    }
+}
+
+impl MobileSession {
+    fn dispatch_voice(&self, device: String, message: VoicePacket) -> Result<Arc<CallDispatch>> {
         key(&device)?;
-        let message = VoicePacket::new(group, meeting, signal);
         let payload = message.encode()?;
         self.access(|s, runtime| {
             let id = s.active_group(&message.group)?;
+            if message.protocol == DISTRIBUTED && !s.offices.call_signals {
+                return Err(MobileError::Unavailable);
+            }
             let account = s
                 .node
                 .group_voice_member(id, &device)
@@ -269,6 +316,30 @@ impl MobileSession {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn distributed_rosters_remain_in_their_own_protocol() {
+        let mut envelope = VoicePacket::new(
+            "1".repeat(64),
+            "meeting".into(),
+            VoiceSignal::Roster {
+                revision: 2,
+                devices: (0..8).map(|i| format!("{i:032x}")).collect(),
+            },
+        );
+        assert!(envelope.encode().is_err());
+        envelope.protocol = DISTRIBUTED.into();
+        assert!(VoicePacket::decode(&envelope.encode().unwrap()).is_some());
+        if let VoiceSignal::Roster { devices, .. } = &mut envelope.signal {
+            devices.push("9".repeat(32));
+        }
+        assert!(envelope.encode().is_err());
+        envelope.signal = VoiceSignal::Repair {
+            revision: 1,
+            connection: "a".into(),
+        };
+        assert!(envelope.encode().is_err());
+    }
 
     #[test]
     fn desktop_voice_envelopes_have_one_audio_track_and_a_bounded_unique_roster() {

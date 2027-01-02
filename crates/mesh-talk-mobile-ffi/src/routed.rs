@@ -32,9 +32,11 @@ impl MobileSession {
         self.access(|s, runtime| {
             s.lan.as_ref().ok_or(MobileError::Network)?;
             if !enabled {
+                s.retire_conference();
                 s.retire_ice();
                 s.offices.call_issuers.clear();
                 s.offices.call_signals = false;
+                s.offices.conference_host = None;
                 s.node.set_relay_calls_enabled(false);
             }
             runtime.block_on(s.node.set_physical_lan_only(!enabled));

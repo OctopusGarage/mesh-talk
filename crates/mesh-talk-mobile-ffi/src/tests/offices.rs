@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-fn introduce(phone: &MobileSession, proof: &Announce) {
+pub(super) fn introduce(phone: &MobileSession, proof: &Announce) {
     phone
         .access(|s, _| {
             s.roster
@@ -208,12 +208,37 @@ fn damaged_verification_records_never_grant_recovery_or_destroy_local_history() 
     assert_eq!(std::fs::read(path).unwrap(), damaged);
 }
 
+pub(super) fn serve_call_office(
+    runtime: &tokio::runtime::Runtime,
+    id: Arc<DeviceIdentity>,
+    listener: tokio::net::TcpListener,
+    endpoint: mesh_talk_core::postoffice::federation::IndexedRelayEndpoint,
+) -> tokio::task::JoinHandle<()> {
+    use mesh_talk_core::transport::SecureChannel;
+    runtime.spawn(async move {
+        let mut children = tokio::task::JoinSet::new();
+        loop {
+            tokio::select! {
+                inbound=listener.accept()=>{
+                    let office=endpoint.clone();
+                    let id=id.clone();
+                    children.spawn(async move {
+                        if let Ok(channel)=SecureChannel::accept(inbound.unwrap().0,&id).await {
+                            let _=office.serve_tcp_connection_checked(channel,&id).await;
+                        }
+                    });
+                }
+                Some(child)=children.join_next()=>child.unwrap(),
+            }
+        }
+    })
+}
+
 #[test]
 fn call_ice_requires_an_explicit_office_and_current_session_at_consumption() {
     use mesh_talk_core::{
         postoffice::{IndexedPostOffice, federation::IndexedRelayEndpoint},
         storage::profile::ProfileStorageLease,
-        transport::SecureChannel,
     };
     let dir = tempfile::tempdir().unwrap();
     let root = tempfile::tempdir().unwrap();
@@ -273,6 +298,33 @@ fn call_ice_requires_an_explicit_office_and_current_session_at_consumption() {
             .call_signals
     );
     assert!(phone.begin_call_ice().unwrap().is_none());
+    // Choosing an ICE issuer never opts in to conference fanout. An
+    // independent conference choice also grants no TURN request.
+    assert!(
+        phone
+            .set_office_policy(OfficePolicy {
+                conference_host: Some(issuer.clone()),
+                ..pinned.clone()
+            })
+            .is_err()
+    );
+    assert!(
+        phone
+            .set_office_policy(OfficePolicy {
+                conference_host: Some("ab".repeat(16)),
+                ..signaling.clone()
+            })
+            .is_err()
+    );
+    let conference = OfficePolicy {
+        conference_host: Some(issuer.clone()),
+        ..signaling.clone()
+    };
+    assert_eq!(
+        phone.set_office_policy(conference.clone()).unwrap().offices,
+        conference
+    );
+    assert!(phone.begin_call_ice().unwrap().is_none());
     phone.set_office_policy(upload.clone()).unwrap();
     assert!(phone.begin_call_ice().unwrap().is_none());
     for invalid in [
@@ -318,23 +370,7 @@ fn call_ice_requires_an_explicit_office_and_current_session_at_consumption() {
     let endpoint = IndexedRelayEndpoint::new(office, None, None)
         .with_turn_issuer(&path)
         .unwrap();
-    let task = runtime.spawn(async move {
-        let mut children = tokio::task::JoinSet::new();
-        loop {
-            tokio::select! {
-                inbound=listener.accept()=>{
-                    let office=endpoint.clone();
-                    let id=id.clone();
-                    children.spawn(async move {
-                        if let Ok(channel)=SecureChannel::accept(inbound.unwrap().0,&id).await {
-                            let _=office.serve_tcp_connection_checked(channel,&id).await;
-                        }
-                    });
-                }
-                Some(child)=children.join_next()=>child.unwrap(),
-            }
-        }
-    });
+    let task = serve_call_office(&runtime, id, listener, endpoint);
     phone.set_office_policy(pinned.clone()).unwrap();
     let first = phone.begin_call_ice().unwrap().unwrap();
     first.wait_for_reply().unwrap();
@@ -359,13 +395,14 @@ fn call_ice_requires_an_explicit_office_and_current_session_at_consumption() {
     phone
         .set_office_policy(OfficePolicy {
             call_issuers: pinned.call_issuers,
-            ..signaling
+            ..conference
         })
         .unwrap();
     let pending = phone.begin_call_ice().unwrap().unwrap();
     phone.set_routed_discovery(false).unwrap();
     assert!(phone.identity().unwrap().offices.call_issuers.is_empty());
     assert!(!phone.identity().unwrap().offices.call_signals);
+    assert!(phone.identity().unwrap().offices.conference_host.is_none());
     assert!(pending.wait_for_reply().is_err());
     assert!(phone.finish_call_ice(pending).is_err());
     assert!(phone.begin_call_ice().unwrap().is_none());

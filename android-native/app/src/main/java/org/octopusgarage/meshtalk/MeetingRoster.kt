@@ -2,6 +2,17 @@ package org.octopusgarage.meshtalk
 
 import uniffi.mesh_talk_mobile.VoiceSignal
 
+internal enum class MeetingMode(val capacity: Int) {
+    Automatic(0), Four(4), Eight(8);
+
+    fun choose(targets: Int, sharedRoutes: Boolean): MeetingMode? = when {
+        this == Eight && !sharedRoutes -> null
+        this != Automatic -> this
+        sharedRoutes && targets >= 4 -> Eight
+        else -> Four
+    }
+}
+
 // Main-thread meeting state. Device addresses are authenticated by Core.
 // Keep seat identities stable when later revisions only change other people.
 internal class VoiceSeat(val account: String, val revision: ULong, val offer: Boolean)

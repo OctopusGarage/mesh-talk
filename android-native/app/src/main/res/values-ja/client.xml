@@ -306,6 +306,12 @@
     <string name="share_stop">共有を停止</string>
     <string name="share_failed">共有を開始または継続できませんでした。もう一度お試しください。</string>
     <string name="share_return">Mesh Talk に戻る</string>
+    <string name="meeting_routes_required">8 台で通話するにはネットワーク間の検出を有効にし、「郵便局」で送信、受信、検出、通話の招待を許可してください。最大 4 台の通話も利用できます。</string>
+    <string name="meeting_routes_detail">通話の招待を許可すると 8 台で通話できます。他の参加者は暗号化した音声を郵便局から配信できます。この端末は下で郵便局を選択しない限り直接送信します。</string>
+    <string name="meeting_distributor">この郵便局で自分の暗号化グループ音声を配信</string>
+    <string name="meeting_auto">デバイス数に応じて自動選択</string>
+    <string name="meeting_four">最大 4 台 · 互換モード</string>
+    <string name="meeting_eight">最大 8 台</string>
     <string name="meeting_title">グループ音声通話</string>
     <string name="meeting_start">グループ音声通話を開始</string>
     <string name="meeting_join">音声通話に参加</string>

@@ -306,6 +306,12 @@
     <string name="share_stop">공유 중지</string>
     <string name="share_failed">공유를 시작하거나 계속할 수 없습니다. 다시 시도하세요.</string>
     <string name="share_return">Mesh Talk로 돌아가기</string>
+    <string name="meeting_routes_required">8대 통화를 하려면 네트워크 간 검색을 켜고 우체국에서 보내기, 받기, 검색 및 통화 초대를 허용하세요. 최대 4대 통화도 가능합니다.</string>
+    <string name="meeting_routes_detail">통화 초대를 허용하면 8대 통화가 가능합니다. 다른 참가자는 우체국을 통해 암호화된 음성을 전송할 수 있습니다. 아래에서 우체국을 선택하지 않으면 이 기기는 직접 전송합니다.</string>
+    <string name="meeting_distributor">이 우체국을 통해 암호화된 내 그룹 음성 전송</string>
+    <string name="meeting_auto">기기 수에 따라 자동 선택</string>
+    <string name="meeting_four">최대 4대 · 호환 모드</string>
+    <string name="meeting_eight">최대 8대</string>
     <string name="meeting_title">그룹 음성 통화</string>
     <string name="meeting_start">그룹 음성 통화 시작</string>
     <string name="meeting_join">음성 통화 참여</string>

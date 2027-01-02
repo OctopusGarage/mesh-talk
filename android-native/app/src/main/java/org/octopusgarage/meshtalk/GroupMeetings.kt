@@ -7,12 +7,14 @@ import java.util.UUID
 import kotlinx.coroutines.*
 import uniffi.mesh_talk_mobile.IncomingVoiceSignal
 import uniffi.mesh_talk_mobile.MobileSession
+import uniffi.mesh_talk_mobile.MobileConference
 import uniffi.mesh_talk_mobile.VoiceSignal
 
-internal class MeetingInvite(val host: String, val account: String, val id: String, val expires: Long)
+internal class MeetingInvite(val host: String, val account: String, val id: String, val expires: Long, val mode: MeetingMode)
 internal data class MeetingPerson(val device: String, val name: String, val connected: Boolean)
 internal data class MeetingView(
     val group: String, val name: String, val host: Boolean, val token: Any = Any(),
+    val mode: MeetingMode = MeetingMode.Automatic,
     val phase: CallPhase = CallPhase.Preparing, val people: List<MeetingPerson> = emptyList(),
     val muted: Boolean = false, val speaker: Boolean = false, val routes: CallRoutes? = null,
     val message: Int? = null,
@@ -29,9 +31,11 @@ internal class GroupMeetings(
         var names = emptyMap<String, String>()
         lateinit var roster: MeetingRoster
         var media: CallMedia? = null
-        var audio: MeetingAudio? = null
+        var mode = invitation?.mode ?: MeetingMode.Automatic
+        var audio: MeetingSound? = null
         var preparing: Job? = null
         var deadline: Job? = null
+        var mediaDeadline: Job? = null
         var admission: MeetingRoster.Admission? = null
         var admissionTimer: Job? = null
         var announcements = 0
@@ -56,7 +60,7 @@ internal class GroupMeetings(
         }
     }
 
-    fun enter(group: String, name: String, invite: MeetingInvite?) {
+    fun enter(group: String, name: String, invite: MeetingInvite?, mode: MeetingMode = MeetingMode.Automatic) {
         val owner = online() ?: return
         if (view != null || !available() || invite !== invites[group]) return
         if (invite != null && invite.expires <= SystemClock.elapsedRealtime()) return
@@ -79,11 +83,13 @@ internal class GroupMeetings(
                 }
                 if (current !== room || online() !== owner) return@launch
                 if (targets.isEmpty() && invite == null) return@launch end(room, R.string.call_unreachable)
+                room.mode = (invite?.mode ?: mode).choose(targets.size, me.routed && me.offices.callSignals)
+                    ?: return@launch end(room, R.string.meeting_routes_required)
                 room.names = names
                 room.invited.addAll(targets)
                 room.roster = MeetingRoster(me.deviceId, me.accountId, invite?.host ?: me.deviceId,
-                    invite?.account ?: me.accountId) { device, signal -> send(room, device, signal) }
-                view = view?.copy(phase = CallPhase.Permission)
+                    invite?.account ?: me.accountId, room.mode.capacity) { device, signal -> send(room, device, signal) }
+                view = view?.copy(phase = CallPhase.Permission, mode = room.mode)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -96,13 +102,37 @@ internal class GroupMeetings(
         val room = current ?: return
         if (view !== request || request.phase != CallPhase.Permission || online() !== room.owner) return
         if (!granted) return end(room, R.string.call_permission)
-        val roster = room.roster
         val invite = room.invitation
         if (invite != null && invite.expires <= SystemClock.elapsedRealtime()) return end(room, R.string.call_timeout)
+        view = request.copy(phase = CallPhase.Preparing)
+        if (room.mode != MeetingMode.Eight) return begin(room, null)
+        room.preparing = scope.launch {
+            var opened: MobileConference? = null
+            try {
+                withContext(io + NonCancellable) { opened = room.owner.beginConference(room.group, room.id) }
+                if (current !== room || online() !== room.owner) return@launch
+                begin(room, checkNotNull(opened))
+                opened = null
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                end(room, R.string.call_failed)
+            } finally {
+                opened?.close()
+            }
+        }
+    }
+
+    private fun begin(room: Room, distributed: MobileConference?) {
+        val roster = room.roster
         val engine = CallMedia(app, false, {}, {}, { end(room, R.string.call_failed, notify = true) },
             onRoutes = { if (current === room) view = view?.copy(routes = it) })
         room.media = engine
-        room.audio = MeetingAudio(scope, room.owner, network, engine, { to, frame -> send(room, to, frame) },
+        room.audio = if (distributed != null) {
+            DistributedMeeting(scope, io, engine, distributed, { render(room) }) {
+                end(room, R.string.call_failed, notify = true)
+            }
+        } else MeetingAudio(scope, room.owner, network, engine, { to, frame -> send(room, to, frame) },
             { render(room) }, { device ->
                 if (current === room) {
                     roster.leave(device)
@@ -110,7 +140,7 @@ internal class GroupMeetings(
                     sync(room)
                 }
             })
-        engine.startMeeting()
+        if (distributed == null) engine.startMeeting() else room.audio?.sync(roster)
         if (roster.leader) {
             room.announcements = room.invited.size
             for (device in room.invited.toList()) send(room, device, VoiceSignal.Announce)
@@ -134,6 +164,17 @@ internal class GroupMeetings(
         if (current !== room) return
         val roster = room.roster
         val connected = room.audio?.connected.orEmpty()
+        if (room.mode == MeetingMode.Eight) {
+            if (roster.seats.size < 2 || connected.isNotEmpty()) {
+                room.mediaDeadline?.cancel()
+                room.mediaDeadline = null
+            } else if (room.mediaDeadline == null) {
+                room.mediaDeadline = scope.launch {
+                    delay(30_000)
+                    end(room, R.string.call_timeout, notify = true)
+                }
+            }
+        }
         val peers = roster.seats.filterKeys { it != roster.self }.map { (device, seat) ->
             MeetingPerson(device, room.names[seat.account] ?: seat.account.take(12), device in connected)
         }
@@ -183,7 +224,8 @@ internal class GroupMeetings(
             }
         }
         network.send(owner, if (closing) null else room, device, ::relevant, {
-            owner.beginVoiceSignal(room.group, room.id, device, signal)
+            if (room.mode == MeetingMode.Eight) owner.beginDistributedSignal(room.group, room.id, device, signal)
+            else owner.beginVoiceSignal(room.group, room.id, device, signal)
         }) { success ->
             if (!closing && current === room) when (signal) {
                 VoiceSignal.Announce -> {
@@ -214,13 +256,14 @@ internal class GroupMeetings(
             val pending = invites.toMutableMap()
             for (frame in frames) {
                 val old = pending[frame.group]
+                val mode = if (frame.distributed) MeetingMode.Eight else MeetingMode.Four
                 when (frame.signal) {
                     VoiceSignal.Announce -> {
                         pending.remove(frame.group)
                         pending[frame.group] = MeetingInvite(frame.device, frame.account, frame.meeting,
-                            SystemClock.elapsedRealtime() + 120_000)
+                            SystemClock.elapsedRealtime() + 120_000, mode)
                     }
-                    VoiceSignal.End -> if (old?.host == frame.device && old.id == frame.meeting) pending.remove(frame.group)
+                    VoiceSignal.End -> if (old?.host == frame.device && old.id == frame.meeting && old.mode == mode) pending.remove(frame.group)
                     else -> Unit
                 }
             }
@@ -228,7 +271,8 @@ internal class GroupMeetings(
             return
         }
         if (owner !== room.owner) return
-        val relevant = frames.filter { it.group == room.group && it.meeting == room.id }
+        val relevant = frames.filter { it.group == room.group && it.meeting == room.id &&
+            it.distributed == (room.mode == MeetingMode.Eight) }
         if (relevant.any { it.signal == VoiceSignal.End && it.device == room.invitation?.host }) {
             return end(room, R.string.call_ended)
         }
@@ -309,6 +353,7 @@ internal class GroupMeetings(
         current = null
         room.deadline?.cancel()
         room.admissionTimer?.cancel()
+        room.mediaDeadline?.cancel()
         room.preparing?.cancel()
         room.audio?.close()
         network.cancel(room)

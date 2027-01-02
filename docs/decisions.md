@@ -3825,7 +3825,10 @@ join shares one pending site credential request so a later peer cannot
 cancel an earlier one. Recheck membership before releasing queued signals.
 
 Distributed meetings use a separate signaling version and per-speaker encrypted
-audio. A site delegate can subscribe once and distribute that track to local
+audio. Android keeps the four-device path available in local-only mode.
+The eight-device path requires shared routes. Revoke audio capabilities
+before checking a revised roster off the UI thread. Choosing a TURN issuer
+and selecting an outbound conference distributor are independent grants. A site delegate can subscribe once and distribute that track to local
 listeners. Member forwarding starts off. An account may opt in on this installation
 for future meetings or grant access once. A meeting override ends on leave.
 An offer alone never lights the forwarding indicator. Legacy WebRTC rooms

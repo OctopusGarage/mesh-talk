@@ -16,7 +16,7 @@ import uniffi.mesh_talk_mobile.OfficePolicy
 import uniffi.mesh_talk_mobile.OfficeSummary
 import uniffi.mesh_talk_mobile.PhoneIdentity
 
-internal fun noOfficeAccess() = OfficePolicy(false, false, false, false, emptyList(), false)
+internal fun noOfficeAccess() = OfficePolicy(false, false, false, false, emptyList(), false, null)
 
 @Composable
 internal fun PostOffices(me: PhoneIdentity, phone: PhoneModel) {
@@ -46,15 +46,19 @@ internal fun PostOffices(me: PhoneIdentity, phone: PhoneModel) {
                 }
                 if (policy.enabled) {
                     OfficeSwitch(R.string.office_send, policy.send, !busy) {
-                        policy = policy.copy(send = it, callSignals = it && policy.callSignals, callIssuers = if (it) policy.callIssuers else emptyList())
+                        policy = policy.copy(send = it, callSignals = it && policy.callSignals,
+                            conferenceHost = if (it) policy.conferenceHost else null, callIssuers = if (it) policy.callIssuers else emptyList())
                     }
-                    OfficeSwitch(R.string.office_receive, policy.receive, !busy) { policy = policy.copy(receive = it, callSignals = it && policy.callSignals) }
+                    OfficeSwitch(R.string.office_receive, policy.receive, !busy) { policy = policy.copy(receive = it, callSignals = it && policy.callSignals,
+                            conferenceHost = if (it) policy.conferenceHost else null) }
                     OfficeSwitch(R.string.office_discover, policy.introductions, !busy) {
-                        policy = policy.copy(introductions = it, callSignals = it && policy.callSignals)
+                        policy = policy.copy(introductions = it, callSignals = it && policy.callSignals,
+                            conferenceHost = if (it) policy.conferenceHost else null)
                     }
                     if (me.routed && policy.send && policy.receive && policy.introductions) {
+                        Text(stringResource(R.string.meeting_routes_detail))
                         OfficeSwitch(R.string.call_signals, policy.callSignals, !busy) {
-                            policy = policy.copy(callSignals = it)
+                            policy = policy.copy(callSignals = it, conferenceHost = if (it) policy.conferenceHost else null)
                         }
                     }
                 }
@@ -78,8 +82,19 @@ internal fun PostOffices(me: PhoneIdentity, phone: PhoneModel) {
                                         else policy.callIssuers - office.deviceId
                                     policy = policy.copy(callIssuers = pins)
                                 }
+                                if (policy.callSignals) {
+                                    OfficeSwitch(R.string.meeting_distributor, policy.conferenceHost == office.deviceId, !busy) {
+                                        policy = policy.copy(conferenceHost = if (it) office.deviceId else null)
+                                    }
+                                }
                             }
                         }
+                    }
+                }
+                policy.conferenceHost?.takeIf { chosen -> snapshot?.none { it.deviceId == chosen } != false }?.let { host ->
+                    IdentityText(stringResource(R.string.meeting_distributor), host)
+                    OfficeSwitch(R.string.meeting_distributor, true, !busy) {
+                        policy = policy.copy(conferenceHost = null)
                     }
                 }
                 if (policy.callIssuers.isNotEmpty()) {

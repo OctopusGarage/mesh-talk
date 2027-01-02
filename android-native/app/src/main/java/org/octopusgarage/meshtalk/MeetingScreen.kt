@@ -12,6 +12,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+internal fun MeetingMode.label() = when (this) {
+    MeetingMode.Automatic -> R.string.meeting_auto
+    MeetingMode.Four -> R.string.meeting_four
+    MeetingMode.Eight -> R.string.meeting_eight
+}
+
 @Composable
 internal fun MeetingScreen(room: MeetingView, meetings: GroupMeetings) {
     BackHandler { meetings.leave() }
@@ -32,7 +38,7 @@ internal fun MeetingScreen(room: MeetingView, meetings: GroupMeetings) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(stringResource(R.string.meeting_title), color = MaterialTheme.colorScheme.primary)
+        Text(stringResource(if (room.mode == MeetingMode.Automatic) R.string.meeting_title else room.mode.label()), color = MaterialTheme.colorScheme.primary)
         Text(room.name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         val state = when (room.phase) {
             CallPhase.Calling -> R.string.meeting_wait

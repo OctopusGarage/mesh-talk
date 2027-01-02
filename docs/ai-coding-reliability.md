@@ -1333,6 +1333,13 @@ candidate within the original deadline. Require a candidate and verify the
 selected pair, advancing audio in both directions and track cleanup with
 TURN blocked in `scripts/validation/pwa-live-call.mjs` using `PWA_TEST_TURN=1`.
 
+Connection callbacks belong to one endpoint. Before asserting simultaneous
+connections, wait for progress on each receiver within its media deadline.
+[Android meeting checks](requirements/android-client-readiness.md#group-voice-meetings)
+exercise this before and after replacing a peer in `CallMediaDeviceTest` with
+both direct and relay-only receivers. Require connected state, new RTP
+packets and advancing decoded samples on every retained path.
+
 In isolated browser LANs, prove the [gateway path](../frontend/e2e/helpers/turn-network.ts)
 with translated flows and return packets on both sides. A route in the client
 and a listening TURN process do not prove that an internal bridge passes
@@ -6734,6 +6741,10 @@ Observe this setup independently of offer arrival and verified byte recovery.
 The [native contact-policy fixture](../src-tauri/src/contact_policy/native_mesh_tests.rs)
 observes the member and departed roles before issuing each deletion command
 once. A stale read can defer observation, but an IPC failure remains fatal.
+A committed group rename does not certify a readable member snapshot.
+In `group_on_a_linked_device_uses_the_owner_account_without_a_second_membership`,
+defer only an unavailable member read within the original convergence bound
+and assert the first readable result independently on both devices.
 If departure reports a stale projection, require current membership before
 retrying within the same deadline. A current departed role prevents replay.
 For contact hiding, [empty-contact expiry](../src-tauri/src/contact_policy/expiry.rs)

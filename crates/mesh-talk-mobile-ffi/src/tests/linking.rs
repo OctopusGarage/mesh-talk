@@ -5,6 +5,7 @@ mod personal;
 mod sharing;
 mod temporary;
 mod visibility;
+mod voice;
 
 #[test]
 fn a_new_sibling_never_inherits_another_contact_device_verification() {

@@ -20,7 +20,7 @@ required-features = ["bindgen"]
 
 [features]
 default = ["participant"]
-participant = ["dep:mesh-talk-core", "dep:mesh-talk-app", "dep:crc32fast", "dep:url", "dep:zip", "dep:unicode-segmentation", "dep:base64"]
+participant = ["dep:uuid", "dep:mesh-talk-core", "dep:mesh-talk-protocol", "dep:mesh-talk-app", "dep:crc32fast", "dep:url", "dep:zip", "dep:unicode-segmentation", "dep:base64"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
@@ -31,6 +31,8 @@ crc32fast = { version = "1", optional = true }
 url = { version = "2", optional = true }
 mesh-talk-app = { path = "../mesh-talk-app", optional = true }
 mesh-talk-core = { path = "../mesh-talk-core", optional = true }
+mesh-talk-protocol = { path = "../mesh-talk-protocol", optional = true }
+uuid = { workspace = true, optional = true }
 tokio.workspace = true
 hex.workspace = true
 serde.workspace = true

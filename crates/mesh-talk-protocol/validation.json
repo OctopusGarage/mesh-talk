@@ -39,6 +39,7 @@
         {
           "package": "mesh-talk-protocol",
           "filters": [
+            "group_voice::",
             "legacy_event::",
             "mailbox::",
             "identity_profile_preserves_wire_domains",
@@ -53,6 +54,10 @@
         "summary": "Preserve application-owned signed event, identity, discovery and mailbox formats while reusing generic Foundation mechanisms.",
         "guide": "crates/mesh-talk-protocol/README.md",
         "invariants": [
+          {
+            "name": "Match the desktop group-voice-3 track scope, key grant and signed audio framing. Reject a wrong listener, altered frame or repeated sender counter.",
+            "reference": "crates/mesh-talk-protocol/README.md"
+          },
           {
             "name": "Historical Mesh Talk IDs, signature domains and wire discriminants remain byte-compatible; Foundation owns key material and signing primitives while application adapters retain historical identity/certificate bytes and creation metadata.",
             "reference": "crates/mesh-talk-protocol/README.md"

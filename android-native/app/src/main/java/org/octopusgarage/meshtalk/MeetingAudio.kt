@@ -7,17 +7,25 @@ import uniffi.mesh_talk_mobile.CallIceSetup
 import uniffi.mesh_talk_mobile.MobileSession
 import uniffi.mesh_talk_mobile.VoiceSignal
 
+internal interface MeetingSound {
+    val connected: Set<String>
+    fun sync(roster: MeetingRoster)
+    fun receive(device: String, signal: VoiceSignal) {}
+    fun relevant(device: String, connection: String): Boolean = false
+    fun close()
+}
+
 // One microphone, up to three full-duplex peers. A late SDK callback must
 // match both the participant and the specific connection it came from.
 internal class MeetingAudio(
     private val scope: CoroutineScope, private val owner: MobileSession, private val network: CallNetwork,
     private val media: CallMedia, private val send: (String, VoiceSignal) -> Unit,
     private val changed: () -> Unit, private val failed: (String) -> Unit,
-) {
+) : MeetingSound {
     private val peers = mutableMapOf<String, Link>()
-    val connected get() = peers.filterValues { it.live }.keys.toSet()
+    override val connected get() = peers.filterValues { it.live }.keys.toSet()
 
-    fun sync(roster: MeetingRoster) {
+    override fun sync(roster: MeetingRoster) {
         for ((device, link) in peers.toMap()) {
             if (roster.seats[device] !== link.exchange.seat) {
                 peers.remove(device)
@@ -33,7 +41,7 @@ internal class MeetingAudio(
         }
     }
 
-    fun receive(device: String, signal: VoiceSignal) {
+    override fun receive(device: String, signal: VoiceSignal) {
         val link = peers[device] ?: return
         val exchange = link.exchange
         when (signal) {
@@ -46,7 +54,7 @@ internal class MeetingAudio(
         }
     }
 
-    fun relevant(device: String, connection: String) = peers[device]?.exchange?.connection == connection
+    override fun relevant(device: String, connection: String) = peers[device]?.exchange?.connection == connection
 
     // Core admits one credential request per session. Joiners may open
     // three peers together. Share only the in-flight result, never cache it.
@@ -65,7 +73,7 @@ internal class MeetingAudio(
         return task.await()
     }
 
-    fun close() {
+    override fun close() {
         closed = true
         request?.cancel()
         setup?.cancel()

@@ -8,7 +8,7 @@ mod voice;
 pub(crate) use alerts::MessageAlerts;
 pub use call_history::{CallCheckpoint, CallDetails, CallLine, CallResult};
 pub use calls::{CallDispatch, DirectSignal, IncomingCallSignal};
-pub use voice::{IncomingVoiceSignal, VoiceSignal};
+pub use voice::{IncomingVoiceSignal, MobileConference, VoiceSignal};
 pub(crate) mod attachments;
 pub use actions::{ReactionCount, ReactionCounts};
 mod contacts;

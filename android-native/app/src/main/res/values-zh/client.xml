@@ -306,6 +306,12 @@
     <string name="share_stop">停止共享</string>
     <string name="share_failed">无法开始或继续共享，请重试。</string>
     <string name="share_return">返回 Mesh Talk</string>
+    <string name="meeting_routes_required">8 台设备通话需要开启跨网段发现，并在「邮局」中允许发送、接收、发现和通话邀请。也可以发起最多 4 台设备的通话。</string>
+    <string name="meeting_routes_detail">允许通话邀请后可使用 8 台设备通话。其他发言人可通过邮局分发加密音频。你的手机默认直发，也可在下方选择一个邮局。</string>
+    <string name="meeting_distributor">通过此邮局分发我的加密群语音</string>
+    <string name="meeting_auto">按设备数自动选择</string>
+    <string name="meeting_four">最多 4 台设备 · 兼容模式</string>
+    <string name="meeting_eight">最多 8 台设备</string>
     <string name="meeting_title">群语音通话</string>
     <string name="meeting_start">发起群语音通话</string>
     <string name="meeting_join">加入语音通话</string>
