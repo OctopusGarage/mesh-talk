@@ -39,6 +39,18 @@ pub enum CommandError {
     LinkUpgradeRequired(String),
     #[serde(rename = "link-protocol")]
     LinkProtocol(String),
+    #[serde(rename = "link-verification-required")]
+    LinkVerificationRequired(String),
+    #[serde(rename = "link-verification-invalid")]
+    LinkVerificationInvalid(String),
+    #[serde(rename = "link-login-changed")]
+    LinkLoginChanged(String),
+    #[serde(rename = "link-already-local")]
+    LinkAlreadyLocal(String),
+    #[serde(rename = "link-login-conflict")]
+    LinkLoginConflict(String),
+    #[serde(rename = "link-sign-in-required")]
+    LinkSignInRequired(String),
     #[serde(rename = "peer-unknown")]
     PeerUnknown(String),
     #[serde(rename = "relay-unreachable")]
@@ -108,6 +120,12 @@ impl std::fmt::Display for CommandError {
             | CommandError::LinkRejected(msg)
             | CommandError::LinkUpgradeRequired(msg)
             | CommandError::LinkProtocol(msg)
+            | CommandError::LinkVerificationRequired(msg)
+            | CommandError::LinkVerificationInvalid(msg)
+            | CommandError::LinkLoginChanged(msg)
+            | CommandError::LinkAlreadyLocal(msg)
+            | CommandError::LinkLoginConflict(msg)
+            | CommandError::LinkSignInRequired(msg)
             | CommandError::RelayUnreachable(msg)
             | CommandError::Crypto(msg)
             | CommandError::TotpAlreadyEnabled(msg)
@@ -244,6 +262,8 @@ pub enum SavedSessionStatus {
 
 #[derive(serde::Serialize)]
 pub struct LoginResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration_unconfirmed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_session: Option<SavedSessionStatus>,
     pub success: bool,

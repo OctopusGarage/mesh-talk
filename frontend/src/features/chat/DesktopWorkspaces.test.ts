@@ -11,7 +11,6 @@ import { NavigationPreferences } from "./WorkspaceNavigation";
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string) => k }),
 }));
-vi.mock("./nearby/useMomentDraft", () => ({ useMomentDraft: () => ({}) }));
 vi.mock("./useConversationPane", async (original) => ({
   ...(await original<typeof import("./useConversationPane")>()),
   useConversationPane: () => ({

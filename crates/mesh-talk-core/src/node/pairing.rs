@@ -138,6 +138,51 @@ impl PairingCode {
         ct_eq(&self.authenticator_access(linker, joiner, history), tag)
     }
 
+    /// V5 unlocks a previously installed profile. A login proof must never
+    /// authorize certification, signing-key export, or history transfer.
+    pub(super) fn login_tag(&self, linker: &[u8; 32], joiner: &[u8; 32]) -> [u8; 32] {
+        let mut h = Sha256::new();
+        h.update(b"mesh-talk-pairing-login-v5");
+        h.update(self.0);
+        h.update(linker);
+        h.update(joiner);
+        h.finalize().into()
+    }
+
+    pub(super) fn verify_login(&self, linker: &[u8; 32], request: &PairingRequest) -> bool {
+        ct_eq(
+            &self.login_tag(linker, &request.joiner.ed25519_pub),
+            &request.tag,
+        )
+    }
+
+    pub(super) fn install_tag(
+        &self,
+        linker: &[u8; 32],
+        joiner: &[u8; 32],
+        history: bool,
+    ) -> [u8; 32] {
+        let mut h = Sha256::new();
+        h.update(b"mesh-talk-pairing-install-v6");
+        h.update(self.0);
+        h.update(linker);
+        h.update(joiner);
+        h.update([u8::from(history)]);
+        h.finalize().into()
+    }
+
+    pub(super) fn verify_install(
+        &self,
+        linker: &[u8; 32],
+        request: &PairingRequest,
+        history: bool,
+    ) -> bool {
+        ct_eq(
+            &self.install_tag(linker, &request.joiner.ed25519_pub, history),
+            &request.tag,
+        )
+    }
+
     /// Verify a V2 selection without accepting a V1 proof in its place.
     pub fn verify_selected(
         &self,
@@ -167,6 +212,8 @@ pub struct PendingLink {
     pub code: PairingCode,
     pub created_at_ms: u64,
     pub attempts: u32,
+    /// Local to this issuance. Dropping a code is not a successful proof.
+    pub(super) consumed: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 /// Constant-time 32-byte equality (no early return on first mismatch).
@@ -193,6 +240,20 @@ impl PairingRequest {
     /// Encode a V2 request; `tag` must authenticate the same history choice.
     pub fn encode_selected(&self, history: bool) -> Vec<u8> {
         frame(SELECTED_REQ_MAGIC, &(self, history))
+    }
+
+    pub(super) fn encode_login(&self) -> Vec<u8> {
+        frame(b"MTPQ5", self)
+    }
+    pub(super) fn decode_login(bytes: &[u8]) -> Option<Self> {
+        unframe(b"MTPQ5", bytes)
+    }
+
+    pub(super) fn encode_install(&self, history: bool) -> Vec<u8> {
+        frame(b"MTPQ6", &(self, history))
+    }
+    pub(super) fn decode_install(bytes: &[u8]) -> Option<(Self, bool)> {
+        unframe(b"MTPQ6", bytes)
     }
 
     pub fn encode_access(&self, history: bool) -> Vec<u8> {
@@ -286,6 +347,34 @@ mod tests {
     use super::*;
     use crate::identity::account::Account;
     use crate::identity::device::DeviceIdentity;
+
+    #[test]
+    fn login_proof_is_bound_to_both_peers_and_cannot_enroll_a_device() {
+        let code = PairingCode::generate();
+        let joiner = DeviceIdentity::generate().public();
+        let tag = code.login_tag(&[1; 32], &joiner.ed25519_pub);
+        let mut req = PairingRequest { joiner, tag };
+        assert!(code.verify_login(&[1; 32], &req));
+        assert!(!code.verify_login(&[2; 32], &req));
+        assert_eq!(
+            PairingRequest::decode_login(&req.encode_login()).as_ref(),
+            Some(&req)
+        );
+        assert!(PairingRequest::decode_access(&req.encode_login()).is_none());
+        assert!(PairingRequest::decode_login(&req.encode_access(false)).is_none());
+        assert!(!code.verify_access(&[1; 32], &req.joiner.ed25519_pub, false, &req.tag));
+        req.tag = code.authenticator_access(&[1; 32], &req.joiner.ed25519_pub, false);
+        assert!(!code.verify_login(&[1; 32], &req));
+        req.tag = code.install_tag(&[1; 32], &req.joiner.ed25519_pub, true);
+        assert!(code.verify_install(&[1; 32], &req, true));
+        assert!(!code.verify_install(&[1; 32], &req, false));
+        assert!(!code.verify_login(&[1; 32], &req));
+        assert!(!code.verify_access(&[1; 32], &req.joiner.ed25519_pub, true, &req.tag));
+        assert!(PairingRequest::decode_access(&req.encode_install(true)).is_none());
+        req.tag = tag;
+        req.joiner = DeviceIdentity::generate().public();
+        assert!(!code.verify_login(&[1; 32], &req));
+    }
 
     #[test]
     fn pairing_v3_metadata_proof_is_not_interchangeable_with_v2_or_v1() {

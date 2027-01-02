@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { errorKind } from "../error";
 
 export interface SensitiveCredential {
@@ -19,12 +19,49 @@ export function registerSensitiveVerification(verify: Verification) {
 export async function invokeSensitive<T>(
   command: string,
   args: Record<string, unknown>,
+  onInvitationEnd?: (authorized: boolean) => void,
+  prepare?: () => Promise<void>,
 ): Promise<T> {
   // The prompt may outlive edits to the caller's objects. Never authorize those edits.
   const captured = structuredClone(args);
+  // A channel belongs to one IPC call. In particular the host closes the
+  // first channel when it requests password verification. Never clone it.
+  const send = async (payload: Record<string, unknown>) => {
+    let active = true;
+    let failure: unknown;
+    if (onInvitationEnd)
+      payload.onInvitationEnd = new Channel<boolean>(onInvitationEnd);
+    if (prepare) {
+      payload.onPrepare = new Channel<number>(async (request) => {
+        if (!active) return;
+        let ready = false;
+        try {
+          await prepare();
+          ready = true;
+        } catch (error) {
+          failure = error;
+        }
+        if (!active) return;
+        // The originating command owns timeout and cancellation. Only the
+        // request ID and readiness cross IPC, never the snapshot or its error.
+        await invoke("finish_linking_preparation", { request, ready }).catch(
+          (error) => {
+            failure ??= error;
+          },
+        );
+      });
+    }
+    try {
+      return await invoke<T>(command, payload);
+    } catch (error) {
+      throw failure ?? error;
+    } finally {
+      active = false;
+    }
+  };
   const verify = verification;
   try {
-    return await invoke<T>(command, captured);
+    return await send({ ...captured });
   } catch (error) {
     if (errorKind(error) !== "authentication-required" || !verify) throw error;
     if (verification !== verify)
@@ -39,6 +76,6 @@ export async function invokeSensitive<T>(
         message: "Verification canceled",
       };
     // Do not loop on incorrect credentials, or retain a reusable unlocked state.
-    return invoke<T>(command, { ...captured, password: credential.password });
+    return send({ ...captured, password: credential.password });
   }
 }

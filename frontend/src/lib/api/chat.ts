@@ -985,14 +985,26 @@ export const chat = {
     }>("phone_gateway_settings", { owner, change }),
   revokePhoneAccess: (owner: string, device: string) =>
     invokeSensitive<boolean>("revoke_phone_access", { owner, device }),
-  startPhoneLinking: () =>
+  startPhoneLinking: (onInvitationEnd?: (authorized: boolean) => void) =>
     invokeSensitive<string | { url: string; origins: string[] }>(
       "start_phone_linking",
       { includeOrigins: true },
+      onInvitationEnd,
     ),
-  startLinking: (syncAll = false) =>
-    invokeSensitive<string>("start_linking", { syncAll }),
-  stopLinking: () => invoke<void>("stop_linking"),
+  startLinking: (
+    syncAll = false,
+    onInvitationEnd?: (authorized: boolean) => void,
+    prepare?: () => Promise<void>,
+  ) =>
+    invokeSensitive<string>(
+      "start_linking",
+      { syncAll },
+      onInvitationEnd,
+      prepare,
+    ),
+  // Older hosts return void after withdrawal. A current host returns
+  // false if the invitation channel already owns the terminal result.
+  stopLinking: () => invoke<boolean | void>("stop_linking"),
   linkDevice: (peer: string, code: string, syncAll = false) =>
     invokeSensitive<string>("link_device", { peer, code, syncAll }),
   rekeyAccount: () => invoke<string>("rekey_account"),

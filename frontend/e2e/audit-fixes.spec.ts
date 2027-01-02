@@ -8,81 +8,40 @@ for (const viewport of [
   { width: 760, height: 520 },
   { width: 390, height: 720 },
 ]) {
-  test(`pairing connection guidance and recovery stay usable at ${viewport.width}px`, async ({
+  test(`pairing keeps the complete computer code and cancellation reachable at ${viewport.width}px`, async ({
     page,
-  }, testInfo) => {
+  }) => {
     await page.setViewportSize(viewport);
     await enterChat(page);
-    await page.evaluate(() => {
-      const internals = (
-        window as unknown as {
-          __TAURI_INTERNALS__: {
-            invoke: (
-              command: string,
-              args?: unknown,
-              options?: unknown,
-            ) => Promise<unknown>;
-          };
-        }
-      ).__TAURI_INTERNALS__;
-      const invoke = internals.invoke.bind(internals);
-      internals.invoke = (command, args, options) =>
-        command === "link_device"
-          ? Promise.reject({
-              kind: "link-timeout",
-              message: "pairing response timed out (probe diagnostic)",
-            })
-          : invoke(command, args, options);
-    });
     const action = page.getByTestId("sidebar-action-link");
     if (!(await action.isVisible()))
       await page.getByTestId("sidebar-overflow").click();
     await action.click();
     await page.locator("#link-view-computer").click();
     const dialog = page.getByTestId("link-device-dialog");
-    await expect(
-      dialog.getByText(/shared network or a reachable VPN/),
-    ).toBeAttached();
-    await dialog
-      .getByRole("combobox", { name: "Device" })
-      .selectOption("device_bob_2222");
-    await dialog
-      .getByRole("textbox", { name: "pairing code" })
-      .fill("0123 4567 89ab cdef 0123 4567 89ab cdef");
-    await expect(
-      dialog.getByText("Keep this device’s account", { exact: true }),
-    ).toBeAttached();
-    await expect(dialog.getByTestId("link-account-change")).toContainText(
-      "bob",
+    await expect(dialog.getByTestId("link-source-identity")).toContainText(
+      "tester",
     );
-    await expect(dialog.getByTestId("link-account-change")).toContainText(
-      "keeps its account",
+    await expect(dialog.getByRole("textbox")).toHaveCount(0);
+    await dialog.getByTestId("link-show-code").click();
+    const qr = dialog.getByTestId("computer-qr");
+    const cancel = dialog.getByRole("button", { name: "Cancel pairing code" });
+    await expect(qr).toBeInViewport({ ratio: 0.999 });
+    await expect(dialog.getByTestId("pairing-code")).toHaveText(
+      "0123 4567 89ab cdef 0123 4567 89ab cdef",
     );
-    await expect(dialog.getByTestId("link-adopt-account")).toBeDisabled();
-    await dialog.locator("#link-account-consent").check();
-    await dialog.getByTestId("link-adopt-account").click();
-    const feedback = dialog.locator("#link-device-feedback");
-    await expect(feedback).toContainText("didn’t answer in time");
-    await feedback.scrollIntoViewIfNeeded();
-    await expect(feedback).toBeInViewport();
-    await expect(feedback.locator("details")).not.toHaveAttribute("open");
-    await feedback.getByText("Technical details").click();
-    await expect(feedback.getByText(/probe diagnostic/)).toBeVisible();
-    await feedback.getByText("Technical details").click();
-    await dialog.getByTestId("link-refresh-devices").click();
-    await expect(dialog.getByRole("status")).toContainText(
-      "Discovery requested",
-    );
-    await expect(dialog.getByTestId("link-adopt-account")).toBeEnabled();
+    if (viewport.width >= 760)
+      expect(
+        await dialog.evaluate((el) => el.scrollHeight <= el.clientHeight + 1),
+      ).toBe(true);
     expect(
-      await dialog.evaluate(
-        (element) => element.scrollWidth <= element.clientWidth + 1,
-      ),
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
     ).toBe(true);
-    await feedback.scrollIntoViewIfNeeded();
-    await dialog.screenshot({
-      path: testInfo.outputPath(`pairing-${viewport.width}.png`),
-    });
+    await cancel.scrollIntoViewIfNeeded();
+    await expect(cancel).toBeInViewport({ ratio: 0.999 });
+    await cancel.press("Enter");
+    await expect(qr).toHaveCount(0);
+    await expect(dialog.getByTestId("link-show-code")).toBeFocused();
   });
 }
 
@@ -120,12 +79,10 @@ test("device-linking fields are named and failed clipboard writes are announced"
   await linkAction.click();
   await page.locator("#link-view-computer").click();
   const dialog = page.getByTestId("link-device-dialog");
-  await expect(dialog.getByRole("combobox", { name: "Device" })).toBeVisible();
-  await expect(
-    dialog.getByRole("textbox", { name: "pairing code" }),
-  ).toBeVisible();
-
   await dialog.getByTestId("link-show-code").click();
+  await expect(
+    dialog.getByRole("button", { name: "Copy · Pairing code" }),
+  ).toBeVisible();
   await page.evaluate(() => {
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -140,55 +97,27 @@ test("device-linking fields are named and failed clipboard writes are announced"
   await expect(dialog.getByRole("alert")).toContainText("Couldn't copy");
 });
 
-test("device linking offers user devices but excludes post office nodes", async ({
-  page,
-}) => {
-  await enterChat(page, "tester", "/?data=post-office");
-  const linkAction = page.getByTestId("sidebar-action-link");
-  if (!(await linkAction.isVisible())) {
-    await page.getByTestId("sidebar-overflow").click();
-  }
-  await linkAction.click();
-  await page.locator("#link-view-computer").click();
-  const devices = page
-    .getByTestId("link-device-dialog")
-    .getByRole("combobox", { name: "Device" });
-  await expect(devices.getByRole("option", { name: /bob/ })).toBeAttached();
-  await expect(devices.getByRole("option", { name: /relay node/ })).toHaveCount(
-    0,
-  );
-});
-
-test("device linking excludes mailbox-only devices before accepting a code", async ({
-  page,
-}) => {
-  await enterChat(page, "tester", "/?data=pairing-routes");
-  const action = page.getByTestId("sidebar-action-link");
-  if (!(await action.isVisible()))
-    await page.getByTestId("sidebar-overflow").click();
-  await action.click();
-  await page.locator("#link-view-computer").click();
-  const dialog = page.getByTestId("link-device-dialog");
-  const devices = dialog.getByRole("combobox", { name: "Device" });
-  await expect(devices.locator("option[value=device_bob_2222]")).toHaveCount(1);
-  await expect(devices.locator("option[value=device_carol_3333]")).toHaveCount(
-    0,
-  );
-  await expect(dialog.locator("#link-device-route-hint")).toContainText(
-    "cannot be selected",
-  );
-  const code = dialog.getByRole("textbox", { name: "pairing code" });
-  await expect(code).toBeDisabled();
-  const link = dialog.getByTestId("link-adopt-account");
-  await expect(link).toBeDisabled();
-  await devices.selectOption("device_bob_2222");
-  await expect(code).toBeEnabled();
-  await expect(code).toHaveValue("");
-  await code.fill("0123456789abcdef0123456789abcdef");
-  await expect(link).toBeDisabled();
-  await dialog.locator("#link-account-consent").check();
-  await expect(link).toBeEnabled();
-});
+for (const fixture of ["post-office", "pairing-routes"]) {
+  test(`device linking never offers the chat roster or mailbox routes as enrollment sources (${fixture})`, async ({
+    page,
+  }) => {
+    await enterChat(page, "tester", "/?data=" + fixture);
+    const action = page.getByTestId("sidebar-action-link");
+    if (!(await action.isVisible()))
+      await page.getByTestId("sidebar-overflow").click();
+    await action.click();
+    await page.locator("#link-view-computer").click();
+    const pane = page.locator("#link-pane-computer");
+    await expect(pane.getByTestId("link-show-code")).toBeEnabled();
+    await expect(pane.getByRole("combobox")).toHaveCount(0);
+    await expect(
+      pane.locator("option, #link-device-code, #link-account-consent"),
+    ).toHaveCount(0);
+    await expect(pane).not.toContainText(/relay node|bob|carol/);
+    await pane.locator("summary").press("Enter");
+    await expect(pane.getByTestId("sign-out-to-pair")).toBeEnabled();
+  });
+}
 
 test("linked-device history choice is local and survives reopening", async ({
   page,
@@ -686,8 +615,13 @@ test("welcome phone setup asks before enabling access and can renew a cancelled 
       }
       if (name === "start_phone_linking") {
         state.phoneIssues = String(Number(state.phoneIssues ?? 0) + 1);
+        // Use the native fragment shape. The renderer rejects malformed
+        // invitations before exposing the QR or cancellation controls.
         return Promise.resolve(
-          "https://example.test/mesh-talk/pwa/#link=private",
+          "https://example.test/mesh-talk/pwa/#link=" +
+            "ab".repeat(16) +
+            ("." + "ef".repeat(32)).repeat(3) +
+            ".https://desktop.local:8877&tls=none",
         );
       }
       return invoke(name, args);
@@ -768,6 +702,14 @@ for (const language of ["en", "zh-Hans"]) {
           });
         }
         if (name === "start_phone_linking") {
+          const receipt = args.onInvitationEnd as {
+            onmessage: (authorized: boolean) => void;
+          };
+          document.addEventListener(
+            "fixture-consumed",
+            () => receipt.onmessage(true),
+            { once: true },
+          );
           const url =
             origins[0] +
             "/mesh-talk/pwa/#link=" +
@@ -836,7 +778,11 @@ for (const language of ["en", "zh-Hans"]) {
     await page.getByTestId("link-phone").click();
     const dialog = page.getByTestId("link-device-dialog");
     const qr = dialog.getByTestId("phone-qr");
-    await expect(dialog.locator("[data-pairing-login]")).toHaveText(loginName);
+    const login = dialog.locator("[data-pairing-login]");
+    await expect(login).toHaveText(loginName);
+    await expect(dialog.locator("#cancel-phone-help")).toContainText(
+      chinese ? "查看授权" : "Review access",
+    );
     const site = dialog.getByRole("combobox", {
       name: chinese ? "信任的 PWA 站点" : "Trusted PWA sites",
     });
@@ -870,6 +816,9 @@ for (const language of ["en", "zh-Hans"]) {
       await dialog.evaluate((el) => {
         el.scrollTop = 0;
       });
+      expect(
+        await login.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      ).toBe(true);
       await expect(qr).toBeInViewport({ ratio: 0.999 });
       const scan = dialog.locator("[data-scan-instructions]");
       await expect(scan).toContainText(
@@ -938,6 +887,9 @@ for (const language of ["en", "zh-Hans"]) {
     ).toBeVisible();
     await expect(dialog.getByText(/Win \+ Shift \+ S/)).toBeVisible();
     await expect(dialog.locator("[data-qr-help]")).toContainText(
+      chinese ? "剪贴板历史" : "clipboard history",
+    );
+    await expect(dialog.locator("[data-qr-help]")).toContainText(
       chinese ? "不同步的本地文件夹" : "private, unsynced folder",
     );
     await expect(dialog.getByText(certificateHint)).toBeVisible();
@@ -963,6 +915,23 @@ for (const language of ["en", "zh-Hans"]) {
     );
 
     await page.setViewportSize({ width: 760, height: 520 });
+    await openPairing();
+    await page.evaluate(() => delete document.body.dataset.linkStopped);
+    await page.getByTestId("link-phone").click();
+    await expect(qr).toBeVisible();
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("fixture-consumed")),
+    );
+    await expect(qr).toHaveCount(0);
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId("pairing-notice")).toContainText(
+      chinese ? "浏览器已获授权" : "Browser authorized",
+    );
+    await expect(page.locator("body")).not.toHaveAttribute(
+      "data-link-stopped",
+      "true",
+    );
+    await expect(page.getByTestId("sidebar-action-link")).toBeFocused();
     await openPairing();
     const gateway = dialog.getByTestId("phone-gateway");
     await gateway.locator("summary").click();

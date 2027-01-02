@@ -3733,6 +3733,7 @@
         "crates/mesh-talk-core/src/identity/manager.rs",
         "crates/mesh-talk-core/src/node/account_access.rs",
         "crates/mesh-talk-core/src/node/pairing.rs",
+        "crates/mesh-talk-core/src/node/serving.rs",
         "crates/mesh-talk-core/src/node/pairing_selection_tests.rs",
         "crates/mesh-talk-core/src/node/linking.rs",
         "crates/mesh-talk-core/src/node/enrollment.rs"
@@ -3760,7 +3761,11 @@
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
           {
-            "name": "Account login envelopes preserve local UUID and distinct storage secrets; collisions, corruption and stale authorization fail without legacy credential fallback",
+            "name": "Account login envelopes preserve local UUID and distinct storage secrets. Account hints never grant access. A paired login requires a unique matching account under the namespace lock, the authenticated envelope and no legacy fallback. Matching accounts suppress duplicate publication. Collisions, corruption and stale authorization fail without legacy credential fallback",
+            "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
+          },
+          {
+            "name": "Desktop and browser authorization consume only the observed invitation under the pending lock. Withdrawal reports whether it removed the pending code under that lock. A retired, expired or rejected code never emits success.",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
@@ -3772,7 +3777,7 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "Accountless enrollment pins a signed source and validates V4 credentials, account metadata and optional signed profile before writing only an empty isolated staging directory",
+            "name": "An existing profile requests only signed access via MTPQ5 and never registers the transfer identity. New desktop installation uses MTPQ6, validates the signed V4 response and records the peer only after publication on the pinned channel. Neither path falls back to legacy enrollment",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {

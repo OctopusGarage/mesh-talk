@@ -9,6 +9,7 @@ use crate::storage::encryption::{EncryptionKey, decrypt_data, encrypt_data, gene
 use bincode::Options;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fmt,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -113,6 +114,30 @@ fn validate_name(name: &str) -> Result<(), IdentityError> {
 }
 
 impl IdentityManager {
+    /// Match only the account IDs from a signed discovery result. A present
+    /// entry is a navigation hint, never authority to unlock a profile. If more
+    /// than one retained login matches, leave the choice to the user.
+    pub fn account_login_hints(
+        &self,
+        account_ids: &[String],
+    ) -> Result<BTreeMap<String, Option<String>>, IdentityError> {
+        let mut hints = BTreeMap::new();
+        if account_ids.is_empty() {
+            return Ok(hints);
+        }
+        let _lock = self.account_login_namespace_lock()?;
+        for envelope in self.account_login_envelopes()? {
+            let binding = envelope.binding;
+            if account_ids.contains(&binding.account_id) {
+                hints
+                    .entry(binding.account_id)
+                    .and_modify(|hint| *hint = None)
+                    .or_insert(Some(binding.login_name));
+            }
+        }
+        Ok(hints)
+    }
+
     /// Publish a verified, staged local user while reserving the shared login
     /// namespace. The callback must not reenter this manager.
     pub fn publish_new_account_login<T>(
@@ -122,7 +147,43 @@ impl IdentityManager {
     ) -> Result<T, IdentityError> {
         validate_name(login_name)?;
         let _lock = self.account_login_namespace_lock()?;
-        self.ensure_account_login_available(login_name, login_name)?;
+        let envelopes = self.account_login_envelopes()?;
+        self.publish_unoccupied_login(login_name, &envelopes, publish)
+    }
+
+    /// Like recovery publication, but a concurrent enrollment for the same
+    /// account wins even under a different alias. None means use normal sign-in.
+    pub fn publish_enrolled_account_login<T>(
+        &self,
+        account_id: &str,
+        login_name: &str,
+        publish: impl FnOnce() -> T,
+    ) -> Result<Option<T>, IdentityError> {
+        validate_name(login_name)?;
+        let _lock = self.account_login_namespace_lock()?;
+        let envelopes = self.account_login_envelopes()?;
+        if envelopes
+            .iter()
+            .any(|entry| entry.binding.account_id == account_id)
+        {
+            return Ok(None);
+        }
+        self.publish_unoccupied_login(login_name, &envelopes, publish)
+            .map(Some)
+    }
+
+    fn publish_unoccupied_login<T>(
+        &self,
+        login_name: &str,
+        envelopes: &[Envelope],
+        publish: impl FnOnce() -> T,
+    ) -> Result<T, IdentityError> {
+        if envelopes
+            .iter()
+            .any(|entry| entry.binding.login_name == login_name)
+        {
+            return Err(IdentityError::UserAlreadyExists(login_name.into()));
+        }
         match fs::symlink_metadata(self.file_manager.user_data_path(login_name)) {
             Ok(_) => return Err(IdentityError::UserAlreadyExists(login_name.into())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -276,9 +337,41 @@ impl IdentityManager {
         login_name: &str,
         raw_login_password: &str,
     ) -> Result<ResolvedAccountLogin, IdentityError> {
+        self.resolve_login(login_name, raw_login_password, None)
+    }
+
+    /// An approved transfer can unlock only the unique local envelope for
+    /// that account. Legacy names and unrelated users are never candidates.
+    pub fn authenticate_paired_login(
+        &self,
+        account_id: &str,
+        login_name: &str,
+        password: &str,
+    ) -> Result<ResolvedAccountLogin, IdentityError> {
+        self.resolve_login(login_name, password, Some(account_id))
+    }
+
+    fn resolve_login(
+        &self,
+        login_name: &str,
+        raw_login_password: &str,
+        expected: Option<&str>,
+    ) -> Result<ResolvedAccountLogin, IdentityError> {
         validate_name(login_name)?;
         let _lock = self.account_login_namespace_lock()?;
         let envelopes = self.account_login_envelopes()?;
+        if let Some(account_id) = expected {
+            let mut matches = envelopes
+                .iter()
+                .filter(|e| e.binding.account_id == account_id);
+            if matches
+                .next()
+                .is_none_or(|e| e.binding.login_name != login_name)
+                || matches.next().is_some()
+            {
+                return Err(IdentityError::InvalidPassword);
+            }
+        }
         if let Some(envelope) = envelopes
             .iter()
             .find(|envelope| envelope.binding.login_name == login_name)
@@ -292,6 +385,9 @@ impl IdentityManager {
             let credentials: Credentials = decode(&plaintext)?;
             if credentials.binding != envelope.binding {
                 return Err(invalid_envelope());
+            }
+            if expected.is_some_and(|id| id != credentials.binding.account_id) {
+                return Err(IdentityError::InvalidPassword);
             }
             let user = self.authenticate_user(
                 &envelope.binding.storage_username,
@@ -530,6 +626,76 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let files = FileManager::new(dir.path().to_path_buf());
         (IdentityManager::new(files.clone()), files, dir)
+    }
+
+    #[test]
+    fn account_login_hints_match_account_not_names_and_never_publish_duplicates() {
+        let (manager, files, _dir) = manager();
+        let other = "f".repeat(32);
+        let ids = [ACCOUNT.to_owned(), other.clone()];
+        assert!(manager.account_login_hints(&ids).unwrap().is_empty());
+        let owner = manager.register_user("local", "legacy").unwrap();
+        manager
+            .install_account_login("local", "legacy", "node", ACCOUNT, "Shared", "common")
+            .unwrap();
+        let path = files.user_data_path("local").join("meta/account_login.bin");
+        let original = std::fs::read(&path).unwrap();
+        let hints = manager.account_login_hints(&ids).unwrap();
+        assert_eq!(hints.len(), 1);
+        assert_eq!(hints[ACCOUNT].as_deref(), Some("Shared"));
+        assert!(
+            manager
+                .account_login_hints(std::slice::from_ref(&other))
+                .unwrap()
+                .is_empty()
+        );
+        for login in ["Shared", "NewAlias"] {
+            assert_eq!(
+                manager
+                    .publish_enrolled_account_login(ACCOUNT, login, || panic!(
+                        "duplicate publication"
+                    ))
+                    .unwrap(),
+                None::<()>
+            );
+        }
+        assert!(matches!(
+            manager.publish_enrolled_account_login(&other, "Shared", || panic!("overwritten")),
+            Err(super::IdentityError::UserAlreadyExists(_))
+        ));
+        assert!(
+            manager
+                .authenticate_account_login("Shared", "incorrect")
+                .is_err()
+        );
+        assert_eq!(
+            manager
+                .authenticate_account_login("Shared", "common")
+                .unwrap()
+                .user
+                .user_id,
+            owner.user_id
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        manager.register_user("another", "legacy").unwrap();
+        manager
+            .install_account_login(
+                "another",
+                "legacy",
+                "node",
+                ACCOUNT,
+                "AnotherAlias",
+                "common",
+            )
+            .unwrap();
+        assert_eq!(manager.account_login_hints(&ids).unwrap()[ACCOUNT], None);
+        std::fs::write(path, b"corrupt").unwrap();
+        assert!(manager.account_login_hints(&ids).is_err());
+        assert!(
+            manager
+                .publish_enrolled_account_login(ACCOUNT, "NewAlias", || panic!("invalid namespace"))
+                .is_err()
+        );
     }
 
     #[test]

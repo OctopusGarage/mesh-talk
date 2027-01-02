@@ -537,6 +537,7 @@ async fn login_impl_with_totp(
                 user: user.clone(),
                 lease,
                 result: LoginResult {
+                    registration_unconfirmed: None,
                     saved_session: None,
                     success: true,
                     token: Some(token),

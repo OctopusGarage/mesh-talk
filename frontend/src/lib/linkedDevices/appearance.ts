@@ -311,6 +311,9 @@ export function startLinkedAppearance(owner: string): () => void {
   const reconcile = async (trigger?: LinkedPolicyTrigger) => {
     if (!current()) return;
     if (polling) {
+      // A queued invalidation can revoke sync permission while a read or
+      // theme load is pending. Hold edits and re-read before applying more.
+      publisher.setEnabled(false);
       dirty = true;
       return;
     }
@@ -337,13 +340,14 @@ export function startLinkedAppearance(owner: string): () => void {
         store.setRingtone(asRingtoneId(settings.ringtone));
         store.setPrivacy(privacyFromSettings(settings));
       }
-      if (policy.appearance) {
+      if (policy.appearance && !dirty) {
         publisher.setEnabled(true);
         const records = await readWithDeadline(() =>
           chat.getAccountPreferences("appearance", owner),
         );
-        if (!current()) return;
+        if (!current() || dirty) return;
         for (const record of records) {
+          if (!current() || dirty) return;
           if (
             !publisher.shouldApply(
               record.key,
@@ -370,7 +374,7 @@ export function startLinkedAppearance(owner: string): () => void {
           ) {
             continue;
           }
-          if (!current()) return;
+          if (!current() || dirty) return;
           if (
             !publisher.shouldApply(
               record.key,
@@ -395,7 +399,7 @@ export function startLinkedAppearance(owner: string): () => void {
             if (value !== undefined)
               await save({ kind: "project", key: record.key, value });
           }
-          if (!current()) return;
+          if (!current() || dirty) return;
           publisher.markApplied(record.key, record.revision, record.device_id);
         }
       }

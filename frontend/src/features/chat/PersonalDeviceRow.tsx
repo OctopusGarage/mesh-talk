@@ -24,7 +24,7 @@ export interface PersonalDevice {
   online: boolean;
   age: number | null;
   unknown: boolean;
-  duplicate: boolean;
+  idHint?: string;
 }
 
 /** Shared device identity. Presence and sync come from different owners. */
@@ -33,11 +33,11 @@ export function DeviceIdentity({
   details = false,
 }: {
   device: Pick<PersonalDevice, "id" | "title" | "phone" | "info"> &
-    Partial<Pick<PersonalDevice, "own" | "duplicate">>;
+    Partial<Pick<PersonalDevice, "own" | "idHint">>;
   details?: boolean;
 }) {
   const { t } = useTranslation();
-  const { id, own, phone, info, title, duplicate } = device;
+  const { own, phone, info, title, idHint } = device;
   const Icon =
     info?.platform === "ipad"
       ? Tablet
@@ -74,10 +74,10 @@ export function DeviceIdentity({
           >
             {title}
           </bdi>
-          {duplicate && !details && (
-            <span className="shrink-0 font-mono text-xs text-muted-foreground">
-              {id.slice(-6)}
-            </span>
+          {idHint && !details && (
+            <bdi className="max-w-full break-all font-mono text-xs text-muted-foreground">
+              {idHint}
+            </bdi>
           )}
           {own && title !== t("personal.thisDevice") && (
             <span className="rounded bg-signal/10 px-1.5 py-0.5 text-[11px] font-medium text-signal">

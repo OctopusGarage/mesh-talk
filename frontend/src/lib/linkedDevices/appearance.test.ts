@@ -899,3 +899,51 @@ it("reports local failures independently and retires retry after a newer write o
   expect(useAppearanceWrites.getState().theme).toBeUndefined();
   expect(useAppearanceWrites.getState().language).toBeUndefined();
 });
+
+it.each(["preference read", "theme preparation"])(
+  "drops remote appearance when policy changes during %s",
+  async (stage) => {
+    const { notifySyncInvalidation } = await import("../syncInvalidation");
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const records = [
+      {
+        category: "appearance",
+        key: "theme",
+        value: "remote.theme",
+        revision: 10,
+        device_id: "a".repeat(32),
+      },
+    ];
+    mocks.getPreferences.mockImplementationOnce(async () => {
+      if (stage === "preference read") await gate;
+      return records;
+    });
+    mocks.prepareTheme.mockImplementationOnce(async () => {
+      await gate;
+      return true;
+    });
+    const stop = startLinkedAppearance("owner");
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.getPreferences).toHaveBeenCalledOnce();
+      if (stage === "theme preparation")
+        expect(mocks.prepareTheme).toHaveBeenCalledOnce();
+      mocks.getPolicy.mockResolvedValue({ appearance: false });
+      notifySyncInvalidation({ owner: "owner", kind: "state" });
+      resume();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.apply).not.toHaveBeenCalled();
+      expect(mocks.getPolicy).toHaveBeenCalledTimes(2);
+      expect(mocks.getPreferences).toHaveBeenCalledOnce();
+      mocks.getPolicy.mockResolvedValue({ appearance: true });
+      notifySyncInvalidation({ owner: "owner", kind: "state" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.apply).toHaveBeenCalledWith("theme", "light");
+    } finally {
+      stop();
+    }
+  },
+);

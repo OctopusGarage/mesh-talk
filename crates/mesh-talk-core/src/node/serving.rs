@@ -1264,7 +1264,12 @@ impl Node {
             // A retired account proof can recover an interrupted authorized link,
             // but can never enter sync, account history, attachments or call IPC.
             if let Ok(Ok(first)) = tokio::time::timeout(SERVE_IDLE_TIMEOUT, channel.recv()).await {
-                if let Some((request, history)) = PairingRequest::decode_access(&first) {
+                if let Some((request, history)) = PairingRequest::decode_install(&first) {
+                    self.serve_pairing_install(&mut channel, request, history)
+                        .await;
+                } else if let Some(request) = PairingRequest::decode_login(&first) {
+                    self.serve_pairing_login(&mut channel, request).await;
+                } else if let Some((request, history)) = PairingRequest::decode_access(&first) {
                     self.serve_pairing_access(&mut channel, request, history)
                         .await;
                 } else if let Some((request, history, metadata)) =
@@ -1412,6 +1417,19 @@ impl Node {
         }
         if let Some(request) = super::account_access::AccessRequest::decode(&first) {
             self.serve_account_access(&mut channel, request).await;
+            return;
+        }
+        if let Some((request, history)) = PairingRequest::decode_install(&first) {
+            if self.account_allowed(channel.peer_identity(), channel.peer_announcement()) {
+                self.serve_pairing_install(&mut channel, request, history)
+                    .await;
+            }
+            return;
+        }
+        if let Some(request) = PairingRequest::decode_login(&first) {
+            if self.account_allowed(channel.peer_identity(), channel.peer_announcement()) {
+                self.serve_pairing_login(&mut channel, request).await;
+            }
             return;
         }
         if let Some((request, history)) = PairingRequest::decode_access(&first) {
