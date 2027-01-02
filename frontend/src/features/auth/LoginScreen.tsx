@@ -516,7 +516,13 @@ export function LoginScreen({
         </motion.div>
 
         <div className="mt-3">
-          <DeviceEnrollmentDialog />
+          <DeviceEnrollmentDialog
+            onSignIn={(name) => {
+              onTab("signin");
+              setManual(true);
+              setUsername(name ?? "");
+            }}
+          />
         </div>
 
         <div className="mt-3">

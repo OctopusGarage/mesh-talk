@@ -67,6 +67,8 @@ interface DraftState {
     ...args: [...Scope, text: string, submit: () => Promise<boolean>]
   ) => Promise<DraftAdmissionResult> | null;
   flush: (resolve?: "keep-local") => Promise<void>;
+  /** Recheck an awaited write at the synchronous session handoff. */
+  isFlushCurrent: (acknowledged: Promise<void>) => boolean;
 }
 
 /** Owns durable text/policy and transient admission; none of its callbacks cross sessions. */
@@ -415,6 +417,14 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
           return Promise.resolve(finish(false));
         }
       },
+      // A newly admitted send can queue its own clear behind an older
+      // flush. The chain also changes on reset. Unqueued edits keep their
+      // dirty key until acknowledged, even if the write itself succeeded.
+      isFlushCurrent: (acknowledged) =>
+        acknowledged === writes &&
+        !dirty &&
+        dirtyKeys.size === 0 &&
+        !get().error,
       flush: (resolve) => {
         cancelTimers();
         const { owner, texts, protections, loaded } = get();

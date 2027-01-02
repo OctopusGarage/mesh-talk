@@ -2805,8 +2805,77 @@ for offline readiness. Recheck these budgets against measured startup and
 repair cost when adding capabilities. Do not count all screen variants as
 one installation or use an in-page mark to claim icon-to-frame latency.
 
-Only an explicit image paste or file selection on the visible desktop
-pairing screen may start a screenshot decode. Allow one PNG or JPEG of
+After verification the host can wait for one WebView preparation reply
+for at most two minutes. Hold no session, runtime or resource-table lock
+across that wait. A failed preparation creates no invitation. Once prepared,
+a verified desktop issuance owns one pending code and one single-use local
+receipt. Forward at most one authorization bit to its WebView. Release the
+wait on consumption, withdrawal, replacement or the two-minute deadline.
+Keep the existing countdown as a fallback if notification fails. Closing
+the QR stops the countdown and uses the existing eight-second notice.
+No watcher runs at startup or idle. Test canceled and expired invitations,
+late receipts and successful dismissal without an extra stop command.
+Conceal expired codes independently of any queued authorization result.
+The visible sync and browser-grant lists read device labels on roster
+changes and owner-scoped document invalidations. Coalesce changes during
+a directory read into one follow-up after the original operation settles.
+Do not poll for names or start reads while hidden. Retain the latest
+revocation set in the current login and runtime on a failed refresh.
+Replace that set on a successful read and discard it with its owner.
+For an expanded web grant list, include one gateway inventory read in
+the same tracked refresh on document changes, even for an empty list.
+Keep settings edits intact. Suspend removal during the check and drop
+unverified actions on failure. In `LinkDeviceDialog.test.ts`, three
+invalidations during a held response require two inventory reads in
+total, with zero reads for other owners or after collapse. During initial
+inventory loading, capture document changes before the first result
+can publish. Allow one serial reread. A second superseded inventory
+must leave grant actions unavailable until a fresh verification.
+
+During a signed-out transfer, one 30-second renderer timeout reveals an
+explicit recovery action. Never poll, resend or infer failure on expiry.
+A user request attempts one nonblocking cancellation of that exact ticket.
+After ten seconds without a reply, show restart and sign-in guidance
+without releasing the submission lock. Allow one explicit recheck of
+the same withdrawal. At most two IPC requests can be outstanding for
+the ticket. Either confirmed withdrawal wins and a negative result
+cannot overrule a pending request. A factor challenge arriving after
+stop goes to saved-account recovery. Discard the matching credential once
+after the challenge arrives, waiting for a slot if both requests are still
+outstanding. The native two-minute expiry also applies if neither replies.
+Retire the one-shot timers when the
+transfer ends or the cancellation resolves. Test both native outcomes with a held reply in
+`DeviceEnrollmentDialog.test.ts`.
+
+A signed-out discovery with results performs one blocking-worker namespace
+scan for at most 64 signed source IDs. Empty results skip local storage.
+Retain only matching sign-in hints with the visible results and discard
+them on rescan or dismissal. Recheck the selected account once before dialing
+and reuse the publication namespace scan at commit. Discovery adds no
+startup or idle work, password derivation or persisted index. Only after
+approval does a returning login authenticate the local envelope and read
+the existing account keystore on a worker. It requests no history backfill
+and creates no staged profile. A second factor retains at most one native
+credential, for five attempts within a fixed two-minute deadline. Retries
+reuse that deadline and contact no peer. Cancel or replacement clears the
+credential. A new installation reuses the single pairing channel for a
+publication receipt. The source waits at most 120 seconds after backfill
+without a privacy lock. The receiver waits at most five seconds for the
+reply, concurrently with activation. There is no idle retry or poll. Track
+the remaining lost-receipt risk separately from successful local sign-in.
+Stage at most one secret-free registration marker per new profile. Clear
+it on confirmation or owner dismissal. When mounting the authenticated
+account notice without an in-memory warning, check once for that owner's
+marker on a blocking worker, including on normal login and renderer
+restart. No directory scan, WebView persistence or background retry.
+Exercise return, rescan and late publication in
+`device_enrollment::tests::` and `DeviceEnrollmentDialog.test.ts`.
+
+Only an explicit image paste or file selection on a visible pairing
+screen may start a screenshot decode. The desktop sign-in form checks
+both image dimensions against 4,096 pixels before allocating a bitmap.
+It retires the decode on source change, rescan or dismissal. No startup
+or idle clipboard read, decoder, discovery poll or camera is required. Allow one PNG or JPEG of
 at most 4 MiB. Decode a frame with a longest side of at most 1,200 pixels
 in the existing QR worker. Cancel on hide or navigation and release the
 worker after five seconds. The desktop fixture checks that the image and

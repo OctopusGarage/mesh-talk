@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { auth } from "@/lib/api/auth";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import { AccountProtectionNotice } from "./AccountProtectionNotice";
@@ -25,6 +26,7 @@ afterEach(() => {
   useChat.setState(initialChat, true);
   useAuth.setState(initialAuth, true);
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 async function click(id: string) {
   const el = document.querySelector<HTMLButtonElement>(
@@ -101,5 +103,60 @@ it("restores chat focus when the keyboard user dismisses the reminder", async ()
     .focus();
   await click("account-protection-later");
   expect(onReturnToChat).toHaveBeenCalledOnce();
+  expect(host.childElementCount).toBe(0);
+});
+
+it("explains missing source confirmation separately from saved credentials", async () => {
+  useAuth.setState({ savedSession: "saved", registrationUnconfirmed: true });
+  await act(async () => root.render(createElement(AccountProtectionNotice)));
+  expect(host.querySelector("[role=alert]")?.textContent).toContain(
+    "registrationUnknown",
+  );
+  expect(host.textContent).not.toContain("saveFailed");
+  await click("account-protection-later");
+  expect(host.childElementCount).toBe(0);
+});
+
+it("recovers a missing registration receipt for its owner after a normal sign-in", async () => {
+  const read = vi
+    .spyOn(auth, "enrollmentRegistrationNotice")
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(false);
+  useAuth.setState({
+    user: { id: "published", username: "name", display_name: "User" },
+    loginOperation: 8,
+    registrationUnconfirmed: false,
+  });
+  await act(async () => root.render(createElement(AccountProtectionNotice)));
+  expect(read).toHaveBeenCalledWith("published", false);
+  expect(host.querySelector("[role=alert]")?.textContent).toContain(
+    "registrationUnknown",
+  );
+  await click("account-protection-later");
+  expect(read).toHaveBeenLastCalledWith("published", true);
+  expect(host.childElementCount).toBe(0);
+});
+it("never applies an old registration notice to the next account", async () => {
+  let done!: (value: boolean) => void;
+  vi.spyOn(auth, "enrollmentRegistrationNotice")
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        done = resolve;
+      }),
+    )
+    .mockResolvedValue(false);
+  useAuth.setState({
+    user: { id: "prior", username: "old", display_name: "Prior" },
+    loginOperation: 4,
+    registrationUnconfirmed: false,
+  });
+  await act(async () => root.render(createElement(AccountProtectionNotice)));
+  await act(async () =>
+    useAuth.setState({
+      user: { id: "later", username: "new", display_name: "Next" },
+      loginOperation: 5,
+    }),
+  );
+  await act(async () => done(true));
   expect(host.childElementCount).toBe(0);
 });

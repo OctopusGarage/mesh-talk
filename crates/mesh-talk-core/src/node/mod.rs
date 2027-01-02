@@ -23,7 +23,7 @@ pub use mesh_talk_protocol::forum::{
 };
 pub use peer_mailbox::PeerMailboxPolicy;
 mod enrollment;
-pub use enrollment::{DeviceEnrollment, EnrolledDevice, EnrollmentSource};
+pub use enrollment::{DeviceEnrollment, EnrolledDevice, EnrollmentReceipt, EnrollmentSource};
 mod account_access;
 mod account_group;
 pub use account_access::{
