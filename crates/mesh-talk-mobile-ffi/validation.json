@@ -45,6 +45,10 @@
             "reference": "docs/architecture/android-client-design.md#set-up-calls-through-a-post-office"
           },
           {
+            "name": "Require mutual support and acceptance to edit a bounded, call-local whiteboard. Export only the selected committed marks to the original conversation.",
+            "reference": "docs/architecture/android-client-design.md#sketch-during-a-call"
+          },
+          {
             "name": "Accept call signaling only from the verified peer device. Select one answering sibling before media, reject stale work and release capture on retirement.",
             "reference": "docs/architecture/android-client-design.md#make-and-answer-direct-calls"
           },

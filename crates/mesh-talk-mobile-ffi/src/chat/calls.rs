@@ -21,12 +21,14 @@ pub enum DirectSignal {
         video: bool,
         acknowledge: bool,
         select_before_media: bool,
+        whiteboard: bool,
     },
     Ringing,
     Request,
     Grant,
     Answer {
         sdp: String,
+        whiteboard: bool,
     },
     Hangup,
     Elsewhere,
@@ -74,8 +76,12 @@ impl DirectSignal {
                 video: raw["video"].as_bool()?,
                 acknowledge: raw["acknowledgeRing"] == true,
                 select_before_media: raw["selectBeforeMedia"] == true,
+                whiteboard: raw["whiteboardStream"] == 2,
             },
-            "answer" => Self::Answer { sdp: sdp()? },
+            "answer" => Self::Answer {
+                sdp: sdp()?,
+                whiteboard: raw["whiteboardStream"] == 2,
+            },
             "ringing" => match raw.get("pickup") {
                 None => Self::Ringing,
                 Some(value) if value == "request" => Self::Request,
@@ -100,7 +106,7 @@ impl DirectSignal {
             return Err(MobileError::InvalidInput);
         }
         let mut raw = match self {
-            Self::Offer { sdp, .. } | Self::Answer { sdp }
+            Self::Offer { sdp, .. } | Self::Answer { sdp, .. }
                 if sdp.len() > MAX_BYTES || !valid_sdp(sdp) =>
             {
                 return Err(MobileError::InvalidInput);
@@ -110,11 +116,12 @@ impl DirectSignal {
                 video,
                 acknowledge,
                 select_before_media,
+                ..
             } => json!({
                 "kind":"offer", "name":name, "sdp":sdp, "video":video,
                 "acknowledgeRing":acknowledge, "selectBeforeMedia":select_before_media
             }),
-            Self::Answer { sdp } => json!({"kind":"answer","sdp":sdp}),
+            Self::Answer { sdp, .. } => json!({"kind":"answer","sdp":sdp}),
             Self::Ringing => json!({"kind":"ringing"}),
             Self::Request => json!({"kind":"ringing","pickup":"request"}),
             Self::Grant => json!({"kind":"ringing","pickup":"grant"}),
@@ -124,6 +131,18 @@ impl DirectSignal {
             Self::Decline => json!({"kind":"bye","reason":"decline"}),
             Self::Failed => json!({"kind":"bye","reason":"failed"}),
         };
+        if matches!(
+            self,
+            Self::Offer {
+                whiteboard: true,
+                ..
+            } | Self::Answer {
+                whiteboard: true,
+                ..
+            }
+        ) {
+            raw["whiteboardStream"] = 2.into();
+        }
         raw["callId"] = Value::String(id.to_owned());
         let payload = serde_json::to_vec(&raw).map_err(unavailable)?;
         if payload.len() > MAX_BYTES {
@@ -317,6 +336,7 @@ mod tests {
             DirectSignal::Request,
             DirectSignal::Grant,
             DirectSignal::Answer {
+                whiteboard: true,
                 sdp: "v=0\r\n".into(),
             },
             DirectSignal::Hangup,
@@ -339,10 +359,30 @@ mod tests {
                     video: true,
                     acknowledge: true,
                     select_before_media: true,
+                    whiteboard: true,
                     ..
                 }
             ))
         ));
+        for stream in [Value::Null, json!(1), json!(3), json!("2"), json!(true)] {
+            let answer =
+                json!({"kind":"answer", "callId":"42", "sdp":"v=0", "whiteboardStream":stream});
+            let (_, reply) = DirectSignal::decode(answer.to_string().as_bytes()).unwrap();
+            assert!(matches!(
+                reply,
+                DirectSignal::Answer {
+                    whiteboard: false,
+                    ..
+                }
+            ));
+            let encoded = reply.encode("42", "Peer").unwrap();
+            assert!(
+                serde_json::from_slice::<Value>(&encoded)
+                    .unwrap()
+                    .get("whiteboardStream")
+                    .is_none()
+            );
+        }
         for raw in [
             json!({"kind":"offer", "callId":"42", "video":true, "name":"A"}),
             json!({"kind":"answer","callId":"42","sdp":"invalid"}),

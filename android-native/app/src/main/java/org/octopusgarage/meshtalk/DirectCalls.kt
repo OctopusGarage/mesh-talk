@@ -22,6 +22,7 @@ internal data class CallView(
     val phase: CallPhase, val muted: Boolean = false, val camera: Boolean = video,
     val speaker: Boolean = false, val outcome: Int? = null,
     val routes: CallRoutes? = null,
+    val board: BoardState = BoardState(), val outgoing: Boolean = false, val lifetime: Any = Any(),
 )
 
 // All decisions and callbacks run on main. A call object is a lifetime token,
@@ -62,6 +63,30 @@ internal class DirectCalls(
         }
     val media get() = current?.media
     private var current: Attempt? = null
+    var sketch by mutableStateOf<CallSketch?>(null)
+        private set
+
+    fun discard(previous: CallSketch) {
+        if (sketch === previous) sketch = null
+    }
+
+    fun dismissBoard(call: CallView) {
+        val visible = view ?: return
+        if (visible.lifetime !== call.lifetime || visible.board.id != call.board.id ||
+            visible.board.phase != BoardPhase.Ended) return
+        if (!visible.board.available) view = visible.copy(board = BoardState())
+        else boardAction(call) { dismiss() }
+    }
+
+    fun boardAction(call: CallView, action: CallBoard.() -> Unit) {
+        val attempt = current ?: return
+        if (call.phase != CallPhase.Live || view?.phase != CallPhase.Live || view?.lifetime !== call.lifetime ||
+            call.id != attempt.peers.id || call.account != attempt.peers.account ||
+            online() !== attempt.owner || view?.board?.id != call.board.id) return
+        val expected = call.board.id
+        attempt.media?.boardAction { if (state.id == expected) action() }
+    }
+
     private val retired = RecentCalls()
     private var generation = 0L
     private var networkEpoch = 0L
@@ -71,9 +96,10 @@ internal class DirectCalls(
     fun dial(account: String, name: String, video: Boolean) {
         val owner = online() ?: return
         if (view != null || !available()) return
+        sketch = null
         val id = UUID.randomUUID().toString()
         val ticket = ++generation
-        view = CallView(id, account, name, video, CallPhase.Preparing)
+        view = CallView(id, account, name, video, CallPhase.Preparing, outgoing = true)
         scope.launch {
             val targets = try { withContext(io) { owner.callTargets(account) } }
             catch (cancel: CancellationException) { throw cancel }
@@ -149,7 +175,7 @@ internal class DirectCalls(
                 beginHistory(attempt, device)
                 attempt.answered = true
                 transition(attempt, CallPhase.Connecting, 20_000)
-                attempt.media?.answer(signal.sdp)
+                attempt.media?.answer(signal.sdp, signal.whiteboard)
             }
             is DirectSignal.Offer -> Unit
             else -> {
@@ -188,6 +214,7 @@ internal class DirectCalls(
         val attempt = current ?: return
         if (view?.phase != CallPhase.Incoming) return
         val peer = attempt.peers.winner ?: return
+        sketch = null
         beginHistory(attempt, peer)
         if (attempt.offer?.selectBeforeMedia != true) {
             transition(attempt, CallPhase.Permission, 30_000)
@@ -254,6 +281,8 @@ internal class DirectCalls(
                 attempt.history?.connected()
                 transition(attempt, CallPhase.Live)
             }
+        }, onBoard = { value ->
+            if (current === attempt) view = view?.copy(board = value)
         }, onRoutes = { value ->
             if (current === attempt) view = view?.copy(routes = value)
         }, onFailure = { fault ->
@@ -261,17 +290,18 @@ internal class DirectCalls(
             if (current === attempt) end(attempt, reason, DirectSignal.Failed)
         })
         attempt.media = engine
-        engine.start(attempt.offer?.sdp, sites)
+        engine.start(attempt.offer?.sdp, sites, whiteboard = attempt.offer?.whiteboard ?: true)
     }
 
     private fun publish(attempt: Attempt, sdp: String) {
         if (attempt.offer != null) {
             attempt.answered = true
             transition(attempt, CallPhase.Connecting, 30_000)
-            send(attempt, checkNotNull(attempt.peers.winner), DirectSignal.Answer(sdp))
+            send(attempt, checkNotNull(attempt.peers.winner), DirectSignal.Answer(sdp, attempt.media?.offersBoard == true))
             return
         }
-        val offer = DirectSignal.Offer(sdp, view?.video == true, acknowledge = true, selectBeforeMedia = true)
+        val offer = DirectSignal.Offer(sdp, view?.video == true, acknowledge = true,
+            selectBeforeMedia = true, whiteboard = attempt.media?.offersBoard == true)
         transition(attempt, CallPhase.Calling, 45_000)
         for (device in attempt.peers.targets) send(attempt, device, offer)
         attempt.retry = scope.launch {
@@ -360,6 +390,12 @@ internal class DirectCalls(
         remoteCancelled: Boolean = false, reset: Boolean = false,
     ) {
         if (current !== attempt) return
+        if (!reset && online() === attempt.owner) {
+            val call = view
+            if (call != null && call.board.marks.isNotEmpty()) {
+                sketch = CallSketch(call.account, call.name, call.board.marks)
+            }
+        }
         current = null
         attempt.deadline?.cancel()
         attempt.retry?.cancel()
@@ -378,7 +414,7 @@ internal class DirectCalls(
         if (outcome == null) view = null else ended(outcome)
     }
 
-    private fun ended(message: Int) { view = view?.copy(phase = CallPhase.Ended, outcome = message, routes = null) }
+    private fun ended(message: Int) { view = view?.copy(phase = CallPhase.Ended, outcome = message, routes = null, board = BoardState()) }
 
     fun hangUp() {
         val attempt = current
@@ -392,6 +428,7 @@ internal class DirectCalls(
         networkEpoch++
         generation++
         current?.let { end(it, null, reset = true) }
+        sketch = null
         retired.clear()
         view = null
     }

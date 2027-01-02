@@ -3969,7 +3969,9 @@ Never retain removed rows for exit effects.
 ## Scope the first collaborative whiteboard to a direct call
 
 Two people can sketch while talking and explicitly send a PNG to their direct
-conversation. Live drawing belongs to the connected peer session. Long-lived
+conversation. Live drawing belongs to the connected peer session.
+[Android](architecture/android-client-design.md#sketch-during-a-call) uses
+the same negotiated stream and keeps a single previous sketch in memory. Long-lived
 editable documents and group membership changes would require separate
 ownership and recovery rules. See [call whiteboards](help/topics/calls.md#sketch-together-on-a-whiteboard).
 

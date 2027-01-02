@@ -688,6 +688,16 @@ internal class AttachmentController(
         page.copy(voiceText = caption)
     }
 
+    suspend fun sendSketch(sketch: CallSketch, image: EditedPhoto): Int {
+        val owner = checkNotNull(session())
+        val me = checkNotNull(identity())
+        check(availableForShare && transfer == null)
+        val target = AttachmentTarget(me.accountId, me.deviceId, sketch.account, sketch.name)
+        val page = AttachmentView(target, selected = true, media = true, edited = image,
+            name = "Mesh-Talk-Whiteboard.png", bytes = image.bytes.size.toLong())
+        return checkNotNull(transferOne(owner, page, null, null).result)
+    }
+
     fun confirm() = submit(null)
 
     fun sendVoice() {
@@ -720,7 +730,7 @@ internal class AttachmentController(
     ): AttachmentView {
         val uri = if (take == null) {
             check(page.canConfirm)
-            checkNotNull(selectedUri)
+            if (page.edited == null || page.sharingAs != null) checkNotNull(selectedUri) else null
         } else {
             check(!page.receiving && !page.selected && page.protection == null &&
                 voice.take === take && voice.stage == VoiceStage.Idle)

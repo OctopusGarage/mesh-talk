@@ -1585,8 +1585,8 @@ gets eight seconds to recover. End capture and release tracks, audio focus,
 routing and graphics on hangup, denial, failure, lock or a session change.
 Retire stale permission and media callbacks. No call timer, worker job or
 capture runs at idle. [Background messaging](#stay-online-in-the-background)
-may surface an incoming offer without starting media. Group conferences,
-screen sharing and whiteboard remain outside this direct path.
+may surface an incoming offer without starting media. Group conferences and
+screen sharing remain outside this direct path.
 
 ### Set up calls through a post office
 
@@ -1648,6 +1648,49 @@ unsatisfied override without terminating the call. Ignore retired media
 callbacks. Unregister both listeners, cancel the deadline and release
 the call override before restoring audio mode and focus. Keep output names
 local to the call. No persisted preference, startup scan or idle poll.
+
+### Sketch during a call
+
+On a live direct voice or video call, choose **Invite to whiteboard**.
+The other person must join before either side can draw. Use a finger
+to draw a line or arrow, or type a label and tap to place it. Close
+the canvas to return to the call. Reopen it to continue. **Undo** removes
+only your last mark. **Marks by author** locates each mark without
+including its selection outline in the export. **End whiteboard** stops collaboration and leaves
+both parties a local copy. The board needs no camera or screen capture.
+
+[Both clients](../../frontend/src/store/callWhiteboard.ts) negotiate
+`mesh-talk.whiteboard.v1` as a reliable ordered data channel with stream
+ID 2. Only advertise the optional stream when local setup succeeds.
+An unrecognized stream, missing peer support or channel failure must
+leave audio and video working. Exchange a hello before admitting an
+invitation. The caller wins simultaneous invitations. Scope each frame
+to the current call instance and board. Each author has a monotonic
+order and at most 128 marks on the 1600 × 900 canvas. Resolve ties by
+author. Accept up to 256 points per stroke and 256 UTF-16 code units
+per label. Thin interior points as a long stroke continues, retaining
+both endpoints. Keep no arbitrary peer fields.
+
+The [channel owner](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/CallBoardChannel.kt)
+copies up to sixteen pending 16 KiB text frames, keeps a 128 KiB send
+limit with one frame reserved for controls and coalesces UI snapshots.
+Use the same single media worker as the peer. An overflow or undeliverable
+control ends only the sketch. Show rejected edits locally without advancing
+the clock or drawing a mark that the other side cannot see. Limit outgoing previews to one per 50 ms
+and incoming previews to one per 25 ms. Controls and committed edits are
+ordered. Accept earlier in-flight edits during the five-second end
+handshake. Release the observer, timer and channel before peer teardown.
+No idle tasks, persisted board or profile synchronization.
+
+Preview a fixed PNG of the committed marks. **Send PNG to this chat**
+uses the displayed account and the existing attachment submission,
+without replacing its text draft. On Android 10 or later **Save PNG in
+Downloads** explicitly publishes a separate file through
+[MediaStore](https://developer.android.com/training/data-storage/shared/media).
+An unsuccessful write removes its pending item. A saved file or sent
+message has its own lifetime. Keep at most one previous sketch in memory
+after hangup. Clear it on discard, a new dial or acceptance, network
+retirement, lock or profile change. Ringing alone must not replace it.
 
 ### Show private call history
 

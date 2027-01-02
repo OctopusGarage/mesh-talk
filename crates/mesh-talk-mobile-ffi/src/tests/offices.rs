@@ -464,6 +464,7 @@ fn office_call_invitations_require_a_separate_grant_and_a_live_directory() {
                     video: false,
                     acknowledge: true,
                     select_before_media: true,
+                    whiteboard: true,
                 },
             )
             .unwrap()

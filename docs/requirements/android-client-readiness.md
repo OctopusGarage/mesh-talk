@@ -813,6 +813,26 @@ On separate phone and desktop networks, deny direct media and verify a
 selected relay pair and bidirectional audio and video. Then deny the
 issuer and verify direct operation on a shared LAN.
 
+### Call whiteboard
+
+Run `CallBoardTest`, `CallBoardDeviceTest`, the isolated
+`CallMediaDeviceTest` and the desktop `src/store/callWhiteboard.test.ts`
+and `src/store/calls.test.ts`. Check that the second WebRTC endpoint
+negotiates stream 2, uses the desktop JSON envelope, receives a stroke
+and its undo, contributes a label and observes the end acknowledgement.
+Require a subsequent voice call without a board. On an isolated API 29+
+emulator add `-e mediaFixture isolated` to the board device test to
+save a PNG, verify its bytes and remove the exact output. Check the
+original chat export against the preview and verify an untouched draft.
+
+On a phone and desktop, invite in both directions. Try simultaneous
+invites, rejection, slow previews, malformed labels, undo and congestion.
+Check that closing the canvas preserves the live sketch. Hang up during
+a stroke, preview the previous sketch, then decline an incoming call.
+Verify the sketch still belongs to its original chat. Lock, change profiles
+or start another call and confirm old callbacks cannot restore it. Check
+TalkBack labels, narrow screens, rotation and memory after repeated exports.
+
 ### Private call history
 
 Run the Core `call_history_` tests, the desktop

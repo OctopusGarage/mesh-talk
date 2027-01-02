@@ -83,9 +83,10 @@ class CallMediaDeviceTest {
         val events = ArrayBlockingQueue<String>(8)
         val released = CountDownLatch(1)
         val outputs = ArrayBlockingQueue<CallRoutes>(16)
+        val boards = ArrayBlockingQueue<BoardState>(32)
         val media = CallMedia(app, outgoingVideo, onLocal = { events.offer(it) },
             onConnected = { events.offer("connected") }, onFailure = { events.offer("failed $it") },
-            onReleased = { released.countDown() }, onRoutes = { outputs.offer(it) })
+            onReleased = { released.countDown() }, onRoutes = { outputs.offer(it) }, onBoard = { boards.offer(it) })
         fun waitDescription(): String {
             val text = events.poll(45, TimeUnit.SECONDS)
             val status = text?.takeIf { it.startsWith("failed ") } ?: "timeout"
@@ -105,15 +106,15 @@ class CallMediaDeviceTest {
         try {
             // The first outgoing call initializes the process-wide SDK.
             val offer = if (outgoingVideo) {
-                media.start(null, sites)
+                media.start(null, sites, whiteboard = true)
                 waitDescription()
             } else null
             val onlyRelay = InstrumentationRegistry.getArguments().getString("requireRelayedVideo") == "true"
             if (onlyRelay && outgoingVideo) check(sites.isNotEmpty())
-            Receiver(if (onlyRelay) sites else emptyList()).use { other ->
+            Receiver(if (onlyRelay) sites else emptyList(), outgoingVideo).use { other ->
                 if (offer != null) {
                     other.remote(SessionDescription.Type.OFFER, offer)
-                    media.answer(other.description(offer = false))
+                    media.answer(other.description(offer = false), whiteboard = true)
                 } else {
                     media.start(other.description(offer = true))
                     other.remote(SessionDescription.Type.ANSWER, waitDescription())
@@ -123,6 +124,7 @@ class CallMediaDeviceTest {
                 if (outgoingVideo) {
                     assertTrue("Remote decoded video", other.frame.await(30, TimeUnit.SECONDS))
                     media.camera(false)
+                    checkNotNull(other.board).exchange(media, boards)
                 }
                 if (android.os.Build.VERSION.SDK_INT >= 31) exerciseOutputs(media, outputs)
                 media.microphone(false)
@@ -162,7 +164,70 @@ class CallMediaDeviceTest {
 
     // A second, receive-only endpoint on the same emulator uses a separate
     // connection and factory. No second microphone or Android focus owner.
-    private class Receiver(private val relays: List<CallIceEndpoint>) : PeerConnection.Observer, AutoCloseable {
+    // The remote endpoint speaks the desktop wire format directly.
+    private class DesktopBoard(peer: PeerConnection) : DataChannel.Observer, AutoCloseable {
+        private val channel = checkNotNull(peer.createDataChannel("mesh-talk.whiteboard.v1", DataChannel.Init().apply {
+            id = 2
+            ordered = true
+            negotiated = true
+        }))
+        private val frames = ArrayBlockingQueue<String>(12)
+        init { channel.registerObserver(this) }
+
+        override fun onBufferedAmountChange(previousAmount: Long) {}
+        override fun onStateChange() {}
+        override fun onMessage(buffer: DataChannel.Buffer) {
+            if (buffer.binary || buffer.data.remaining() !in 1..16384) return
+            val data = ByteArray(buffer.data.remaining())
+            buffer.data.get(data)
+            frames.offer(data.decodeToString())
+        }
+        private fun expect(kind: String) {
+            val next = frames.poll(30, TimeUnit.SECONDS)
+            assertTrue("Missing whiteboard frame", next?.contains("\"kind\":\"$kind\"") == true)
+        }
+        private fun reply(data: String) {
+            assertTrue(channel.send(DataChannel.Buffer(java.nio.ByteBuffer.wrap(data.encodeToByteArray()), false)))
+        }
+
+        fun exchange(media: CallMedia, updates: ArrayBlockingQueue<BoardState>) {
+            fun awaitPhase(phase: BoardPhase, count: Int = 0) {
+                val until = android.os.SystemClock.elapsedRealtime() + 30_000
+                while (true) {
+                    val left = (until - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                    val next = updates.poll(left, TimeUnit.MILLISECONDS) ?: error("Board transition missing")
+                    if (next.phase == phase && next.marks.size == count) return
+                }
+            }
+            expect("hello")
+            reply("""{"kind":"hello","board":null}""")
+            awaitPhase(BoardPhase.Ready)
+            media.boardAction { invite("drawing-17") }
+            expect("invite")
+            reply("""{"kind":"accept","board":"drawing-17"}""")
+            awaitPhase(BoardPhase.Active)
+            media.boardAction {
+                commit(BoardDrawing("pen", "#0088cc", 4.0, listOf(BoardPoint(3.0, 7.5))))
+            }
+            expect("add")
+            reply("""{"kind":"add","board":"drawing-17","order":2,"drawing":{"kind":"text","text":"蓝","width":3,"points":[{"x":22,"y":30}],"color":"#123456"}}""")
+            awaitPhase(BoardPhase.Active, 2)
+            media.boardAction { undo() }
+            expect("undo")
+            awaitPhase(BoardPhase.Active, 1)
+            reply("""{"kind":"end","board":"drawing-17"}""")
+            expect("end-ack")
+            awaitPhase(BoardPhase.Ended, 1)
+        }
+
+        override fun close() {
+            channel.unregisterObserver()
+            channel.close()
+            channel.dispose()
+        }
+    }
+
+    private class Receiver(private val relays: List<CallIceEndpoint>, whiteboard: Boolean) : PeerConnection.Observer, AutoCloseable {
         private val factory = PeerConnectionFactory.builder()
             .setVideoDecoderFactory(SoftwareVideoDecoderFactory()).createPeerConnectionFactory()
         private val complete = CountDownLatch(1)
@@ -176,6 +241,7 @@ class CallMediaDeviceTest {
             },
             this,
         ))
+        val board = if (whiteboard) DesktopBoard(peer) else null
         var hasAudio = false
         val frame = CountDownLatch(1)
         private val sink = VideoSink { frame.countDown() }
@@ -213,6 +279,7 @@ class CallMediaDeviceTest {
         }
 
         override fun close() {
+            board?.close()
             video?.removeSink(sink)
             peer.dispose()
             factory.dispose()

@@ -1468,6 +1468,7 @@ fn live_calls_bind_each_signal_to_the_verified_device_without_chat_history() {
         video: false,
         acknowledge: true,
         select_before_media: true,
+        whiteboard: true,
     };
     let id = "call-17".to_owned();
     assert!(

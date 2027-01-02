@@ -32,10 +32,14 @@ internal class CallMedia(
     private val onFailure: (CallFault) -> Unit,
     private val onReleased: () -> Unit = {},
     private val onRoutes: (CallRoutes) -> Unit = {},
+    private val onBoard: (BoardState) -> Unit = {},
 ) : PeerConnection.Observer {
     private val main = Handler(Looper.getMainLooper())
     private val closed = AtomicBoolean()
     private var connection: PeerConnection? = null
+    private var boardChannel: CallBoardChannel? = null
+    @Volatile var offersBoard = false
+        private set
     private var factory: PeerConnectionFactory? = null
     private var graphics: EglBase? = null
     private var capturer: CameraVideoCapturer? = null
@@ -82,7 +86,9 @@ internal class CallMedia(
         }
     }
 
-    fun start(offer: String?, sites: List<CallIceEndpoint> = emptyList()) = execute {
+    fun start(
+        offer: String?, sites: List<CallIceEndpoint> = emptyList(), whiteboard: Boolean = false,
+    ) = execute {
         if (!initialized) {
             PeerConnectionFactory.initialize(
                 PeerConnectionFactory.InitializationOptions.builder(app)
@@ -133,6 +139,12 @@ internal class CallMedia(
             checkNotNull(create(emptyList()))
         }
         connection = peer
+        if (whiteboard) {
+            boardChannel = CallBoardChannel.open(peer, offer == null, worker, main) {
+                if (!closed.get() && offersBoard) onBoard(it)
+            }
+            offersBoard = boardChannel != null
+        }
         val source = owner.createAudioSource(MediaConstraints())
         micSource = source
         val track = owner.createAudioTrack("microphone", source)
@@ -215,7 +227,18 @@ internal class CallMedia(
         }), SessionDescription(type, sdp))
     }
 
-    fun answer(sdp: String) = execute {
+    fun boardAction(action: CallBoard.() -> Unit) = execute {
+        boardChannel?.change(action)
+    }
+
+    private fun releaseBoard() {
+        offersBoard = false
+        boardChannel?.close()
+        boardChannel = null
+    }
+
+    fun answer(sdp: String, whiteboard: Boolean = false) = execute {
+        if (!whiteboard) releaseBoard()
         setRemote(checkNotNull(connection), SessionDescription.Type.ANSWER, sdp)
     }
 
@@ -306,6 +329,7 @@ internal class CallMedia(
             runCatching { capturer?.stopCapture() }
             runCatching { cameraTrack?.removeSink(outgoing) }
             runCatching { remote?.removeSink(incoming) }
+            releaseBoard()
             runCatching { connection?.dispose() }
             runCatching { capturer?.dispose() }
             runCatching { helper?.dispose() }

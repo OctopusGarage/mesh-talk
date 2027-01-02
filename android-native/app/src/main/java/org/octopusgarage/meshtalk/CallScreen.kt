@@ -22,7 +22,7 @@ import org.webrtc.RendererCommon
 import org.webrtc.SurfaceViewRenderer
 
 @Composable
-internal fun CallScreen(call: CallView, calls: DirectCalls) {
+internal fun CallScreen(call: CallView, calls: DirectCalls, files: AttachmentController) {
     BackHandler(onBack = calls::hangUp)
     if (call.phase == CallPhase.Permission) MediaPermission(call, calls)
     val status = when (call.phase) {
@@ -58,6 +58,7 @@ internal fun CallScreen(call: CallView, calls: DirectCalls) {
             }
         }
         if (call.phase == CallPhase.Live) {
+            BoardControls(call, calls, files)
             OutlinedButton(onClick = calls::toggleMute) {
                 Text(stringResource(if (call.muted) R.string.call_unmute else R.string.call_mute))
             }
