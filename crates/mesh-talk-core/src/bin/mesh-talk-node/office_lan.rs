@@ -213,6 +213,153 @@ pub(super) async fn attach(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use std::{fs, net::Ipv4Addr, time::Duration};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn proxy_policy_requires_a_bounded_regular_file_and_explicit_accounts() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path();
+        let path = base.join("proxy.json");
+        let router = axum::Router::new();
+        assert!(proxy_listener(base, &router).await.is_none());
+        fs::create_dir(&path).unwrap();
+        assert!(proxy_listener(base, &router).await.is_none());
+        fs::remove_dir(&path).unwrap();
+        let reserved = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = reserved.local_addr().unwrap().port();
+        let account = "ab".repeat(32);
+        let valid = json!({"port":port, "accounts":[account]}).to_string();
+        drop(reserved);
+        for invalid in [
+            json!({"port":0, "accounts":[account]}).to_string(),
+            json!({"port":port, "accounts":[]}).to_string(),
+            json!({"port":port, "accounts":[account], "allow_all":true}).to_string(),
+            format!("{valid:4097}"),
+        ] {
+            fs::write(&path, invalid).unwrap();
+            assert!(proxy_listener(base, &router).await.is_none());
+        }
+        fs::write(&path, format!("{valid:4096}")).unwrap();
+        let (listener, _) = proxy_listener(base, &router).await.unwrap();
+        assert_eq!(
+            listener.local_addr().unwrap(),
+            (Ipv4Addr::LOCALHOST, port).into()
+        );
+        assert!(proxy_listener(base, &router).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn busy_proxy_preserves_lan_then_both_addresses_share_identity_and_shutdown() {
+        use mesh_talk_core::storage::profile::ProfileStorageLease;
+        let root = tempfile::tempdir().unwrap();
+        let keystore = root.path().join("identity.keystore");
+        let base = keystore.with_extension("lan-office");
+        fs::write(&keystore, []).unwrap();
+        fs::create_dir(&base).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for dir in [root.path(), &base] {
+                fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+        }
+        let identity = DeviceIdentity::generate();
+        let (ed, x) = identity.secret_bytes();
+        let key = hex::encode(identity.public().ed25519_pub);
+        let store = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(root.path()).unwrap(),
+            &root.path().join("relay.log"),
+            "test-password",
+            identity,
+        )
+        .unwrap();
+        let account = "ab".repeat(32);
+        fs::write(
+            base.join("grants.json"),
+            json!([{"role":"account","account":account}]).to_string(),
+        )
+        .unwrap();
+        let proxy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let remote = proxy.local_addr().unwrap();
+        fs::write(
+            base.join("proxy.json"),
+            json!({"port":remote.port(), "accounts":[account]}).to_string(),
+        )
+        .unwrap();
+        for busy in [Some(proxy), None] {
+            let lan = lan_https::bind_lan(0).await.unwrap();
+            let port = lan.local_addr().unwrap().port();
+            let config =
+                json!({"host":"office.local", "port":port, "origin":"https://chat.example"});
+            fs::write(base.join("config.json"), config.to_string()).unwrap();
+            let mut background = BackgroundTasks::default();
+            drop(lan);
+            let _attached = attach(
+                &mut background,
+                &keystore,
+                store.clone(),
+                DeviceIdentity::from_secret_bytes(ed, x),
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let ca = fs::read(base.join("office.local/Mesh-Talk-Phone-CA.cer")).unwrap();
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .tls_certs_only([reqwest::Certificate::from_der(&ca).unwrap()])
+                .resolve("office.local", (Ipv4Addr::LOCALHOST, port).into())
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap();
+            let identify = |url: String| {
+                client
+                    .post(url)
+                    .header("content-type", "application/json")
+                    .body(json!({"client":"01".repeat(32)}).to_string())
+                    .send()
+            };
+            let reply = identify(format!("https://office.local:{port}/v1/identity"))
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&reply).unwrap()["publicKey"],
+                key
+            );
+            if busy.is_none() {
+                let proxy_reply = identify(format!("http://{remote}/v1/identity"))
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .bytes()
+                    .await
+                    .unwrap();
+                assert_eq!(proxy_reply, reply);
+            }
+            let (stop, task) = background.office_http.take().unwrap();
+            stop.send(true).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), task)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+                    .await
+                    .is_err()
+            );
+            if busy.is_none() {
+                assert!(tokio::net::TcpStream::connect(remote).await.is_err());
+            }
+        }
+    }
 
     #[test]
     fn only_a_private_listener_and_exact_origin_are_valid() {
