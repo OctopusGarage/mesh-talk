@@ -167,6 +167,9 @@
     <string name="file_not_sent">文件未发送。</string>
     <string name="file_group_pending">等待群组确认。请先检查群聊，避免重复发送。</string>
     <string name="file_interrupted">传输中断，保存的文件可能不完整。重试前请检查聊天或文件。</string>
+    <string name="folder_choose">选择文件夹</string>
+    <string name="folder_review">请确认包括子目录在内的 %1$d 项内容。文件夹将打包为 TAR 归档发送。</string>
+    <string name="folder_unavailable">无法完整读取文件夹。请检查权限和文件名，最多支持 512 项、16 层，打包后不超过 128 MiB。</string>
     <string name="file_choose">选择文件</string>
     <string name="file_selection_limit">一次最多选择 16 个不同的文件。</string>
     <string name="file_batch_progress">已处理 %1$d / %2$d 个文件</string>

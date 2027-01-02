@@ -167,6 +167,9 @@
     <string name="file_not_sent">El archivo no se envió.</string>
     <string name="file_group_pending">Esperando confirmación. Revisa el grupo antes de volver a enviar.</string>
     <string name="file_interrupted">Transferencia interrumpida. Revisa el chat o el archivo antes de volver a intentarlo. La copia puede estar incompleta.</string>
+    <string name="folder_choose">Elegir carpeta</string>
+    <string name="folder_review">Revisa las %1$d entradas, incluidas las subcarpetas. La carpeta se enviará como archivo TAR.</string>
+    <string name="folder_unavailable">No se pudo leer toda la carpeta. Comprueba los permisos y nombres. Se admiten hasta 512 entradas, 16 niveles y 128 MiB con el archivo TAR.</string>
     <string name="file_choose">Elegir archivos</string>
     <string name="file_selection_limit">Elige hasta 16 archivos distintos.</string>
     <string name="file_batch_progress">Se han procesado %1$d de %2$d archivos</string>

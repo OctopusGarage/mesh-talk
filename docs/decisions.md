@@ -121,7 +121,9 @@ in the phone UI. Use one bounded, disposable stream per profile and the
 same verified copy operation as Drive. Process confirmed selections one source
 at a time. A pause or uncertain result cannot replay a previous slot. Keep
 the queue local to the current session. A failed provider write must leave
-the original bytes available for another export.
+the original bytes available for another export. Folder selection copies a
+reviewed document tree into that private lease and reuses Core's directory
+attachment format. The host never gives a provider path to Core.
 [Camera output](architecture/android-client-design.md#take-a-photo-or-record-a-video)
 belongs to the Android attachment picker. Scope the temporary grant to
 one private output and require review after the originating user returns.

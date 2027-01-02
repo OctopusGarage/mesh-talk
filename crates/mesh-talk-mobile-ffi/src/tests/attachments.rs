@@ -280,3 +280,113 @@ fn file_admission_rejects_cancel_replacement_and_unknown_recipients() {
     assert!(fresh.history(own, 8).unwrap().is_empty());
     fresh.lock().unwrap();
 }
+
+#[test]
+fn folder_upload_preserves_the_desktop_archive_and_rejects_incomplete_trees() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = create(&dir, "Folder");
+    let own = phone.identity().unwrap().account_id;
+    let begin = |count| phone.begin_folder(own.clone(), "Field trip".into(), count);
+    assert!(begin(513).is_err());
+    assert!(
+        phone
+            .begin_folder(own.clone(), "../escape".into(), 1)
+            .is_err()
+    );
+    for components in [
+        vec!["..", "escape"],
+        vec!["a/b"],
+        vec!["/abs"],
+        vec!["bad\\name"],
+        vec!["."],
+        vec!["a"; 17],
+    ] {
+        let transfer = begin(1).unwrap();
+        let path = components.into_iter().map(String::from).collect();
+        assert!(transfer.folder_entry(path, false, None).is_err());
+        assert!(phone.submit_file(transfer).is_err());
+    }
+    let partial = begin(2).unwrap();
+    partial
+        .folder_entry(vec!["missing".into()], false, Some(8))
+        .unwrap();
+    partial.write_chunk(vec![1, 2, 3]).unwrap();
+    assert!(partial.finish_entry().is_err());
+    assert!(phone.submit_file(partial).is_err());
+
+    let duplicate = begin(2).unwrap();
+    duplicate
+        .folder_entry(vec!["one".into()], false, Some(0))
+        .unwrap();
+    duplicate.finish_entry().unwrap();
+    assert!(
+        duplicate
+            .folder_entry(vec!["one".into()], false, None)
+            .is_err()
+    );
+    assert!(phone.submit_file(duplicate).is_err());
+    let partial = begin(2).unwrap();
+    partial
+        .folder_entry(vec!["folder".into()], true, None)
+        .unwrap();
+    partial.finish_entry().unwrap();
+    assert!(phone.submit_file(partial).is_err());
+    assert!(phone.history(own.clone(), 8).unwrap().is_empty());
+
+    let upload = begin(4).unwrap();
+    upload
+        .folder_entry(vec!["photos".into()], true, None)
+        .unwrap();
+    upload.finish_entry().unwrap();
+    upload
+        .folder_entry(vec!["photos".into(), "notes.txt".into()], false, None)
+        .unwrap();
+    upload.write_chunk(b"field report".to_vec()).unwrap();
+    upload.finish_entry().unwrap();
+    upload
+        .folder_entry(vec!["empty.txt".into()], false, Some(0))
+        .unwrap();
+    upload.finish_entry().unwrap();
+    upload
+        .folder_entry(vec!["unused".into()], true, None)
+        .unwrap();
+    upload.finish_entry().unwrap();
+    phone.submit_file(upload).unwrap();
+    let row = phone.history(own.clone(), 2).unwrap().pop().unwrap();
+    let card = row.attachment.unwrap();
+    assert_eq!(card.mime, "application/x-mesh-talk-directory-tar");
+    assert_eq!(card.name, "Field trip.tar");
+    assert!(card.encrypted && !card.media);
+    let file = phone.export_file(own.clone(), row.id).unwrap();
+    let archive = file.read_chunk().unwrap();
+    assert!(file.read_chunk().unwrap().is_empty());
+    assert_eq!(archive.len() as u64, card.size);
+    for expected in ["photos/notes.txt", "field report", "empty.txt", "unused"] {
+        assert!(
+            archive
+                .windows(expected.len())
+                .any(|part| part == expected.as_bytes())
+        );
+    }
+    drop(file);
+    let empty = phone.begin_folder(own.clone(), "Blank".into(), 0).unwrap();
+    phone.submit_file(empty).unwrap();
+    let empty = phone
+        .history(own.clone(), 4)
+        .unwrap()
+        .into_iter()
+        .find(|row| {
+            row.attachment
+                .as_ref()
+                .is_some_and(|file| file.name == "Blank.tar")
+        })
+        .unwrap();
+    assert!(empty.attachment.unwrap().encrypted);
+    let revoked = begin(1).unwrap();
+    revoked
+        .folder_entry(vec!["partial".into()], false, None)
+        .unwrap();
+    phone.lock().unwrap();
+    assert!(revoked.write_chunk(vec![1]).is_err());
+    assert!(revoked.finish_entry().is_err());
+}

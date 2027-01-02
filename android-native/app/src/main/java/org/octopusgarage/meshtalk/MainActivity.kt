@@ -88,6 +88,10 @@ class MainActivity : ComponentActivity() {
         phone.files.receiveDocuments(it)
     }
 
+    private val chooseFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
+        phone.files.receiveFolder(it)
+    }
+
     private fun openCamera(kind: CaptureKind, output: android.net.Uri) {
         when (kind) {
             CaptureKind.Photo -> cameraPhoto.launch(output)
@@ -210,6 +214,7 @@ class MainActivity : ComponentActivity() {
                                             if (media) chooseFile.launch(arrayOf("image/*"))
                                             else chooseDocuments.launch(arrayOf("*/*"))
                                         },
+                                        folder = { chooseFolder.launch(null) },
                                         save = { name -> saveFile.launch(name) }, camera = ::openCamera)
                                 } else if (switching != null) {
                                     SwitchDevice(identity, switching, phone.switching)

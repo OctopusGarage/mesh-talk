@@ -167,6 +167,9 @@
     <string name="file_not_sent">File was not sent.</string>
     <string name="file_group_pending">Waiting for group confirmation. Check the group before sending again.</string>
     <string name="file_interrupted">Transfer interrupted. Check the chat or saved file before retrying. The saved file may be incomplete.</string>
+    <string name="folder_choose">Choose folder</string>
+    <string name="folder_review">Review all %1$d entries, including subfolders. The folder will be sent as a TAR archive.</string>
+    <string name="folder_unavailable">Couldn’t read the full folder. Choose up to 512 entries, 16 levels deep and 128 MiB including the archive. Check access and file names.</string>
     <string name="file_choose">Choose files</string>
     <string name="file_selection_limit">Choose up to 16 different files from a document provider.</string>
     <string name="file_batch_progress">Processed %1$d of %2$d files</string>

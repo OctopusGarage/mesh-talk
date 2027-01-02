@@ -1077,3 +1077,92 @@ fn group_on_a_linked_device_uses_the_owner_account_without_a_second_membership()
     desktop.lock().unwrap();
     bob.lock().unwrap();
 }
+
+#[test]
+fn an_android_folder_extracts_through_the_desktop_save_path_for_another_group_member() {
+    use mesh_talk_core::eventlog::{ConversationId, EventId};
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let (owner, phone, group) = joined_group(&a, &b);
+    let upload = owner
+        .begin_folder(group.clone(), "Project".into(), 3)
+        .unwrap();
+    upload
+        .folder_entry(vec!["docs".into()], true, None)
+        .unwrap();
+    upload.finish_entry().unwrap();
+    upload
+        .folder_entry(vec!["docs".into(), "notes.txt".into()], false, Some(7))
+        .unwrap();
+    upload.write_chunk(b"hello".to_vec()).unwrap();
+    upload.write_chunk(b"!!".to_vec()).unwrap();
+    upload.finish_entry().unwrap();
+    upload
+        .folder_entry(vec!["empty".into()], true, None)
+        .unwrap();
+    upload.finish_entry().unwrap();
+    let submitted = owner.submit_file(upload).unwrap().unwrap();
+    wait_for(|| {
+        let status = owner
+            .group_operation(group.clone(), submitted.id.clone())
+            .unwrap();
+        assert!(!matches!(
+            status.state,
+            OperationState::Rejected | OperationState::Cancelled | OperationState::Attention
+        ));
+        status.state == OperationState::Committed
+    });
+    let mut received = None;
+    wait_for(|| {
+        received = phone
+            .group_history(group.clone(), None)
+            .ok()
+            .and_then(|page| {
+                page.messages.into_iter().find(|row| {
+                    row.attachment.as_ref().is_some_and(|card| {
+                        card.encrypted
+                            && card.name == "Project.tar"
+                            && card.mime == "application/x-mesh-talk-directory-tar"
+                    })
+                })
+            });
+        received.is_some()
+    });
+    let message = received.unwrap().id;
+    if matches!(
+        phone
+            .attachment_status(group.clone(), message.clone())
+            .unwrap()
+            .consent,
+        crate::chat::attachments::FileConsent::Ask
+    ) {
+        phone
+            .decide_file(group.clone(), message.clone(), true)
+            .unwrap();
+    }
+    wait_for(|| {
+        phone
+            .attachment_status(group.clone(), message.clone())
+            .is_ok_and(|s| s.ready)
+    });
+    let channel = ConversationId::new(hex::decode(group).unwrap().try_into().unwrap());
+    let id = EventId::new(hex::decode(message).unwrap().try_into().unwrap());
+    let saved = phone
+        .access(|s, _| {
+            let page = s.node.channel_history_window(channel, id).unwrap().unwrap();
+            let row = page.messages.iter().find(|row| row.id == id).unwrap();
+            let file = row.file.as_ref().unwrap();
+            Ok(s.node
+                .save_file_into_dir(file.file_conv, output.path())
+                .unwrap())
+        })
+        .unwrap();
+    assert_eq!(
+        std::fs::read(saved.join("docs/notes.txt")).unwrap(),
+        b"hello!!"
+    );
+    assert!(saved.join("empty").is_dir());
+    owner.lock().unwrap();
+    phone.lock().unwrap();
+}

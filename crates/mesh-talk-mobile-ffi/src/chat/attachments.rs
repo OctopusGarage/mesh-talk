@@ -17,6 +17,8 @@ use std::{
     },
 };
 
+mod folders;
+
 const STAGE: &str = "mobile-transfer";
 const CHUNK: usize = 256 * 1024;
 const MAX_PROTECTED_IMAGE: u64 = 16 * 1024 * 1024;
@@ -121,10 +123,11 @@ struct Upload {
     protection: Option<MessageProtection>,
     written: u64,
     sticker: bool,
+    folder: Option<folders::Folder>,
 }
 
 struct Stream {
-    file: File,
+    file: Option<File>,
     upload: Option<Upload>,
     _dir: tempfile::TempDir,
 }
@@ -182,11 +185,24 @@ impl MobileTransfer {
         } else {
             MAX_BYTES
         };
-        if bytes.is_empty() || bytes.len() > CHUNK || upload.written + bytes.len() as u64 > limit {
+        let next = upload.written.saturating_add(bytes.len() as u64);
+        if bytes.is_empty()
+            || bytes.len() > CHUNK
+            || next > limit
+            || upload
+                .folder
+                .as_ref()
+                .is_some_and(|folder| !folder.writable(next))
+        {
             self.cancel();
             return Err(MobileError::InvalidInput);
         }
-        if let Err(error) = stream.file.write_all(&bytes) {
+        if let Err(error) = stream
+            .file
+            .as_mut()
+            .ok_or(MobileError::InvalidInput)?
+            .write_all(&bytes)
+        {
             // A short write must never leave a submittable prefix.
             self.cancel();
             return Err(unavailable(error));
@@ -203,10 +219,15 @@ impl MobileTransfer {
             return Err(MobileError::InvalidInput);
         }
         let mut bytes = vec![0; CHUNK];
-        let count = stream.file.read(&mut bytes).map_err(|error| {
-            self.cancel();
-            unavailable(error)
-        })?;
+        let count = stream
+            .file
+            .as_mut()
+            .ok_or(MobileError::InvalidInput)?
+            .read(&mut bytes)
+            .map_err(|error| {
+                self.cancel();
+                unavailable(error)
+            })?;
         self.active()?;
         bytes.truncate(count);
         Ok(bytes)
@@ -269,7 +290,7 @@ impl State {
     fn stream(
         &mut self,
         dir: tempfile::TempDir,
-        file: File,
+        file: Option<File>,
         upload: Option<Upload>,
     ) -> Arc<MobileTransfer> {
         let active = Arc::new(MobileTransfer {
@@ -312,8 +333,9 @@ impl MobileSession {
             let file = File::create_new(&path).map_err(unavailable)?;
             Ok(s.stream(
                 dir,
-                file,
+                Some(file),
                 Some(Upload {
+                    folder: None,
                     target: destination,
                     path,
                     sticker,
@@ -443,7 +465,11 @@ impl MobileSession {
                 .take()
                 .ok_or(MobileError::Locked)?;
             let upload = stream.upload.ok_or(MobileError::InvalidInput)?;
-            if upload.written == 0 {
+            if upload
+                .folder
+                .as_ref()
+                .map_or(upload.written == 0, |folder| !folder.complete())
+            {
                 return Err(MobileError::InvalidInput);
             }
             drop(stream.file);
@@ -520,7 +546,7 @@ impl MobileSession {
             if s.selected_file(&source, &message_id)?.file_conv != info.file_conv {
                 return Err(MobileError::Unavailable);
             }
-            Ok(s.stream(dir, File::open(path).map_err(unavailable)?, None))
+            Ok(s.stream(dir, Some(File::open(path).map_err(unavailable)?), None))
         })
     }
 }

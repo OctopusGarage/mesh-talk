@@ -167,6 +167,9 @@
     <string name="file_not_sent">檔案未傳送。</string>
     <string name="file_group_pending">等緊群組確認。請先睇群組對話，避免重複傳送。</string>
     <string name="file_interrupted">傳送中斷，儲存嘅檔案可能唔完整。再試之前請檢查對話或檔案。</string>
+    <string name="folder_choose">揀資料夾</string>
+    <string name="folder_review">請確認埋子目錄喺內嘅 %1$d 個項目。資料夾會打包成 TAR 檔傳送。</string>
+    <string name="folder_unavailable">讀唔晒個資料夾。請檢查權限同檔名，最多支援 512 個項目、16 層，打包後唔可以超過 128 MiB。</string>
     <string name="file_choose">揀檔案</string>
     <string name="file_selection_limit">一次最多揀 16 個唔同嘅檔案。</string>
     <string name="file_batch_progress">已處理 %1$d / %2$d 個檔案</string>

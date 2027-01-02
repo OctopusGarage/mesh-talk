@@ -167,6 +167,9 @@
     <string name="file_not_sent">O arquivo não foi enviado.</string>
     <string name="file_group_pending">Aguardando confirmação. Confira o grupo antes de reenviar.</string>
     <string name="file_interrupted">Transferência interrompida. Confira a conversa ou o arquivo antes de tentar novamente. A cópia pode estar incompleta.</string>
+    <string name="folder_choose">Escolher pasta</string>
+    <string name="folder_review">Confira os %1$d itens, incluindo as subpastas. A pasta será enviada como arquivo TAR.</string>
+    <string name="folder_unavailable">Não foi possível ler a pasta inteira. Confira as permissões e os nomes. O limite é de 512 itens, 16 níveis e 128 MiB incluindo o arquivo TAR.</string>
     <string name="file_choose">Escolher arquivos</string>
     <string name="file_selection_limit">Escolha até 16 arquivos diferentes.</string>
     <string name="file_batch_progress">%1$d de %2$d arquivos processados</string>

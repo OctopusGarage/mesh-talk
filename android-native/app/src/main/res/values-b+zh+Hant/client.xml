@@ -167,6 +167,9 @@
     <string name="file_not_sent">檔案未傳送。</string>
     <string name="file_group_pending">等待群組確認。請先檢查群聊，避免重複傳送。</string>
     <string name="file_interrupted">傳輸中斷，儲存的檔案可能不完整。重試前請檢查聊天或檔案。</string>
+    <string name="folder_choose">選擇資料夾</string>
+    <string name="folder_review">請確認包含子目錄在內的 %1$d 個項目。資料夾將封裝為 TAR 檔傳送。</string>
+    <string name="folder_unavailable">無法完整讀取資料夾。請檢查權限及檔名，最多支援 512 個項目、16 層，封裝後不得超過 128 MiB。</string>
     <string name="file_choose">選擇檔案</string>
     <string name="file_selection_limit">一次最多選擇 16 個不同的檔案。</string>
     <string name="file_batch_progress">已處理 %1$d / %2$d 個檔案</string>

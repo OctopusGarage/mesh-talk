@@ -1120,6 +1120,26 @@ an attempted slot. Cancellation, lock or retirement discards queued grants
 without retracting accepted operations. The queue has no persistent writer,
 timer or background worker. A user can check accepted files in the chat.
 
+**Choose folder** asks Android for one
+[document tree](https://developer.android.com/training/data-storage/shared/documents-files#grant-access-directory).
+Keep the grant ephemeral. List descendants and show relative names before the
+user decides. Never interpret document IDs as paths. Reject aliases, cycles,
+duplicate or unsafe names, partial listings and unfinished downloads.
+An explicitly chosen empty root is a valid folder, as on desktop.
+Limit the tree to 512 entries, 16 levels, 200 UTF-8 bytes per component and
+512 per relative path. Reserve 4 KiB of the 128 MiB budget per entry plus
+1 KiB for the trailer. Unknown lengths stay subject to the streaming cap.
+Recheck the tree immediately before copying. Preserve empty files and folders.
+A failed entry or a missing finish prevents submission of the entire tree.
+
+Stage the selected bytes inside the private transfer lease. Only validated
+name components cross the binding. Use Core's existing directory packer and
+encrypted account or group submission. On Android the packer creates its
+temporary archive beside that private tree, so normal retirement or the next
+authenticated cleanup removes both. Allow space for the tree, its archive
+and the regular encrypted staging work. The receiver can export a verified
+TAR file on Android or extract it through the existing desktop save action.
+
 The [mobile adapter](../../crates/mesh-talk-mobile-ffi/src/chat/attachments.rs)
 admits one private staging directory under the current profile lease.
 Move at most 256 KiB per call and report progress per MiB. Reject empty

@@ -55,6 +55,7 @@ internal data class AttachmentView(
     val protection: Protection? = target.imageProtection,
     val sticker: StickerDraft? = null,
     val batch: FileBatch? = null,
+    val folder: FolderPlan? = null,
 ) {
     val receiving get() = target.message != null
     val outgoingPhoto get() = selected && media && !receiving
@@ -65,7 +66,7 @@ internal data class AttachmentView(
         else -> MAX_ATTACHMENT_BYTES
     }
     val oversized get() = bytes?.let { it < 0 || it > limit } == true
-    val canConfirm get() = selected && !oversized && bytes != 0L && (!receiving || status?.ready == true) &&
+    val canConfirm get() = selected && !oversized && (folder != null || bytes != 0L) && (!receiving || status?.ready == true) &&
         (protection == null || outgoingPhoto) &&
         (sticker == null || canChooseSticker && validStickerLabel(sticker.label))
 
@@ -80,6 +81,7 @@ private data class FilePickerRequest(
     val target: AttachmentTarget, val media: Boolean, val uri: Uri? = null, val sharingAs: String? = null,
     val camera: CameraOutput? = null, val checkedSize: Deferred<Long?>? = null,
     val documents: List<Uri> = emptyList(), val invalidSelection: Boolean = false,
+    val tree: Boolean = false,
 )
 
 // The picker can lock the phone. Retain only a transient provider grant and
@@ -178,12 +180,13 @@ internal class AttachmentController(
         }
     }
 
-    fun pick(media: Boolean, launch: () -> Unit) {
+    fun pick(media: Boolean, tree: Boolean = false, launch: () -> Unit) {
         val page = view ?: return
         if (page.busy || pending != null || page.receiving && page.status?.ready != true) return
         if (voice.take != null || voice.stage != VoiceStage.Idle) return
         if (!media && page.target.imageProtection != null) return
-        pending = FilePickerRequest(page.target, media)
+        if (tree && (media || page.receiving || page.selected)) return
+        pending = FilePickerRequest(page.target, media, tree = tree)
         try {
             launch()
         } catch (_: RuntimeException) {
@@ -243,9 +246,16 @@ internal class AttachmentController(
         resumePicker()
     }
 
+    fun receiveFolder(uri: Uri?) {
+        val request = pending ?: return
+        if (!request.tree || request.uri != null) return
+        pending = uri?.let { request.copy(uri = it) }
+        resumePicker()
+    }
+
     fun receiveDocuments(input: List<Uri>) {
         val request = pending ?: return
-        if (request.media || request.camera != null || request.target.message != null ||
+        if (request.tree || request.media || request.camera != null || request.target.message != null ||
             request.target.imageProtection != null || request.uri != null || request.invalidSelection) return
         pending = when {
             input.isEmpty() -> null
@@ -259,7 +269,7 @@ internal class AttachmentController(
 
     fun receive(uri: Uri?) {
         val request = pending ?: return
-        if (request.camera != null) return
+        if (request.tree || request.camera != null) return
         pending = if (uri?.scheme == ContentResolver.SCHEME_CONTENT) request.copy(uri = uri) else null
         resumePicker()
     }
@@ -308,6 +318,9 @@ internal class AttachmentController(
                     val size = request.checkedSize?.await()
                     if (size == null) waiting.copy(selected = false, error = R.string.camera_invalid)
                     else waiting.copy(name = request.camera.kind.filename, bytes = size)
+                } else if (request.tree) {
+                    val plan = withContext(Dispatchers.IO) { app.contentResolver.inspectTree(uri) }
+                    waiting.copy(folder = plan, name = plan.root.name, bytes = plan.bytes)
                 } else if (request.documents.isNotEmpty()) {
                     val entries = withContext(Dispatchers.IO) {
                         request.documents.map { ensureActive(); describe(it) }
@@ -326,7 +339,8 @@ internal class AttachmentController(
                 if (view === waiting) documents = emptyList()
                 if (view === waiting) view = if (request.sharingAs != null) {
                     waiting.copy(busy = false, selected = false, result = R.string.share_unavailable)
-                } else waiting.copy(busy = false, selected = false, error = R.string.file_provider_error)
+                } else waiting.copy(busy = false, selected = false,
+                    error = if (request.tree) R.string.folder_unavailable else R.string.file_provider_error)
             }
         }
     }
@@ -444,6 +458,9 @@ internal class AttachmentController(
         return useTransfer({
             if (page.receiving) {
                 owner.exportFile(page.target.conversation, checkNotNull(page.target.message))
+            } else if (page.folder != null) {
+                check(!page.media && page.protection == null && take == null)
+                owner.beginFolder(page.target.conversation, page.folder.root.name, page.folder.entries.size.toUInt())
             } else if (page.protection != null) {
                 check(page.outgoingPhoto)
                 owner.beginProtectedImage(page.target.conversation, checkNotNull(page.name), page.protection)
@@ -461,6 +478,10 @@ internal class AttachmentController(
                         position = end
                     }
                     position.toLong()
+                } else if (page.folder != null) {
+                    app.contentResolver.copyFolder(checkNotNull(uri), page.folder, handle) { bytes ->
+                        withContext(Dispatchers.Main) { if (view?.target === page.target) copied = bytes }
+                    }
                 } else {
                     if (page.sharingAs != null) check(hasReadGrant(app, checkNotNull(uri)))
                     copyDocument(app.contentResolver, checkNotNull(uri), handle, page.receiving) { bytes ->
@@ -550,7 +571,7 @@ internal class AttachmentController(
     }
 }
 
-private suspend fun copyDocument(
+internal suspend fun copyDocument(
     resolver: ContentResolver, uri: Uri, handle: MobileTransfer, exporting: Boolean,
     progress: suspend (Long) -> Unit,
 ): Long {

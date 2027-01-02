@@ -70,8 +70,17 @@ pub fn pack(root: &Path) -> Result<tempfile::NamedTempFile, NodeError> {
     {
         return Err(invalid("select a directory"));
     }
-    let archive = tempfile::NamedTempFile::new()
-        .map_err(|e| NodeError::File(format!("create directory archive: {e}")))?;
+    // The Android host supplies an isolated copy under its profile lease.
+    // Keep the archive beside that copy so interrupted work is reclaimed on
+    // authenticated reopen, without relying on a system scratch directory.
+    #[cfg(target_os = "android")]
+    let archive = tempfile::NamedTempFile::new_in(
+        root.parent()
+            .ok_or_else(|| invalid("missing staging owner"))?,
+    );
+    #[cfg(not(target_os = "android"))]
+    let archive = tempfile::NamedTempFile::new();
+    let archive = archive.map_err(|e| NodeError::File(format!("create directory archive: {e}")))?;
     let output = archive
         .reopen()
         .map_err(|e| NodeError::File(format!("open directory archive: {e}")))?;

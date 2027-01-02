@@ -6,6 +6,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -22,6 +24,7 @@ internal fun AttachmentScreen(
     files: AttachmentController,
     forwarding: ForwardController,
     choose: (Boolean) -> Unit,
+    folder: () -> Unit,
     save: (String) -> Unit,
     camera: (CaptureKind, android.net.Uri) -> Unit,
 ) {
@@ -49,7 +52,7 @@ internal fun AttachmentScreen(
                 OutlinedButton(onClick = files::close) { Text(stringResource(R.string.cancel)) }
             }
             else -> {
-                if (page.oversized || page.bytes == 0L) {
+                if (page.oversized || (page.folder == null && page.bytes == 0L)) {
                     Text(stringResource(when {
                         page.sticker != null -> R.string.sticker_limit
                         page.protection != null -> R.string.image_limit
@@ -58,6 +61,15 @@ internal fun AttachmentScreen(
                         color = MaterialTheme.colorScheme.error)
                 }
                 if (page.selected) {
+                    page.folder?.let { plan ->
+                        Text(stringResource(R.string.folder_review, plan.entries.size))
+                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
+                            items(plan.entries) { part ->
+                                Text(part.names.joinToString("/") + if (part.document.directory) "/" else "",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
                     if (page.media) Text(stringResource(R.string.file_metadata))
                     if (page.outgoingPhoto && page.sticker == null) PhotoProtection(page, files)
                     if (page.canChooseSticker) {
@@ -91,6 +103,9 @@ internal fun AttachmentScreen(
                             Text(stringResource(R.string.file_picker))
                             Button(onClick = { files.pick(false) { choose(false) } }) {
                                 Text(stringResource(R.string.file_choose))
+                            }
+                            OutlinedButton(onClick = { files.pick(media = false, tree = true, launch = folder) }) {
+                                Text(stringResource(R.string.folder_choose))
                             }
                         }
                         OutlinedButton(onClick = { files.pick(true) { choose(true) } }) {

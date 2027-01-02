@@ -167,6 +167,9 @@
     <string name="file_not_sent">ファイルを送信できませんでした。</string>
     <string name="file_group_pending">グループの確認待ちです。再送前にグループを確認してください。</string>
     <string name="file_interrupted">転送が中断されました。保存が不完全な場合があります。再試行の前にチャットか保存先を確認してください。</string>
+    <string name="folder_choose">フォルダを選択</string>
+    <string name="folder_review">サブフォルダを含む %1$d 件を確認してください。TAR アーカイブとして送信します。</string>
+    <string name="folder_unavailable">フォルダ全体を読み込めません。権限とファイル名を確認してください。上限は 512 件、16 階層、アーカイブ込みで 128 MiB です。</string>
     <string name="file_choose">ファイルを選択</string>
     <string name="file_selection_limit">異なるファイルを一度に 16 件まで選択できます。</string>
     <string name="file_batch_progress">%2$d 件中 %1$d 件を処理済み</string>

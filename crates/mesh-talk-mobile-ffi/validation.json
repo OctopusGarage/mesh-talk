@@ -101,6 +101,10 @@
             "reference": "docs/architecture/android-client-design.md#send-and-save-attachments"
           },
           {
+            "name": "Reject unsafe, oversized or incomplete provider trees. Pack only a completed private staging tree through the existing directory attachment format and verify desktop extraction.",
+            "reference": "docs/architecture/android-client-design.md#send-and-save-attachments"
+          },
+          {
             "name": "Bind protected photo uploads to the selected policy, enforce the 16 MiB bound during staging and reject unsupported media without downgrading it.",
             "reference": "docs/architecture/android-client-design.md#send-and-save-attachments"
           },

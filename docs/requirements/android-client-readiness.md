@@ -495,6 +495,18 @@ review, pause during a copy and continue from the next slot. Confirm each local
 admission appears once, compare exported bytes and ensure cancellation leaves
 later sources unopened. Check the picker return after a profile switch.
 
+Run `FolderPlanTest`, `FolderDeviceTest`,
+`folder_upload_preserves_the_desktop_archive_and_rejects_incomplete_trees`
+and `an_android_folder_extracts_through_the_desktop_save_path_for_another_group_member`.
+Choose a tree with nested files, an empty directory and a zero-byte entry.
+Repeat with a completely empty root. Reject a loading listing or a partial
+document even when its provider reports a length of zero.
+Check the relative paths at review and after desktop extraction. Change or
+remove a source between those steps. Exercise a missing grant, cancellation
+during staging and insufficient space. Reject cyclic, oversized or incomplete
+listings before copying. Verify there is no partial folder message or unsafe
+filesystem write. Measure transient storage and cleanup after process death.
+
 1. Send a photo and a document to a desktop, an active group and Message
    Yourself. Verify the destination after picker lock. Cancel and retry,
    then switch users during selection. No stale grant may send or save.
