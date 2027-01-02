@@ -35,14 +35,30 @@ class StickerTest {
 
     @Test fun neverCombineStickersWithProtectionOrBypassTheByteLimit() {
         val target = AttachmentTarget("a", "d", "peer", "Alice")
-        val chosen = AttachmentView(target, selected = true, media = true, stickerLabel = "", bytes = MAX_STICKER_BYTES)
+        val chosen = AttachmentView(target, selected = true, media = true, sticker = StickerDraft(), bytes = MAX_STICKER_BYTES)
         assertTrue(chosen.canConfirm)
         assertFalse(chosen.copy(bytes = MAX_STICKER_BYTES + 1).canConfirm)
         assertFalse(chosen.copy(media = false).canConfirm)
         assertFalse(chosen.copy(target = target.copy(message = "m")).canConfirm)
         assertFalse(chosen.copy(protection = Protection.AUTHENTICATE).canConfirm)
         assertFalse(chosen.copy(target = target.copy(imageProtection = Protection.AUTHENTICATE)).canConfirm)
-        assertFalse(chosen.copy(stickerLabel = "bad\n").canConfirm)
-        assertTrue(chosen.copy(stickerLabel = null, bytes = MAX_STICKER_BYTES + 1).canConfirm)
+        assertFalse(chosen.copy(sticker = StickerDraft("bad\n")).canConfirm)
+        assertTrue(chosen.copy(sticker = null, bytes = MAX_STICKER_BYTES + 1).canConfirm)
+    }
+
+    @Test fun rapidEditsBelongToOneStickerSelection() {
+        val target = AttachmentTarget("a", "d", "peer", "Alice")
+        val draft = StickerDraft()
+        val chosen = AttachmentView(target, selected = true, media = true, sticker = draft)
+        // Multiple callbacks can arrive from the same field before recomposition.
+        val updated = chosen.editSticker(draft, "Or").editSticker(draft, "OrchidSun")
+        assertEquals("OrchidSun", updated.sticker?.label)
+        val shortened = updated.editSticker(draft, "Orchid")
+        assertEquals("Orchid", shortened.sticker?.label)
+        assertSame(shortened, shortened.editSticker(draft, "x".repeat(81)))
+        for (retired in listOf(
+            shortened.copy(busy = true), shortened.copy(result = 1), shortened.copy(sticker = null),
+            shortened.copy(sticker = StickerDraft()), shortened.copy(protection = Protection.AUTHENTICATE),
+        )) assertSame(retired, retired.editSticker(draft, "late"))
     }
 }

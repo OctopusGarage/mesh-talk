@@ -455,6 +455,8 @@ temporary files disappear and that file selection still works.
 
 For stickers, run `StickerTest`, `sticker_cards_use_compatible_labels_and_only_verified_media`
 and `sticker_media_crosses_a_live_private_route_without_an_installed_pack`.
+Type and delete a label rapidly, then toggle sticker mode off and on.
+Verify the first edit keeps every character and the new field starts empty.
 Send a labelled photo from the phone, then v1 and v2 media from desktop
 without installing the pack. Read the first ready transfer immediately,
 before a durable copy is guaranteed. Check the fallback before download, the

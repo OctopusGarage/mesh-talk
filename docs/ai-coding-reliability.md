@@ -3009,6 +3009,14 @@ and that full slots cannot schedule a busy loop. Exercise
 
 ## R06: Exact authority and stale completions
 
+For a controlled text field, scope edits to one opening of the editor.
+Several input callbacks may share the same rendered value before the next
+frame. Apply them to the current draft while that editor owns it. Reject
+callbacks after submission, dismissal or reopening, including a second
+selection of the same attachment. Exercise a burst of edits and a late
+callback from the previous editor, as in `rapidEditsBelongToOneStickerSelection`
+and the [Android attachment checks](requirements/android-client-readiness.md#attachment-transfer).
+
 When an indexed fallback validates the source on its own connection, avoid a
 separate preflight read for that same answer. Keep the check on local returns,
 including rejected proofs. Test guard counts and executed source statements

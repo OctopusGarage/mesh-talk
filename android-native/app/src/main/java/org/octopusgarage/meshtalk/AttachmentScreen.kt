@@ -50,7 +50,7 @@ internal fun AttachmentScreen(
             else -> {
                 if (page.oversized || page.bytes == 0L) {
                     Text(stringResource(when {
-                        page.stickerLabel != null -> R.string.sticker_limit
+                        page.sticker != null -> R.string.sticker_limit
                         page.protection != null -> R.string.image_limit
                         else -> R.string.file_limit
                     }),
@@ -58,17 +58,17 @@ internal fun AttachmentScreen(
                 }
                 if (page.selected) {
                     if (page.media) Text(stringResource(R.string.file_metadata))
-                    if (page.outgoingPhoto && page.stickerLabel == null) PhotoProtection(page, files)
+                    if (page.outgoingPhoto && page.sticker == null) PhotoProtection(page, files)
                     if (page.canChooseSticker) {
-                        val label = page.stickerLabel
-                        ChoiceRow(stringResource(R.string.send_sticker), label != null, true) {
-                            files.sticker(page, if (it) "" else null)
+                        val draft = page.sticker
+                        ChoiceRow(stringResource(R.string.send_sticker), draft != null, true) {
+                            files.sticker(page, it)
                         }
-                        if (label != null) {
+                        if (draft != null) {
                             OutlinedTextField(
-                                value = label, onValueChange = { files.sticker(page, it) },
+                                value = draft.label, onValueChange = { files.editSticker(draft, it) },
                                 label = { Text(stringResource(R.string.sticker_label)) },
-                                singleLine = true, isError = !validStickerLabel(label),
+                                singleLine = true, isError = !validStickerLabel(draft.label),
                                 supportingText = { Text(stringResource(R.string.sticker_label_limit)) },
                             )
                             if (!page.oversized) Text(stringResource(R.string.sticker_limit))

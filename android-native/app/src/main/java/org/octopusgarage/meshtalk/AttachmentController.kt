@@ -35,6 +35,10 @@ internal data class AttachmentTarget(
     fun matches(identity: PhoneIdentity) = identity.accountId == account && identity.deviceId == device
 }
 
+// An editor survives consecutive IME callbacks within a frame. Deselecting
+// the sticker retires it, even if the user selects the same photo again.
+internal data class StickerDraft(val label: String = "", val editor: Any = Any())
+
 internal data class AttachmentView(
     val target: AttachmentTarget,
     val status: AttachmentStatus? = null,
@@ -49,20 +53,26 @@ internal data class AttachmentView(
     val voiceText: String? = null,
     val sharingAs: String? = null,
     val protection: Protection? = target.imageProtection,
-    val stickerLabel: String? = null,
+    val sticker: StickerDraft? = null,
 ) {
     val receiving get() = target.message != null
     val outgoingPhoto get() = selected && media && !receiving
     val canChooseSticker get() = outgoingPhoto && protection == null && target.imageProtection == null
     private val limit get() = when {
-        stickerLabel != null -> MAX_STICKER_BYTES
+        sticker != null -> MAX_STICKER_BYTES
         protection != null -> MAX_PROTECTED_BYTES
         else -> MAX_ATTACHMENT_BYTES
     }
     val oversized get() = bytes?.let { it < 0 || it > limit } == true
     val canConfirm get() = selected && !oversized && bytes != 0L && (!receiving || status?.ready == true) &&
         (protection == null || outgoingPhoto) &&
-        (stickerLabel == null || canChooseSticker && validStickerLabel(stickerLabel))
+        (sticker == null || canChooseSticker && validStickerLabel(sticker.label))
+
+    fun editSticker(source: StickerDraft, label: String): AttachmentView {
+        if (sticker == null || source.editor !== sticker.editor || !canChooseSticker ||
+            busy || result != null || label.length > 80) return this
+        return copy(sticker = sticker.copy(label = label))
+    }
 }
 
 private data class FilePickerRequest(
@@ -130,15 +140,19 @@ internal class AttachmentController(
     }
 
     fun protect(page: AttachmentView, mode: Protection?) {
-        if (view === page && page.outgoingPhoto && !page.busy && page.result == null && page.stickerLabel == null) {
+        if (view === page && page.outgoingPhoto && !page.busy && page.result == null && page.sticker == null) {
             view = page.copy(protection = mode)
         }
     }
 
-    fun sticker(page: AttachmentView, label: String?) {
-        if (view === page && page.canChooseSticker && !page.busy && page.result == null && (label == null || label.length <= 80)) {
-            view = page.copy(stickerLabel = label)
+    fun sticker(page: AttachmentView, enabled: Boolean) {
+        if (view === page && page.canChooseSticker && !page.busy && page.result == null) {
+            view = page.copy(sticker = if (enabled) StickerDraft() else null)
         }
+    }
+
+    fun editSticker(source: StickerDraft, label: String) {
+        view = view?.editSticker(source, label)
     }
 
     // One visible row at a time. Don't enqueue all visible images on the
@@ -361,7 +375,7 @@ internal class AttachmentController(
         }
         val caption = voice.caption
         val audio = take?.let { withContext(Dispatchers.Default) { it.withCaption(caption) } }
-        val sticker = page.stickerLabel?.let { label ->
+        val sticker = page.sticker?.label?.let { label ->
             try {
                 withContext(Dispatchers.IO) {
                     val source = checkNotNull(uri)
