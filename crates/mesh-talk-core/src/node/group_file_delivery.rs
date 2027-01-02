@@ -98,6 +98,37 @@ pub struct GroupAttachmentReceipts {
     pub next: Option<[u8; 32]>,
 }
 
+impl GroupAttachmentReceipts {
+    fn needs_direct_query(
+        &self,
+        key: [u8; 32],
+        after: Option<[u8; 32]>,
+        post_office: bool,
+    ) -> bool {
+        !post_office
+            && after.is_none_or(|start| key > start)
+            && self.next.is_none_or(|end| key <= end)
+            && !self
+                .entries
+                .iter()
+                .any(|entry| entry.completed && entry.device_key == key)
+    }
+}
+
+#[test]
+fn group_receipt_queries_skip_offices_and_respect_the_open_lower_cursor() {
+    let page = GroupAttachmentReceipts {
+        next: Some([3; 32]),
+        ..Default::default()
+    };
+    let after = Some([1; 32]);
+    assert!(!page.needs_direct_query([1; 32], after, false));
+    assert!(page.needs_direct_query([2; 32], after, false));
+    assert!(!page.needs_direct_query([2; 32], after, true));
+    assert!(page.needs_direct_query([3; 32], after, false));
+    assert!(!page.needs_direct_query([4; 32], after, false));
+}
+
 pub struct GroupAttachmentReceipt {
     device_key: [u8; 32],
     control_id: Option<EventId>,
@@ -266,13 +297,7 @@ impl Node {
             .map(|manifest| manifest.chunk_count());
         let mut routes = self.roster.lock().expect("roster lock").peers();
         routes.retain(|peer| {
-            !peer.post_office
-                && after.is_none_or(|key| peer.public.ed25519_pub > key)
-                && local.next.is_none_or(|key| peer.public.ed25519_pub <= key)
-                && !local
-                    .entries
-                    .iter()
-                    .any(|entry| entry.completed && entry.device_key == peer.public.ed25519_pub)
+            local.needs_direct_query(peer.public.ed25519_pub, after, peer.post_office)
         });
         {
             let channels = self.channels.lock().expect("channels lock");

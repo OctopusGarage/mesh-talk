@@ -196,7 +196,7 @@ async function runMac(linux, output, host) {
     "--test-threads", String(profile.testThreads), "--no-tests", "fail", "--no-fail-fast", "--retries", "0",
     "--message-format", "libtest-json-plus", "--message-format-version", "0.1"], {
     env: { ...process.env, NEXTEST_EXPERIMENTAL_LIBTEST_JSON: "1" },
-    receipt: join(output, "execution"), liveStdout: true,
+    receipt: join(output, "execution"), phase: "execution", liveStdout: true,
   });
   verifyExecution(events, rows);
 }

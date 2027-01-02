@@ -507,6 +507,10 @@ impl Default for SessionPool {
 }
 
 impl SessionPool {
+    fn is_reserved(&self, permit: &OwnedSemaphorePermit) -> bool {
+        Arc::ptr_eq(permit.semaphore(), &self.send) || Arc::ptr_eq(permit.semaphore(), &self.mail)
+    }
+
     // Called only after global admission. Never wait on another peer while
     // holding a slot. Drop the ledger guard before touching the idle pool.
     pub(super) fn peer_socket(
@@ -1953,10 +1957,11 @@ impl Node {
         // Keep at most one idle channel per exact identity/route. Do not keep
         // the final outbound slot idle while other work is awaiting capacity.
         // A reserved connection must never become an ordinary warm lease.
-        if channel.reception_capacity().iter().any(|p| {
-            Arc::ptr_eq(p.semaphore(), &self.sessions.send)
-                || Arc::ptr_eq(p.semaphore(), &self.sessions.mail)
-        }) || self.sessions.common.available_permits() == 0
+        if channel
+            .reception_capacity()
+            .iter()
+            .any(|p| self.sessions.is_reserved(p))
+            || self.sessions.common.available_permits() == 0
             || self.sessions.outbound.available_permits() == 0
             || self.sessions.total.available_permits() == 0
         {
@@ -2176,6 +2181,14 @@ mod tests {
             pool.live_outbound().await.unwrap(),
             pool.mail_outbound().await.unwrap(),
         ];
+        assert!(
+            held.iter()
+                .flatten()
+                .all(|permit| !pool.is_reserved(permit))
+        );
+        for permits in &direct {
+            assert_eq!(permits.iter().filter(|p| pool.is_reserved(p)).count(), 1);
+        }
         let relay = pool.phone_outbound().await.unwrap();
         let mail = pool.mail_outbound().await.unwrap();
         assert_eq!(start, tokio::time::Instant::now());

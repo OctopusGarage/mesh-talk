@@ -209,3 +209,14 @@ impl Node {
         })
     }
 }
+
+#[test]
+fn direct_file_acknowledgement_preserves_both_wire_forms() {
+    assert_eq!(finish(None), b"complete");
+    let mut hash = Context::new(&SHA256);
+    hash.update(b"payload");
+    assert_eq!(
+        finish(Some(hash)),
+        ring::digest::digest(&SHA256, b"payload").as_ref()
+    );
+}

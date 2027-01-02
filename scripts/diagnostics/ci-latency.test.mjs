@@ -20,7 +20,7 @@ test("archive consumers override the checkout stable channel with the producer c
   for (const [file, name, output] of [
     ["linux-workspace-consumer.yml", "Execute the exact archive cohort", "inputs.rust_version"],
     ["ci.yml", "Execute validated macOS partition", "needs.macos-remaining-build.outputs.rustVersion"],
-    ["windows-workspace.yml", "Run validated serial shard and export partial coverage", "needs.build.outputs.rust"],
+    ["windows-workspace.yml", "Run validated serial shard and export partial coverage", "inputs.rust"],
   ]) {
     const execution = step(read(file), name);
     assert.ok(execution.split("\n").includes("          RUSTUP_TOOLCHAIN: ${{ " + output + " }}"), file);
@@ -46,7 +46,7 @@ test("nextest security minimum and every CI installer follow the version owner",
     config.match(/^nextest-version = "([^"]+)"$/mu)?.[1],
     versions.nextest,
   );
-  for (const file of ["ci.yml", "windows-workspace.yml", "sanitizers.yml", "mutants.yml"]) {
+  for (const file of ["ci.yml", "windows-build.yml", "windows-workspace.yml", "sanitizers.yml", "mutants.yml"]) {
     const source = read(file);
     const pins = [...source.matchAll(/cargo-nextest@([0-9.]+)/gu)].map(
       (match) => match[1],
@@ -71,7 +71,8 @@ test("nextest security minimum and every CI installer follow the version owner",
 test("documentation scope retains every required matrix identity and guards expensive steps", () => {
   const required = {
     "ci.yml": ["checks", "checks-linux", "checks-macos"],
-    "windows-workspace.yml": ["build", "tests"],
+    "windows-build.yml": ["build"],
+    "windows-workspace.yml": ["tests"],
     "check-health.yml": ["platform", "source"],
     "e2e-backend.yml": ["backend-platform"],
     "hidden-contacts-native.yml": ["native"],
@@ -96,7 +97,7 @@ test("documentation scope retains every required matrix identity and guards expe
         if (file === "windows-workspace.yml" && id === "tests" && work.startsWith("name: Accept verified Windows execution")) {
           for (const setup of steps.slice(0, 2)) assert.ok(setup.includes("if: ${{ inputs.verified_source == '' }}"));
           assert.ok(work.includes("if: ${{ inputs.verified_source != '' }}"));
-          assert.ok(work.includes("VERIFIED: ${{ needs.build.outputs.verified }}"));
+          assert.ok(work.includes("VERIFIED: ${{ inputs.verified }}"));
           assert.doesNotMatch(work, /continue-on-error/u);
           continue;
         }
@@ -394,7 +395,7 @@ test("populated relay hour runs outside PR feedback and requires measured eviden
 test("real compiler contracts do not compete for the native job's Cargo cache", () => {
   for (const [workflow, name, expected] of [
     ["ci.yml", "Verify coverage accumulation with the actual tool", ["backend-coverage", "native-host-coverage", "rust-profile"]],
-    ["windows-workspace.yml", "Validate archive and coverage contracts", ["windows-native-deps", "windows-coverage-cli"]],
+    ["windows-build.yml", "Validate archive and coverage contracts", ["windows-native-deps", "windows-coverage-cli"]],
   ]) {
     const caller = step(read(workflow), name);
     assert.ok(caller, `${workflow}: compiler contract step is missing`);
@@ -409,7 +410,7 @@ test("platform-exclusive probes stay in their native producer rather than univer
   const ci = contracts.find(contract => contract.id === "ci-verification");
   assert.ok(ci, "the CI decision owner must exist");
   assert.ok(!ci.node.includes("scripts/ci/windows-native-deps.test.mjs"));
-  assert.match(step(read("windows-workspace.yml"), "Validate archive and coverage contracts"), /scripts\/ci\/windows-native-deps\.test\.mjs/u);
+  assert.match(step(read("windows-build.yml"), "Validate archive and coverage contracts"), /scripts\/ci\/windows-native-deps\.test\.mjs/u);
 });
 
 test("heavy hosted Linux builds reclaim only unused image SDKs before cache expansion", () => {
@@ -449,7 +450,7 @@ test("heavy hosted Linux builds reclaim only unused image SDKs before cache expa
 });
 
 test("verification Rust caches restore on PRs and publish reusable main caches", () => {
-  for (const file of ["ci.yml", "windows-workspace.yml", "e2e-backend.yml", "hidden-contacts-native.yml", "sanitizers.yml", "mutants.yml"]) {
+  for (const file of ["ci.yml", "windows-build.yml", "e2e-backend.yml", "hidden-contacts-native.yml", "sanitizers.yml", "mutants.yml"]) {
     const cache = read(file).split(/^      - /m).find(value => value.includes("uses: Swatinem/rust-cache@v2"));
     assert.ok(cache, file);
     assert.match(cache, /save-if: \$\{\{ github.ref == 'refs\/heads\/main' \}\}/, file);
@@ -559,7 +560,7 @@ function runStep(gate, env) {
 
 test("Windows receipts require approved main evidence and leave room for other workflows", () => {
   const workflow = read("windows-workspace.yml");
-  const build = workflowJob(workflow, "build");
+  const build = workflowJob(read("windows-build.yml"), "build");
   const tests = workflowJob(workflow, "tests");
   const name = "Accept verified Windows execution and main coverage publication";
   assert.ok(tests.includes("max-parallel: ${{ inputs.verified_source != '' && 4 || inputs.max_parallel }}"));
@@ -649,12 +650,12 @@ test("CI runs release workflow diagnostics only through the shared glob", () => 
 test("Windows rejects a cancelled scope before requesting native runners or starting shards", () => {
   const caller = workflowJob(read("ci.yml"), "windows");
   const workflow = read("windows-workspace.yml");
-  const build = workflowJob(workflow, "build");
+  const build = workflowJob(read("windows-build.yml"), "build");
   const tests = workflowJob(workflow, "tests");
   assert.ok(caller.includes("upstream_result: ${{ needs.frontend.result == 'success' && needs.scope.result || 'failure' }}"));
   assert.match(workflow, /upstream_result:\n        type: string\n        required: true/u);
   assert.equal(build.match(/^    if: (.+)$/mu)?.[1], "${{ !cancelled() }}");
-  assert.equal(tests.match(/^    if: (.+)$/mu)?.[1], "${{ !cancelled() && needs.build.result == 'success' }}");
+  assert.equal(tests.match(/^    if: (.+)$/mu)?.[1], "${{ !cancelled() }}");
   for (const job of [build, tests]) {
     assert.equal(job.match(/^    runs-on: (.+)$/mu)?.[1],
       "${{ inputs.upstream_result == 'success' && inputs.full != 'false' && inputs.full != 'windows-web' && inputs.verified_source == '' && 'windows-latest' || 'ubuntu-latest' }}");
@@ -667,13 +668,13 @@ test("Windows builds once then requires eight complete serial archive partitions
   assert.match(workflowJob(read("ci.yml"), "checks-linux"), /name: checks \(ubuntu-latest\)/);
   assert.match(read("ci.yml"), /uses: \.\/\.github\/workflows\/windows-workspace\.yml/);
   const windows = read("windows-workspace.yml");
-  assert.match(windows, /needs: build/);
+  assert.match(workflowJob(read("ci.yml"), "windows"), /needs: .*windows-build/u);
   assert.match(windows, /shard: \[3, 8, 5, 1, 4, 6, 2, 7\]/);
   assert.doesNotMatch(workflowJob(windows, "tests"), /uses: actions\/setup-node@/u);
   assert.match(readFileSync(new URL("../../.github/actions/ci-scope/action.yml", import.meta.url), "utf8"), /uses: actions\/setup-node@[\s\S]*node-version: '22'/u);
   assert.match(windows, /name: Windows workspace tests \(\$\{\{ matrix.shard \}\}\/8\)/);
   assert.match(windows, /ref: \$\{\{ github.sha \}\}/);
-  assert.match(windows, /toolchain: \$\{\{ needs.build.outputs.rust \}\}/);
+  assert.match(windows, /toolchain: \$\{\{ inputs.rust \}\}/);
   assert.match(windows, /RUST_TEST_THREADS: '1'/);
   assert.ok(windows.includes(`cargo-nextest@${versions.nextest},cargo-llvm-cov@${versions.llvmCov}`));
   assert.match(windows, /if-no-files-found: error/);
@@ -733,8 +734,7 @@ test("historical incident rigs are manual while required native acceptance remai
 });
 
 test("Windows producer validates native Perl before every Cargo build boundary", () => {
-  const workflow = read("windows-workspace.yml");
-  const producer = workflow.split("\n  tests:")[0];
+  const producer = read("windows-build.yml");
   const bootstrap = producer.indexOf("node scripts/ci/windows-native-deps.mjs");
   assert.ok(
     bootstrap >= 0,
@@ -754,8 +754,7 @@ test("Windows producer validates native Perl before every Cargo build boundary",
 });
 
 test("actual native Perl acceptance runs in the serial Windows producer after bootstrap", () => {
-  const workflow = read("windows-workspace.yml");
-  const producer = workflow.split("\n  tests:")[0];
+  const producer = read("windows-build.yml");
   const contract = producer.split(/^      - /m).find((step) =>
     step.startsWith("name: Validate archive and coverage contracts\n"),
   );
@@ -1080,7 +1079,7 @@ test("macOS archives bind transient binaries and shard receipts to their produci
 
 
 test("pure source gates are canonical while portable checks stay on Ubuntu", async () => {
-  for (const file of ["ci.yml", "windows-workspace.yml"]) {
+  for (const file of ["ci.yml", "windows-build.yml", "windows-workspace.yml"]) {
     assert.doesNotMatch(read(file), /node scripts\/(?:validation\/standards|check-repository-hygiene)\.mjs/u, file);
   }
   const health = read("check-health.yml");
@@ -1164,8 +1163,9 @@ test("native workspace jobs retain their own builds, doctests and platform cover
   assert.match(upload,/if: \$\{\{ steps\.scope\.outputs\.full == 'true' && \(!\(github\.event_name == 'pull_request' && github\.base_ref == 'dev' && github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'\)\) \}\}/u);
   assert.match(upload,/fail_ci_if_error: true/u);assert.doesNotMatch(upload,/frontend\/coverage|matrix\.os/u);
   const windows=read("windows-workspace.yml");
-  for(const command of ["windows-coverage.mjs produce","windows-coverage.mjs consume","fail_ci_if_error: true"]) assert.ok(windows.includes(command),command);
-  const windowsProducer=workflowJob(windows,"build");
+  for(const command of ["windows-coverage.mjs consume","fail_ci_if_error: true"]) assert.ok(windows.includes(command),command);
+  const windowsProducer=workflowJob(read("windows-build.yml"),"build");
+  assert.ok(windowsProducer.includes("windows-coverage.mjs produce"));
   for (const removed of ["cargo test --workspace --doc --locked", "cargo build --workspace --locked", "cargo clippy --workspace --all-targets -- -D warnings"]) {
     assert.doesNotMatch(windowsProducer, new RegExp(removed.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"), removed);
   }
@@ -1440,7 +1440,7 @@ test("one scoped frontend build feeds all four native workspace consumers", () =
   assert.match(producer, /path: frontend\/dist\//u);
   assert.match(producer, /if-no-files-found: error/u);
   for (const block of [...["checks", "linux-static-quality", "macos-native"].map(id => workflowJob(ci,id)),
-    workflowJob(read("windows-workspace.yml"), "build")]) {
+    workflowJob(read("windows-build.yml"), "build")]) {
     assert.doesNotMatch(block, /npm ci|npm run build|cache: npm/u);
     const guard = step(block, "Require workspace frontend artifact ID");
     const restore = step(block, "Restore workspace frontend");
@@ -1536,4 +1536,39 @@ test("scoped native jobs bind the Linux producer and the macOS collector demands
     assert.notEqual(runGate("ci.yml", label, { ...env, INLINE_RESULT: result }).status, 0);
   for (const [key, value] of [["NATIVE_RESULT", "failure"], ["PRODUCER_RESULT", "cancelled"], ["CONSUMERS_RESULT", "success"]])
     assert.notEqual(runGate("ci.yml", label, { ...env, [key]: value }).status, 0);
+});
+
+test("Windows and Linux compile independently and both artifacts gate native shards", () => {
+  const ci = read("ci.yml");
+  const producer = workflowJob(ci, "windows-build");
+  const consumer = workflowJob(ci, "windows");
+  assert.match(producer, /^    name: windows$/mu);
+  assert.match(producer, /needs: \[scope, verified-workspace, frontend\]/u);
+  assert.ok(producer.includes("uses: ./.github/workflows/windows-build.yml"));
+  assert.doesNotMatch(producer, /linux_|needs\.checks|secrets:/u);
+  assert.match(consumer, /needs: \[scope, verified-workspace, frontend, windows-build, checks\]/u);
+  assert.ok(consumer.includes("!cancelled() && needs.windows-build.result == 'success' && needs.checks.result == 'success'"));
+  const archive = read("windows-build.yml");
+  assert.match(archive, /^    name: Windows workspace build$/mu);
+  for (const key of ["verified", "rust", "archive_id", "producer_attempt"]) {
+    assert.ok(archive.includes("      " + key + ":\n        value: ${{ jobs.build.outputs." + key + " }}"));
+    assert.ok(consumer.includes("      " + key + ": ${{ needs.windows-build.outputs." + key + " }}"));
+    assert.ok(read("windows-workspace.yml").includes("inputs." + key + " }}"));
+  }
+  for (const block of [producer, consumer]) {
+    assert.ok(block.includes("needs.scope.outputs.native_profile == 'web' && 'windows-web'"));
+    assert.ok(block.includes("verified_source: ${{ needs.verified-workspace.outputs.windows_source }}"));
+    assert.ok(block.includes("upstream_result: ${{ needs.frontend.result == 'success' && needs.scope.result || 'failure' }}"));
+  }
+});
+
+test("Windows native shards reject missing producer outputs before any archive download", () => {
+  const name = "Require the Windows producer identity before installing or downloading";
+  const file = "windows-workspace.yml";
+  assert.ok(read(file).indexOf(name) < read(file).indexOf("actions/download-artifact"));
+  const env = { RUST_VERSION: "1.100.1", WINDOWS_ARCHIVE: "2345", PRODUCER_ATTEMPT: "2", GITHUB_RUN_ATTEMPT: "3" };
+  assert.equal(runGate(file, name, env).status, 0);
+  for (const changed of [{ RUST_VERSION: "" }, { WINDOWS_ARCHIVE: "" }, { WINDOWS_ARCHIVE: "22,23" }, { PRODUCER_ATTEMPT: "0" }, { PRODUCER_ATTEMPT: "4" }]) {
+    assert.notEqual(runGate(file, name, { ...env, ...changed }).status, 0);
+  }
 });

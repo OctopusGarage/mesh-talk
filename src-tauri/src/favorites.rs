@@ -478,6 +478,38 @@ mod batch_tests {
     use std::time::Duration;
     use tauri::Manager;
 
+    #[test]
+    fn favorite_batch_preserves_each_independent_preference() {
+        let mut file = FavoritesFile::default();
+        let id = "a".repeat(32);
+        for (pinned, hidden, alias) in [
+            (true, false, None),
+            (false, true, None),
+            (false, false, Some(" Alice ")),
+            (false, false, Some(" ")),
+        ] {
+            apply_records(
+                &mut file,
+                vec![FavoriteInfo {
+                    id: id.clone(),
+                    pinned,
+                    hidden,
+                    custom_alias: alias.map(str::to_owned),
+                }],
+            )
+            .unwrap();
+            if alias == Some(" ") {
+                assert!(!file.contacts.contains_key(&id));
+            } else {
+                let saved = &file.contacts[&id];
+                assert_eq!(
+                    (saved.pinned, saved.hidden, saved.custom_alias.as_deref()),
+                    (pinned, hidden, alias.map(str::trim))
+                );
+            }
+        }
+    }
+
     struct CommandFixture {
         root: tempfile::TempDir,
         profile: tempfile::TempDir,

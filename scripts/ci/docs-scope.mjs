@@ -186,7 +186,7 @@ export function macosWork(files, sameRepository) {
     /^(?:crates\/|Cargo\.(?:toml|lock)$|\.cargo\/|\.config\/nextest\.toml$|rust-toolchain(?:\.toml)?$|\.github\/(?:workflows\/ci\.yml|actions\/ci-scope\/action\.yml)$)/u.test(file) ||
     /^scripts\/(?:ci\/(?:docs-scope|pr-capacity|native-workspace|windows-coverage|macos-remaining-cli\.test)|diagnostics\/(?:native-workspace|windows-coverage|ci-latency|main-first-failure|pr-first-failure|verified-main-results)\.test)\.mjs$/u.test(file));
   const native = remaining || files.some(file =>
-    /^(?:src-tauri\/|frontend\/src\/assets\/default-icons\/|scripts\/ci\/|\.github\/workflows\/(?:windows-workspace|e2e-ui)\.yml$)/u.test(file));
+    /^(?:src-tauri\/|frontend\/src\/assets\/default-icons\/|scripts\/ci\/|\.github\/workflows\/(?:windows-build|windows-workspace|e2e-ui)\.yml$)/u.test(file));
   return { native, remaining };
 }
 

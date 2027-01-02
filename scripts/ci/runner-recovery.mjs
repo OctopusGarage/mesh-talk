@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { archiveProfile } from "./windows-coverage.mjs";
+import { archiveProfile, failedNextestCase } from "./windows-coverage.mjs";
 
 export const allocationMessage = "The job was not acquired by Runner of type hosted even after multiple attempts";
 export const disconnectMessage = "The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error.";
@@ -62,23 +62,9 @@ export function* failedNextestCases(log, failedSteps) {
   // in either boundary second, so only attribute records strictly inside.
   const windows = failedSteps.map((step) => [Date.parse(step.started_at) + 1000, Date.parse(step.completed_at)]);
   for (const match of log.matchAll(/^(\d{4}-\d{2}-\d{2}T[\d:.]+Z) (\{[^\r\n]*\})\r?$/gm)) {
-    if (Buffer.byteLength(match[2]) > 256 * 1024 || !match[2].includes('"failed"')) continue;
     const time = Date.parse(match[1]);
     if (!windows.some(([start, end]) => time >= start && time < end)) continue;
-    let record;
-    try {
-      record = JSON.parse(match[2]);
-    } catch {
-      continue;
-    }
-    if (
-      record?.type !== "test" ||
-      record.event !== "failed" ||
-      typeof record.name !== "string" ||
-      record.name.length > 512 ||
-      !/^[A-Za-z0-9_-]+::[A-Za-z0-9_-]+\$[A-Za-z0-9_]+(?:::[A-Za-z0-9_]+)*$/.test(record.name)
-    )
-      continue;
-    yield record;
+    const record = failedNextestCase(match[2]);
+    if (record) yield record;
   }
 }

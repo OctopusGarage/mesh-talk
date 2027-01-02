@@ -395,7 +395,7 @@ impl Node {
                 delivery.file_card(*id).is_some_and(|card| {
                     card.destinations
                         .iter()
-                        .any(|d| d.active && d.binding.event_id == *destination_id)
+                        .any(|d| d.retains_progress(*destination_id))
                 })
             });
         self.outgoing_file_consents
@@ -405,7 +405,7 @@ impl Node {
                 delivery.file_card(*id).is_some_and(|card| {
                     card.destinations
                         .iter()
-                        .any(|d| d.active && d.binding.event_id == *destination_id)
+                        .any(|d| d.retains_progress(*destination_id))
                 })
             });
     }

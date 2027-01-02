@@ -228,6 +228,44 @@ fn view(round: Option<&Round>, own: &str) -> RecallPolicy {
         ..Default::default()
     })
 }
+impl RecallPolicy {
+    fn allows_decision(&self, action: RecallDecision, last: Option<&Round>, own: &str) -> bool {
+        match action {
+            RecallDecision::Request => !self.enabled && !self.pending,
+            RecallDecision::Accept => self.incoming && !self.confirming,
+            RecallDecision::Decline => {
+                self.incoming || (self.confirming && last.is_some_and(|r| r.proposer != own))
+            }
+            RecallDecision::Cancel => {
+                self.pending && !self.incoming && last.is_some_and(|r| r.proposer == own)
+            }
+            RecallDecision::Stop => self.enabled,
+            RecallDecision::Enable => false,
+        }
+    }
+}
+
+#[test]
+fn accepting_a_recall_proposal_requires_a_fresh_incoming_request() {
+    let mut round = Round {
+        round: 1,
+        proposal: [1; 16],
+        proposer: "sender".into(),
+        accepted: None,
+        agreed_at: None,
+        stopped: false,
+    };
+    let accepts = |round: &Round, own: &str| {
+        round
+            .view(own)
+            .allows_decision(RecallDecision::Accept, Some(round), own)
+    };
+    assert!(accepts(&round, "recipient"));
+    assert!(!accepts(&round, "sender"));
+    round.agreed_at = Some(10);
+    assert!(!accepts(&round, "recipient"));
+}
+
 // Monotone, commutative facts. A cancellation invalidates the entire proposal.
 // A stop closes the previously established interval at its earliest signed end.
 fn apply(c: &Connection, control: &Control) -> Result<bool, LogError> {
@@ -727,21 +765,7 @@ impl Node {
             let _guard = self.recall_policy_commit.lock().expect("recall policy");
             let last = self.storage.database().read(|c| current(c, host))?;
             let state = view(last.as_ref(), &own);
-            let allowed = match action {
-                RecallDecision::Request => !state.enabled && !state.pending,
-                RecallDecision::Accept => state.incoming && !state.confirming,
-                RecallDecision::Decline => {
-                    state.incoming
-                        || (state.confirming && last.as_ref().is_some_and(|r| r.proposer != own))
-                }
-                RecallDecision::Cancel => {
-                    state.pending
-                        && !state.incoming
-                        && last.as_ref().is_some_and(|r| r.proposer == own)
-                }
-                RecallDecision::Stop => state.enabled,
-                RecallDecision::Enable => false,
-            };
+            let allowed = state.allows_decision(action, last.as_ref(), &own);
             if !allowed || state.revision.as_deref() != expected {
                 return Err(NodeError::RequestConflict);
             }

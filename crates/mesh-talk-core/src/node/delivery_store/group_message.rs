@@ -473,6 +473,31 @@ mod tests {
     }
 
     #[test]
+    fn typed_send_requires_sent_record_to_match_the_operation_group() {
+        let mut f = fixture(AccountGroupOperationKind::Text);
+        let DeliveryTransaction::GroupRequested {
+            operation,
+            transaction,
+        } = &mut f.tx
+        else {
+            unreachable!()
+        };
+        let DeliveryTransaction::Requested {
+            request,
+            transaction,
+        } = transaction.as_mut()
+        else {
+            unreachable!()
+        };
+        super::validate(operation, request, transaction).unwrap();
+        let DeliveryTransaction::ChannelOutgoing { sent, .. } = transaction.as_mut() else {
+            unreachable!()
+        };
+        sent.conversation = ConversationId::new([0xcc; 32]);
+        assert!(super::validate(operation, request, transaction).is_err());
+    }
+
+    #[test]
     fn typed_send_rejects_invalid_rotation_and_sent_clock() {
         for change_clock in [false, true] {
             let mut f = fixture(AccountGroupOperationKind::Text);

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { mutationOptions } from "./mutation-baseline.mjs";
-import { mutationShard, parseSelectedMutants, validateMutationReport, requireMutationGate } from "./mutation-evidence.mjs";
+import { mutationShard, parseSelectedMutants, survivorSummary, validateMutationReport, requireMutationGate } from "./mutation-evidence.mjs";
 
 const args = process.argv.slice(2);
 if (["--plan", "--baseline", "--worker", "--gate"].includes(args[0])) {
@@ -57,5 +57,5 @@ const report = existsSync(reportPath) ? JSON.parse(readFileSync(reportPath, "utf
 const summary = validateMutationReport(selected.length, report, exitCode);
 const text = `Mutation sample ${shard}: ${JSON.stringify(summary)}\nSurvivors are advisory; unviable mutants are not caught.\n`;
 console.log(text);
-if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
+if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text + survivorSummary(report));
 if (summary.missed > 0) console.log(`::warning::${summary.missed} surviving mutations need review; see mutants-report.`);

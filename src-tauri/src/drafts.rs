@@ -549,6 +549,30 @@ mod tests {
     }
 
     #[test]
+    fn legacy_draft_size_limit_includes_encryption_overhead() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("drafts");
+        let limit = (MAX_BYTES + 65536) as u64;
+        let resize = |length| {
+            std::fs::File::create(&path)
+                .unwrap()
+                .set_len(length)
+                .unwrap()
+        };
+        resize(limit);
+        // A malformed file at the limit reaches the decoder.
+        assert!(matches!(
+            read_legacy_drafts(&path, "pw"),
+            Err(CommandError::Io(_))
+        ));
+        resize(limit + 1);
+        assert!(matches!(
+            read_legacy_drafts(&path, "pw"),
+            Err(CommandError::Validation(_))
+        ));
+    }
+
+    #[test]
     fn legacy_drafts_require_explicit_source_seed_and_cannot_overwrite_canonical_clear_or_guess_identifiers()
      {
         use mesh_talk_core::identity::{account::Account, device::DeviceIdentity};

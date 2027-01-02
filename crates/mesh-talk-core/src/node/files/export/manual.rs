@@ -778,3 +778,51 @@ impl Node {
         Ok(())
     }
 }
+
+#[test]
+fn unlinked_export_requires_the_exact_live_object_even_for_identical_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent = dir.path().canonicalize().unwrap();
+    let destination = parent.join("saved");
+    let mut export = Manual {
+        token: uuid::Uuid::new_v4(),
+        file: ConversationId::new([1; 32]),
+        selected_path: destination.clone(),
+        destination,
+        replace: false,
+        parent_id: named_id(&parent).unwrap(),
+        stage_id: None,
+        work_id: None,
+        favorite: false,
+        complete: false,
+        folder: false,
+        size: 1,
+        status: Status::Prepared,
+        evidence: None,
+    };
+    fs::create_dir_all(export.work()).unwrap();
+    fs::write(export.staging().join("owner"), export.token.as_bytes()).unwrap();
+    export.stage_id = Some(named_id(&export.staging()).unwrap());
+    export.work_id = Some(named_id(&export.work()).unwrap());
+    let path = export.payload();
+    fs::write(&path, b"x").unwrap();
+    let original = open_object(&path).unwrap();
+    let id = named_id(&path).unwrap();
+    export.evidence = Some(Evidence {
+        object: id,
+        pin: id,
+        linked: false,
+        digest: export.digest(&path).unwrap(),
+        modified: original.metadata().unwrap().modified().unwrap(),
+    });
+    export.binding(&path, Some(&original)).unwrap();
+    let other = parent.join("other");
+    fs::write(&other, b"x").unwrap();
+    let different = open_object(&other).unwrap();
+    for handle in [None, Some(&different)] {
+        assert!(matches!(
+            export.binding(&path, handle),
+            Err(NodeError::RequestConflict)
+        ));
+    }
+}

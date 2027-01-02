@@ -289,6 +289,8 @@ fn pressure_evicts_only_the_oldest_opaque_copy_and_preserves_other_heads() {
     let p = state
         .maintenance_step_at(now, RelayMaintenanceBudget::tiny())
         .unwrap();
+    // Pending job, expiry candidate, pressure candidate and selected mailbox.
+    assert_eq!(p.examined, 4);
     assert_eq!(p.reclaim.unwrap().deleted_vertices, 1);
     assert!(!state.next_work_at(now).unwrap().has_work());
     assert_physical(&profile);

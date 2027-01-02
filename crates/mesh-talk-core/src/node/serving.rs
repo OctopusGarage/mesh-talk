@@ -18,6 +18,20 @@ mod mailbox_watch;
 mod progressive;
 pub(super) use progressive::THUMBNAIL;
 
+fn remember_drain_cursor(
+    cursors: &mut std::collections::HashMap<String, usize>,
+    relay: &str,
+    next: usize,
+) {
+    if cursors.len() >= 256
+        && !cursors.contains_key(relay)
+        && let Some(key) = cursors.keys().next().cloned()
+    {
+        cursors.remove(&key);
+    }
+    cursors.insert(relay.to_owned(), next);
+}
+
 type ChunkClaims = std::sync::Mutex<std::collections::HashSet<(Author, u32)>>;
 type PendingChunks = std::sync::Mutex<
     std::collections::BTreeMap<
@@ -2678,6 +2692,10 @@ impl Node {
         Ok(self.encrypted_receive_state(file)?.0)
     }
 
+    pub(super) fn has_verified_media(&self, file: ConversationId) -> bool {
+        self.media.contains(file) && self.has_verified_file_completion(file)
+    }
+
     fn encrypted_receive_state(
         &self,
         file: ConversationId,
@@ -3031,8 +3049,7 @@ impl Node {
                         log::warn!("sticker consent deferred: {error}");
                         return None;
                     }
-                    if self.media.contains(fc)
-                        && self.has_verified_file_completion(fc)
+                    if self.has_verified_media(fc)
                         && match self.pending_sticker_aliases(fc) {
                             Ok(pending) => !pending,
                             Err(error) => {
@@ -4680,13 +4697,7 @@ impl Node {
                     .relay_drain_cursor
                     .lock()
                     .expect("relay cursor lock not poisoned");
-                if cursors.len() >= 256
-                    && !cursors.contains_key(&relay_id)
-                    && let Some(key) = cursors.keys().next().cloned()
-                {
-                    cursors.remove(&key);
-                }
-                cursors.insert(relay_id.clone(), index.wrapping_add(1));
+                remember_drain_cursor(&mut cursors, &relay_id, index.wrapping_add(1));
             }
             let peer = &peers[index];
             match self.drain_peer_allowed(peer) {
@@ -8166,4 +8177,19 @@ mod custody_notification_tests {
             std::panic::resume_unwind(panic);
         }
     }
+}
+
+#[test]
+fn relay_drain_cursor_evicts_only_when_adding_a_new_relay_at_capacity() {
+    let mut cursors = std::collections::HashMap::new();
+    for i in 0..256 {
+        remember_drain_cursor(&mut cursors, &i.to_string(), i);
+    }
+    assert_eq!(cursors.len(), 256);
+    remember_drain_cursor(&mut cursors, "1", 99);
+    assert_eq!(cursors.len(), 256);
+    assert_eq!(cursors["1"], 99);
+    remember_drain_cursor(&mut cursors, "new", 7);
+    assert_eq!(cursors.len(), 256);
+    assert_eq!(cursors["new"], 7);
 }

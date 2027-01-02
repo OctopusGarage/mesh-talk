@@ -1716,6 +1716,8 @@ mod tests {
             roll_forward: false,
         };
         let mut journal = node.group_operations.lock().unwrap();
+        assert!(journal.legacy_pair_valid(&parent.reference, &first.reference));
+        assert!(!journal.legacy_pair_valid(&parent.reference, &parent.reference));
         journal.put(parent).unwrap();
         let before = (journal.sequence, journal.records, journal.live);
         journal.file.fail_appends_for_test(true).unwrap();
@@ -2828,6 +2830,12 @@ mod tests {
             .unwrap()
             .complete(&accepted.reference, std::slice::from_ref(&effect))
             .unwrap();
+        // A committed rename still requires a live publication decision.
+        assert!(
+            node.operation_publication_input(accepted.reference.group)
+                .unwrap()
+                .is_none()
+        );
         let device = node.identity.public();
         drop(node);
         let mut journal =
