@@ -166,10 +166,15 @@ export class PeerRoutes {
 async function send(sql, env, checks, row, config, identities, routes, retry) {
   const peer = config?.peers.find(p => p.key === row.peer);
   const network = transitNetwork(env);
-  const current = () => peer && network?.accounts.includes(row.sender) &&
-    directAccounts(env).includes(row.sender) && network.accounts.includes(row.target) &&
-    directAccounts(env).includes(row.target) &&
-    transitEcho(sql, network.id, row.mailbox, row.id)?.cursor === row.cursor;
+  const current = () => {
+    if (!peer || !network?.accounts.includes(row.sender) || !directAccounts(env).includes(row.sender) ||
+        !network.accounts.includes(row.target) || !directAccounts(env).includes(row.target)) return false;
+    const live = transitEcho(sql, network.id, row.mailbox, row.id);
+    if (live?.cursor !== row.cursor) return false;
+    // A bridge replay can shorten custody without replacing the cursor.
+    row.expires = live.expires;
+    return true;
+  };
   if (!current()) return "retired";
   let identity = identities.get(peer.key);
   if (!identity) {
@@ -187,6 +192,8 @@ async function send(sql, env, checks, row, config, identities, routes, retry) {
   b.signature = await signOfficeMessage(await officeSigningKey(env),proof(checks,b,hash));
   // No async gap between the final consent check and the outbound request.
   if (!current()) return "retired";
+  // Keep the ticket for a fresh proof if the deadline changed during signing.
+  if (row.expires !== b.expires) return false;
   const {status, data: ack} = await post(peer, "federate",
     compact ? b : {...b,event:hex(wire)}, identity.signal, compact ? wire : undefined);
   // A rolling downgrade may no longer accept compact frames. Renegotiate

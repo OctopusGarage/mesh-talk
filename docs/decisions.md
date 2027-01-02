@@ -3624,9 +3624,13 @@ Keep the saved backup available for the next outage.
 The PWA stores text and quotes together under the installation key. Other windows
 observe revision changes without sharing draft bodies. A send with a configured
 backup starts as a durable desktop intent. Only before the first submission may it
-be sealed for that backup with the same logical ID. Once a route can have received
-the message, retries stay with that owner. Only verified custody permits a manual
-copy of the signed event to another office. See the [phone recovery rules](ai-coding-reliability.md).
+be sealed for that backup with the same logical ID. Keep ambiguous desktop sends
+and legacy single-office submissions pinned. Before custody, a multi-office retry
+can replay only the same sealed event through an office approved both at creation
+and now. After verified custody, copying to a different office requires an
+explicit user action. Crossed first sends can require a new envelope on the
+original route. Preserve the logical ID and verify one recipient message across
+recovery. See the [phone recovery rules](ai-coding-reliability.md).
 
 ## Test the mobile PWA on Cloudflare before opening its integration PR
 
@@ -5274,8 +5278,8 @@ account renewal deadline. Account bridges separate presence
 renewals from mail and reconcile both directions on reconnect. Only verified
 mail and signed custody receipts authorize cursor progress. Keep legacy HTTPS
 reconciliation available. Select alternatives from the conversation's
-consented routes, never the global picker or a suggestion alone. Pin before
-an ambiguous submission and preserve that owner on retry. An unchanged
+consented routes, never the global picker or a suggestion alone. Pin desktop submissions before dispatch. For browser mail, preserve the
+sealed event and its original approved set across retries, and honor revocations. An unchanged
 inbox head can suppress another fetch while a locally committed delivery
 receipt still needs submission to the same office. See
 [foreground notifications](network/post-office-federation.md#foreground-phone-notifications).

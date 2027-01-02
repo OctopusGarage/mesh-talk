@@ -5765,6 +5765,14 @@ test("federated custody survives restart and fences prior policy and membership"
           return office.fetch(new Request(url,init),envs[0],checks);
         if (url.endsWith("/identity")) {
           challenges++;
+          // The same retained cursor can acquire an earlier deadline while
+          // the first peer identity check is in flight.
+          if (challenges === 1) {
+            const expires = Date.now() + 120000;
+            const replay = await request({...other,account},"deposit",wire,200,{expires},dispatch(0));
+            assert.equal(replay.expires,expires);
+            assert.equal(mail(0)[1].expires,expires);
+          }
           if (legacy) init.body = JSON.stringify({client:JSON.parse(init.body).client});
         }
         if (legacy && url.endsWith("/federate") && typeof init.body !== "string")
@@ -5792,6 +5800,7 @@ test("federated custody survives restart and fences prior policy and membership"
       });
       const pending = i => stores[i].sql.exec("SELECT * FROM office_peer_queue").toArray();
       const mail = i => stores[i].sql.exec("SELECT * FROM mail ORDER BY cursor").toArray();
+      await dispatch(0)("grant",{account,device:other.device,role:"account-bridge"});
       const send = wire => request(phone,"deposit",wire,201,{to},dispatch(0));
       const before = await envelope(other);
       await send(before);
@@ -5815,12 +5824,31 @@ test("federated custody survives restart and fences prior policy and membership"
       assert.equal(calls,0);
       assert.equal(pending(0)[0].attempts,2);
       wrongOffice = false;
+      // Shorten again while the proof is being signed. The first proof must
+      // never reach fetch, and a fresh attempt must still own the ticket.
+      const sign = crypto.subtle.sign.bind(crypto.subtle);
+      let revised;
+      const signing = t.mock.method(crypto.subtle,"sign",async (...args) => {
+        const proof = await sign(...args);
+        if (!revised && new TextDecoder().decode(args[2]).includes("until-v1:")) {
+          revised = Date.now() + 90000;
+          await request({...other,account},"deposit",wire,200,{expires:revised},dispatch(0));
+        }
+        return proof;
+      });
+      stores[0].sql.exec("UPDATE office_peer_queue SET due=0");
+      await owners[0].alarm();
+      signing.mock.restore();
+      assert.equal(mail(0)[1].expires,revised);
+      assert.equal(calls,0);
+      assert.equal(mail(1).length,0);
+      assert.equal(pending(0)[0].attempts,3);
       stores[0].sql.exec("UPDATE office_peer_queue SET due=0");
       await owners[0].alarm();
       assert.equal(mail(1).length,1);
       assert.equal(hex(new Uint8Array(mail(1)[0].wire)),hex(wire));
       assert.equal(mail(1)[0].expires,mail(0)[1].expires);
-      assert.equal(pending(0)[0].attempts,3);
+      assert.equal(pending(0)[0].attempts,4);
       assert.equal(pending(1).length,0);
       assert.ok(await hint() < 0);
       assert.equal((await relayRequest({...captured,recipient:other.device})).status,403);

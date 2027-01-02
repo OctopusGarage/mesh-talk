@@ -956,14 +956,8 @@ export async function deliverPending(
           );
         }
         const observedAt = Date.now();
-        if (receipt)
-          await depositHistory(db, key, office, device, binding, owner, peer, {
-            text,
-            row,
-          }).catch(() => {
-            // An unavailable account mailbox never invalidates recipient custody.
-            // The direct sent-history checkpoint remains eligible for repair.
-          });
+        // Commit the verified owner before any sibling network I/O. A reload
+        // during history upload must not reopen automatic multi-office replay.
         const tx = db.transaction("outbox", "readwrite");
         const done = committed(tx);
         if (
@@ -980,6 +974,26 @@ export async function deliverPending(
         else tx.objectStore("outbox").delete(row.eventId);
         await done;
         attempted = undefined;
+        if (receipt && !row.historyCustody) {
+          try {
+            await depositHistory(db, key, office, device, binding, owner, peer, {
+              text,
+              row,
+            });
+            if (row.historyCustody) {
+              // A concurrent recipient receipt can retire the row during upload.
+              const tx = db.transaction("outbox", "readwrite"),
+                done = committed(tx),
+                store = tx.objectStore("outbox");
+              const live: Row | undefined = await result(store.get(row.eventId));
+              if (live?.custody?.office === office.key)
+                store.put({ ...live, historyCustody: true });
+              await done;
+            }
+          } catch {
+            // Independent history repair never invalidates recipient custody.
+          }
+        }
         delivered++;
       }
       return delivered;

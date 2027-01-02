@@ -67,6 +67,7 @@ class ReleaseAssetsTests(unittest.TestCase):
             f"release/{binary}": b"relay binary",
             "release/README.md": b"installation guide",
             **({"release/install-post-office-macos.sh": b"installer"} if platform.startswith("macos_") else {}),
+            **({"release/install-post-office-turn.py": b"installer"} if platform.startswith("linux_") else {}),
             **({"release/install-post-office-windows.ps1": b"installer"} if platform.startswith("windows_") else {}),
         }
         if checksums is None:
@@ -302,13 +303,16 @@ class ReleaseAssetsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "asset set"):
             self.verify()
 
-    def test_macos_post_office_archive_requires_service_installer(self):
-        self.write_post_office_archive("macos_arm64", entries={
-            "release/mesh-talk-node": b"relay binary",
-            "release/README.md": b"installation guide",
-        })
-        with self.assertRaisesRegex(ValueError, "post-office.*contents"):
-            self.verify()
+    def test_post_office_archive_requires_platform_installer(self):
+        for platform in ("macos_arm64", "linux_x86_64", "linux_aarch64"):
+            with self.subTest(platform=platform):
+                self.write_post_office_archive(platform, entries={
+                    "release/mesh-talk-node": b"relay binary",
+                    "release/README.md": b"installation guide",
+                })
+                with self.assertRaisesRegex(ValueError, "post-office.*contents"):
+                    self.verify()
+                self.write_post_office_archive(platform)
 
     def test_post_office_archive_requires_exact_files_and_checksums(self):
         self.write_post_office_archive("windows_x86_64", entries={

@@ -548,6 +548,28 @@ export async function verifyNativeOffice({
       .waitFor();
     await page.locator("#office-picker").scrollIntoViewIfNeeded();
     await capturePhone(page, "office-picker");
+    // A saved signing key cannot stand in for access to this chat. Reject
+    // the signed read once and keep the previous route and picker available.
+    const prior = await page.locator("#nodes li.current bdi").textContent();
+    await page.evaluate((origin) => {
+      const send = window.fetch;
+      window.restoreOfficeRead = () => {
+        window.fetch = send;
+        delete window.restoreOfficeRead;
+      };
+      window.fetch = (input, init) =>
+        new URL(input, location.href).href === origin + "/v1/read"
+          ? Promise.resolve(Response.json({}, { status: 403 }))
+          : send.call(window, input, init);
+    }, local);
+    try {
+      await page.locator("#use-backup").click();
+      await page.locator("#office-status").filter({hasText: /403/}).waitFor();
+      assert.equal(await page.locator("#nodes li.current bdi").textContent(), prior);
+      assert.ok(await page.locator("#use-backup").isEnabled());
+    } finally {
+      await page.evaluate(() => window.restoreOfficeRead());
+    }
     await page.locator("#use-backup").click();
     await page.locator("#details").waitFor({ state: "hidden" });
     await page.waitForFunction(

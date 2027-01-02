@@ -1111,6 +1111,51 @@ it("names screenshots by acquisition timestamp rather than editor confirmation t
   }
 });
 
+it.each(["none", "before", "after"])(
+  "resets only unchanged protection after staging a screenshot (edit: %s)",
+  async (edit) => {
+    const { Composer: ActualComposer } =
+      await vi.importActual<typeof import("../Composer")>("../Composer");
+    await act(async () => composer.onProtectionChange!("authenticate"));
+    const admitImage = vi.fn().mockResolvedValue("accepted");
+    useChat.setState({ admitImage });
+    native.invoke.mockResolvedValue([1]);
+    await act(async () => {
+      await composer.onScreenshot!(false);
+    });
+    if (edit === "before")
+      await act(async () => composer.onProtectionChange!("click"));
+    await act(async () => editor!.onSend(new Uint8Array([1])));
+    Object.defineProperty(composer.stagedScreenshot!, "arrayBuffer", {
+      value: async () => new Uint8Array([1]).buffer,
+    });
+    actualComposer = ActualComposer;
+    await act(async () => root.render(createElement(ConversationView)));
+    if (edit === "after")
+      await act(async () => composer.onProtectionChange!("click"));
+    // A changed selection needs explicit consent to the original policy.
+    const consent = container.querySelector<HTMLInputElement>(
+      '[data-testid="composer-pending-files"] input[type="checkbox"]',
+    );
+    if (consent) await act(async () => consent.click());
+    native.invoke.mockResolvedValue("/tmp/screenshot.png");
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="composer-send"]')!
+        .click(),
+    );
+    expect(admitImage).toHaveBeenCalledWith(
+      "/tmp/screenshot.png",
+      "authenticate",
+      null,
+      expect.any(Function),
+    );
+    expect(composer.protectionReset?.applyIf()).toBe(
+      edit === "none" ? true : undefined,
+    );
+  },
+);
+
 it("clears an already staged screenshot when its owning account changes", async () => {
   native.invoke.mockResolvedValue([1]);
   await act(async () => {
@@ -1297,42 +1342,43 @@ it("applies protected image policy to dropped images and rejects dropped videos 
   expect(useChat.getState().error).toContain("support text and images only");
 });
 
-it("retains verification for a partially accepted pasted batch and its retry", async () => {
-  await act(async () => composer.onProtectionChange!("authenticate"));
-  const admitImage = vi
-    .fn()
-    .mockResolvedValueOnce("accepted")
-    .mockResolvedValueOnce("refused")
-    .mockResolvedValueOnce("accepted");
-  useChat.setState({ admitImage });
-  native.invoke.mockImplementation(
-    (command: string, args: { name?: string }) =>
-      command === "write_temp_file"
-        ? Promise.resolve(`/tmp/${args.name}`)
-        : Promise.resolve(false),
-  );
-  const images = ["one.png", "two.png"].map((name) => {
-    const image = new File(["bytes"], name, { type: "image/png" });
-    Object.defineProperty(image, "arrayBuffer", {
-      value: async () => new Uint8Array([1]).buffer,
-    });
-    return image;
-  });
-  await act(async () => {
-    await expect(composer.onPasteFiles!(images)).rejects.toThrow(
-      "Image not accepted",
+it.each([false, true])(
+  "retains verification for a partial retry (repeated File: %s)",
+  async (repeat) => {
+    await act(async () => composer.onProtectionChange!("authenticate"));
+    const admitImage = vi
+      .fn()
+      .mockResolvedValueOnce("accepted")
+      .mockResolvedValueOnce("refused")
+      .mockResolvedValueOnce("accepted");
+    useChat.setState({ admitImage });
+    native.invoke.mockImplementation(
+      (command: string, args: { name?: string }) =>
+        command === "write_temp_file"
+          ? Promise.resolve(`/tmp/${args.name}`)
+          : Promise.resolve(false),
     );
-  });
-  await act(async () => {
-    composer.onProtectionChange!(undefined);
-    await composer.onPasteFiles!([images[1]]);
-  });
-  expect(admitImage.mock.calls.map(([, mode]) => mode)).toEqual([
-    "authenticate",
-    "authenticate",
-    "authenticate",
-  ]);
-});
+    const first = file("one.png");
+    const images = [first, repeat ? first : file("two.png")];
+    await act(async () => {
+      await expect(composer.onPasteFiles!(images)).rejects.toThrow(
+        "Image not accepted",
+      );
+    });
+    await act(async () => {
+      composer.onProtectionChange!(undefined);
+    });
+    await act(async () => {
+      await composer.onPasteFiles!([images[1]]);
+    });
+    expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+    expect(admitImage.mock.calls.map(([, mode]) => mode)).toEqual([
+      "authenticate",
+      "authenticate",
+      "authenticate",
+    ]);
+  },
+);
 
 it("does not consume protected text or staged image policy when an unrelated picker succeeds", async () => {
   await act(async () => {

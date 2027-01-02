@@ -20,7 +20,7 @@ import {
   allowVerifiedOffice, changeAccess, filterChoice, officeWrite, readRestrictions,
   type OfficeAction, type OfficeChoice,
 } from "./office-access.js";
-import { addressScope, routePanel, orderedOffices as rankOffices } from "./routes.js";
+import { addressScope, routePanel, submissionRoutes, orderedOffices as rankOffices } from "./routes.js";
 import { connectionSetup, type SavedOffice } from "./office-setup.js";
 import { readCodeImage, scanCode } from "./scanner.js";
 import { readRoot, rootSetup } from "./root-setup.js";
@@ -5072,7 +5072,7 @@ async function readStandby(target: Contact, via: Endpoint, epoch: number) {
       }
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
-      listener.result(office, false, observed);
+      if (routeUnavailable(error)) listener.result(office, false, observed);
       if (office && activeMailbox) listener.retryRead(office, activeMailbox);
       // An unavailable standby cannot fail the primary route.
     }
@@ -5240,8 +5240,10 @@ async function check(now = false) {
       )
         return;
       if (error instanceof Error && error.name === "AbortError") return;
+      // A denial must not make a later standby read look like a faster route.
+      if (!routeUnavailable(error)) throw error;
       listener.result(via, false, observed);
-      if (!routeUnavailable(error) || !backupOffice) throw error;
+      if (!backupOffice) throw error;
       await readBackup(target, via, epoch, error);
     }
     if (recipient === target) {
@@ -5314,23 +5316,17 @@ async function submitOffices(
   explicitRetry = false,
 ) {
   // Recovery can concern a different recipient from the open chat.
-  const alternatives = listener.rank(choices, !eventIds).filter(o =>
-    o.key !== via.key && !officeRetryDelay(o)).slice(0, 2);
-  const routes = [via, ...alternatives].filter(allowedOffice);
-  const ready = alternatives.find(o => listener.ready(o));
-  // A disconnected watch says nothing about the HTTPS deposit endpoint.
-  if (ready && officeRetryDelay(via)) {
-    routes.splice(routes.indexOf(ready), 1);
-    routes.unshift(ready);
-  }
+  const routes = submissionRoutes(via, listener.rank(choices, !eventIds),
+    allowedOffice, officeRetryDelay, listener.ready);
   let last: unknown;
   for (const [index, office] of routes.entries()) {
     if (!current()) return 0;
+    if (!allowedOffice(office)) continue;
     try {
       const started = performance.now();
       const count = await panel.watch(office, () =>
         deliverPending(office, peer, {
-          current, eventIds, explicitRetry,
+          current: () => current() && allowedOffice(office), eventIds, explicitRetry,
           // A route without a watch can still accept HTTPS. Bound its turn
           // only when the same envelope can use another approved office.
           remainingOffices: listener.ready(office) ? undefined : routes.slice(index + 1),
@@ -6280,17 +6276,17 @@ async function failover(error: unknown) {
     if (current()) return useBackup(candidate);
   }
 }
-async function enableOffice(office: Office) {
+async function enableOffice(office: Office, current?: () => boolean) {
   const peer = recipient,
     epoch = routeEpoch;
   if (!peer) return;
   const pinned = officeRoute && (await hasOfficeWork(peer, officeRoute));
   if (peer !== recipient || epoch !== routeEpoch || sending) return;
+  if (!allowedOffice(office) || (current && !current())) return;
   longPoll.reset();
   voice.reset();
   routeEpoch++;
   nextProbe = Date.now() + 30000;
-  if (!allowedOffice(office)) return;
   const selected = activeOffice({ ...office, presence: true });
   if (!pinned && officeRoute) officeRoute = selected;
   backups = orderedOffices(backups, selected);
@@ -6312,8 +6308,31 @@ async function enableOffice(office: Office) {
   if (retry.hidden) check();
   else schedule();
 }
-$("use-backup").onclick = () => {
-  if (selectedOffice) return enableOffice(selectedOffice);
+$("use-backup").onclick = async () => {
+  const office = selectedOffice, target = recipient, binding = linked;
+  const visit = detailsSession, epoch = routeEpoch;
+  const button = $("use-backup");
+  if (!office || !target || !binding || sending || button.disabled) return;
+  const current = () => dialog.open && visit === detailsSession && epoch === routeEpoch &&
+    binding === linked && target === recipient && selectedOffice === office &&
+    !document.hidden && !$("privacy-gate").open && allowedOffice(office);
+  if (!current()) return;
+  button.disabled = true;
+  officeStatus.textContent = t("Checking access…", "正在验证权限…");
+  try {
+    // Saving verified the signing key. Require a fresh, authenticated mailbox
+    // read before this chat can use the address, even with a live subscription.
+    const request = await officeRequest(target, { ...office, probe: true }, current);
+    await request("read");
+    if (current()) await enableOffice(office, current);
+  } catch (error) {
+    if (current()) {
+      officeStatus.textContent = describe(error, true);
+      revealOfficeStatus();
+    }
+  } finally {
+    button.disabled = false;
+  }
 };
 
 // A settings visit reads the office's current revision once. Never mirror

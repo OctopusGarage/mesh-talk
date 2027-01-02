@@ -5,7 +5,7 @@ import { symlinkSync, copyFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync,
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
-import { buildPrompt } from "./ai-eval.mjs";
+import { buildPrompt, localPrompt } from "./ai-eval.mjs";
 
 const ROOT = new URL("..", import.meta.url);
 
@@ -487,6 +487,22 @@ test("offline suite inventory identifies the default selection and all specialis
   );
   for (const row of inventory) {
     const suite = JSON.parse(readFileSync(new URL(row.suite, ROOT)));
+    for (const entry of suite.cases) {
+      const full = buildPrompt(suite, entry);
+      const { prompt, localFiles } = localPrompt(suite, entry);
+      assert.ok(Buffer.byteLength(prompt) < 1024 * 1024, entry.id);
+      if (Buffer.byteLength(full) < 1024 * 1024) assert.equal(prompt, full, entry.id);
+      else {
+        assert.ok(localFiles.length > 0, entry.id);
+        assert.ok(prompt.includes(readFileSync(new URL(entry.subject_file, ROOT), "utf8")), entry.id);
+        for (const item of entry.rubric) assert.ok(prompt.includes(item), entry.id);
+        for (const file of localFiles) {
+          assert.ok(entry.context_files.includes(file));
+          assert.ok(!entry.context_skip_test_modules?.includes(file) && !entry.context_json_sections?.[file]);
+          assert.ok(prompt.includes(`Supporting production file: ${file}\nSupplied on disk`));
+        }
+      }
+    }
     assert.deepEqual(
       row.cases,
       suite.cases.map((entry) => entry.id),

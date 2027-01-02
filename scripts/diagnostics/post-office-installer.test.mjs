@@ -114,6 +114,26 @@ fi
 }
 
 test(
+  "macOS prepare refuses orphaned relay storage without the original password",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const f = fixture(t);
+    const data = path.join(f.home, ".local/share/mesh-talk-post-office");
+    mkdirSync(data, { recursive: true });
+    for (const file of ["profile.db", "profile.db-wal", "profile.db-shm", "profile.db-journal"]) {
+      const state = path.join(data, file);
+      writeFileSync(state, "existing");
+      const result = f.run();
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /original password/);
+      assert.equal(existsSync(path.join(data, "password")), false);
+      assert.equal(readFileSync(state, "utf8"), "existing");
+      rmSync(state);
+    }
+  },
+);
+
+test(
   "macOS updates retain the installed signing identifier without modifying the source binary",
   { skip: process.platform === "win32" },
   (t) => {

@@ -83,8 +83,14 @@ node scripts/ai-eval.mjs --suite docs/evals/linked-device-sync-ai-eval-suite.jso
 ```
 
 Cases can declare `context_files` alongside their primary `subject_file`. The
-runner includes each supporting source in the model prompt and records its path
-in the report. This lets the model assess delegated production validation without
+runner supplies each supporting source and records its path in the report.
+When an input reaches 1 MiB, the built-in local Codex runner supplies the largest
+unfiltered repository sources by path in the read-only checkout until the prompt
+fits. `context_supplied_on_disk` records these paths. Verify the judge's citations
+before relying on its conclusions. A supplied path alone does not prove review.
+The subject, rubric, filtered sources and external dependencies remain inline.
+Custom commands still receive the complete prompt on stdin.
+This lets the model assess delegated production validation without
 requiring duplicated guards in an orchestration module. Unprovided dependencies
 remain unverified; minimum passing scores and security requirements still apply.
 For large Rust support files, `context_skip_test_modules` lists paths where

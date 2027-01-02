@@ -400,6 +400,8 @@ def verify_post_office_archive(path, platform, check_binaries):
         expected.add("install-post-office-windows.ps1")
     elif platform.startswith("macos_"):
         expected.add("install-post-office-macos.sh")
+    elif platform.startswith("linux_"):
+        expected.add("install-post-office-turn.py")
     with zipfile.ZipFile(path) as archive:
         members = archive.infolist()
         names = [entry.filename for entry in members]

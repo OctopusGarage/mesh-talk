@@ -33,6 +33,7 @@ installer=
 case "$platform" in
   windows_*) installer=install-post-office-windows.ps1 ;;
   macos_*) installer=install-post-office-macos.sh ;;
+  linux_*) installer=install-post-office-turn.py ;;
 esac
 if [[ -n $installer ]]; then
   cp "services/native-post-office/$installer" "$temporary/release/$installer"

@@ -1908,6 +1908,7 @@ main[data-view="chat"] #subtitle {
 #away-result:empty { display: none; }
 #away-test { padding-block: 6px; border-bottom: 1px solid var(--line); }
 #away select, #label-form input { width: 100%; min-width: 0; padding: 10px; font: inherit; }
+#away select { height: max(46px, 1.5em + 22px); }
 #away a { color: var(--accent); display: inline-block; padding-block: 12px; }
 #office-import { display: flex; gap: 6px; flex-wrap: wrap; }
 #details #office-import button, #details #away-check {

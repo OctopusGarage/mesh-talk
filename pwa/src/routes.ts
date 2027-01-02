@@ -348,3 +348,23 @@ export function orderedOffices<T extends Office>(
       : ({ local: 0, lan: 1, unknown: 2, public: 3 }[addressScope(o.url)] ?? 2);
   return [...unique.values()].sort((a, b) => rank(a) - rank(b));
 }
+
+
+// Rank only consented alternatives. A ready socket must never reintroduce
+// a disabled route, including while the primary is cooling down.
+export function submissionRoutes(
+  via: Office,
+  ranked: Office[],
+  allowed: (office: Office) => boolean,
+  delay: (office: Office) => number,
+  ready: (office: Office) => boolean,
+) {
+  const alternatives = ranked.filter(o =>
+    o.key !== via.key && allowed(o) && !delay(o)).slice(0, 2);
+  const routes = allowed(via) ? [via, ...alternatives] : alternatives;
+  if (delay(via)) {
+    const index = routes.findIndex(o => o.key !== via.key && ready(o));
+    if (index > 0) routes.unshift(...routes.splice(index, 1));
+  }
+  return routes;
+}

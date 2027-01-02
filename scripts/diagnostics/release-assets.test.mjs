@@ -20,6 +20,9 @@ test("post-office packaging replaces obsolete contents and returns only the arch
     mkdirSync(join(directory, "target/x86_64-unknown-linux-gnu/release"), { recursive: true });
     mkdirSync(join(directory, "docs"));
     writeFileSync(join(directory, "target/x86_64-unknown-linux-gnu/release/mesh-talk-node"), "relay fixture");
+    const helper = "services/native-post-office/install-post-office-turn.py";
+    mkdirSync(join(directory, "services/native-post-office"), { recursive: true });
+    copyFileSync(new URL("../../" + helper, import.meta.url), join(directory, helper));
     copyFileSync(new URL("../../docs/post-office-release.md", import.meta.url), join(directory, "docs/post-office-release.md"));
     const archive = join(directory, "release_zips/mesh-talk-post-office_v0.4.0_linux_x86_64.zip");
     mkdirSync(join(directory, "release_zips"));
@@ -30,7 +33,13 @@ test("post-office packaging replaces obsolete contents and returns only the arch
     assert.ok(existsSync(output.trim()), "the captured signing input must name an existing archive");
     execFileSync("unzip", ["-t", archive], { stdio: "pipe" });
     const members = execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" }).trim().split(/\r?\n/);
-    assert.deepEqual(members.sort(), ["release/README.md", "release/SHA256SUMS", "release/mesh-talk-node"]);
+    assert.deepEqual(members.sort(), ["release/README.md", "release/SHA256SUMS", "release/install-post-office-turn.py", "release/mesh-talk-node"]);
+    const digest = createHash("sha256").update(readFileSync(join(directory, helper))).digest("hex");
+    const manifest = execFileSync("unzip", ["-p", archive, "release/SHA256SUMS"], { encoding: "utf8" });
+    assert.ok(manifest.includes(digest + "  install-post-office-turn.py"));
+    const guide = execFileSync("unzip", ["-p", archive, "release/README.md"], { encoding: "utf8" });
+    assert.match(guide, /sudo python3 \.\/install-post-office-turn\.py/);
+    assert.ok(guide.includes("/blob/v0.4.0/docs/network/post-office-federation.md#one-to-one-call-deployment"));
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

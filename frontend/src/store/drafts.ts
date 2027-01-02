@@ -61,6 +61,7 @@ interface DraftState {
   touch: (...args: Scope) => void;
   captureProtection: (...args: Scope) => {
     protection?: MessageProtection;
+    stage: () => void;
     accept: () => (() => boolean) | undefined;
   };
   admit: (
@@ -338,12 +339,20 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
         if (current(owner, generation)) touch(key, false);
       },
       captureProtection: (owner, generation, key) => {
-        const unchanged = captureRevision(owner, generation, key);
+        let unchanged = captureRevision(owner, generation, key);
         const protection = current(owner, generation)
           ? get().protections[key]
           : undefined;
         return {
           protection,
+          stage: () => {
+            // The capture's own insertion invalidates older completions. It
+            // cannot adopt a draft already edited since capture began.
+            const original = unchanged();
+            if (!current(owner, generation)) return;
+            touch(key, false);
+            if (original) unchanged = captureRevision(owner, generation, key);
+          },
           accept: () => {
             if (!unchanged() || get().texts[key]) return undefined;
             get().setProtection(owner, generation, key, undefined);

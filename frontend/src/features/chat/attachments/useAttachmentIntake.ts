@@ -29,6 +29,7 @@ const BYTE_LIMIT = 64 * 1024 * 1024;
 
 type ProtectionPolicy = {
   protection?: import("@/lib/types").MessageProtection;
+  onStaged?: () => void;
   onAccepted?: (batch: boolean) => void;
 };
 export interface VoiceTake {
@@ -452,11 +453,14 @@ export function useAttachmentIntake(
         throw new AttachmentBatchError(error, 0, reason, index);
       }
     }
-    for (const { file, policy, current } of submissions)
-      submittedPolicies.current.set(file, { policy, current });
+    // The same File may occur more than once. Only its final pending
+    // occurrence owns retirement of the retry policy.
+    for (const submission of submissions)
+      submittedPolicies.current.set(submission.file, submission);
     let handedOffCount = 0;
     let allAccepted = true;
-    for (const { file, policy, current: sourceCurrent } of submissions) {
+    for (const submission of submissions) {
+      const { file, policy, current: sourceCurrent } = submission;
       if (!current() || !sourceCurrent()) throw interrupted(handedOffCount);
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
@@ -480,7 +484,8 @@ export function useAttachmentIntake(
         if (accepted === undefined) throw interrupted(handedOffCount);
         handedOffCount++;
         allAccepted &&= accepted;
-        submittedPolicies.current.delete(file);
+        if (submittedPolicies.current.get(file) === submission)
+          submittedPolicies.current.delete(file);
       } catch (error) {
         if (error instanceof AttachmentBatchError) throw error;
         report(error, current);
@@ -813,6 +818,7 @@ export function useAttachmentIntake(
     dragOver,
     captureActive: !!stagedScreenshot?.current(),
     consumeCapture: (file: File) => {
+      screenshotPolicies.current.get(file)?.onStaged?.();
       // Only the composer should retain the bytes after handoff.
       setStagedScreenshot((value) =>
         value?.file === file ? { ...value, file: null } : value,

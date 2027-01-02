@@ -495,7 +495,7 @@ export function Composer({
       return;
     hasCaptures.current = true;
     screenshotFiles.current.add(stagedScreenshot);
-    attachmentEditRevision.current++;
+    // onCaptureConsumed advances this capture's draft revision exactly once.
     const entry = {
       file: stagedScreenshot,
       capture: true,

@@ -114,6 +114,10 @@ authentication.
 
 ## Linux office with coturn
 
+This optional profile supports calls. Messaging alone does not require coturn.
+Run the commands from the extracted Linux archive's `release/` directory.
+For a source checkout, the helper lives in `services/native-post-office/`.
+
 Use a fresh Linux host with Docker Compose v2 supporting `up --wait`, Python 3,
 and a public IPv4 address assigned to a host interface. This profile starts
 two containers on the host network. Use verified, immutable image references
@@ -123,7 +127,8 @@ of the form `registry/repository@sha256:…`. The office image must support
 with coturn 4.19.2). Enroll the full device IDs of both computers.
 
 ```sh
-sudo python3 services/native-post-office/install-post-office-turn.py \
+sha256sum -c SHA256SUMS
+sudo python3 ./install-post-office-turn.py \
   --ip "$PUBLIC_IPV4" --device "$VIEWER_ID" --device "$HOST_ID" \
   --office-image "$OFFICE_IMAGE" --turn-image "$COTURN_IMAGE"
 ```
@@ -143,7 +148,7 @@ permits allocation peers only on the same relay address (UDP 49160–49259).
 Both PCs must share a reachable relay. It allows eight allocations per
 username and 64 total. Review limits before increasing the device count.
 For distinct relays with cross-site transit, follow the
-[site configuration](network/post-office-federation.md#one-to-one-call-deployment).
+[site configuration](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network/post-office-federation.md#one-to-one-call-deployment).
 The installer does not configure DNS, a public directory or firewall rules.
 
 In the installation directory as root, use

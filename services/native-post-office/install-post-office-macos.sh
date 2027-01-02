@@ -153,7 +153,7 @@ fi
 umask 077
 install -d -m 700 "$data_dir" "$state_dir" "$bin_dir"
 if [[ ! -f $data_dir/password ]]; then
-    for state in identity.keystore account.keystore relay.log; do
+    for state in identity.keystore account.keystore relay.log profile.db profile.db-wal profile.db-shm profile.db-journal; do
         [[ ! -e $data_dir/$state ]] || { echo "Existing relay state needs its original password file" >&2; exit 1; }
     done
     openssl rand -base64 48 > "$data_dir/password"

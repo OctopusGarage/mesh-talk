@@ -691,6 +691,31 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     console.log(
       "Passed paired office setup without entering an office address or signing key.",
     );
+    if (native.endpoint.historyWires) {
+      // Observe commit order without delaying either request. The history
+      // checkpoint must follow the recipient custody transaction, even when
+      // the first upload response is lost and a reload interrupts recovery.
+      const observeCustody = (office) => {
+        if (sessionStorage.getItem("observe-custody") !== office) return;
+        sessionStorage.removeItem("observe-custody");
+        const put = IDBObjectStore.prototype.put;
+        let committed = false;
+        IDBObjectStore.prototype.put = function (row, ...args) {
+          if (this.name === "outbox" && row.officeKey === office &&
+              row.custody?.office === office && row.custody.receipt.signature && !row.officeSet)
+            this.transaction.addEventListener("complete", () => { committed = true; });
+          if (this.name === "sessions" && String(args[0]).startsWith("history/")) {
+            window.custodyBeforeHistory = committed;
+            IDBObjectStore.prototype.put = put;
+          }
+          return put.call(this, row, ...args);
+        };
+      };
+      await page.evaluate(office => sessionStorage.setItem("observe-custody", office), key);
+      if (native.endpoint.dropHistoryUploads)
+        await page.evaluate(observeCustody, key);
+      else await page.addInitScript(observeCustody, key);
+    }
     if (
       process.env.PWA_TEST_GATEWAY_OUTAGE === "http-only" &&
       process.env.PWA_TEST_NATIVE_OFFICE === "1"
@@ -710,6 +735,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
         return deliverPending(route.backup, peer);
       });
       assert.equal(queued, 1);
+      assert.equal(await page.evaluate(() => window.custodyBeforeHistory), true);
       await page.reload();
       await page.locator("#compose:visible").waitFor();
     } else {
@@ -747,6 +773,17 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       .filter({ hasText: "Held by post office" })
       .last()
       .waitFor();
+    if (native.endpoint.historyWires && !native.endpoint.dropHistoryUploads) {
+      // Held now precedes the sibling upload. Let the first submission lose
+      // its history response before restarting the worker and the client.
+      await page.evaluate(() =>
+        navigator.locks.request("mesh-talk-pwa/submission", () => {}),
+      );
+      assert.equal(await page.evaluate(() => window.custodyBeforeHistory), true,
+        "Recipient custody must be durable before the first history checkpoint");
+      assert.equal(native.endpoint.historyWires.length, 1,
+        "The original history submission must reach the office before restart");
+    }
     await openChatConnections(page);
     await worker.dispose();
     worker = native.endpoint.worker = start();
@@ -818,7 +855,12 @@ async function returnToOfficeChat(page) {
 // A refresh must not let discovery, another chat or an old preference bypass
 // a device choice. The approved live office is restored before the send rig.
 export async function checkOfficeHealth() {
-  const { routePanel } = await import("./routes.js");
+  const { routePanel, submissionRoutes } = await import("./routes.js");
+  const primary = { key: "primary" }, disabled = { key: "paused" }, backup = { key: "backup" };
+  const candidates = submissionRoutes(primary, [disabled, backup],
+    office => office !== disabled, office => office === primary ? 5000 : 0, () => true);
+  if (candidates.length !== 2 || candidates[0] !== backup || candidates[1] !== primary)
+    throw Error("A ready but disabled office displaced an approved route");
   const { ConnectionProblem } = await import("./connection.js");
   const list = document.getElementById("nodes");
   const bar = document.getElementById("forwarding");
