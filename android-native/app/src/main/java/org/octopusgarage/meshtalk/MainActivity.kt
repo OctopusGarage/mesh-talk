@@ -84,6 +84,10 @@ class MainActivity : ComponentActivity() {
         phone.files.captured(CaptureKind.Video, it)
     }
 
+    private val chooseDocuments = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        phone.files.receiveDocuments(it)
+    }
+
     private fun openCamera(kind: CaptureKind, output: android.net.Uri) {
         when (kind) {
             CaptureKind.Photo -> cameraPhoto.launch(output)
@@ -202,7 +206,10 @@ class MainActivity : ComponentActivity() {
                                     }
                                 } else if (attachment != null) {
                                     AttachmentScreen(attachment, phone.files, phone.forwarding,
-                                        choose = { media -> chooseFile.launch(arrayOf(if (media) "image/*" else "*/*")) },
+                                        choose = { media ->
+                                            if (media) chooseFile.launch(arrayOf("image/*"))
+                                            else chooseDocuments.launch(arrayOf("*/*"))
+                                        },
                                         save = { name -> saveFile.launch(name) }, camera = ::openCamera)
                                 } else if (switching != null) {
                                     SwitchDevice(identity, switching, phone.switching)

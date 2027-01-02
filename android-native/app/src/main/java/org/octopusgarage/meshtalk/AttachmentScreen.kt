@@ -38,6 +38,7 @@ internal fun AttachmentScreen(
         }
         page.error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
         when {
+            page.batch != null -> FileBatchReview(page.batch, page.busy, files)
             page.result != null -> {
                 Text(stringResource(page.result))
                 Button(onClick = files::close) { Text(stringResource(R.string.close)) }
@@ -269,5 +270,38 @@ private fun VoicePlayback(voice: VoiceAudio, seconds: Int, play: () -> Unit) {
         OutlinedButton(onClick = voice::stopPlayback) { Text(stringResource(R.string.voice_stop)) }
     } else {
         OutlinedButton(onClick = play) { Text(stringResource(R.string.voice_play, seconds)) }
+    }
+}
+
+@Composable
+private fun FileBatchReview(batch: FileBatch, busy: Boolean, files: AttachmentController) {
+    val done = batch.receipts.size
+    Text(stringResource(R.string.file_batch_progress, done, batch.items.size))
+    if (busy) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (files.copied > 0L) Text(stringResource(R.string.file_bytes, files.copied))
+        if (done + 1 < batch.items.size) {
+            OutlinedButton(enabled = !batch.pausing, onClick = batch::pause) {
+                Text(stringResource(if (batch.pausing) R.string.file_batch_pausing else R.string.file_batch_pause))
+            }
+        }
+    }
+    if (!batch.complete) TextButton(onClick = files::close) { Text(stringResource(R.string.cancel)) }
+    batch.items.forEachIndexed { index, item ->
+        HorizontalDivider()
+        Text(item.name, style = MaterialTheme.typography.titleSmall)
+        item.bytes?.takeIf { it >= 0 }?.let { Text(stringResource(R.string.file_bytes, it)) }
+        when {
+            !item.valid -> Text(stringResource(R.string.file_limit), color = MaterialTheme.colorScheme.error)
+            index < done -> Text(stringResource(batch.receipts[index]))
+            index == done && busy -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+    }
+    if (batch.complete) {
+        Button(onClick = files::close) { Text(stringResource(R.string.close)) }
+    } else if (!busy) {
+        Button(onClick = files::confirm, enabled = batch.valid) {
+            Text(stringResource(if (done == 0) R.string.file_batch_send else R.string.file_batch_continue))
+        }
     }
 }

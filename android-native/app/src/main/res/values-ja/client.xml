@@ -168,6 +168,12 @@
     <string name="file_group_pending">グループの確認待ちです。再送前にグループを確認してください。</string>
     <string name="file_interrupted">転送が中断されました。保存が不完全な場合があります。再試行の前にチャットか保存先を確認してください。</string>
     <string name="file_choose">ファイルを選択</string>
+    <string name="file_selection_limit">異なるファイルを一度に 16 件まで選択できます。</string>
+    <string name="file_batch_progress">%2$d 件中 %1$d 件を処理済み</string>
+    <string name="file_batch_send">すべてのファイルを送信</string>
+    <string name="file_batch_pause">このファイルの後で一時停止</string>
+    <string name="file_batch_pausing">このファイルの完了を待っています…</string>
+    <string name="file_batch_continue">残りのファイルを送信</string>
     <string name="file_photo">写真を選択</string>
     <string name="file_limit">空でない 128 MiB 以下のファイルを選択してください。</string>
     <string name="file_metadata">元の写真に位置情報が含まれる場合があります。</string>

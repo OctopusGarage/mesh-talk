@@ -488,7 +488,12 @@ run `encrypted_voice_media_keeps_the_exact_card_and_the_unsubmitted_text`,
 `voiceCaption.test.ts`. Check stale microphone grants, malformed audio,
 cancelled playback, caption bounds and the unchanged text draft.
 Check [the transfer limits](../architecture/android-client-design.md#send-and-save-attachments)
-against actual phone document providers.
+against actual phone document providers. Run `FileBatchTest` and
+`FileBatchDeviceTest`. Include two different sources with the same display name,
+a duplicated or revoked grant and an oversized selection. Change a file after
+review, pause during a copy and continue from the next slot. Confirm each local
+admission appears once, compare exported bytes and ensure cancellation leaves
+later sources unopened. Check the picker return after a profile switch.
 
 1. Send a photo and a document to a desktop, an active group and Message
    Yourself. Verify the destination after picker lock. Cancel and retry,

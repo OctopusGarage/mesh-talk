@@ -167,7 +167,13 @@
     <string name="file_not_sent">El archivo no se envió.</string>
     <string name="file_group_pending">Esperando confirmación. Revisa el grupo antes de volver a enviar.</string>
     <string name="file_interrupted">Transferencia interrumpida. Revisa el chat o el archivo antes de volver a intentarlo. La copia puede estar incompleta.</string>
-    <string name="file_choose">Elegir archivo</string>
+    <string name="file_choose">Elegir archivos</string>
+    <string name="file_selection_limit">Elige hasta 16 archivos distintos.</string>
+    <string name="file_batch_progress">Se han procesado %1$d de %2$d archivos</string>
+    <string name="file_batch_send">Enviar todos los archivos</string>
+    <string name="file_batch_pause">Pausar después de este archivo</string>
+    <string name="file_batch_pausing">Esperando a que termine este archivo…</string>
+    <string name="file_batch_continue">Enviar los archivos restantes</string>
     <string name="file_photo">Elegir foto</string>
     <string name="file_limit">Elige un archivo no vacío de hasta 128 MiB.</string>
     <string name="file_metadata">La foto original puede incluir la ubicación.</string>

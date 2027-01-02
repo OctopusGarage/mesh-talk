@@ -167,7 +167,13 @@
     <string name="file_not_sent">檔案未傳送。</string>
     <string name="file_group_pending">等緊群組確認。請先睇群組對話，避免重複傳送。</string>
     <string name="file_interrupted">傳送中斷，儲存嘅檔案可能唔完整。再試之前請檢查對話或檔案。</string>
-    <string name="file_choose">揀選檔案</string>
+    <string name="file_choose">揀檔案</string>
+    <string name="file_selection_limit">一次最多揀 16 個唔同嘅檔案。</string>
+    <string name="file_batch_progress">已處理 %1$d / %2$d 個檔案</string>
+    <string name="file_batch_send">傳送全部檔案</string>
+    <string name="file_batch_pause">搞掂呢個檔案之後暫停</string>
+    <string name="file_batch_pausing">等緊呢個檔案完成…</string>
+    <string name="file_batch_continue">繼續傳送剩低嘅檔案</string>
     <string name="file_photo">揀選相片</string>
     <string name="file_limit">請揀選唔超過 128 MiB 嘅非空檔案。</string>
     <string name="file_metadata">原相可能有拍攝地點。</string>

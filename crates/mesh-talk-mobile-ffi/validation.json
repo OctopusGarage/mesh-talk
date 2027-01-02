@@ -97,7 +97,7 @@
             "reference": "docs/architecture/android-client-design.md#beyond-one-lan"
           },
           {
-            "name": "Bind a single bounded attachment stream to its originating profile. Reject partial uploads, enforce consent and preserve a verified source after interrupted export.",
+            "name": "Bind each reviewed selection to its profile. Run a single bounded attachment stream at a time without replaying attempted files. Reject partial uploads, enforce consent and preserve a verified source after interrupted export.",
             "reference": "docs/architecture/android-client-design.md#send-and-save-attachments"
           },
           {

@@ -168,6 +168,12 @@
     <string name="file_group_pending">等待群組確認。請先檢查群聊，避免重複傳送。</string>
     <string name="file_interrupted">傳輸中斷，儲存的檔案可能不完整。重試前請檢查聊天或檔案。</string>
     <string name="file_choose">選擇檔案</string>
+    <string name="file_selection_limit">一次最多選擇 16 個不同的檔案。</string>
+    <string name="file_batch_progress">已處理 %1$d / %2$d 個檔案</string>
+    <string name="file_batch_send">傳送全部檔案</string>
+    <string name="file_batch_pause">目前檔案完成後暫停</string>
+    <string name="file_batch_pausing">正在等候目前檔案完成…</string>
+    <string name="file_batch_continue">繼續傳送剩餘檔案</string>
     <string name="file_photo">選擇照片</string>
     <string name="file_limit">請選擇不超過 128 MiB 的非空檔案。</string>
     <string name="file_metadata">原始照片可能包含拍攝地點。</string>

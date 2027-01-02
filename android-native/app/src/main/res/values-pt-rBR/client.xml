@@ -167,7 +167,13 @@
     <string name="file_not_sent">O arquivo não foi enviado.</string>
     <string name="file_group_pending">Aguardando confirmação. Confira o grupo antes de reenviar.</string>
     <string name="file_interrupted">Transferência interrompida. Confira a conversa ou o arquivo antes de tentar novamente. A cópia pode estar incompleta.</string>
-    <string name="file_choose">Escolher arquivo</string>
+    <string name="file_choose">Escolher arquivos</string>
+    <string name="file_selection_limit">Escolha até 16 arquivos diferentes.</string>
+    <string name="file_batch_progress">%1$d de %2$d arquivos processados</string>
+    <string name="file_batch_send">Enviar todos os arquivos</string>
+    <string name="file_batch_pause">Pausar após este arquivo</string>
+    <string name="file_batch_pausing">Aguardando o fim deste arquivo…</string>
+    <string name="file_batch_continue">Enviar os arquivos restantes</string>
     <string name="file_photo">Escolher foto</string>
     <string name="file_limit">Escolha um arquivo não vazio de até 128 MiB.</string>
     <string name="file_metadata">A foto original pode incluir a localização.</string>

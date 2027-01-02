@@ -167,7 +167,13 @@
     <string name="file_not_sent">File was not sent.</string>
     <string name="file_group_pending">Waiting for group confirmation. Check the group before sending again.</string>
     <string name="file_interrupted">Transfer interrupted. Check the chat or saved file before retrying. The saved file may be incomplete.</string>
-    <string name="file_choose">Choose file</string>
+    <string name="file_choose">Choose files</string>
+    <string name="file_selection_limit">Choose up to 16 different files from a document provider.</string>
+    <string name="file_batch_progress">Processed %1$d of %2$d files</string>
+    <string name="file_batch_send">Send all files</string>
+    <string name="file_batch_pause">Pause after this file</string>
+    <string name="file_batch_pausing">Pausing after this file…</string>
+    <string name="file_batch_continue">Send remaining files</string>
     <string name="file_photo">Choose photo</string>
     <string name="file_limit">Choose a nonempty file up to 128 MiB.</string>
     <string name="file_metadata">The original photo may include location data.</string>

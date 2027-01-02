@@ -1105,6 +1105,21 @@ choice in memory for the same account, device, destination and direction.
 Recheck the source message before saving. Discard the grant on a different
 login or process exit. A picker result never unlocks the app or sends a file.
 
+**Choose files** accepts one to 16 distinct content grants from the
+[system picker](https://developer.android.com/reference/androidx/activity/result/contract/ActivityResultContracts.OpenMultipleDocuments).
+Reject an invalid selection as a whole. Keep the media picker separate so each
+protected photo and sticker still has an individual review. For multiple
+documents, show every sanitized name and known size alongside the destination.
+Use selection order, even for duplicate display names. Disable confirmation
+if any known size is invalid. At each turn recheck the session, identity and
+metadata, then finish and release one transfer before opening the next source.
+Read bytes only after confirmation. Report each local result independently.
+Pause between files on request. Stop at a rejection or ambiguous result and
+require a new action to send the remaining files. Never automatically retry
+an attempted slot. Cancellation, lock or retirement discards queued grants
+without retracting accepted operations. The queue has no persistent writer,
+timer or background worker. A user can check accepted files in the chat.
+
 The [mobile adapter](../../crates/mesh-talk-mobile-ffi/src/chat/attachments.rs)
 admits one private staging directory under the current profile lease.
 Move at most 256 KiB per call and report progress per MiB. Reject empty

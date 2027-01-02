@@ -54,6 +54,7 @@ internal data class AttachmentView(
     val sharingAs: String? = null,
     val protection: Protection? = target.imageProtection,
     val sticker: StickerDraft? = null,
+    val batch: FileBatch? = null,
 ) {
     val receiving get() = target.message != null
     val outgoingPhoto get() = selected && media && !receiving
@@ -78,6 +79,7 @@ internal data class AttachmentView(
 private data class FilePickerRequest(
     val target: AttachmentTarget, val media: Boolean, val uri: Uri? = null, val sharingAs: String? = null,
     val camera: CameraOutput? = null, val checkedSize: Deferred<Long?>? = null,
+    val documents: List<Uri> = emptyList(), val invalidSelection: Boolean = false,
 )
 
 // The picker can lock the phone. Retain only a transient provider grant and
@@ -98,6 +100,7 @@ internal class AttachmentController(
     private val updates = Channel<MobileSession>(Channel.CONFLATED)
     private var pending: FilePickerRequest? = null
     private var document: Uri? = null
+    private var documents: List<Uri> = emptyList()
     private val cameraFiles get() = (app as MeshTalkApplication).cameraFiles
     private var captured: CameraOutput? = null
     private var work: Job? = null
@@ -240,6 +243,20 @@ internal class AttachmentController(
         resumePicker()
     }
 
+    fun receiveDocuments(input: List<Uri>) {
+        val request = pending ?: return
+        if (request.media || request.camera != null || request.target.message != null ||
+            request.target.imageProtection != null || request.uri != null || request.invalidSelection) return
+        pending = when {
+            input.isEmpty() -> null
+            !validSelection(input) { it.scheme == ContentResolver.SCHEME_CONTENT && !it.authority.isNullOrBlank() } ->
+                request.copy(invalidSelection = true)
+            input.size == 1 -> request.copy(uri = input.single())
+            else -> request.copy(uri = input.first(), documents = input.toList())
+        }
+        resumePicker()
+    }
+
     fun receive(uri: Uri?) {
         val request = pending ?: return
         if (request.camera != null) return
@@ -266,10 +283,16 @@ internal class AttachmentController(
             request.camera?.let { cameraFiles.discard(it) }
             return
         }
+        if (request.invalidSelection) {
+            pending = null
+            view = AttachmentView(request.target, error = R.string.file_selection_limit)
+            return
+        }
         val uri = request.uri ?: return
         pending = null
         captured = request.camera
-        document = uri
+        documents = request.documents
+        document = uri.takeIf { request.documents.isEmpty() }
         val waiting = AttachmentView(request.target, selected = true, media = request.media,
             busy = true, sharingAs = request.sharingAs)
         view = waiting
@@ -285,28 +308,38 @@ internal class AttachmentController(
                     val size = request.checkedSize?.await()
                     if (size == null) waiting.copy(selected = false, error = R.string.camera_invalid)
                     else waiting.copy(name = request.camera.kind.filename, bytes = size)
-                } else {
-                    val (name, size) = withContext(Dispatchers.IO) {
-                        if (request.sharingAs != null) check(hasReadGrant(app, uri))
-                        val fields = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
-                        app.contentResolver.query(uri, fields, null, null, null)?.use { data ->
-                            if (!data.moveToFirst()) return@use null
-                            val title = data.getColumnIndex(fields[0])
-                            val length = data.getColumnIndex(fields[1])
-                            documentName(if (title >= 0) data.getString(title) else null) to
-                                if (length < 0 || data.isNull(length)) null else data.getLong(length)
-                        } ?: ("attachment" to null)
+                } else if (request.documents.isNotEmpty()) {
+                    val entries = withContext(Dispatchers.IO) {
+                        request.documents.map { ensureActive(); describe(it) }
                     }
-                    waiting.copy(name = name, bytes = size)
+                    waiting.copy(batch = FileBatch(entries))
+                } else {
+                    val info = withContext(Dispatchers.IO) {
+                        if (request.sharingAs != null) check(hasReadGrant(app, uri))
+                        describe(uri)
+                    }
+                    waiting.copy(name = info.name, bytes = info.bytes)
                 }
                 if (session() === owner && view === waiting) view = page.copy(busy = false)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
+                if (view === waiting) documents = emptyList()
                 if (view === waiting) view = if (request.sharingAs != null) {
                     waiting.copy(busy = false, selected = false, result = R.string.share_unavailable)
                 } else waiting.copy(busy = false, selected = false, error = R.string.file_provider_error)
             }
         }
+    }
+
+    private fun describe(uri: Uri): DocumentInfo {
+        val fields = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+        return app.contentResolver.query(uri, fields, null, null, null)?.use { data ->
+            if (!data.moveToFirst()) return@use null
+            val title = data.getColumnIndex(fields[0])
+            val length = data.getColumnIndex(fields[1])
+            DocumentInfo(documentName(if (title >= 0) data.getString(title) else null),
+                if (length < 0 || data.isNull(length)) null else data.getLong(length))
+        } ?: DocumentInfo("attachment", null)
     }
 
     fun decide(accept: Boolean) = perform { owner, page ->
@@ -365,9 +398,28 @@ internal class AttachmentController(
     }
 
     private fun submit(take: VoiceClip?) = perform { owner, page ->
+        val batch = page.batch
+        if (batch == null) return@perform transferOne(owner, page, document, take)
+        check(take == null && !page.media && !page.receiving && page.protection == null)
+        val sources = documents
+        batch.send { slot, info ->
+            check(view === page && session() === owner && identity()?.let(page.target::matches) == true)
+            copied = 0
+            val uri = sources[slot]
+            // Metadata and a transient grant can change while paused.
+            check(withContext(Dispatchers.IO) { describe(uri) } == info)
+            val item = page.copy(batch = null, name = info.name, bytes = info.bytes)
+            checkNotNull(transferOne(owner, item, uri, null).result)
+        }
+        page
+    }
+
+    private suspend fun transferOne(
+        owner: MobileSession, page: AttachmentView, selectedUri: Uri?, take: VoiceClip?,
+    ): AttachmentView {
         val uri = if (take == null) {
             check(page.canConfirm)
-            checkNotNull(document)
+            checkNotNull(selectedUri)
         } else {
             check(!page.receiving && !page.selected && page.protection == null &&
                 voice.take === take && voice.stage == VoiceStage.Idle)
@@ -385,11 +437,11 @@ internal class AttachmentController(
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                return@perform page.copy(error = R.string.sticker_limit)
+                return page.copy(error = R.string.sticker_limit)
             }
         }
         val payload = sticker?.second ?: audio
-        useTransfer({
+        return useTransfer({
             if (page.receiving) {
                 owner.exportFile(page.target.conversation, checkNotNull(page.target.message))
             } else if (page.protection != null) {
@@ -480,6 +532,7 @@ internal class AttachmentController(
         voice.clear()
         view = null
         document = null
+        documents = emptyList()
         captured?.let { cameraFiles.discard(it) }
         captured = null
         transfer?.cancel()

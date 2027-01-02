@@ -118,7 +118,9 @@ uses one Core publication path. Acceptance records the change before any
 network wait. A phone assigns that initial send to the originating participant.
 Keep [Android document grants](architecture/android-client-design.md#send-and-save-attachments)
 in the phone UI. Use one bounded, disposable stream per profile and the
-same verified copy operation as Drive. A failed provider write must leave
+same verified copy operation as Drive. Process confirmed selections one source
+at a time. A pause or uncertain result cannot replay a previous slot. Keep
+the queue local to the current session. A failed provider write must leave
 the original bytes available for another export.
 [Camera output](architecture/android-client-design.md#take-a-photo-or-record-a-video)
 belongs to the Android attachment picker. Scope the temporary grant to
