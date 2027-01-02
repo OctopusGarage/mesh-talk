@@ -353,6 +353,10 @@
             "reference": "docs/updates.md#manual-release-preparation"
           },
           {
+            "name": "Development targets require an exact remote Stable tag and main ancestry or an approved hotfix, independent of commit patch size.",
+            "reference": "docs/updates.md#version-ownership-and-lifecycle"
+          },
+          {
             "name": "Stable notes require one nonempty exact-version CHANGELOG section; Nightly never borrows another version. Templates retain download/installation/source verification, GitHub automatic product notes are disabled, and release-state reads revalidate cached responses.",
             "reference": "docs/updates.md#manual-release-preparation"
           },

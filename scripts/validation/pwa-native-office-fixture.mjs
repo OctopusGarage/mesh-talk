@@ -10,9 +10,19 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 
+import { checks } from "../../services/public-post-office/node-office-verifier.mjs";
 import { phoneProfiles, waitForCommit } from "./pwa-phone-pair.mjs";
 const run = promisify(execFile);
+
+export function remainingSetupWindow(setupEnd, now) {
+  const window = checks.challengeWindowMs;
+  return Math.floor(setupEnd / window) === Math.floor(now / window)
+    ? window - (now % window)
+    : 0;
+}
+
 async function checkRepliesUntil(page, matches, advance) {
   const deadline = Date.now() + 90000;
   while (!(await matches())) {
@@ -319,6 +329,7 @@ export async function verifyNativeOffice({
       JSON.parse(await readFile(join(dir, "cursor.json"), "utf8")).inbound > 0,
     );
     await renew();
+    const setupEnd = Date.now();
     // The first inbound transfer now exists on the LAN. A newly opted-in
     // bridge must start beyond that history and pin the approved phone.
     const existing = JSON.parse(await readFile(configFile, "utf8"));
@@ -771,6 +782,11 @@ export async function verifyNativeOffice({
           }
         }, { local, device: grant.device });
     await Promise.all([online.waitFor({ state: "detached", timeout: 19000 }), renewed]);
+    // HTTPS and socket proofs share a device budget across Worker restarts.
+    // Let setup charges expire before the independent replica and transfer
+    // burst. Keep the timed presence check above and denial checks intact.
+    const remaining = remainingSetupWindow(setupEnd, Date.now());
+    if (remaining) await delay(remaining);
     const replicas = await page.evaluate(
       async (offices) => {
         const { localPreference, directoryExchange } =

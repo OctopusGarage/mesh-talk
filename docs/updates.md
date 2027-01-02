@@ -761,8 +761,10 @@ Removing the commit-scanning proposal generator removes its config/manifest, not
 provenance check. Never advance the fixed historical boundary during version preparation.
 
 After successful Stable publication, the release workflow explicitly dispatches maintenance
-with `stable_tag=vX.Y.Z`; the published-release event is also supported. Maintenance verifies
-the published Stable release and its source's relationship to `main`, then opens an
+with `stable_tag=vX.Y.Z`. The published-release event is also supported. Maintenance resolves
+the latest published Stable through its exact tag on `origin`, peeling annotated tags without
+downloading commit patches. A missing or unreadable tag stops maintenance. It verifies
+the source's relationship to `main` or the reviewed hotfix approval, then opens an
 `automation/next-development` PR for at least the next patch target. The target never moves
 backwards if main has already advanced. This PR requires the normal checks and review; it
 does not push directly to `main` or merge itself. Merge the next-target PR before requesting
