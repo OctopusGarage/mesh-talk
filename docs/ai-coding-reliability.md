@@ -6740,6 +6740,11 @@ history query and masking the primary failure.
 
 ### Connection state and fixture preconditions
 
+To assert a failed request, trigger it while foreground reads can run.
+A standby route can lack a live socket without a failed request. The
+[native office fixture](../scripts/validation/pwa-native-office-fixture.mjs)
+checks replies after custody settles and before opening connection settings.
+
 For a cached contact, establish fresh presence for the exact device before
 testing an outbound handshake. Keep offline and cold-start phases free of
 synthetic online state. When the peer must stay hidden, let it initiate the
