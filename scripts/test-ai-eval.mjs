@@ -380,8 +380,9 @@ test("federation prompt keeps production owners within the model input budget", 
   const prompt = buildPrompt(suite, entry);
   for (const file of entry.context_files) {
     const source = readFileSync(new URL(file, ROOT), "utf8");
+    // Test-only imports and helpers can precede production code.
     const prefix = entry.context_skip_test_modules.includes(file)
-      ? source.split(/^#\[cfg\(test\)\]/m)[0] : source;
+      ? source.split(/^#\[cfg\(test\)\]\r?\nmod (?:tests|\w+_tests) \{/m)[0] : source;
     assert.ok(prefix && prompt.includes(prefix), `missing source for ${file}`);
   }
   for (const owner of ["file_consent", "file_completion"])
