@@ -5661,6 +5661,14 @@ send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
 
+Exercise the first populated row on the oldest supported native WebView.
+An empty list can leave a renderer unexecuted, and a successful Vite build
+can still ship regular expressions the system WebKit cannot parse. For
+[forum previews](../frontend/src/features/chat/nearby/postPresentation.ts),
+keep tag extraction and excerpt removal on one pattern without lookbehind.
+Cover tag boundaries in [ForumBody.test.ts](../frontend/src/features/chat/nearby/ForumBody.test.ts)
+and reopen a populated list on macOS 12, including a post without tags.
+
 For a browser operation that can move between HTTPS and WebSocket, match
 the reply to the same device and request scope on either transport. Check
 the visible outcome while the evidence is current. The [native office

@@ -283,6 +283,10 @@
         "guide": "docs/architecture/communication-channels.md#nearby-posts",
         "invariants": [
           {
+            "name": "Populated lists render on macOS 12 WebKit. Derive up to three distinct tags from the signed preview and omit only displayed tags from the excerpt.",
+            "reference": "docs/ai-coding-reliability.md#test-selection-and-browser-observations"
+          },
+          {
             "name": "Keep opening and management local. Require explicit fetches and fresh consent to include the exact post. Preserve retry identities, clear hidden text and stop relays independently.",
             "reference": "docs/architecture/forum-selective-relay.md#desktop-relay-controls"
           },

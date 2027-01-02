@@ -4742,6 +4742,11 @@ post together in the participant profile. Stop either separately, even
 after clearing the reading cache. A bounded retry receipt acknowledges a
 prior commit without reviving a revoked choice.
 
+Build forum tag chips and excerpts from the same bounded signed preview.
+Use a captured separator in [post presentation](../frontend/src/features/chat/nearby/postPresentation.ts)
+because the macOS 12 system WebKit can reject lookbehind on the first
+populated row. Include that state in [native checks](ai-coding-reliability.md#test-selection-and-browser-observations).
+
 For [R5](performance-requirements.md#selective-relay-capacity-and-fairness),
 adjust only the next V5 inventory page from a confirmed request. Retain
 one bit for a dense request and one for any visible removal in the first

@@ -10,14 +10,7 @@ export function PostSummary({
   chips?: string[];
 }) {
   const { t } = useTranslation();
-  const { title, excerpt: raw, image } = postSummary(preview);
-  const excerpt = chips?.length
-    ? raw
-        .replace(/(?<!\S)#[\p{L}\p{N}_-]{1,24}(?![\p{L}\p{N}_-])/gu, (tag) =>
-          chips.includes(tag) ? "" : tag,
-        )
-        .trim()
-    : raw;
+  const { title, excerpt, image } = postSummary(preview, chips);
   return (
     <span className="grid min-w-0 gap-1">
       <strong

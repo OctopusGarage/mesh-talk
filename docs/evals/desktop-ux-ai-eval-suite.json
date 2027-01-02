@@ -1103,6 +1103,8 @@
         "frontend/src/features/chat/nearby/NearbyContents.tsx",
         "frontend/src/features/chat/nearby/ForumPostList.tsx",
         "frontend/src/features/chat/nearby/PostSummary.tsx",
+        "frontend/src/features/chat/nearby/postPresentation.ts",
+        "frontend/src/features/chat/nearby/ForumBody.test.ts",
         "frontend/src/features/chat/nearby/NearbySavedPanel.tsx",
         "frontend/src/locales/en.json"
       ],
@@ -2262,6 +2264,38 @@
         "frontend/e2e/audit-fixes.spec.ts",
         "docs/help/topics/link-devices.md"
       ]
+    },
+    {
+      "id": "MT-UX-078",
+      "name": "Save privately or relay selected forum comments",
+      "subject_file": "frontend/src/features/chat/nearby/DiscussionPanel.tsx",
+      "min_score": 0.85,
+      "scenario": "A reader saves one comment privately and relays another with the reviewed post. After the author exits, the reader reopens the app and replies to the private comment. A new device with sharing off requests the post and discussion. Review how it fetches comments, displays a reply with an unavailable parent and responds when the reader stops each relay independently.",
+      "rubric": [
+        "Opening a post does not join or fetch a discussion. Make the selected source, scope, disclosure and one-time fetch clear without requiring participation or advertising.",
+        "Distinguish a private save from a relay. Keep the optional post unchecked and show its revision and extra bytes before consent. Preserve a comment-only choice if review fails.",
+        "A reply can arrive without its parent. Explain missing context without revealing private text. Repeated fetches must not duplicate rows.",
+        "Make each stop control reachable from saved items after reopening. Stopping keeps the local save and cannot recall existing copies. Clearing unsaved comments must preserve private saves."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/nearby/CommentRetention.tsx",
+        "frontend/src/features/chat/nearby/RelayManager.tsx",
+        "frontend/src/features/chat/nearby/useDiscussion.ts",
+        "frontend/src/features/chat/nearby/NearbyContents.tsx",
+        "frontend/src/features/chat/nearby/NearbySavedPanel.tsx",
+        "frontend/src/features/chat/nearby/DiscussionPanel.test.ts",
+        "frontend/src/features/chat/nearby/NearbyDialog.test.ts",
+        "frontend/src/locales/en.json",
+        "docs/architecture/forum-selective-relay.md"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "discussion",
+          "nearby",
+          "workspace",
+          "common"
+        ]
+      }
     }
   ]
 }
