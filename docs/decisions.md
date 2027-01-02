@@ -4733,8 +4733,10 @@ ledger. Share the participant queue and turn budget with legacy exchanges.
 
 The [R4 desktop](architecture/forum-selective-relay.md#desktop-relay-controls)
 uses one selective writer and keeps earlier development discussions read-only.
-Registering the desktop disables legacy public exchange. Release builds
-keep discussion sessions disabled pending qualification. Preview the optional
+Registering the desktop disables legacy public exchange. Published builds
+keep discussion sessions disabled pending qualification. Permit optimized
+local acceptance only with a development identity and explicit compile-time
+opt-in. Preview the optional
 post locally and leave it unchecked. Commit the selected comment and exact
 post together in the participant profile. Stop either separately, even
 after clearing the reading cache. A bounded retry receipt acknowledges a

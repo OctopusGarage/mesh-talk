@@ -47,6 +47,12 @@ fn select_desktop_discovery_port(
     }
 }
 
+// A packaged acceptance build uses the normal optimized desktop and lock
+// authorization. An inherited build flag must never opt a published tag in.
+fn forum_acceptance_build(version: &str, opt_in: Option<&str>) -> bool {
+    version.ends_with("-dev") && opt_in == Some("1")
+}
+
 /// Spawn the node runtime in the background, wiring its inbound callbacks to the
 /// app's Tauri events, and store it in `node_handle`. Shared by login and by account
 /// adoption after device linking (which drops the old runtime and re-spawns; `start`
@@ -164,9 +170,11 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                 let session = integration_state.session().clone();
                 let generation = authority.lease.generation();
                 let lock = integration_state.app_lock().clone();
-                // R4 is available to development hosts while the native
-                // multi-device and capacity gates are still outstanding.
-                let discussions = if cfg!(any(debug_assertions, test)) {
+                let discussions = if cfg!(any(debug_assertions, test))
+                    || forum_acceptance_build(
+                        crate::updates::current_build_version(),
+                        option_env!("MESH_TALK_FORUM_ACCEPTANCE"),
+                    ) {
                     lock.subscribe_authorization().ok()
                 } else {
                     None
@@ -657,6 +665,23 @@ mod tests {
     use super::*;
     use mesh_talk_core::eventlog::event::ConversationId;
     use tauri::Listener;
+
+    #[test]
+    fn packaged_forum_acceptance_requires_an_explicit_development_build() {
+        let base = env!("CARGO_PKG_VERSION");
+        let dev = format!("{base}-dev");
+        assert!(forum_acceptance_build(&dev, Some("1")));
+        for flag in [None, Some(""), Some("0"), Some("true")] {
+            assert!(!forum_acceptance_build(&dev, flag));
+        }
+        for tag in [
+            base.to_owned(),
+            format!("{base}.1"),
+            format!("{base}-nightly.1.1"),
+        ] {
+            assert!(!forum_acceptance_build(&tag, Some("1")));
+        }
+    }
 
     #[tokio::test]
     async fn discovery_port_override_owns_the_socket_and_falls_back_if_unavailable() {

@@ -124,6 +124,16 @@ the controls. Old development grants remain local and read-only. The
 the account, unlock state, feature and exact board visit through profile
 work and network waits. Replacing the visit retires outstanding requests.
 
+For an optimized local desktop rehearsal, set `MESH_TALK_FORUM_ACCEPTANCE=1`
+when compiling the desktop with its normal `-dev` identity. The packaged
+app does not read this variable at launch. Stable, hotfix and Nightly
+builds remain closed even if the build environment inherited it. The same
+lock authorization and sharing rules apply to an acceptance build.
+Record the source revision and signed executable digest per architecture.
+Check the running executable and its listener after installation. A numeric
+package version alone cannot identify a development build. Verify the V6
+probe separately from signed discovery, Noise authentication and post reads.
+
 Opening the [reader](../../frontend/src/features/chat/nearby/DiscussionPanel.tsx)
 reads a local page. Join contacts the known post source only on request.
 Fetch contacts the selected device for one receive-only turn, including

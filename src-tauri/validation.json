@@ -147,13 +147,14 @@
     },
     {
       "id": "desktop-nearby-posts",
-      "paths": ["src-tauri/src/chat_commands/nearby.rs", "src-tauri/src/chat_commands/nearby/"],
+      "paths": ["src-tauri/src/chat_commands/nearby.rs", "src-tauri/src/chat_commands/nearby/", "src-tauri/src/runtime_bootstrap.rs"],
       "rust": [
         {
           "package": "mesh-talk",
           "filters": [
             "registered_moments_are_private_and_owner_scoped",
             "registered_nearby_posts_keep_local_edits_owner_scoped",
+            "packaged_forum_acceptance_requires_an_explicit_development_build",
             "registered_discussion_binds_view_consent_and_exact_write_intents",
             "selective_desktop_payloads_require_exact_choices_and_lossless_versions",
             "replacing_or_closing_a_board_cancels_only_its_readers"
@@ -165,7 +166,7 @@
         "guide": "docs/architecture/communication-channels.md#nearby-posts",
         "invariants": [
           {
-            "name": "Bind selective discussion reads, manual turns and changes to the unlocked board. Reject vote commands and stale choices. Preserve exact retries and local Stop after closure.",
+            "name": "Require explicit opt-in for packaged development discussions and exclude published builds. Bind selective discussion reads, manual turns and changes to the unlocked board. Reject vote commands and stale choices. Preserve exact retries and local Stop after closure.",
             "reference": "docs/architecture/forum-selective-relay.md#desktop-relay-controls"
           },
           {
