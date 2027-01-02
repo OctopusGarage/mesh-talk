@@ -549,6 +549,7 @@ export interface AppSettings extends Partial<ChatLayout> {
   /** Minutes before the allowed window to request wake. */
   remote_access_wake_lead_minutes?: number;
   voice_relay?: VoiceRelay;
+  group_voice_opus?: boolean;
   assistance?: NetworkAssistance;
   peer_mailbox?: {
     helper: string;

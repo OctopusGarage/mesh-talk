@@ -196,6 +196,29 @@ it("keeps notification edits disabled during saves and system authorization", as
     host.querySelector<HTMLButtonElement>("#setting-notifications")!.disabled,
   ).toBe(true);
 });
+it("defaults to automatic Opus and lets users restore it after choosing PCMU", async () => {
+  await render();
+  const opus = () =>
+    host.querySelector<HTMLButtonElement>("#setting-group-voice-opus")!;
+  expect(opus().getAttribute("aria-checked")).toBe("true");
+  await toggle("setting-group-voice-opus");
+  expect(mocks.update).toHaveBeenCalledWith(
+    { group_voice_opus: false },
+    "notifications",
+  );
+  controller.settings!.group_voice_opus = false;
+  controller.saving = true;
+  await render();
+  expect(opus().disabled).toBe(true);
+  controller.saving = false;
+  await render();
+  expect(opus().getAttribute("aria-checked")).toBe("false");
+  await toggle("setting-group-voice-opus");
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    { group_voice_opus: true },
+    "notifications",
+  );
+});
 it("preserves call and ringtone controls in the notification page", async () => {
   controller.settings!.calls_enabled = true;
   await render();

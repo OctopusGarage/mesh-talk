@@ -58,9 +58,8 @@ describe("group voice codec", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("probes both directions only when opted in and plays decoded mono samples", async () => {
+  it("probes both directions by default and plays decoded mono samples", async () => {
     const support = vi.fn(async (config) => ({ supported: true, config }));
-    vi.stubEnv("VITE_GROUP_VOICE_OPUS", "1");
     const buffer = new Float32Array(960);
     context.createBuffer.mockReturnValueOnce({ getChannelData: () => buffer });
     Object.assign(context, { sampleRate: 48000 });
@@ -70,7 +69,12 @@ describe("group voice codec", () => {
     vi.stubGlobal("EncodedAudioChunk", class {});
     try {
       const onFrame = vi.fn();
+      const compatible = await openGroupAudio(stream, onFrame, false);
+      expect(compatible.opus).toBe(false);
+      expect(support).not.toHaveBeenCalled();
+      compatible.close();
       const audio = await openGroupAudio(stream, onFrame);
+      expect(support).toHaveBeenCalledTimes(2);
       expect(audio.opus).toBe(true);
       audio.setRawCapture(true);
       expect(capture.port.postMessage).toHaveBeenCalledWith("raw");
@@ -86,7 +90,6 @@ describe("group voice codec", () => {
       audio.close();
     } finally {
       Reflect.deleteProperty(context, "sampleRate");
-      vi.unstubAllEnvs();
     }
   });
 

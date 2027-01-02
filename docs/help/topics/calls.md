@@ -68,6 +68,13 @@ are available. These limits include your device.
 The eight-device mode requires every participant to support the updated
 audio key exchange. The mode stays fixed after the invitation is sent.
 
+Distributed meetings use Opus automatically when the speaker and all their
+listeners support it. An older listener can still receive the same audio
+using PCMU. If you have audio trouble, turn off **Use Opus for group voice**
+under **Settings → Notifications & calls → Calls** to use PCMU. This choice
+applies to the next meeting you start or join with this account on this device.
+It leaves one-to-one calls and the four-device WebRTC mode unchanged.
+
 To choose for one call, right-click the phone button. Choose **Start a group
 call** for up to eight devices, or **Call with older clients** for up to four
 when someone uses an earlier app version. Selecting an option starts the call.

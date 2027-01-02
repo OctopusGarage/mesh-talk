@@ -1504,6 +1504,8 @@
     "sectionCalls": "通话",
     "calls": "语音与视频通话",
     "callsDesc": "启用一对一语音、视频通话和群语音会议。",
+    "groupVoiceOpus": "群语音自动使用 Opus",
+    "groupVoiceOpusDesc": "下次参加分布式群语音时，所有人都支持才会使用 Opus。关闭后始终使用 PCMU。",
     "ringtone": "铃声",
     "ringtoneDesc": "来电时的提示音。选择即可试听。",
     "ringtonePreview": "试听",

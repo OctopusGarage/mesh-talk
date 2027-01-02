@@ -3418,7 +3418,7 @@
             "reference": "docs/help/topics/calls.md#group-voice-meetings"
           },
           {
-            "name": "Select Opus for a publication only after every listener opts in. Require unanimous adaptive support for variable sizes, bounded repair and silence suppression. Rotate the grant on fallback, discard retired codec output and keep PCMU for legacy listeners.",
+            "name": "Negotiate Opus by default at meeting entry. Use PCMU when the local preference is off or a listener lacks support. Require unanimous adaptive support for variable sizes and bounded repair. Reduce packet cadence only on explicit mute. Rotate the grant on fallback, discard retired codec output and keep PCMU for legacy listeners.",
             "reference": "docs/network-design-reference.md#distributed-audio-codec-negotiation"
           },
           {

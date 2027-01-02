@@ -31,10 +31,14 @@ export interface GroupAudio {
 export async function openGroupAudio(
   microphone: MediaStream,
   onFrame: (data: Uint8Array, pcm?: Float32Array<ArrayBuffer>) => void,
+  allowOpus = true,
 ): Promise<GroupAudio> {
-  const optIn = import.meta.env.VITE_GROUP_VOICE_OPUS === "1";
+  const canProbe =
+    allowOpus &&
+    typeof AudioEncoder !== "undefined" &&
+    typeof AudioDecoder !== "undefined";
   const context = (() => {
-    if (optIn && typeof AudioEncoder !== "undefined") {
+    if (canProbe) {
       try {
         return new AudioContext({
           latencyHint: "interactive",
@@ -81,7 +85,7 @@ export async function openGroupAudio(
   let startupDeadline: ReturnType<typeof setTimeout> | undefined;
   try {
     const support =
-      optIn && context.sampleRate === OPUS_RATE && supportsGroupOpus();
+      canProbe && context.sampleRate === OPUS_RATE && supportsGroupOpus();
     await Promise.race([
       Promise.all([
         context.resume(),

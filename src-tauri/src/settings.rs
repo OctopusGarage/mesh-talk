@@ -255,6 +255,9 @@ pub struct AppSettings {
     pub remote_access_wake_lead_minutes: u16,
     #[serde(default)]
     pub voice_relay: VoiceRelay,
+    /// Negotiate Opus in distributed calls on this installation.
+    #[serde(default = "default_true")]
+    pub group_voice_opus: bool,
     #[serde(default)]
     pub assistance: mesh_talk_core::node::NetworkAssistance,
     #[serde(default)]
@@ -377,6 +380,7 @@ impl Default for AppSettings {
             remote_access_wake_enabled: false,
             remote_access_wake_lead_minutes: default_remote_access_wake_lead_minutes(),
             voice_relay: VoiceRelay::Off,
+            group_voice_opus: true,
             assistance: Default::default(),
             peer_mailbox: Default::default(),
             post_office_enabled: true,
@@ -484,6 +488,7 @@ struct AccountSettings {
     #[serde(default = "default_remote_access_wake_lead_minutes")]
     remote_access_wake_lead_minutes: u16,
     voice_relay: VoiceRelay,
+    group_voice_opus: bool,
     assistance: mesh_talk_core::node::NetworkAssistance,
     peer_mailbox: mesh_talk_core::node::PeerMailboxPolicy,
     post_office_enabled: bool,
@@ -550,6 +555,7 @@ impl From<&AppSettings> for AccountSettings {
             remote_access_wake_enabled: value.remote_access_wake_enabled,
             remote_access_wake_lead_minutes: value.remote_access_wake_lead_minutes,
             voice_relay: value.voice_relay,
+            group_voice_opus: value.group_voice_opus,
             assistance: value.assistance,
             peer_mailbox: value.peer_mailbox.clone(),
             post_office_enabled: value.post_office_enabled,
@@ -611,6 +617,7 @@ impl AccountSettings {
             remote_access_wake_enabled: self.remote_access_wake_enabled,
             remote_access_wake_lead_minutes: self.remote_access_wake_lead_minutes,
             voice_relay: self.voice_relay,
+            group_voice_opus: self.group_voice_opus,
             assistance: self.assistance,
             peer_mailbox: self.peer_mailbox.clone(),
             post_office_enabled: self.post_office_enabled,
@@ -1687,6 +1694,7 @@ fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> A
     next.remote_access_wake_lead_minutes = previous.remote_access_wake_lead_minutes;
     next.discovery_port = previous.discovery_port;
     next.voice_relay = previous.voice_relay;
+    next.group_voice_opus = previous.group_voice_opus;
     next.speech_language.clone_from(&previous.speech_language);
     next.speech_auto_transcribe = previous.speech_auto_transcribe;
     next.speech_shortcut.clone_from(&previous.speech_shortcut);
@@ -3768,6 +3776,39 @@ mod tests {
         assert_eq!(
             protect_imported_settings(&current, AppSettings::default()).assistance,
             current.assistance
+        );
+    }
+
+    #[test]
+    fn group_voice_opus_defaults_on_and_preserves_local_compatibility_mode() {
+        let legacy: AccountSettings = serde_json::from_str("{}").unwrap();
+        let current = legacy.with_global(&GlobalSettings::default());
+        assert!(current.group_voice_opus);
+        assert!(
+            serde_json::from_str::<AppSettings>("{}")
+                .unwrap()
+                .group_voice_opus
+        );
+        let next = shared::patch(&current, &serde_json::json!({"group_voice_opus":false})).unwrap();
+        let next = shared::patch(&next, &serde_json::json!({"calls_enabled":false})).unwrap();
+        assert!(!shared::values(&next).contains_key("settings.group_voice_opus"));
+        assert!(!protect_imported_settings(&next, current).group_voice_opus);
+        assert!(shared::patch(&next, &serde_json::json!({"group_voice_opus":"true"})).is_err());
+
+        let root = tempfile::tempdir().unwrap();
+        let path = config_store::account_path(root.path(), "alice", SETTINGS_FILE).unwrap();
+        config_store::write_account(&path, &AccountSettings::from(&next)).unwrap();
+        let saved: AccountSettings = config_store::read_account(&path).unwrap();
+        assert!(
+            !saved
+                .with_global(&GlobalSettings::default())
+                .group_voice_opus
+        );
+        let other = config_store::account_path(root.path(), "bob", SETTINGS_FILE).unwrap();
+        assert!(
+            config_store::read_account::<AccountSettings>(&other)
+                .unwrap()
+                .group_voice_opus
         );
     }
 

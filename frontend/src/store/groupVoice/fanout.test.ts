@@ -123,7 +123,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function room() {
+async function room(track = { enabled: true }) {
   const send = vi
     .fn<(id: string, packet: TrackControl) => Promise<void>>()
     .mockResolvedValue(undefined);
@@ -132,7 +132,7 @@ async function room() {
   const call = await openVoiceFanout(
     scope,
     self,
-    {} as MediaStream,
+    { getAudioTracks: () => [track] } as MediaStream,
     send,
     connected,
     relay,
@@ -988,7 +988,8 @@ describe("distributed Opus negotiation", () => {
       },
     );
     try {
-      const { call, packet } = await room();
+      const track = { enabled: false };
+      const { call, packet } = await room(track);
       call.sync(["a", "b"]);
       await call.control("a", { ...capable, adaptive: true });
       await tick();
@@ -1016,6 +1017,12 @@ describe("distributed Opus negotiation", () => {
       await tick(0);
       expect(configure.mock.calls).toEqual([[24000], [16000]]);
       expect(calls("send").slice(-1)[0].sequence).toBe(16);
+      track.enabled = true;
+      for (let i = 0; i < 34; i++) {
+        capture(frame, pcm.fill(0));
+        await tick(0);
+      }
+      expect(calls("send").slice(-1)[0].sequence).toBe(50);
     } finally {
       vi.unstubAllGlobals();
     }

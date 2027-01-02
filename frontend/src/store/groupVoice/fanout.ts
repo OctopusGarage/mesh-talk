@@ -76,6 +76,7 @@ export async function openVoiceFanout(
   send: Send,
   connected: (value: boolean) => void,
   relayChanged: (eligible: boolean, forwarding: boolean) => void = () => {},
+  allowOpus = true,
 ) {
   let closed = false,
     share = false,
@@ -289,13 +290,25 @@ export async function openVoiceFanout(
       fallback();
     }
   }
-  const codec = await openGroupAudio(mic, (frame, raw) => {
-    if (!publication) return;
-    if (raw && !retiring && publication.silence?.(raw)) return;
-    const n = captureSequence++;
-    encode(publication, n, frame, raw);
-    if (retiring) encode(retiring, n, frame, raw);
-  });
+  const [microphone] = mic.getAudioTracks();
+  const codec = await openGroupAudio(
+    mic,
+    (frame, raw) => {
+      if (!publication) return;
+      // Do not reveal pauses in speech through default packet timing. Reduce
+      // traffic only after an explicit mute, never while the microphone is live.
+      if (
+        raw &&
+        !retiring &&
+        publication.silence?.(raw, microphone?.enabled === false)
+      )
+        return;
+      const n = captureSequence++;
+      encode(publication, n, frame, raw);
+      if (retiring) encode(retiring, n, frame, raw);
+    },
+    allowOpus,
+  );
   function retire(sub: Subscription) {
     sub.decoder?.close();
     void disconnect(sub.handle);

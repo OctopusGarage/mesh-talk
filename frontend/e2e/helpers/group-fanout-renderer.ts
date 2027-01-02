@@ -7,7 +7,7 @@ import { devices, frequencies, group } from "./group-fanout-network";
 export async function mount(index: number) {
   const self = devices[index],
     net = window.parent.fanoutFixture;
-  useSettings.setState({ callsEnabled: true });
+  useSettings.setState({ owner: self, callsEnabled: true });
   useAuth.setState({
     user: { id: self, display_name: self } as ReturnType<
       typeof useAuth.getState

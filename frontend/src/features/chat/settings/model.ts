@@ -55,6 +55,7 @@ export const SETTINGS_CONTROLS: Record<
     "setting-message-sound": "settings.messageSound",
     "setting-notification-preview": "settings.notificationPreview",
     "setting-calls": "settings.calls",
+    "setting-group-voice-opus": "settings.groupVoiceOpus",
     "setting-ringtone": "settings.ringtone",
     "setting-media-device-check": "mediaCheck.title",
   },

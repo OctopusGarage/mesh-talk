@@ -519,6 +519,11 @@ async function openRoom(invite: Invite, self: string, owner: string) {
     useCalls.getState().phase !== "idle"
   )
     return null;
+  // Snapshot the local choice before admission and capture. A settings edit
+  // applies to the next meeting, never to an active publication.
+  const preferences = useSettings.getState();
+  const allowOpus =
+    preferences.owner === owner && preferences.local.groupVoiceOpus;
   const room: Session = {
     invite,
     self,
@@ -601,6 +606,7 @@ async function openRoom(invite: Invite, self: string, owner: string) {
           )
             useGroupVoice.setState({ relayEligible, forwardingAudio });
         },
+        allowOpus,
       );
       if (session !== room) {
         fanout.close();

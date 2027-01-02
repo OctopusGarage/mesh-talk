@@ -2119,10 +2119,12 @@ See [site configuration](network/post-office-federation.md#distribute-conference
 
 #### Distributed audio codec negotiation
 
-The default remains 8 kHz G.711 PCMU (160 bytes). For a controlled trial,
-set `VITE_GROUP_VOICE_OPUS=1` when building or starting the frontend.
-A 48 kHz capture context and WebCodecs support for both directions are
-required. An unavailable, failed or stalled probe leaves PCMU available.
+Negotiate Opus by default on new and upgraded profiles. The native account
+settings writer owns `group_voice_opus` on this installation. Shared settings
+cannot change it. Snapshot the preference at meeting entry. Disabling it skips
+the codec probe and uses 8 kHz G.711 PCMU (160 bytes) in both directions.
+Opus requires a 48 kHz capture context and WebCodecs support for both directions.
+An unavailable, failed or stalled probe leaves PCMU available.
 
 A listener advertises `opus: true` and optionally `adaptive: true` in its
 authenticated `want`. Select the highest common mode in `receive`. A missing
@@ -2154,11 +2156,11 @@ its authenticated partner and carrier. A missing carrier or two erasures
 leave a gap. WebCodecs receives a continuous decoder clock with a bounded
 mapping back to the original sequence numbers.
 
-During single-generation adaptive capture, keep 300 ms of quiet audio
-(absolute samples at most 0.0003) and then send one frame per 400 ms.
-Resume immediately on activity. Assign sequence numbers only to transmitted
-capture slots. This saves bandwidth but can reveal speech activity through
-packet timing. Opus playout tracks each speaker's arrival variation, targets
+Only during explicit mute with one adaptive generation, keep 300 ms of
+quiet audio (absolute samples at most 0.0003) and then send one frame per
+400 ms. Resume immediately on unmute or activity. Assign sequence numbers
+only to transmitted capture slots. The change in cadence can reveal mute
+state. Ordinary pauses in speech leave the cadence unchanged. Opus playout tracks each speaker's arrival variation, targets
 60–100 ms and varies playback speed by at most 1%. Long pauses reset the
 estimate. The nine-node and 140 ms lookahead limits still apply.
 
@@ -2170,11 +2172,11 @@ Opus publication for the call. A decoder failure requests PCMU from that
 speaker for the rest of its roster membership. Neither failure authorizes
 interpreting an Opus packet as PCMU.
 
-Run `npm run e2e -- e2e/group-voice-fanout.spec.ts` in `frontend/` with
-the flag unset and then enabled. Check the sealed frame size, all receive
-directions and the listener without WebCodecs. Compare the
+Run `npm run e2e -- e2e/group-voice-fanout.spec.ts` in `frontend/`.
+Check default Opus packet sizes, all receive directions, a listener forcing
+PCMU and a listener without WebCodecs. Compare the
 [offline benchmark](evals/README.md#distributed-voice-benchmark) separately.
-Physical WebView and mixed-release calls remain necessary before a default change.
+Validate physical WebViews and mixed installed releases separately.
 
 #### Shared-route key grants
 

@@ -282,8 +282,8 @@ export function opusDecoder(
 // Suppress before assigning a sequence so silence cannot look like loss.
 export function silenceGate() {
   let quiet = 0;
-  return (pcm: Float32Array) => {
-    if (pcm.some((sample) => Math.abs(sample) > 0.0003)) {
+  return (pcm: Float32Array, muted: boolean) => {
+    if (!muted || pcm.some((sample) => Math.abs(sample) > 0.0003)) {
       quiet = 0;
       return false;
     }

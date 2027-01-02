@@ -305,7 +305,7 @@ it("rejects unknown parity layouts and bounds loss recovery across a large jump"
 it("keeps a silence hangover and periodic live frames, then sends the very first speech frame", () => {
   const suppress = silenceGate();
   const sent = Array.from({ length: 215 }, (_, i) => i + 1).filter(
-    () => !suppress(raw),
+    () => !suppress(raw, true),
   );
   expect(sent.slice(0, 15)).toEqual(
     Array.from({ length: 15 }, (_, i) => i + 1),
@@ -313,8 +313,8 @@ it("keeps a silence hangover and periodic live frames, then sends the very first
   expect(sent.slice(15)).toEqual(
     Array.from({ length: 10 }, (_, i) => 35 + 20 * i),
   );
-  expect(suppress(new Float32Array(960).fill(-0.001))).toBe(false);
-  expect(suppress(raw)).toBe(false);
+  expect(suppress(new Float32Array(960).fill(-0.001), true)).toBe(false);
+  expect(suppress(raw, true)).toBe(false);
 });
 
 it("requires sustained clean windows for upgrades, uses raw loss and limits feedback", () => {

@@ -7,7 +7,7 @@ import {
   watchNotificationPermission,
 } from "@/lib/notify";
 import { NotificationPermissionHelp } from "../NotificationPermissionHelp";
-import { Bell, BellRing, Phone, Play, Square } from "lucide-react";
+import { Bell, BellRing, Headphones, Phone, Play, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -332,6 +332,22 @@ export function NotificationSettings({
                 disabled={c.saving}
                 onCheckedChange={(on) =>
                   void c.update({ calls_enabled: on }, "notifications")
+                }
+              />
+            }
+          />
+          <SettingsRow
+            id="setting-group-voice-opus"
+            icon={<Headphones className="h-4 w-4" />}
+            title={t("settings.groupVoiceOpus")}
+            desc={t("settings.groupVoiceOpusDesc")}
+            control={
+              <Switch
+                id="setting-group-voice-opus"
+                checked={s.group_voice_opus ?? true}
+                disabled={c.saving}
+                onCheckedChange={(on) =>
+                  void c.update({ group_voice_opus: on }, "notifications")
                 }
               />
             }

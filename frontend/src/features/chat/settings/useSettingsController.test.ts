@@ -400,6 +400,18 @@ it("publishes the saved layout even if its canonical readback fails", async () =
   expect(controller.loadError?.kind).toBe("refresh");
 });
 
+it("publishes the acknowledged codec choice even if readback fails", async () => {
+  await render();
+  mocks.installLocal.mockClear();
+  mocks.get.mockRejectedValueOnce(new Error("refresh failed"));
+  await act(async () => {
+    await controller.update({ group_voice_opus: false }, "notifications");
+  });
+  expect(mocks.installLocal).toHaveBeenCalledWith(
+    expect.objectContaining({ group_voice_opus: false }),
+  );
+  expect(controller.loadError?.kind).toBe("refresh");
+});
 it("applies saved forwarding permissions immediately even when refresh fails", async () => {
   await render();
   const assistance = {

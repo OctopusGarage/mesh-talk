@@ -375,6 +375,7 @@
     {
       "id": "desktop-group-voice-admission",
       "paths": [
+        "src-tauri/src/settings.rs",
         "src-tauri/src/chat_commands/messaging.rs",
         "src-tauri/src/chat_commands/conference.rs"
       ],
@@ -382,6 +383,10 @@
         "summary": "Gate live group-voice device admission on the account calling preference and the current signed group membership.",
         "guide": "docs/help/topics/calls.md",
         "invariants": [
+          {
+            "name": "Default to automatic Opus on upgrade and preserve the local account's PCMU override across reload, partial edits and linked preference imports.",
+            "reference": "docs/network-design-reference.md#distributed-audio-codec-negotiation"
+          },
           {
             "name": "The installed session must be unlocked and the device must resolve to an accepted account in the exact group.",
             "reference": "docs/glossary.md"
@@ -396,6 +401,7 @@
             "settings::tests::old_settings_json_without_the_new_fields_loads_with_defaults",
             "settings::tests::network_assistance_is_device_local_and_survives_reopen",
             "settings::tests::voice_relay_consent_is_local_and_must_be_explicit",
+            "settings::tests::group_voice_opus_defaults_on_and_preserves_local_compatibility_mode",
             "owner_commands::tests::registered_group_voice_commands_enforce_scope_and_retire_handles"
           ]
         }

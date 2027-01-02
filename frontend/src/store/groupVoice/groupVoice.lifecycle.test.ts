@@ -1375,6 +1375,33 @@ function lastPacket(to: string, kind: string) {
 }
 
 describe("group voice routes and distributed admission", () => {
+  it("snapshots the local codec choice at entry and honors a later edit on the next call", async () => {
+    const open = vi.mocked(openVoiceFanout);
+    open.mockResolvedValue({
+      close: vi.fn(),
+      sync: vi.fn(),
+      setSharing: vi.fn(),
+      control: vi.fn(),
+    });
+    useSettings.getState().installLocal({ group_voice_opus: false });
+    try {
+      const first = startGroupVoice(
+        "g",
+        "local",
+        "owner",
+        ["a"],
+        "distributed",
+      );
+      useSettings.getState().installLocal({ group_voice_opus: true });
+      await first;
+      expect(open.mock.calls[0]?.[6]).toBe(false);
+      stopGroupVoice();
+      await startGroupVoice("g", "local", "owner", ["a"], "distributed");
+      expect(open.mock.calls[1]?.[6]).toBe(true);
+    } finally {
+      useSettings.getState().installLocal({});
+    }
+  });
   it("admits distributed members into the shared session, dispatches controls, and announces departures", async () => {
     const shared = {
       close: vi.fn(),

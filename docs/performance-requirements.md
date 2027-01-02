@@ -2691,7 +2691,7 @@ monitor route health while peers participate. After leave, measure closed UDP
 allocations and released capture. During an eight-device call verify all 56
 receive directions and count cross-site packets independently of listener count.
 
-The [Opus trial](network-design-reference.md#distributed-audio-codec-negotiation)
+The [Opus path](network-design-reference.md#distributed-audio-codec-negotiation)
 uses existing capture and reception callbacks only. Bound codec work to four
 pending frames per direction per track and two reorder slots between arrivals.
 Keep parity within the same encrypted datagram. Bound feedback to one active

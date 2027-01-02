@@ -1501,6 +1501,8 @@
     "sectionCalls": "通話",
     "calls": "語音同視像通話",
     "callsDesc": "開啟一對一語音、視像通話同群組語音會議。",
+    "groupVoiceOpus": "群組語音自動用 Opus",
+    "groupVoiceOpusDesc": "下次參加分散式群組語音，全部人都支援先會用 Opus。關閉後一律用 PCMU。",
     "ringtone": "鈴聲",
     "ringtoneDesc": "有電話打入時嘅鈴聲。揀一個就會試播。",
     "ringtonePreview": "試聽",
