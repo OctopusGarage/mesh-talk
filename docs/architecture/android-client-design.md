@@ -836,10 +836,14 @@ saved activity state or account sync.
 
 The [all-chats search](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/SearchChats.kt)
 uses the same matcher. Start with Message Yourself and enumerate history
-accounts by stable ID, independently of activity order. Never search draft
-text. Release the serialized dispatcher between conversations and cancel
-when the screen closes. Scan up to four 48-account pages or 48 matching
-chats per request. Continue with the first unscanned account. A selection
+accounts by stable ID, independently of activity order. Continue with readable,
+non-temporary groups in channel ID order. Use the selected conversation's
+existing matcher and repeat its visibility check before a jump. Never search
+draft text or use group membership to expand contact lookup. Release the
+serialized dispatcher between conversations and cancel when the screen closes.
+Stop after four source pages (48 accounts or 32 groups each) or 48 matching
+chats per request. Resume at the first unscanned account or strictly after the
+last group examined, including when a result cap splits a page. A selection
 opens the matching chat at its newest exact result, retaining navigation
 across that chat's matches. A missing target gets an explicit notice.
 

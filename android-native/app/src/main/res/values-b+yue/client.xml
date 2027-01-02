@@ -129,7 +129,7 @@
     <string name="error_mark_read">儲存唔到已讀狀態。</string>
     <string name="unread_full">請先睇較早嘅訊息，先可以繼續更新未讀數。</string>
     <string name="search_chats">搜尋所有對話</string>
-    <string name="search_chats_hint">搜尋私訊同傳畀自己嘅近期訊息。開啟對話逐個睇結果。</string>
+    <string name="search_chats_hint">搜尋私聊、「傳訊息畀自己」同群組嘅近期訊息。打開對話可以逐個睇結果。</string>
     <string name="erase_local">喺呢部手機刪除</string>
     <string name="erase_title">要喺呢部手機刪除呢個訊息？</string>
     <string name="erase_detail">呢部手機會停止傳送呢個訊息。已送達嘅副本同收藏會保留。</string>

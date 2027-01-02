@@ -36,6 +36,7 @@ internal data class GroupView(
     val info: GroupInfo? = null,
     val metadata: GroupMetadata? = null,
     val timeline: Timeline = Timeline(),
+    val openingMatch: ChatMatch? = null,
     val editor: Composer? = null,
     val changed: Boolean = false,
     val pending: List<GroupStatus> = emptyList(),
@@ -102,6 +103,14 @@ internal class GroupController(
 
     fun list(cursors: List<String> = emptyList()) = select(GroupView(cursors))
     fun open(id: String) = select(GroupView(view?.cursors.orEmpty(), id = id))
+
+    fun openMatch(id: String, match: ChatMatch) {
+        if (match.id == id && match.matches.ids.isNotEmpty()) {
+            select(GroupView(view?.cursors.orEmpty(), id = id, openingMatch = match))
+        }
+    }
+
+    fun consumedMatch() { view = view?.copy(openingMatch = null) }
 
     fun expire(deadline: Long) {
         val here = view ?: return
@@ -175,7 +184,9 @@ internal class GroupController(
             val next = withContext(io) {
                 val info = if (advanced) owner.groupInfo(id) else initial
                 val timeline = if (info.role.readable) {
-                    here.timeline.load { owner.groupHistory(id, it) }
+                    val target = here.openingMatch?.matches?.ids?.firstOrNull()
+                        ?.takeIf { here.timeline.window == null && info.temporary == null }
+                    here.timeline.load(target ?: here.timeline.anchor, target != null) { owner.groupHistory(id, it) }
                 } else Timeline()
                 val draft = if (info.role.active && here.editor == null) {
                     Composer.open(owner.groupDraft(id), null)
@@ -198,8 +209,10 @@ internal class GroupController(
             if (valid(owner, version)) {
                 // A refresh must never replace an edit made during the read.
                 val live = view ?: return
+                val match = live.openingMatch?.takeIf { next.info?.role?.readable == true && next.info.temporary == null }
+                val shown = next.copy(openingMatch = match)
                 view = if ((next.info?.role?.active == true || next.info?.role == GroupRole.UNKNOWN) && live.editor != null)
-                    next.copy(editor = live.editor, changed = live.changed) else next
+                    shown.copy(editor = live.editor, changed = live.changed) else shown
             }
         } catch (error: Exception) {
             if (error is CancellationException) throw error

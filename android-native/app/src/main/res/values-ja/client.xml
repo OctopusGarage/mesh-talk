@@ -129,7 +129,7 @@
     <string name="error_mark_read">既読状態を保存できませんでした。</string>
     <string name="unread_full">未読数の更新を続けるには以前のメッセージをお読みください。</string>
     <string name="search_chats">すべてのチャットを検索</string>
-    <string name="search_chats_hint">自分宛てを含む最近の個人メッセージを検索します。チャットを開くと検索結果を順に確認できます。</string>
+    <string name="search_chats_hint">個人チャット、自分宛て、グループの最近のメッセージを検索します。チャットを開くと検索結果を順に確認できます。</string>
     <string name="erase_local">この端末から削除</string>
     <string name="erase_title">この端末からメッセージを削除しますか？</string>
     <string name="erase_detail">この端末からの再送も停止します。配信済みのメッセージとお気に入りは残ります。</string>

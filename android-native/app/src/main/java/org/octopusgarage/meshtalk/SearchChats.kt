@@ -20,12 +20,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import uniffi.mesh_talk_mobile.MessageMatches
 import uniffi.mesh_talk_mobile.Person
-
-internal data class ChatMatch(val peer: Person, val query: String, val matches: MessageMatches)
-internal data class SearchCut(val next: String?)
-internal data class SearchHit(val peer: Person, val chat: ChatMatch? = null)
 
 internal fun Person.matchesContact(input: String): Boolean {
     val term = input.trim()
@@ -40,7 +35,7 @@ internal fun SearchChats(phone: PhoneModel, own: String, back: () -> Unit) {
     val colors = LocalMeshColors.current
     var input by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
-    var pages by remember { mutableStateOf(listOf<String?>(null)) }
+    var pages by remember { mutableStateOf(listOf<SearchPosition>(SearchPosition.Accounts())) }
     var turn by remember { mutableLongStateOf(0L) }
     var busy by remember { mutableStateOf(false) }
     var cut by remember { mutableStateOf<SearchCut?>(null) }
@@ -50,7 +45,7 @@ internal fun SearchChats(phone: PhoneModel, own: String, back: () -> Unit) {
 
     fun start(value: String) {
         query = value
-        pages = listOf(null)
+        pages = listOf(SearchPosition.Accounts())
         cut = null
         busy = false
         turn++
@@ -98,27 +93,39 @@ internal fun SearchChats(phone: PhoneModel, own: String, back: () -> Unit) {
         }
         key(turn) {
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                items(results, key = { it.peer.accountId }) { hit ->
-                    val peer = hit.peer
-                    val self = peer.accountId == own
-                    val title = if (self) stringResource(R.string.message_self) else peer.name
-                    Row(Modifier.fillMaxWidth().clickable { phone.open(peer, hit.chat) }.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(title, peer.nearby, self)
+                items(results, key = { it.target.id }) { hit ->
+                    val target = hit.target
+                    val peer = (target as? SearchTarget.Account)?.peer
+                    val self = target.id == own
+                    val title = when (target) {
+                        is SearchTarget.Group -> target.name
+                        is SearchTarget.Account -> if (self) stringResource(R.string.message_self) else target.peer.name
+                    }
+                    Row(Modifier.fillMaxWidth().clickable {
+                        when (target) {
+                            is SearchTarget.Account -> phone.open(target.peer, hit.chat)
+                            is SearchTarget.Group -> hit.chat?.let { phone.groups.openMatch(target.id, it) }
+                        }
+                    }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(title, peer?.nearby == true, self)
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (hit.chat == null && peer.originalName != title) {
+                            if (hit.chat == null && peer != null && peer.originalName != title) {
                                 Text(peer.originalName, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text(if (hit.chat == null) peer.accountId else peer.accountId.take(10),
-                                style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground)
+                            val detail = when {
+                                target is SearchTarget.Group -> stringResource(R.string.groups) + " · " + target.id.take(10)
+                                hit.chat == null -> target.id
+                                else -> target.id.take(10)
+                            }
+                            Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground)
                         }
                         val found = hit.chat?.matches
                         if (found != null) {
                             Text(found.ids.size.toString() + if (found.truncated) "+" else "", color = colors.primary)
                             Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.jump_to_message))
                         } else {
-                            if (peer.nearby) Text(stringResource(R.string.nearby), color = colors.primary)
+                            if (peer?.nearby == true) Text(stringResource(R.string.nearby), color = colors.primary)
                             Icon(Icons.AutoMirrored.Filled.ArrowForward, null)
                         }
                     }
@@ -132,7 +139,7 @@ internal fun SearchChats(phone: PhoneModel, own: String, back: () -> Unit) {
                 TextButton(enabled = pages.size > 1, onClick = { pages = pages.dropLast(1); turn++ }) {
                     Text(stringResource(R.string.previous_page))
                 }
-                TextButton(enabled = next != null, onClick = { pages = pages + next; turn++ }) {
+                TextButton(enabled = next != null, onClick = { if (next != null) { pages = pages + next; turn++ } }) {
                     Text(stringResource(R.string.next_page))
                 }
             }

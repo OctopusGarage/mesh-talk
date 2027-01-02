@@ -129,7 +129,7 @@
     <string name="error_mark_read">No se pudo guardar el estado de lectura.</string>
     <string name="unread_full">Lee mensajes anteriores para actualizar el recuento de no leídos.</string>
     <string name="search_chats">Buscar en todos los chats</string>
-    <string name="search_chats_hint">Busca en mensajes privados recientes y en tu chat personal. Abre un chat para ver los resultados.</string>
+    <string name="search_chats_hint">Busca mensajes recientes en chats privados, mensajes propios y grupos. Abre un resultado para recorrer las coincidencias.</string>
     <string name="erase_local">Eliminar de este teléfono</string>
     <string name="erase_title">¿Eliminar este mensaje de este teléfono?</string>
     <string name="erase_detail">Se detendrá el envío de este mensaje desde el teléfono. Las copias entregadas o guardadas en Favoritos se conservarán.</string>

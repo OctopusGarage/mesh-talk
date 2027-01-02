@@ -129,7 +129,7 @@
     <string name="error_mark_read">無法儲存已讀狀態。</string>
     <string name="unread_full">請先閱讀較早的訊息，以繼續更新未讀數。</string>
     <string name="search_chats">搜尋所有對話</string>
-    <string name="search_chats_hint">搜尋私訊和「傳訊息給自己」中的近期訊息。開啟對話可逐一檢視結果。</string>
+    <string name="search_chats_hint">搜尋私聊、「傳訊息給自己」和群組中的近期訊息。開啟對話可逐一查看結果。</string>
     <string name="erase_local">從本機刪除</string>
     <string name="erase_title">要從本機刪除這則訊息嗎？</string>
     <string name="erase_detail">本機會停止傳送這則訊息。已送達的副本和收藏會保留。</string>

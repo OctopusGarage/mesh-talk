@@ -129,7 +129,7 @@
     <string name="error_mark_read">Couldn’t save read status.</string>
     <string name="unread_full">Read earlier messages to update unread counts.</string>
     <string name="search_chats">Search all chats</string>
-    <string name="search_chats_hint">Search recent private messages and Message Yourself. Open a chat to browse its matches.</string>
+    <string name="search_chats_hint">Search recent messages in private chats, Message Yourself and groups. Open a result to browse matches.</string>
     <string name="erase_local">Delete from this phone</string>
     <string name="erase_title">Delete this message from this phone?</string>
     <string name="erase_detail">This stops further delivery attempts for this message from this phone. Copies already delivered or saved to Favorites will remain.</string>

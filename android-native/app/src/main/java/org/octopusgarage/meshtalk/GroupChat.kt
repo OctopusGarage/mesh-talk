@@ -124,7 +124,9 @@ internal fun GroupChat(
     var members by remember(info?.role) { mutableStateOf(false) }
     var confirm by remember(info?.role) { mutableStateOf<Confirm?>(null) }
     var reload by remember { mutableStateOf(false) }
-    var searching by remember(info?.role) { mutableStateOf(false) }
+    var searching by remember(info?.role) {
+        mutableStateOf(info?.role?.readable == true && ui.openingMatch != null)
+    }
     var details by remember(info?.role) { mutableStateOf(false) }
     val photo = groups.photos.returned
     val shared = info?.takeIf { it.role.active && it.temporary == null }
@@ -150,7 +152,8 @@ internal fun GroupChat(
     }
     Column(Modifier.fillMaxSize()) {
         if (searching) {
-            ConversationSearch(!available, groups::findMessages, groups::page) { searching = false }
+            ConversationSearch(!available, groups::findMessages, groups::page,
+                ui.openingMatch, groups::consumedMatch) { searching = false }
         } else Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = groups::back, enabled = !ui.saving) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.groups))

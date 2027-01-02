@@ -129,7 +129,7 @@
     <string name="error_mark_read">Não foi possível salvar o estado de leitura.</string>
     <string name="unread_full">Leia as mensagens anteriores para atualizar a contagem de não lidas.</string>
     <string name="search_chats">Pesquisar em todas as conversas</string>
-    <string name="search_chats_hint">Pesquise mensagens privadas recentes e mensagens para você. Abra uma conversa para ver os resultados.</string>
+    <string name="search_chats_hint">Pesquise mensagens recentes em conversas privadas, mensagens para você e grupos. Abra um resultado para ver as ocorrências.</string>
     <string name="erase_local">Excluir deste celular</string>
     <string name="erase_title">Excluir esta mensagem deste celular?</string>
     <string name="erase_detail">O envio desta mensagem pelo celular será interrompido. As cópias já entregues ou salvas nos Favoritos serão mantidas.</string>

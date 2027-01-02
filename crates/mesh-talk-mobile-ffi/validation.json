@@ -165,7 +165,7 @@
             "reference": "docs/architecture/android-client-design.md#receive-while-the-screen-changes"
           },
           {
-            "name": "Page by account and exact logical message ID, exclude unsupported text before ranking search results, retain redacted recall boundaries and keep offline send eligibility independent of the visible list.",
+            "name": "Page across accounts and readable permanent groups with stable cursors and exact message IDs. Exclude unsupported text before ranking, retain redacted recall boundaries and keep offline send eligibility independent of the visible list.",
             "reference": "docs/architecture/android-client-design.md#browse-conversations-and-follow-replies"
           },
           {

@@ -763,7 +763,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     fun open(peer: Person, match: ChatMatch? = null) {
         val owner = session ?: return
-        if (match != null && match.peer.accountId != peer.accountId) return
+        if (match != null && match.id != peer.accountId) return
         val selection = ++screen
         ui = ui.copy(peer = peer, timeline = Timeline(), composer = Composer(), changedDraft = false,
             pendingSend = null, sending = false, loading = true, problem = null, openingMatch = match)
@@ -872,38 +872,29 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun searchChats(
-        query: String, first: String?, contacts: Boolean, progress: (SearchHit) -> Unit,
+        query: String, first: SearchPosition, contacts: Boolean, progress: (SearchHit) -> Unit,
     ): SearchCut? {
         val owner = session ?: return null
         val selection = screen
-        if (ui.peer != null) return null
-        var cursor = first
-        var hits = 0
+        fun active() = session === owner && selection == screen && ui.peer == null &&
+            groups.view?.id == null && !away.covered && !live.covered && !switching.busy
         return try {
-            // Release the serial dispatcher and recheck session ownership between
-            // conversations so a slow search cannot hold up lock across the roster.
-            repeat(4) {
-                val targets = withContext(io) {
+            searchWindow(query, first, contacts, ::active,
+                accounts = { cursor -> withContext(io) {
                     if (contacts) owner.contactTargets(cursor) else owner.searchTargets(cursor)
-                }
-                if (session !== owner || screen != selection) return null
-                for ((index, peer) in targets.people.withIndex()) {
-                    if (contacts) {
-                        if (!peer.matchesContact(query)) continue
-                        progress(SearchHit(peer))
-                    } else {
-                        val found = withContext(io) { owner.findMessages(peer.accountId, query) }
-                        if (session !== owner || screen != selection) return null
-                        if (found.ids.isEmpty()) continue
-                        progress(SearchHit(peer, ChatMatch(peer, query, found)))
-                    }
-                    if (++hits == 48) return SearchCut(targets.people.getOrNull(index + 1)?.accountId ?: targets.next)
-                }
-                cursor = targets.next ?: return SearchCut(null)
-            }
-            SearchCut(cursor)
+                } },
+                groups = { after -> withContext(io) { owner.groups(after) } },
+                find = { target -> withContext(io) {
+                    try {
+                        when (target) {
+                            is SearchTarget.Account -> owner.findMessages(target.id, query)
+                            is SearchTarget.Group -> owner.findGroupMessages(target.id, query)
+                        }
+                    } catch (_: MobileException.ChatEnded) { null }
+                } }, progress = progress)
         } catch (error: Exception) {
-            if (selection == screen) report(owner, error, R.string.error_search_chat)
+            if (error is CancellationException) throw error
+            if (active()) report(owner, error, R.string.error_search_chat)
             null
         }
     }
