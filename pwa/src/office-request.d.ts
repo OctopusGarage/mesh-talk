@@ -21,6 +21,7 @@ export interface Office {
   capability?: (kind?: "events" | "watch") => void;
   live?: (enabled: boolean) => void;
   confirmAccount?: () => void;
+  routeHint?: (mailbox: string, forwarding?: boolean, peerUntil?: number, peerRouteMs?: number) => void;
   inbox?: () => Promise<Iterable<string>>;
   multiplex?: (enabled: boolean) => void;
 }
@@ -118,6 +119,8 @@ export function mailRequest(
   packet: string,
 ): Promise<{
   expires: number;
+  forwarding?: boolean;
+  peerRouteMs?: number;
   observation?: import("./availability.js").Observation;
   peer?: { announce: Announcement; expires_at_secs: number };
   peers?: { announce: Announcement; expires_at_secs: number }[];

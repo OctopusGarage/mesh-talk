@@ -494,6 +494,9 @@ it("retires captured image policy after attachment edits or session replacement"
   const retired = store.getState().captureProtection("alice", 1, "account:a");
   await store.getState().start("alice", 2);
   store.getState().setProtection("alice", 2, "account:a", "authenticate");
+  const unchanged = store.getState().captureRevision("alice", 2, "account:a");
+  retired.stage();
+  expect(unchanged()).toBe(true);
   expect(retired.accept()).toBeUndefined();
   expect(store.getState().protections["account:a"]).toBe("authenticate");
   const current = store.getState().captureProtection("alice", 2, "account:a");

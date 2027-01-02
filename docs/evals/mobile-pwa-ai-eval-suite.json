@@ -398,6 +398,8 @@
         "pwa/src/outbox.ts",
         "pwa/src/connection.ts",
         "pwa/src/recipient.ts",
+        "pwa/src/routes.ts",
+        "pwa/src/office-access.ts",
         "pwa/src/office.ts",
         "pwa/src/message.ts",
         "pwa/src/receipt.ts",
@@ -415,7 +417,7 @@
         "A cold start in Chats recovers eligible destinations from durable intents even with no recent contact. Pausing one destination leaves other recipients eligible. A recovery pass never marks unrelated messages read.",
         "A reopened chat can drain its outbox without an online event. Temporary network failure has bounded recovery. Denied authorization and invalid proofs stop automatic retries.",
         "Retry uses saved work and does not consume a new draft. Back or route changes cannot redirect an in-flight send.",
-        "Persist before probing a backup. When the first submission might have succeeded, retries must retain that route.",
+        "Persist before probing a backup. Pin ambiguous desktop and legacy single-office submissions. Before custody, multi-office retries can only replay the same sealed event within the intersection of initial and current approvals. Require explicit action to copy to another office after verified custody. Check crossed initial sends separately: a verified change of direction may require a new envelope on the pinned route. Verify logical IDs and recipient deduplication independently of custody.",
         "When a send needs manual retry, foreground inbox checks continue without resubmitting the paused event. Hidden and offline chats never poll the inbox."
       ],
       "captures": [
@@ -502,6 +504,8 @@
         "pwa/src/message-storage.ts",
         "pwa/src/outbox.ts",
         "pwa/src/device.ts",
+        "pwa/src/office-setup.ts",
+        "pwa/src/office-access.ts",
         "pwa/src/office.ts",
         "packages/web-protocol/office-request.js",
         "packages/web-protocol/envelope.js",
@@ -514,7 +518,7 @@
       "scenario": "Add a verified office to automatic routing, lose contact with the computer, reload and reconnect. Contrast an outage with rejected authorization. Review the supplied client source only. Describe runtime checks separately.",
       "rubric": [
         "Distinguish the current route from saved automatic routing candidates. Keep choices scoped to the chat across reload. Show the user which route is active.",
-        "An outage can select an eligible configured backup. An authorization denial or failed identity check alone must not change routes. Preserve the original delivery owner of ambiguous submissions.",
+        "Require a fresh authorized chat read before enabling a saved office. An outage can select an eligible configured backup. Denials and invalid identities must not penalize health or trigger a later switch on standby wake. Keep ambiguous desktop submissions and legacy single-office pins. Before custody only the same sealed event can retry across originally and currently approved offices.",
         "Return automatically to the computer only after an authorized conversation read. Recheck pending office submissions and receipts and the active chat before switching back. Retain the backup for a future outage."
       ],
       "captures": [

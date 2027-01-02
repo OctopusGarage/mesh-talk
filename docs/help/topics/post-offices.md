@@ -6,6 +6,14 @@ A sender can leave an encrypted message with an eligible peer-operated post offi
 
 If a group member already received the message, [shared group history](channels.md) may also let another member catch up without operating a relay.
 
+## Use a phone at home or away
+
+Start with [phone pairing and remote access](link-devices.md). A nearby
+computer is enough on Wi-Fi. To keep texting with that computer off, use
+an authorized office reachable from your phone. The [setup guide and
+downloads](https://octopusgarage.github.io/mesh-talk/self-host/) cover
+native packages, Linux containers and independent public offices.
+
 ## Run a relay without the desktop app
 
 A team can operate a headless post office with a persistent keystore. Use a release archive or the Linux container image and configure a reachable route for the participating devices. See [headless relay deployment](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-release.md) for platforms, storage and discovery requirements.

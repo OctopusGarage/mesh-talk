@@ -41,6 +41,11 @@
       targets: { x86_64: "x64", aarch64: "ARM64" },
     },
   };
+  if (document.querySelector("#office-platform")) {
+    // Share the Stable tag, upload status and exact asset URL checks.
+    window.officeRelease = fetchRelease().catch(() => null);
+    return;
+  }
   const actions = document.querySelectorAll(".package-action a");
   const status = document.querySelector("#release-status");
   const retry = document.querySelector("#release-retry");
@@ -220,6 +225,7 @@
       throw Error("Invalid Stable release");
     const tag = data.tag_name;
     const result = new Map();
+    const offices = new Map();
     function publishedAsset(name) {
       const matches = data.assets.filter((asset) => asset?.name === name);
       if (matches.length !== 1) return null;
@@ -236,6 +242,8 @@
     for (const [os, platform] of Object.entries(platforms)) {
       for (const [arch, label] of Object.entries(platform.targets)) {
         const key = `${os}_${arch}`;
+        const office = publishedAsset(`mesh-talk-post-office_${tag}_${key}.zip`);
+        if (office) offices.set(key, office.browser_download_url);
         const name = `mesh-talk_${tag}_${key}.zip`;
         const asset = publishedAsset(name);
         if (!asset) continue;
@@ -270,7 +278,7 @@
       }
     }
     if (!result.size) throw Error("No desktop packages");
-    return { tag, packages: result };
+    return { tag, packages: result, offices };
   }
 
   function markArchitecture(link, key) {
@@ -297,15 +305,7 @@
     return link;
   }
 
-  async function loadRelease() {
-    if (loading) return;
-    loading = true;
-    retry.hidden = true;
-    put(status, "Loading the latest Stable packages…");
-    if (phoneSetup) {
-      status.hidden = true;
-      put(setup.querySelector("p"), "Loading the latest Stable packages…");
-    }
+  async function fetchRelease() {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
     try {
@@ -316,7 +316,23 @@
         referrerPolicy: "no-referrer",
       });
       if (!response.ok) throw Error("Release lookup failed");
-      const selected = parseRelease(await response.json());
+      return parseRelease(await response.json());
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async function loadRelease() {
+    if (loading) return;
+    loading = true;
+    retry.hidden = true;
+    put(status, "Loading the latest Stable packages…");
+    if (phoneSetup) {
+      status.hidden = true;
+      put(setup.querySelector("p"), "Loading the latest Stable packages…");
+    }
+    try {
+      const selected = await fetchRelease();
       status.hidden = false;
       // Historical feature boundary, independent of the current build version.
       // The fourth (maintenance) component cannot enable browser enrollment.
@@ -375,7 +391,6 @@
       );
       retry.hidden = false;
     } finally {
-      clearTimeout(timeout);
       loading = false;
     }
   }

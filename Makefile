@@ -21,20 +21,20 @@ pwa-dev-deploy:
 	npm run build:wasm --prefix packages/web-protocol; \
 	node tools/help/build-site.mjs --out "$$stage/site" --pwa-dev; \
 	mkdir -p "$$stage/assets/mesh-talk"; \
-	mv "$$stage/site/pwa" "$$stage/assets/mesh-talk/pwa"; \
+	mv "$$stage/site/pwa" "$$stage/site/self-host" "$$stage/site/downloads.js" "$$stage/assets/mesh-talk/"; \
 	printf '%s\n' '{"name":"mesh-talk-pwa-uat-ebf2db82","compatibility_date":"2026-07-01","workers_dev":true,"preview_urls":false,"assets":{"directory":"./assets"}}' > "$$stage/wrangler.json"; \
 	CLOUDFLARE_ACCOUNT_ID=385089cff866fba69a3a1c8084deb3e7 npm exec --yes --package=wrangler@4.171.0 -- wrangler deploy --config "$$stage/wrangler.json"; \
 	url=https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/pwa/; \
-	for file in "$$stage/assets/mesh-talk/pwa/"*; do \
-		name=$${file##*/}; [ "$$name" != index.html ] || name=''; \
+	for file in "$$stage/assets/mesh-talk/pwa/"* "$$stage/assets/mesh-talk/self-host/"* "$$stage/assets/mesh-talk/downloads.js"; do \
+		name=$${file#*/assets/mesh-talk/}; name=$${name%index.html}; \
 		verified=no; \
 		for delay in 0 2 4 8; do \
 			if [ "$$delay" -gt 0 ]; then sleep "$$delay"; fi; \
-			if curl --retry 3 --max-time 30 -fsSL "$$url$$name" -o "$$stage/download" && cmp -s "$$file" "$$stage/download"; then \
+			if curl --retry 3 --max-time 30 -fsSL "$${url%pwa/}$$name" -o "$$stage/download" && cmp -s "$$file" "$$stage/download"; then \
 				verified=yes; break; \
 			fi; \
 		done; \
-		if [ "$$verified" != yes ]; then echo "Failed to verify $$url$$name" >&2; exit 1; fi; \
+		if [ "$$verified" != yes ]; then echo "Failed to verify $${url%pwa/}$$name" >&2; exit 1; fi; \
 	done; \
 	NODE_USE_ENV_PROXY=1 node services/public-post-office/live-check.mjs --check-origin "$$url" "$$stage/assets/mesh-talk/pwa/install.js"; \
 	echo "Verified deployed PWA assets at $$url"

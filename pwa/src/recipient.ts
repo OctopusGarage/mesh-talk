@@ -1,5 +1,5 @@
 import { installationReport } from "./install.js";
-import { officeCandidateLimit } from "./office.js";
+import { directoryOfficeLimit } from "./office.js";
 import { verifyCertificate } from "./envelope.js";
 import { contact, identityReply, ConnectionProblem } from "./connection.js";
 import { loadDevice, savedBinding } from "./device.js";
@@ -649,7 +649,7 @@ async function lookup(
     !Array.isArray(gateways) ||
     gateways.length > 64 ||
     !Array.isArray(offices) ||
-    offices.length > officeCandidateLimit ||
+    offices.length > directoryOfficeLimit ||
     !(await verify(
       bytes(binding.source.ed25519_pub, 32),
       unhex(gatewayProof, 64),

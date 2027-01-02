@@ -236,8 +236,10 @@ A desktop-only permission does not transfer to the phone. Use **Post-office
 access** in the chat for a restricted office. No new phone pairing is needed.
 
 While the app is open and unlocked, it can listen to four computers and
-six offices at once. LAN and public offices share those six places. Switching
-the sending route keeps other healthy listeners connected.
+four offices at once. LAN and public offices share those connections.
+You can keep more offices enabled. The phone checks waiting offices in turn
+and favors fast, reliable routes. A new message can take longer to appear
+if it arrives at an office waiting for its turn.
 
 For example, at home the phone can use a nearby computer. On mobile data,
 it can fall back to an approved public office. Back on Wi-Fi, the phone
@@ -245,20 +247,60 @@ checks that it can read the chat through the computer before switching back.
 If a computer may already have accepted a message, the phone retries
 through that same computer. It can use another computer for new requests.
 
+### Chat away from home
+
+Pair on Wi-Fi first. At home a reachable computer can serve the phone
+without a post office. An authorized LAN office can keep working when the
+paired computer is off. Outside that network, choose an approved public
+office or [host your own](https://octopusgarage.github.io/mesh-talk/self-host/).
+
+Two paired phones can exchange text through one public office with both
+computers offline. Each person needs the other’s verified contact and
+the operator must enable direct delivery and approve both accounts.
+For separate offices, see **Choose a forwarding network** below.
+
+Open **Settings → Connection settings → Add post office**. Scan the
+operator’s office code or choose a PNG or JPEG. Compare the address and
+signing key independently before saving. This code cannot pair your device
+or authorize an account. Choose **Manage → Verify access and connect** to
+enable the route. Use **Name on this device** to label a saved office.
+
+Turn off Wi-Fi, choose the intended public or custom address and tap
+**Check access**. This checks identity and an authorized read over the
+current network. It cannot tell whether you are on cellular data or
+prove delivery. Send a test message and ask for a reply. Check the
+**Delivered** receipt, then reconnect to Wi-Fi.
+
 ### Manage a post office on this device
 
-Open **Settings → Connection settings → Forwarding nodes**. Choose **Manage**
+Open **Settings → Connection settings → Add post office**. Enter the HTTPS
+address and the signing key supplied by the operator, then choose
+**Verify and save post office**. You can also open **Connection settings**
+from the **…** menu in a chat. Under **Forwarding nodes**, choose **Manage**
 next to the office address. The paired computer has its own device controls.
 The hosted release and preview both offer the same shared public office.
 A saved address, a connected listener and delivery to a recipient are separate
 states.
 
+If your administrator provides a LAN address and a public proxy for the
+same office, choose **Manage → Add alternate address** on the existing
+office. Enter the other HTTPS address and choose **Verify and add address**.
+The phone checks the signature against the existing key. The two addresses
+share one connection slot. The phone checks the other path when a connection fails and tries
+the LAN again while connected remotely. Turning off or deleting that
+office affects both addresses. A second address does not create a second
+copy of your messages.
+
+- **Saved only** means the address is stored on this device. Choose
+  **Verify access and connect** to check your account and include the office
+  in automatic routing. The office can then see when you are online.
+  If access is denied, ask its administrator to approve your account.
 - **Turn off on this device** pauses this route across chats. The address and
   key stay saved. Choose **Turn on on this device** to resume.
 - **Delete from this device** removes the saved route across chats after you
   confirm. The app remembers the office identity so a computer recommendation
   cannot silently add it back. To reconnect, verify the address and signing key
-  again under **Post-office access** in a chat.
+  again under **Add post office**.
 - Chats and pending messages stay on this device. A pending message with no
   other approved route waits. The office retains its existing copies under its
   own storage policy. Account access and other devices are unchanged.
@@ -268,6 +310,27 @@ them off in **Settings → Notifications** before removing the office.
 Changing a route does not cancel a server subscription or authorize another
 provider. A retired test provider must be replaced by enabling notifications
 again on an available public office.
+
+### Choose a forwarding network
+
+Open **Settings → Connection settings → Automatic forwarding**. When several
+public offices are enabled, select the office by hostname. Check the device
+setting and network connection separately. **Turn on on this device** allows
+that office's trusted network to relay new encrypted messages and receipts.
+The account option applies to devices that follow the account. Repeat the
+choice for each office you trust. Earlier deposits keep their original scope.
+
+If your contact uses a different public office, the two operators must
+connect their offices and approve the accounts. Each of you can enable
+forwarding on your own office. The receiving office sees the destination
+account and device, mailbox ID, times and sizes. Message contents stay
+encrypted. Check the recipient confirmation to know the message arrived.
+
+The phone favors recent evidence that the selected contact is reachable,
+then a route that recently handed mail for this conversation to another
+public office, then a connected forwarding network. It uses measured speed
+and reliability to choose between similar routes. A connected network alone cannot confirm
+delivery to a particular person.
 
 ### Connect a phone
 
@@ -668,6 +731,12 @@ status while connected. You may still need to trust a LAN certificate.
 If you linked before automatic setup, tap **Verify all listed offices and
 route automatically** once to enable these checks.
 
+If an office shows **Connected · Last request failed**, the live connection
+is working but the last request failed. Open **Connection settings → Manage →
+Check connection** to verify the office identity and your account access.
+**No live connection** can also mean the office is on standby. A successful
+check does not confirm delivery to your contact.
+
 For offline custody, open **… → Connection settings → Post-office access**.
 While using an office, opening this section checks your paired computer for
 new suggestions without changing the route. If an office is missing, open
@@ -681,7 +750,9 @@ If certificate setup is required, tap that office and follow the device
 instructions. After approval, repeat verification to include the office.
 If you see
 403, ask the operator to check account or restricted mailbox access, then tap the suggestion again.
-If there is no suggestion, open **Add an office manually** for setup details.
+If there is no suggestion, use **Add post office** above the node list.
+For a restricted mailbox, choose **Show mailbox grant details** in
+**Post-office access** in the relevant chat.
 Share mailbox grant details only with a trusted operator. Hide the details
 when done. Closing the sheet also clears the displayed grant.
 

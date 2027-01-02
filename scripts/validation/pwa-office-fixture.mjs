@@ -472,7 +472,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
   await page.locator("#office-settings > summary").click();
   await capturePhone(page, "suggested");
   assert.ok(await page.locator("#deposit").isHidden());
-  await page.locator("#manual-office summary").click();
+  await page.locator("#manual-office > summary").click();
   await page.locator("#office-url").waitFor();
   await capturePhone(page, "office-form");
   await page.getByText("Show mailbox grant details", { exact: true }).click();
@@ -534,7 +534,16 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       await page.locator("#office-guide a").getAttribute("href"),
       unavailable + "/",
     );
-    await page.locator("#manual-office summary").click();
+    const certificateHelp = page.locator("#office-guide details > summary");
+    assert.equal(
+      await certificateHelp.evaluate(el => getComputedStyle(el, "::before").content),
+      "none",
+      "Certificate help must not inherit the add-office toggle",
+    );
+    await certificateHelp.click();
+    await page.locator("#office-guide select").waitFor();
+    await page.locator("#manual-office > summary").click();
+    assert.ok(await page.locator("#office-url").isHidden());
     await verifyApplication(
       page,
       origin,
@@ -642,7 +651,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     });
     await capturePhone(page, "partial-setup");
     await page.evaluate(async () => {
-      const { orderedOffices } = await import("./routes.js");
+      const { orderedOffices, addressScope } = await import("./routes.js");
       const lan = { key: "lan", url: "https://desktop.local:8878" };
       const remote = { key: "public", url: "https://example.workers.dev" };
       const full = Array.from({ length: 8 }, (_, i) => ({
@@ -659,6 +668,11 @@ export async function verifyOffice(page, origin, tls, listen, native) {
         combined[0] !== nearby[0] ||
         orderedOffices(combined, full[7])[0] !== full[7]
       ) throw Error("A full public list displaced the LAN directory");
+      const late = { key: "later", url: "https://example.hostless.app" };
+      if (addressScope(late.url) !== "public" ||
+          addressScope(late.url + ".invalid") !== "unknown" ||
+          !orderedOffices([...combined, late]).includes(late))
+        throw Error("Saved office was lost or misclassified");
       const offices = orderedOffices([remote, lan, lan]);
       const preferred = orderedOffices(offices, remote);
       const saved = JSON.parse(
@@ -671,11 +685,37 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       )
         throw Error("Backup order changed");
     });
+    await page.evaluate(checkOfficeHealth);
     await verifyOfficeControls(page, office);
     await returnToOfficeChat(page);
     console.log(
       "Passed paired office setup without entering an office address or signing key.",
     );
+    if (native.endpoint.historyWires) {
+      // Observe commit order without delaying either request. The history
+      // checkpoint must follow the recipient custody transaction, even when
+      // the first upload response is lost and a reload interrupts recovery.
+      const observeCustody = (office) => {
+        if (sessionStorage.getItem("observe-custody") !== office) return;
+        sessionStorage.removeItem("observe-custody");
+        const put = IDBObjectStore.prototype.put;
+        let committed = false;
+        IDBObjectStore.prototype.put = function (row, ...args) {
+          if (this.name === "outbox" && row.officeKey === office &&
+              row.custody?.office === office && row.custody.receipt.signature && !row.officeSet)
+            this.transaction.addEventListener("complete", () => { committed = true; });
+          if (this.name === "sessions" && String(args[0]).startsWith("history/")) {
+            window.custodyBeforeHistory = committed;
+            IDBObjectStore.prototype.put = put;
+          }
+          return put.call(this, row, ...args);
+        };
+      };
+      await page.evaluate(office => sessionStorage.setItem("observe-custody", office), key);
+      if (native.endpoint.dropHistoryUploads)
+        await page.evaluate(observeCustody, key);
+      else await page.addInitScript(observeCustody, key);
+    }
     if (
       process.env.PWA_TEST_GATEWAY_OUTAGE === "http-only" &&
       process.env.PWA_TEST_NATIVE_OFFICE === "1"
@@ -695,16 +735,18 @@ export async function verifyOffice(page, origin, tls, listen, native) {
         return deliverPending(route.backup, peer);
       });
       assert.equal(queued, 1);
+      assert.equal(await page.evaluate(() => window.custodyBeforeHistory), true);
       await page.reload();
       await page.locator("#compose:visible").waitFor();
     } else {
-      // Lose the page while the desktop route is being selected. A committed
-      // intent must survive without ever submitting to two delivery owners.
+      // Stop at the submission boundary after the enqueue commit. A live
+      // office socket can bypass the desktop HTTP challenge entirely. The
+      // first HTTP challenge may already be for sibling history after custody.
       await page.evaluate(() => {
-        const send = window.fetch;
-        window.fetch = (url, ...args) => {
+        const request = navigator.locks.request.bind(navigator.locks);
+        navigator.locks.request = (name, ...args) => {
           if (
-            String(url).endsWith("/v1/challenge") &&
+            name === "mesh-talk-pwa/submission" &&
             document.querySelector("#send").hasAttribute("aria-busy") &&
             document.querySelector("#reply-list li.own:last-child button")
               ?.textContent === "Offline custody via public office"
@@ -712,7 +754,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
             window.selectingRoute = true;
             return new Promise(() => {});
           }
-          return send.call(window, url, ...args);
+          return request(name, ...args);
         };
       });
       await page
@@ -723,8 +765,19 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       await page
         .getByText("Offline custody via public office", { exact: true })
         .waitFor();
+      assert.ok(await page.evaluate(async () => {
+        const { borrowDatabase, releaseDatabase } = await import("./device.js");
+        const { result } = await import("./message-storage.js");
+        const db = await borrowDatabase();
+        try {
+          const rows = await result(db.transaction("outbox").objectStore("outbox").getAll());
+          return rows.length === 1 && !rows[0].custody;
+        } finally {
+          releaseDatabase(db);
+        }
+      }), "The first submission must still be pending before reload");
       await page.reload();
-      console.log("Restarted after durable send before gateway selection.");
+      console.log("Restarted after durable enqueue before submission.");
     }
 
     await page
@@ -732,6 +785,17 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       .filter({ hasText: "Held by post office" })
       .last()
       .waitFor();
+    if (native.endpoint.historyWires && !native.endpoint.dropHistoryUploads) {
+      // Held now precedes the sibling upload. Let the first submission lose
+      // its history response before restarting the worker and the client.
+      await page.evaluate(() =>
+        navigator.locks.request("mesh-talk-pwa/submission", () => {}),
+      );
+      assert.equal(await page.evaluate(() => window.custodyBeforeHistory), true,
+        "Recipient custody must be durable before the first history checkpoint");
+      assert.equal(native.endpoint.historyWires.length, 1,
+        "The original history submission must reach the office before restart");
+    }
     await openChatConnections(page);
     await worker.dispose();
     worker = native.endpoint.worker = start();
@@ -802,6 +866,53 @@ async function returnToOfficeChat(page) {
 // Use the paired installation and an isolated, never-contacted second route.
 // A refresh must not let discovery, another chat or an old preference bypass
 // a device choice. The approved live office is restored before the send rig.
+export async function checkOfficeHealth() {
+  const { routePanel, submissionRoutes } = await import("./routes.js");
+  const primary = { key: "primary" }, disabled = { key: "paused" }, backup = { key: "backup" };
+  const candidates = submissionRoutes(primary, [disabled, backup],
+    office => office !== disabled, office => office === primary ? 5000 : 0, () => true);
+  if (candidates.length !== 2 || candidates[0] !== backup || candidates[1] !== primary)
+    throw Error("A ready but disabled office displaced an approved route");
+  const { ConnectionProblem } = await import("./connection.js");
+  const list = document.getElementById("nodes");
+  const bar = document.getElementById("forwarding");
+  const saved = [...list.querySelector("ul").childNodes];
+  const hidden = [list.hidden, bar.hidden];
+  try {
+    const office = { key: "test", url: "https://test.workers.dev", presence: true };
+    const panel = routePanel(en => en);
+    const binding = { gateway: "https://desktop.local" };
+    panel.configure(binding, undefined, undefined, undefined, [office]);
+    const status = list.querySelector("li:last-child small");
+    const expect = state => {
+      if (status.dataset.state !== state) throw Error("Unexpected route state " + status.dataset.state);
+    };
+    const fail = code => panel.watch(office, async () => {
+      throw new ConnectionProblem(office.url, code);
+    }).catch(() => {});
+    panel.live(office, false);
+    expect("disconnected");
+    await fail(0);
+    expect("failed");
+    panel.live(office, true, 20);
+    expect("degraded");
+    if (!status.textContent.includes("Connected")) throw Error("Recovered heartbeat hidden");
+    await fail(403);
+    panel.live(office, true, 24);
+    expect("denied");
+    await fail(429);
+    expect("limited");
+    await panel.watch(office, async () => 1);
+    expect("reachable");
+    panel.configure(binding, undefined, undefined, undefined, [], [], [office]);
+    panel.live(office, true);
+    expect("disabled");
+  } finally {
+    list.querySelector("ul").replaceChildren(...saved);
+    [list.hidden, bar.hidden] = hidden;
+  }
+}
+
 async function verifyOfficeControls(page, office) {
   const row = (host) => page.locator("#nodes li").filter({ hasText: host });
   const host = new URL(office).host;
@@ -919,4 +1030,135 @@ async function verifyOfficeControls(page, office) {
       throw Error("The deleted office survived in local preferences");
   });
   console.log("Passed office pause, restart, cancellation, removal, cross-chat cleanup and resume.");
+}
+
+// Use dedicated keys and intercept both synthetic origins before any network
+// access. Exercise installation settings before selecting a conversation.
+export async function verifyOfficeEntry(page) {
+  const local = "https://entry.local:8878", remote = "https://entry.example.org";
+  // WebKit can dispatch preflights outside Playwright's route interceptor.
+  // Stub only the two fixture identities and verify real signed challenges.
+  const key = await page.evaluate(async ({local, remote}) => {
+    const keys = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+    const hex = data => [...new Uint8Array(data)].map(n => n.toString(16).padStart(2, "0")).join("");
+    const send = window.fetch;
+    window.restoreOfficeFetch = () => {
+      window.fetch = send;
+      delete window.restoreOfficeFetch;
+      delete window.acceptAlternate;
+      delete window.officeProbes;
+      delete window.officeProbeCancelled;
+    };
+    let mismatch = true;
+    window.officeProbes = 0;
+    window.acceptAlternate = () => { mismatch = false; };
+    window.fetch = async (input, init) => {
+      const url = String(input);
+      if (url === remote + "/v1/challenge") {
+        window.officeProbes++;
+        if (window.officeProbes === 1) return new Response(null, {status: 403});
+        if (window.officeProbes === 2) return Response.json({nonce:"ab".repeat(32), accountAccess:true});
+        return new Promise((_, reject) => init.signal.addEventListener("abort", () => {
+          window.officeProbeCancelled = true;
+          reject(init.signal.reason);
+        }, {once:true}));
+      }
+      if (url === remote + "/v1/read") {
+        const {signature} = JSON.parse(init.body);
+        if (!/^[a-f0-9]{128}$/.test(signature)) throw Error("Unsigned read");
+        return Response.json({items:[], more:false});
+      }
+      if (url !== local + "/v1/identity" && url !== remote + "/v1/identity")
+        return send(input, init);
+      const {client} = JSON.parse(init.body);
+      const nonce = mismatch && url.startsWith(remote) ? "wrong" : client;
+      const message = new TextEncoder().encode("mesh-talk-public-office-identity-v1\n" + nonce);
+      const signature = hex(await crypto.subtle.sign("Ed25519", keys.privateKey, message));
+      return Response.json({accountAccess: true, signature});
+    };
+    return hex(await crypto.subtle.exportKey("raw", keys.publicKey));
+  }, {local, remote});
+  const entries = () => page.evaluate(async key => {
+    const {localPreference} = await import("./message-storage.js");
+    return (await localPreference("office-list")).filter(o => o.key === key);
+  }, key);
+  const row = page.locator("#nodes li").filter({hasText: "entry.local:8878"});
+  const manage = () => row.locator("[data-manage-office]").click();
+  const settled = () => page.waitForFunction(() => !document.querySelector("#office-manager").open &&
+    history.state?.view === "details" && !history.state.sheet);
+  try {
+    const add = page.locator("#manual-office > summary");
+    assert.ok(await add.isVisible(), "Global connection settings must offer Add post office");
+    await add.click();
+    for (const id of ["grant-info","history-grant","deposit","pull-mail","sync-access"])
+      assert.ok(await page.locator("#"+id).isHidden());
+    const draft = await page.evaluate(async ({local, key}) => {
+      const {officeInvitation} = await import("./office-setup.js");
+      const invite = address => ["mesh-talk-office-v1", address, key].join("\n");
+      for (const address of ["http://example.org", "https://a:b@example.org", local + "/path", local + "?secret", local + "#token"])
+        if (officeInvitation(invite(address))) throw Error("Accepted non-origin invite");
+      if (officeInvitation(invite(local) + "\nextra")) throw Error("Unexpected invite data");
+      return officeInvitation(invite(local));
+    }, {local, key});
+    assert.deepEqual(draft, {url: local, key});
+    await page.locator("#office-url").fill(draft.url);
+    await page.locator("#office-key").fill(draft.key);
+    await page.locator("#office-form button").click();
+    await row.waitFor();
+    await page.locator("#manage-saved").click();
+    await page.locator("#managed-join").waitFor();
+    await page.locator("#managed-cancel").click();
+    await add.click();
+    await manage();
+    await page.locator("#managed-alternate summary").click();
+    await page.locator("#alternate-url").fill(remote);
+    const save = page.locator("#alternate-form button");
+    await save.click();
+    await page.locator("#managed-error").waitFor();
+    assert.deepEqual(await entries(), [{url: local, key}]);
+    await page.evaluate(() => window.acceptAlternate());
+    await save.click();
+    await settled();
+    assert.deepEqual(await entries(), [{url: local, key, alternate: remote}]);
+    assert.equal(await page.evaluate(() => window.officeProbes), 0);
+    await page.locator("#away-address").selectOption({label:"entry.example.org"});
+    await page.locator("#away-check").click();
+    await page.locator("#away-result").filter({hasText:"Ask the operator"}).waitFor();
+    assert.equal(await page.evaluate(() => window.officeProbes), 1);
+    await page.locator("#away-check").click();
+    await page.locator("#away-result").filter({hasText:"Identity and account read verified"}).waitFor();
+    await page.locator("#away-check").click();
+    await page.waitForFunction(() => window.officeProbes === 3);
+    await page.locator("#away-address").dispatchEvent("change");
+    await page.waitForFunction(() => window.officeProbeCancelled);
+    assert.equal(await page.locator("#away-result").textContent(), "");
+    assert.deepEqual(await entries(), [{url: local, key, alternate: remote}]);
+    await manage();
+    await page.locator("#managed-label > summary").click();
+    await page.locator("#office-label").fill("Home office");
+    await page.locator("#label-form button").click();
+    await settled();
+    assert.equal((await entries())[0].label, "Home office");
+    await row.getByText(/Home office/).waitFor();
+    assert.equal(await row.count(), 1);
+    await manage();
+    assert.match(await page.locator("#managed-host").innerText(), /entry\.example\.org/);
+    await page.locator("#managed-toggle").click();
+    await settled();
+    await row.locator('[data-state="disabled"]').waitFor();
+    await manage();
+    assert.ok(await page.locator("#managed-alternate").isHidden());
+    await page.locator("#managed-toggle").click();
+    await settled();
+    await manage();
+    assert.match(await page.locator("#managed-host").innerText(), /entry\.example\.org/);
+    await page.locator("#managed-delete").click();
+    await page.locator("#managed-delete[data-confirm]").click();
+    await settled();
+    assert.deepEqual(await entries(), []);
+    assert.equal(await row.count(), 0);
+    console.log("Passed global office add, wrong-key rejection, alias, pause, resume and removal.");
+  } finally {
+    await page.evaluate(() => window.restoreOfficeFetch());
+  }
 }

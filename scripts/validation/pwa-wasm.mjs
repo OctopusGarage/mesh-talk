@@ -1,4 +1,5 @@
 // Check the published PWA bindings without opening a listening socket.
+import { verifyOfficeSetup } from "./pwa-setup.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
@@ -17,6 +18,7 @@ assert.ok(shellBytes <= 1024 * 1024, `Offline shell exceeded 1 MiB (${shellBytes
 console.log("Offline shell bytes", shellBytes);
 const browser = await chromium.launch();
 try {
+  await verifyOfficeSetup(browser, process.argv[2]);
   const page = await browser.newPage();
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());

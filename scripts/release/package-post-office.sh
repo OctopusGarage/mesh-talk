@@ -29,14 +29,20 @@ trap 'rm -rf -- "$temporary"' EXIT
 mkdir -p "$temporary/release"
 cp "$source_binary" "$temporary/release/$binary"
 sed "s@/blob/main/docs/@/blob/$tag/docs/@g" docs/post-office-release.md > "$temporary/release/README.md"
-if [[ "$platform" == windows_* ]]; then
-  cp services/native-post-office/install-post-office-windows.ps1 "$temporary/release/install-post-office-windows.ps1"
+installer=
+case "$platform" in
+  windows_*) installer=install-post-office-windows.ps1 ;;
+  macos_*) installer=install-post-office-macos.sh ;;
+  linux_*) installer=install-post-office-turn.py ;;
+esac
+if [[ -n $installer ]]; then
+  cp "services/native-post-office/$installer" "$temporary/release/$installer"
 fi
 
 (
   cd "$temporary/release"
   files=("$binary" README.md)
-  if [[ "$platform" == windows_* ]]; then files+=(install-post-office-windows.ps1); fi
+  if [[ -n $installer ]]; then files+=("$installer"); fi
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "${files[@]}" > SHA256SUMS
     sha256sum -c SHA256SUMS >&2

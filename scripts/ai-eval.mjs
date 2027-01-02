@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -78,11 +78,13 @@ function supportingSource(testCase, file) {
   return JSON.stringify(Object.fromEntries(entries), null, 2);
 }
 
-export function buildPrompt(suite, testCase) {
+export function buildPrompt(suite, testCase, localFiles = new Set()) {
   const evaluatorPrompt = readText(suite.evaluator_prompt);
   const subject = readText(testCase.subject_file);
   const context = (testCase.context_files ?? []).map((file) =>
-    `Supporting production file: ${file}\n\n--- SUPPORTING SOURCE START ---\n${supportingSource(testCase, file)}\n--- SUPPORTING SOURCE END ---`,
+    localFiles.has(file)
+      ? `Supporting production file: ${file}\nSupplied on disk in the read-only checkout. Inspect the relevant definitions and callers in this file before judging. Report any evidence you cannot verify.`
+      : `Supporting production file: ${file}\n\n--- SUPPORTING SOURCE START ---\n${supportingSource(testCase, file)}\n--- SUPPORTING SOURCE END ---`,
   ).join("\n\n");
 
   return `${evaluatorPrompt}
@@ -106,6 +108,30 @@ ${subject}
 ${context}
 
 Return only the JSON object for this case.`;
+}
+
+// Only the built-in Codex provider runs in this checkout. Keep the subject,
+// rubric, filtered sources and external dependencies inline in every case.
+export function localPrompt(suite, testCase) {
+  const localFiles = new Set();
+  let prompt = buildPrompt(suite, testCase);
+  const limit = 1024 * 1024;
+  if (Buffer.byteLength(prompt) >= limit) {
+    const root = realpathSync(ROOT) + sep;
+    const candidates = (testCase.context_files ?? [])
+      .filter(file => !isAbsolute(file) && !file.split(/[\\/]/).includes("..") &&
+        !testCase.context_skip_test_modules?.includes(file) && !testCase.context_json_sections?.[file] &&
+        realpathSync(resolve(ROOT, file)).startsWith(root))
+      .map(file => ({ file, bytes: Buffer.byteLength(readText(file)) }))
+      .sort((a, b) => b.bytes - a.bytes);
+    for (const { file } of candidates) {
+      localFiles.add(file);
+      prompt = buildPrompt(suite, testCase, localFiles);
+      if (Buffer.byteLength(prompt) < limit) break;
+    }
+    if (Buffer.byteLength(prompt) >= limit) throw new Error("Required inline evaluation source exceeds 1 MiB");
+  }
+  return { prompt, localFiles: [...localFiles] };
 }
 
 // Probe once per run. Keep the executable and catalog choice fixed across cases.
@@ -269,8 +295,13 @@ function main() {
   for (const testCase of selectedCases) {
     let modelResult;
     let errors;
+    let localFiles = [];
     try {
-      modelResult = parseModelJson(commandProvider(provider, buildPrompt(suite, testCase)));
+      const input = provider.summary.provider === "codex"
+        ? localPrompt(suite, testCase)
+        : { prompt: buildPrompt(suite, testCase), localFiles: [] };
+      localFiles = input.localFiles;
+      modelResult = parseModelJson(commandProvider(provider, input.prompt));
       errors = validateResult(testCase, modelResult);
     } catch (error) {
       modelResult = { pass: false, score: null };
@@ -282,6 +313,7 @@ function main() {
       name: testCase.name,
       subject_file: testCase.subject_file,
       context_files: testCase.context_files ?? [],
+      ...(localFiles.length && { context_supplied_on_disk: localFiles }),
       ...(testCase.context_skip_test_modules && {
         context_skip_test_modules: testCase.context_skip_test_modules,
       }),

@@ -22,7 +22,7 @@ whole data directory if durable custody matters.
 
 ## Build, install, and update
 
-Preserve the [indexed office budget](post-office-federation.md#verify-the-indexed-office-budget)
+Preserve the [indexed office budget](../network/post-office-federation.md#verify-the-indexed-office-budget)
 on updates. For an existing 1 GiB office, export
 `MESH_TALK_INDEXED_RELAY_MIB=1024` before building. Capture staged
 `--help` on Windows and run the linked `upgrade` check before stopping
@@ -191,6 +191,12 @@ password and keystore to preserve queued events and relay identity.
 Build the local CLI with `cargo build -p mesh-talk-core --bin mesh-talk-node`,
 then run the tests from a second machine on the same LAN. Supply the installed
 relay's signed device ID for `<relay-id>`.
+
+Managed startup logs report readiness and capacity. To find the relay ID,
+use `/peers` on an interactive node on the same trusted LAN after discovery.
+In `peer <id> <name> <address>`, take the first field after `peer` for the
+installed endpoint. Compare it with the previously recorded ID on updates.
+A display name alone does not authenticate the relay.
 
 Run the Python tests on a Unix host with the full 32-character relay
 device ID. The fixture uses a separate UDP port for disposable identities,

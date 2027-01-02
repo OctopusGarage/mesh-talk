@@ -265,6 +265,7 @@ export function ConversationView() {
       const snapshot = useDrafts.getState().captureProtection(...draftScope);
       return {
         protection: snapshot.protection,
+        onStaged: snapshot.stage,
         onAccepted: (batch) => {
           if (!batch && (attachmentDraftCounts.current.get(draftKey) ?? 0) > 0)
             return;

@@ -2,8 +2,8 @@
 
 Mesh-Talk release tags produce a separate `mesh-talk-post-office_<tag>_<os>_<arch>.zip`
 for each desktop release platform. These archives contain the headless
-`mesh-talk-node` binary, this guide, SHA-256 checksums, and on Windows the
-Scheduled Task installer script. They are signed and source-attested by the
+`mesh-talk-node` binary, this guide, SHA-256 checksums, and the platform service
+installer on macOS or Windows. They are signed and source-attested by the
 same release workflow as the desktop app. The app installer does not install
 the relay.
 
@@ -32,6 +32,33 @@ data during updates, and checks the TCP listener. On macOS, copy the verified
 binary to a persistent path, prepare the boot-service configuration, and activate
 the root-owned LaunchDaemon interactively as described in the macOS runbook.
 A LaunchAgent starts only after login and does not provide unattended boot. The release ZIP is a native binary package, not a desktop app.
+
+## Set up phones and remote access
+
+The [setup guide](https://octopusgarage.github.io/mesh-talk/self-host/)
+prepares a new native LAN profile and office QR code locally. Use the same PWA
+origin you paired with. Check the keystore location, keep the profile private
+and merge existing grants instead of overwriting them. A headless relay cannot
+pair a new phone. Pair with a signed-in computer first.
+
+For macOS, after verifying the archive, run these commands inside its
+`release` directory as the service user. Activation prompts for administrator
+access. Inspect the [service guide](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/operations/post-office-macos-service.md)
+before updating an existing installation with federation settings.
+
+```sh
+shasum -a 256 -c SHA256SUMS
+bash install-post-office-macos.sh prepare --binary "$PWD/mesh-talk-node" --name home-office
+bash install-post-office-macos.sh activate
+```
+
+For remote access, use an approved public office or follow the
+[restricted proxy guide](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network/post-office-federation.md#offer-a-second-address-through-a-proxy)
+for `proxy.json`. The proxy needs a publicly reachable HTTPS and WSS edge.
+Keep the native listener, admin interface and LAN certificate keys private.
+The two addresses share storage. Stop the host and both addresses go offline.
+For an independent public Worker, follow the separate
+[deployment and grant instructions](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network/post-office-federation.md#provision-an-office).
 
 ## Linux container image
 
@@ -87,6 +114,10 @@ authentication.
 
 ## Linux office with coturn
 
+This optional profile supports calls. Messaging alone does not require coturn.
+Run the commands from the extracted Linux archive's `release/` directory.
+For a source checkout, the helper lives in `services/native-post-office/`.
+
 Use a fresh Linux host with Docker Compose v2 supporting `up --wait`, Python 3,
 and a public IPv4 address assigned to a host interface. This profile starts
 two containers on the host network. Use verified, immutable image references
@@ -96,7 +127,8 @@ of the form `registry/repository@sha256:…`. The office image must support
 with coturn 4.19.2). Enroll the full device IDs of both computers.
 
 ```sh
-sudo python3 services/native-post-office/install-post-office-turn.py \
+sha256sum -c SHA256SUMS
+sudo python3 ./install-post-office-turn.py \
   --ip "$PUBLIC_IPV4" --device "$VIEWER_ID" --device "$HOST_ID" \
   --office-image "$OFFICE_IMAGE" --turn-image "$COTURN_IMAGE"
 ```
@@ -116,7 +148,7 @@ permits allocation peers only on the same relay address (UDP 49160–49259).
 Both PCs must share a reachable relay. It allows eight allocations per
 username and 64 total. Review limits before increasing the device count.
 For distinct relays with cross-site transit, follow the
-[site configuration](network/post-office-federation.md#one-to-one-call-deployment).
+[site configuration](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network/post-office-federation.md#one-to-one-call-deployment).
 The installer does not configure DNS, a public directory or firewall rules.
 
 In the installation directory as root, use

@@ -290,6 +290,26 @@ pub async fn serve(
     router: Router,
     stopped: impl std::future::Future,
 ) {
+    serve_bound(listener, Some(tls), router, stopped).await;
+}
+
+/// A reverse proxy is a separate ingress. Never accept plaintext on a LAN socket.
+pub async fn serve_loopback(
+    listener: TcpListener,
+    router: Router,
+    stopped: impl std::future::Future,
+) {
+    if listener.local_addr().is_ok_and(|a| a.ip().is_loopback()) {
+        serve_bound(listener, None, router, stopped).await;
+    }
+}
+
+async fn serve_bound(
+    listener: TcpListener,
+    tls: Option<TlsAcceptor>,
+    router: Router,
+    stopped: impl std::future::Future,
+) {
     tokio::pin!(stopped);
     let mut requests = JoinSet::new();
     let (_lifetime, shutdown) = tokio::sync::watch::channel(());
@@ -308,7 +328,7 @@ pub async fn serve(
         .layer(axum::Extension(SocketLifetime(shutdown)))
         .layer(axum::middleware::map_response(close_http));
     #[cfg(target_os = "macos")]
-    let loopback = scoped_loopback(&listener);
+    let loopback = tls.as_ref().and_then(|_| scoped_loopback(&listener));
     // Both paths must share the same session, TLS checks, shutdown and
     // admission limit. TcpListener::accept is cancellation safe.
     let accept = || async {
@@ -328,14 +348,24 @@ pub async fn serve(
             Some(_) = requests.join_next(), if !requests.is_empty() => {},
             accepted = accept(), if requests.len() < 16 => {
                 let Ok((socket, peer)) = accepted else { break };
-                if !socket.local_addr().is_ok_and(|local| lan_pair(local.ip(), peer.ip())) {continue}
+                if tls.is_some() {
+                    if !socket.local_addr().is_ok_and(|local| lan_pair(local.ip(), peer.ip())) {continue}
+                } else if !peer.ip().is_loopback() {continue}
                 let tls = tls.clone();
                 let service = TowerToHyperService::new(router.clone());
                 requests.spawn(async move {
-                    let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(4), tls.accept(socket)).await else {return};
-                    let connection = hyper::server::conn::http1::Builder::new()
-                        .serve_connection(TokioIo::new(stream),service).with_upgrades();
-                    let _ = tokio::time::timeout(Duration::from_secs(30),connection).await;
+                    async fn http(stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,service:TowerToHyperService<Router>) {
+                        let connection = hyper::server::conn::http1::Builder::new()
+                            .serve_connection(TokioIo::new(stream),service).with_upgrades();
+                        let _ = tokio::time::timeout(Duration::from_secs(30),connection).await;
+                    }
+                    if let Some(tls)=tls {
+                        if let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(4), tls.accept(socket)).await {
+                            http(stream,service).await;
+                        }
+                    } else {
+                        http(socket,service).await;
+                    }
                 });
             }
         }

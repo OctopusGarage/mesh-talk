@@ -1,3 +1,4 @@
+import { PeerRoutes, decodePeerFrame, peerConfig, setupPeers, enqueuePeers, receivePeer, drainPeers } from "./office-peers.mjs";
 import { AccountChallenges } from "./challenges.mjs";
 import { admittedPartition, directAccounts, directTarget, expireTransit, policy, publishTransit, routeTransit, setupTransit,
   transitState, transitCapacity, transitNetwork, transitRoutes, transitPage, transitEcho, withdrawTransit } from "./transit.mjs";
@@ -50,7 +51,7 @@ function unavailable(cors = {}) {
     "Retry-After": String(seconds),
   });
 }
-async function readBody(request) {
+async function readBody(request, action) {
   if (Number(request.headers.get("Content-Length")) > limit)
     throw Error("Body too large");
   const reader = request.body?.getReader();
@@ -67,7 +68,10 @@ async function readBody(request) {
     }
     chunks.push(value);
   }
-  return JSON.parse(new TextDecoder().decode(join(...chunks)));
+  const frame = join(...chunks);
+  if (action === "federate" && request.headers.get("Content-Type") === "application/octet-stream")
+    return decodePeerFrame(frame);
+  return JSON.parse(new TextDecoder().decode(frame));
 }
 const validId = (value) =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -81,6 +85,7 @@ const mailboxId = (value) => validId(value) && value.startsWith("4d544633");
 const actions = [
   "mobile",
   "identity",
+  "federate",
   "grant",
   "revoke",
   "disable",
@@ -177,15 +182,25 @@ export const office = {
       return response({}, 403, cors);
     let body;
     try {
-      body = await readBody(request);
+      body = await readBody(request, action);
     } catch {
       return response({}, 400, cors);
+    }
+    if (action === "federate") {
+      if (origin !== null) return response({}, 403);
+      const accepted = await receivePeer(env, checks, body);
+      if (!accepted) return response({}, 403);
+      const { b, delivery } = accepted;
+      const [status,value] = await env.MAIL.getByName(b.account).handle(
+        "deposit", b, false, null, null, delivery);
+      await signReply(checks, env, "deposit", b, status, value);
+      return response(value, status);
     }
     if (action === "identity") {
       if (!validId(body?.client)) return response({}, 400, cors);
       const signature = await officeSignature(env, body.client);
       return Response.json(
-        { signature, accountAccess: true },
+        { signature, accountAccess: true, ...(body.federate === 2 && env.OFFICE_FEDERATION ? {federate:2} : {}) },
         { headers: { ...cors, "Cache-Control": "no-store" } },
       );
     }
@@ -351,6 +366,8 @@ export function accountClass(Base, checks) {
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS grants(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox)); CREATE TABLE IF NOT EXISTS challenge(nonce TEXT PRIMARY KEY, device TEXT NOT NULL, expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS mail(cursor INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT NOT NULL, id TEXT UNIQUE NOT NULL, wire BLOB NOT NULL, expires INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS mail_page ON mail(mailbox,cursor); CREATE TABLE IF NOT EXISTS rate(device TEXT PRIMARY KEY, window INTEGER, attempts INTEGER); CREATE TABLE IF NOT EXISTS settings(disabled INTEGER NOT NULL);",
       );
+      setupPeers(this.sql);
+      this.peerRoutes = new PeerRoutes();
       this.challenges = new AccountChallenges(this.sql, checks);
       // Both the due sweep and the next alarm must cost only the expired
       // prefix, even when an unrelated push wakes a large mailbox.
@@ -899,7 +916,11 @@ export function accountClass(Base, checks) {
       // HTTP body or socket frame. The first partition owns the nonce.
       if (delivery && (action !== "deposit" || forwarded || member ||
           !Number.isSafeInteger(delivery.expires) || delivery.expires <= Date.now() ||
-          await directTarget(this.config, b.account, b.to) !== delivery.account))
+          (delivery.peer
+            ? delivery.account !== b.account || delivery.peer !== b.device ||
+              delivery.expires !== b.expires || !listedForTransit ||
+              !peerConfig(this.config)?.peers.some(p => p.key === delivery.peer)
+            : await directTarget(this.config, b.account, b.to) !== delivery.account)))
         return [403, {}];
       // Only an internal call from the nonce owner can select the second leg.
       // HTTP and WebSocket dispatch cannot supply this argument.
@@ -1085,11 +1106,14 @@ export function accountClass(Base, checks) {
             b.device,
           )
           .toArray().length === 1;
-      const recipient = delivery && { account: delivery.account, device: b.to.slice(32), mailbox: b.mailbox };
-      const permitted = (recipient || (!explicit() && delegated())) && (await certified(b));
+      const recipient = delivery && { account: delivery.account,
+        device: delivery.recipient ?? b.to.slice(32), mailbox: b.mailbox };
+      const permitted = !!delivery?.peer || ((recipient || (!explicit() && delegated())) && (await certified(b)));
       // Check authority after crypto and again in the storage transaction.
       const allowed = () =>
-        recipient ? permitted && this.accountAccess(recipient) && this.writer(recipient) === "AccountPhone"
+        recipient ? permitted && this.accountAccess(recipient) && this.writer(recipient) === "AccountPhone" &&
+          (!delivery.peer || (delivery.until > Date.now() &&
+            transitState(sql,recipient.device,network.id).enabled))
           : socket === "inventory" ? this.bridge(b) : explicit() || (permitted && delegated());
       if (!allowed()) return [403, {}];
       const now = Date.now();
@@ -1267,7 +1291,10 @@ export function accountClass(Base, checks) {
       const eligible = listedForTransit && !delivery && permitted && this.writer(b) === "AccountPhone" &&
         (action === "deposit" || action === "presence" || action === "directory");
       const policyRequest = eligible && [1,2].includes(directoryItem?.transit);
-      const subscribed = eligible && action !== "directory" && transitState(sql,b.device,network.id).enabled;
+      const consent = eligible && action !== "directory" && transitState(sql,b.device,network.id);
+      const subscribed = consent && consent.enabled;
+      const peers = subscribed && wire && b.to ? peerConfig(this.config) : undefined;
+      const target = peers && await directTarget(this.config,b.account,b.to);
       const id = wire && hex(wire.subarray(0, 32));
       const deadline = delivery?.expires ?? b.expires;
       // A retained copy already owns its expiry timer. A replay may still
@@ -1286,10 +1313,14 @@ export function accountClass(Base, checks) {
       const fullOnly = localDeposit && !held && !retireOldest && this.#pressure?.expires > Date.now() &&
         checks.publicDeposit(now,undefined,this.#pressure,wire.length,"AccountPhone") === "Full";
       const needsAlarm = !reuseOnly && !fullOnly && !goneOnly;
-      if ((policyRequest && directoryItem.enabled === false) || (subscribed && needsAlarm && (wire || !sql.exec(
+      // The account alarm owns both initial dispatch and recovery. Arm once
+      // before the synchronous commit. Never wait for a peer on the caller.
+      if (target && needsAlarm)
+        await arm(this.ctx, Date.now());
+      else if ((policyRequest && directoryItem.enabled === false) || (subscribed && needsAlarm && (wire || !sql.exec(
           "SELECT 1 FROM transit_routes WHERE device=? AND mailbox=? AND expires>?",b.device,b.mailbox,now).toArray().length)))
         await arm(this.ctx,now+30000);
-      if (localDeposit && needsAlarm) {
+      if (localDeposit && needsAlarm && !target) {
         const alert = mailClass === "Normal" && sql.exec("SELECT 1 FROM alerts WHERE mailbox=? LIMIT 1", b.mailbox)
           .toArray().length;
         const due = Math.min(now + (alert ? 1600 : checks.retentionMs),delivery?.expires ?? b.expires ?? Infinity);
@@ -1312,7 +1343,7 @@ export function accountClass(Base, checks) {
           const status = this.challenges.consume(b, Date.now());
           if (status !== 200) return [status, {}];
         }
-        if (((action === "deposit" && b.expires !== undefined) ||
+        if (((action === "deposit" && b.expires !== undefined && !delivery?.peer) ||
              (action === "read" && b.lifetime === 1)) && checks.publicPhoneWriter(this.writer(b)))
           return [403,{}];
         if (member && !forwarded) return [202,{}];
@@ -1596,8 +1627,10 @@ export function accountClass(Base, checks) {
           )
           .one();
         publishRoute?.();
-        if (publish &&
-            publishTransit(sql,b,network,receipt.expires,receipt.cursor)) wake(true);
+        if (publish && publishTransit(sql,b,network,receipt.expires,receipt.cursor)) {
+          wake(true);
+          if (target) enqueuePeers(sql,peers,receipt.cursor,b.account,target,b.to.slice(32),custodyNow);
+        }
         if (mailClass === "Normal") {
           if (decision === "AppendAndNotify") enqueue(sql, b);
           else if (writer === "AccountBridge")
@@ -1649,6 +1682,15 @@ export function accountClass(Base, checks) {
         }
       }
       if (wakeTransit && !wire) await this.#flushTransit(singleWake);
+      // Only a colocated inventory can supply a synchronous routing hint.
+      // Never add a cross-object request to a foreground lease renewal.
+      if (eligible && action === "presence" && answer[0] === 200 && (this.ctx.localTransitReady || this.config.OFFICE_FEDERATION)) {
+        answer[1] = {
+          ...answer[1],
+          ...(this.ctx.localTransitReady ? {forwarding:subscribed && this.ctx.localTransitReady(network.id)} : {}),
+          ...(this.config.OFFICE_FEDERATION ? {peerRouteMs:this.peerRoutes.hint(peerConfig(this.config),b,consent)} : {}),
+        };
+      }
       if (policyRequest && answer[0] === 200 && answer[1].network === network.id) {
         try {
           answer[1].connected = await this.config.MAIL.getByName(network.id).transitConnected(network.id);
@@ -1808,15 +1850,20 @@ export function accountClass(Base, checks) {
       expireTransit(this.sql,now);
       await this.#flushTransit();
       await drain(this.ctx, this.config, checks);
+      await drainPeers(this.ctx, this.config, checks, this.peerRoutes);
       await this.#armStoredWork();
     }
     async #armStoredWork() {
       const next = this.sql
         .exec(
-          "SELECT MIN(expires) AS due FROM (SELECT MIN(expires) AS expires FROM mail UNION ALL SELECT MIN(expires) FROM mail_retired UNION ALL SELECT MIN(due) FROM alerts UNION ALL SELECT MIN(expires) FROM transit_order)",
+          "SELECT MIN(expires) AS due FROM (SELECT MIN(expires) AS expires FROM mail UNION ALL SELECT MIN(expires) FROM mail_retired UNION ALL SELECT MIN(due) FROM alerts UNION ALL SELECT MIN(expires) FROM transit_order UNION ALL SELECT MIN(due) FROM office_peer_queue)",
         )
         .one().due;
-      if (next !== null) await arm(this.ctx, Math.max(Date.now() + 200, next));
+      if (next === null) return;
+      const now = Date.now();
+      const ready = next <= now && this.sql.exec(
+        "SELECT 1 FROM office_peer_queue WHERE due<=? LIMIT 1",now).toArray().length;
+      await arm(this.ctx, ready ? now : Math.max(now + 200, next));
     }
   };
 }

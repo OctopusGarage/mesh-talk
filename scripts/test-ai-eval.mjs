@@ -5,7 +5,8 @@ import { symlinkSync, copyFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync,
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
-import { buildPrompt } from "./ai-eval.mjs";
+import { buildPrompt, localPrompt } from "./ai-eval.mjs";
+import { previewNotes } from "./release/preview-notes.mjs";
 
 const ROOT = new URL("..", import.meta.url);
 
@@ -380,8 +381,9 @@ test("federation prompt keeps production owners within the model input budget", 
   const prompt = buildPrompt(suite, entry);
   for (const file of entry.context_files) {
     const source = readFileSync(new URL(file, ROOT), "utf8");
+    // Test-only imports and helpers can precede production code.
     const prefix = entry.context_skip_test_modules.includes(file)
-      ? source.split(/^#\[cfg\(test\)\]/m)[0] : source;
+      ? source.split(/^#\[cfg\(test\)\]\r?\nmod (?:tests|\w+_tests) \{/m)[0] : source;
     assert.ok(prefix && prompt.includes(prefix), `missing source for ${file}`);
   }
   for (const owner of ["file_consent", "file_completion"])
@@ -469,7 +471,30 @@ test("PWA registry rejects misleading coverage declarations", (t) => {
   }, /source_review.runner/);
 });
 
-test("offline suite inventory identifies the default selection and all specialist cases", () => {
+// Release copy is generated on demand. The offline inventory must work
+// before a preview exists and must never consume an editor's stale output.
+function releasePreviewFixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), "mesh-eval-release-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const previews = previewNotes(
+    readFileSync(new URL(".github/release-notes.md", ROOT), "utf8"),
+    "## 0.1.6\n\n### Fixes\n\n- Retrying a message leaves one copy.",
+    "0.1.6",
+  );
+  const paths = new Map();
+  for (const [name, text] of Object.entries(previews)) {
+    const path = join(dir, name);
+    writeFileSync(path, text);
+    paths.set(`target/release-copy/${name}`, path);
+  }
+  return (file) => {
+    if (!file.startsWith("target/release-copy/")) return file;
+    assert.ok(paths.has(file), `Unknown release preview: ${file}`);
+    return paths.get(file);
+  };
+}
+
+test("offline suite inventory identifies the default selection and all specialist cases", (t) => {
   const result = runEval(["--list-suites"], { PATH: "" });
   assert.equal(result.status, 0, result.stderr);
   const inventory = JSON.parse(result.stdout);
@@ -484,8 +509,30 @@ test("offline suite inventory identifies the default selection and all specialis
     inventory.filter((row) => row.default).map((row) => row.suite),
     ["docs/evals/ai-eval-suite.json"],
   );
+  const resolveInput = releasePreviewFixture(t);
   for (const row of inventory) {
     const suite = JSON.parse(readFileSync(new URL(row.suite, ROOT)));
+    for (const original of suite.cases) {
+      const entry = {
+        ...original,
+        subject_file: resolveInput(original.subject_file),
+        context_files: original.context_files?.map(resolveInput),
+      };
+      const full = buildPrompt(suite, entry);
+      const { prompt, localFiles } = localPrompt(suite, entry);
+      assert.ok(Buffer.byteLength(prompt) < 1024 * 1024, entry.id);
+      if (Buffer.byteLength(full) < 1024 * 1024) assert.equal(prompt, full, entry.id);
+      else {
+        assert.ok(localFiles.length > 0, entry.id);
+        assert.ok(prompt.includes(readFileSync(new URL(entry.subject_file, ROOT), "utf8")), entry.id);
+        for (const item of entry.rubric) assert.ok(prompt.includes(item), entry.id);
+        for (const file of localFiles) {
+          assert.ok(entry.context_files.includes(file));
+          assert.ok(!entry.context_skip_test_modules?.includes(file) && !entry.context_json_sections?.[file]);
+          assert.ok(prompt.includes(`Supporting production file: ${file}\nSupplied on disk`));
+        }
+      }
+    }
     assert.deepEqual(
       row.cases,
       suite.cases.map((entry) => entry.id),

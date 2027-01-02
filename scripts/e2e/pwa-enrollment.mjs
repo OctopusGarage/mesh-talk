@@ -1387,6 +1387,10 @@ try {
       .locator(id === "nodes" ? "#nodes li" : "#public-address")
       .first()
       .waitFor();
+    if (id === "nodes" && endpoint) {
+      const { verifyOfficeEntry } = await import("../validation/pwa-office-fixture.mjs");
+      await verifyOfficeEntry(page);
+    }
     await page.locator("#close").click();
     await page.waitForFunction(() => history.state?.view !== "details");
     assert.equal(await page.locator("#destinations [aria-current]").count(), 1);

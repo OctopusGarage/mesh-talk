@@ -20,6 +20,9 @@ test("post-office packaging replaces obsolete contents and returns only the arch
     mkdirSync(join(directory, "target/x86_64-unknown-linux-gnu/release"), { recursive: true });
     mkdirSync(join(directory, "docs"));
     writeFileSync(join(directory, "target/x86_64-unknown-linux-gnu/release/mesh-talk-node"), "relay fixture");
+    const helper = "services/native-post-office/install-post-office-turn.py";
+    mkdirSync(join(directory, "services/native-post-office"), { recursive: true });
+    copyFileSync(new URL("../../" + helper, import.meta.url), join(directory, helper));
     copyFileSync(new URL("../../docs/post-office-release.md", import.meta.url), join(directory, "docs/post-office-release.md"));
     const archive = join(directory, "release_zips/mesh-talk-post-office_v0.4.0_linux_x86_64.zip");
     mkdirSync(join(directory, "release_zips"));
@@ -30,10 +33,36 @@ test("post-office packaging replaces obsolete contents and returns only the arch
     assert.ok(existsSync(output.trim()), "the captured signing input must name an existing archive");
     execFileSync("unzip", ["-t", archive], { stdio: "pipe" });
     const members = execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" }).trim().split(/\r?\n/);
-    assert.deepEqual(members.sort(), ["release/README.md", "release/SHA256SUMS", "release/mesh-talk-node"]);
+    assert.deepEqual(members.sort(), ["release/README.md", "release/SHA256SUMS", "release/install-post-office-turn.py", "release/mesh-talk-node"]);
+    const digest = createHash("sha256").update(readFileSync(join(directory, helper))).digest("hex");
+    const manifest = execFileSync("unzip", ["-p", archive, "release/SHA256SUMS"], { encoding: "utf8" });
+    assert.ok(manifest.includes(digest + "  install-post-office-turn.py"));
+    const guide = execFileSync("unzip", ["-p", archive, "release/README.md"], { encoding: "utf8" });
+    assert.match(guide, /sudo python3 \.\/install-post-office-turn\.py/);
+    assert.ok(guide.includes("/blob/v0.4.0/docs/network/post-office-federation.md#one-to-one-call-deployment"));
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("macOS relay archive includes the checksummed service installer", { skip: process.platform === "win32" }, (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "mesh-release-macos-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const target = "aarch64-apple-darwin";
+  const installer = "install-post-office-macos.sh";
+  mkdirSync(join(root, "target", target, "release"), { recursive: true });
+  writeFileSync(join(root, "target", target, "release/mesh-talk-node"), "relay fixture");
+  for (const file of ["docs/post-office-release.md", "services/native-post-office/" + installer]) {
+    mkdirSync(join(root, file, ".."), { recursive: true });
+    copyFileSync(new URL("../../" + file, import.meta.url), join(root, file));
+  }
+  const zip = execFileSync("bash", [fileURLToPath(new URL("../release/package-post-office.sh", import.meta.url)), target, "v0.4.0"],
+    { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
+  const member = name => execFileSync("unzip", ["-p", zip, "release/" + name]);
+  const script = member(installer);
+  assert.deepEqual(script, readFileSync(join(root, "services/native-post-office", installer)));
+  const digest = createHash("sha256").update(script).digest("hex");
+  assert.ok(member("SHA256SUMS").toString().split("\n").includes(digest + "  " + installer));
 });
 
 test("DMG conversion stops on the first Apple Silicon ULMO failure without publishing", { skip: process.platform === "win32" }, (t) => {

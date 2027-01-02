@@ -191,6 +191,8 @@ export async function announceAtOffice(
     await availabilityTurn([office],binding,device,mailbox,subscriptions.page,
       () => office.beforeRequest?.(),subscriptions.receive,true);
   }
+  if (typeof result.forwarding === "boolean" || typeof result.peerRouteMs === "number")
+    office.routeHint?.(mailbox, result.forwarding, undefined, result.peerRouteMs);
   const now = Date.now() / 1000;
   if (
     !Number.isSafeInteger(result.expires) ||
@@ -214,9 +216,10 @@ export async function announceAtOffice(
     result.peer.expires_at_secs > now + 16
   )
     return;
-  return result.peer.expires_at_secs > now
-    ? Math.min(result.peer.expires_at_secs, result.expires) * 1000
-    : false;
+  if (result.peer.expires_at_secs <= now) return false;
+  const until = Math.min(result.peer.expires_at_secs, result.expires) * 1000;
+  office.routeHint?.(mailbox, undefined, until);
+  return until;
 }
 
 export function accountOfficeKey(binding: Binding) {

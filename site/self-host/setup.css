@@ -1,0 +1,28 @@
+:root{color-scheme:light dark;--bg:#f2f8f6;--card:#fff;--ink:#102e29;--accent:#006757;--line:#c8dbd6;--muted:#45615c;font:16px/1.55 system-ui,sans-serif}
+@media(prefers-color-scheme:dark){:root{--bg:#102321;--card:#19302d;--ink:#edfffa;--accent:#7ae8ce;--line:#44605d;--muted:#bfd9d2}}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--bg)}
+header,main{width:min(100% - 32px,720px);margin:auto}
+header,header a,nav,.check,h2,#files{display:flex;align-items:center;gap:12px}
+header{justify-content:space-between;padding:24px 0}
+a{color:var(--accent);font-weight:650;text-underline-offset:4px;overflow-wrap:anywhere}
+header a{text-decoration:none;font-size:1.15rem}
+nav,#files{flex-wrap:wrap;gap:12px 22px}
+h1{font-size:clamp(2rem,6vw,3.25rem);line-height:1.1;letter-spacing:-.035em;margin:20px 0}
+.lead{font-size:1.1rem;color:var(--muted)}
+section{margin:24px 0;padding:clamp(18px,4vw,34px);background:var(--card);border:1px solid var(--line);border-radius:20px;scroll-margin:12px}
+h2{margin:0 0 12px;font-size:1.35rem;line-height:1.3}
+h2 span{display:grid;place-items:center;border-radius:50%;width:34px;height:34px;flex:none;font-size:1rem;background:var(--bg);color:var(--accent)}
+button,.action{display:inline-block;font:inherit;font-weight:650;cursor:pointer;border:none;background:var(--accent);color:var(--card);padding:12px 18px;border-radius:12px;min-height:44px;text-decoration:none}
+button{margin:14px 0}
+header button{margin:0;background:var(--card);color:var(--ink)}
+.action{margin:6px 12px 6px 0}
+label{display:block;font-weight:600;margin-top:14px}
+input,select{display:block;margin-top:6px;padding:12px;width:100%;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;min-width:0}
+input[type=checkbox]{width:20px;height:20px;flex:none;accent-color:var(--accent);margin:0}
+small,.hint,figcaption{display:block;font-size:.92rem;color:var(--muted);margin:10px 0 0}
+#install-note{overflow-wrap:anywhere}
+figure{text-align:center;margin:10px 0;overflow-wrap:anywhere}
+#qr{width:min(100%,360px);height:auto;image-rendering:pixelated}
+ol{padding-left:1.25rem}li{margin:.75rem 0}
+[hidden],p:empty{display:none}

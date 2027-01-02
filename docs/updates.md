@@ -346,7 +346,12 @@ updating the Tauri CLI, compare `src-tauri/wix/main.wxs` with that version's
 upstream template and retain the cabinet setting, installation and upgrade IDs.
 
 Headless post-office ZIPs use maximum Deflate compression to retain compatibility
-with native extractors and the container build.
+with native extractors and the container build. Include the platform service
+installer in the macOS and Windows checksum manifests. With the same
+37,628,304-byte macOS arm64 node, adding the macOS script and setup guide
+increased the ZIP from 18,008,526 to 18,013,006 bytes and extracted contents
+from 37,635,666 to 37,648,739 bytes. The installed node was unchanged.
+These local package measurements exclude service data and signing assets.
 
 Linux release builds use XZ for DEB and RPM payloads. The AppImage filesystem
 uses Zstandard with larger blocks when recompression reduces the download and

@@ -11,6 +11,8 @@ import {
   restore,
 } from "./message-storage.js";
 export { localPreference, saveDraft } from "./message-storage.js";
+// Freeze a bounded set of approved alternatives at enqueue, independent of discovery.
+const envelopeRouteLimit = 16;
 // The ciphertext queued for retry and the advanced ratchet checkpoint commit together.
 import {
   loadDevice,
@@ -23,7 +25,7 @@ import { makeReceipt, openReceipt } from "./receipt.js";
 import { federatedMailbox, wrapMail, openMail, newMessageId } from "./mailbox.js";
 import { ConnectionProblem } from "./connection.js";
 import { readRestrictions } from "./office-access.js";
-import { mailRequest, officeCandidateLimit, OfficeUnavailable } from "./office.js";
+import { mailRequest, OfficeUnavailable } from "./office.js";
 import {
   GatewayError,
   accountChat,
@@ -381,14 +383,14 @@ export async function queueText(
       const approved = office && [...new Set([
         office.key,
         ...(intent ? [intent.fallbackKey!, ...(intent.alternates ?? [])] : fallbackKeys ?? []),
-      ])].slice(0, officeCandidateLimit);
+      ])].slice(0, envelopeRouteLimit);
       const row: Row = {
         ...(office
           ? { officeKey: office.key, ...(approved && approved.length > 1 ? { officeSet: approved } : {}) }
           : fallbackKeys?.length
             ? {
                 fallbackKey: fallbackKeys[0],
-                alternates: fallbackKeys.slice(1, officeCandidateLimit),
+                alternates: fallbackKeys.slice(1, envelopeRouteLimit),
               }
             : {}),
         eventId: prepared.eventId,
@@ -954,14 +956,8 @@ export async function deliverPending(
           );
         }
         const observedAt = Date.now();
-        if (receipt)
-          await depositHistory(db, key, office, device, binding, owner, peer, {
-            text,
-            row,
-          }).catch(() => {
-            // An unavailable account mailbox never invalidates recipient custody.
-            // The direct sent-history checkpoint remains eligible for repair.
-          });
+        // Commit the verified owner before any sibling network I/O. A reload
+        // during history upload must not reopen automatic multi-office replay.
         const tx = db.transaction("outbox", "readwrite");
         const done = committed(tx);
         if (
@@ -978,6 +974,26 @@ export async function deliverPending(
         else tx.objectStore("outbox").delete(row.eventId);
         await done;
         attempted = undefined;
+        if (receipt && !row.historyCustody) {
+          try {
+            await depositHistory(db, key, office, device, binding, owner, peer, {
+              text,
+              row,
+            });
+            if (row.historyCustody) {
+              // A concurrent recipient receipt can retire the row during upload.
+              const tx = db.transaction("outbox", "readwrite"),
+                done = committed(tx),
+                store = tx.objectStore("outbox");
+              const live: Row | undefined = await result(store.get(row.eventId));
+              if (live?.custody?.office === office.key)
+                store.put({ ...live, historyCustody: true });
+              await done;
+            }
+          } catch {
+            // Independent history repair never invalidates recipient custody.
+          }
+        }
         delivered++;
       }
       return delivered;

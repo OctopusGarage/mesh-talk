@@ -59,7 +59,7 @@ export async function capturePhone(page, name) {
   // the content as visible. Frame its last field before masking it.
   const anchor = {
     devices: "#peer-details",
-    suggested: "#manual-office summary",
+    suggested: "#manual-office > summary",
     grant: "#copy-grant",
   }[name];
   if (anchor) {
@@ -118,13 +118,14 @@ export async function capturePhone(page, name) {
       new URL("../../frontend/package.json", import.meta.url),
     )("@axe-core/playwright");
     // Measure final colors, not the transient opacity of an opening sheet.
-    await page.evaluate(() =>
-      Promise.all(
-        document
-          .getAnimations()
-          .filter((item) => item.effect?.getComputedTiming().endTime < 1000)
-          .map((item) => item.finished.catch(() => {})),
-      ),
+    // Opening certificate help can replace a transition without settling
+    // its original finished promise. Check the live animations each frame.
+    await page.waitForFunction(
+      () => !document.getAnimations().some((item) =>
+        item.effect?.getComputedTiming().endTime < 1000 &&
+        (item.pending || item.playState === "running")),
+      undefined,
+      { timeout: 3000 },
     );
     const audit = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])

@@ -4533,13 +4533,13 @@ test("foreground nodes reuse sockets, bound subscriptions and retire stale callb
   }));
   pool.sync(routes);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(sockets.length, 6);
+  assert.equal(sockets.length, 4);
   assert.ok(sockets.every((socket) => socket.protocol === "mt-mail-v2"));
   for (const socket of sockets) socket.receive("heartbeat-v1");
-  assert.equal(changes.length, 12);
+  assert.equal(changes.length, 8);
   pool.sync(routes.map((route) => ({ ...route, mailbox: "b" })));
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(sockets.length, 6);
+  assert.equal(sockets.length, 4);
   sockets[0].receive("changed/1");
   assert.deepEqual(changes.at(-1), ["0", "changed/1", "b"]);
   pool.result(routes[0].office, false);
@@ -4552,26 +4552,26 @@ test("foreground nodes reuse sockets, bound subscriptions and retire stale callb
   pool.retryRead(routes[0].office, "unknown");
   t.mock.timers.tick(30000);
   for (const socket of sockets) socket.receive("pong");
-  assert.equal(changes.length, 14);
+  assert.equal(changes.length, 10);
   assert.deepEqual(changes.at(-1), ["0", "retry", "b"]);
   const stale = sockets[0].onmessage;
   sockets[0].onclose();
   t.mock.timers.tick(1600);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(sockets.length, 7);
+  assert.equal(sockets.length, 5);
   assert.ok(sockets[0].closed);
   assert.ok(sockets.slice(1).every((s) => !s.closed));
-  sockets[6].receive("heartbeat-v1");
+  sockets[4].receive("heartbeat-v1");
   assert.deepEqual(changes.slice(-2), [
-    ["6", "ready", "a"],
-    ["6", "ready", "b"],
+    ["4", "ready", "a"],
+    ["4", "ready", "b"],
   ]);
   pool.sync(routes);
-  assert.ok(pool.ready(routes[6].office));
+  assert.ok(pool.ready(routes[4].office));
   assert.ok(!pool.ready(routes[0].office));
   pool.reset();
   stale({ data: "changed" });
-  assert.equal(changes.length, 16);
+  assert.equal(changes.length, 12);
   assert.ok(sockets.every((s) => s.closed));
   // Two session owners can overlap during replacement. The losing owner
   // must not start a reconnect loop that displaces the winning one.
@@ -4848,6 +4848,217 @@ test("foreground desktops compete by latency without evicting LAN and public mai
   assert.ok(sockets.slice(4,8).every(s => !s.closed));
 });
 
+test("office aliases change only after verification and retire pending probes", async () => {
+  const { officeEndpoints } = await import("../../pwa/src/office.ts");
+  const lan = "https://office.local:8878", remote = "https://office.workers.dev";
+  const local = {key:"k",url:lan}, outside = {...local,url:remote};
+  const choices = new Map([["k", {lan,remote}]]);
+  const probes = [], changes = [];
+  const routes = officeEndpoints(o => new Promise(resolve => probes.push({o,resolve})), k=>changes.push(k));
+  routes.configure(choices);
+  assert.equal(routes.resolve(outside).url,lan);
+  const turn = routes.probe(local,true);
+  await routes.probe(local,true);
+  assert.equal(probes.length,1);
+  assert.equal(routes.resolve(local).url,lan);
+  assert.equal(probes[0].o.url,remote);
+  probes[0].resolve(true);
+  await turn;
+  assert.equal(routes.resolve(local).url,remote);
+  assert.equal(routes.resolve({...local,key:"other"}).url,lan);
+  routes.reset();
+  const home = routes.probe(outside);
+  assert.equal(probes[1].o.url,lan);
+  probes[1].resolve(true);
+  await home;
+  assert.equal(routes.resolve(outside).url,lan);
+  routes.reset();
+  const late = routes.probe(local,true);
+  routes.configure(new Map());
+  assert(probes[2].o.signal.aborted);
+  probes[2].resolve(true);
+  await late;
+  assert.deepEqual(changes,["k","k"]);
+  assert.equal(routes.resolve(local).url,lan);
+});
+
+test("office proxy fixes its upstream and omits credentials and management paths", async () => {
+  const {default: edge}=await import("./proxy-worker.mjs");
+  const sent=[];
+  const env={MINI:{async fetch(url,opts){sent.push({url,opts}); return new Response("ok");}}};
+  const send=(path,method="POST")=>edge.fetch(new Request("https://edge.example/v1/"+path,
+    {method,headers:{Cookie:"secret",Authorization:"secret",Origin:"https://pwa.example"}}),env);
+  for(const p of ["grant","deny","apply","presence-bridge","read?host=other","federate"])
+    assert.equal((await send(p)).status,404);
+  const landing=await edge.fetch(new Request("https://edge.example/"),env);
+  assert.match(await landing.text(),/verify the office key/);
+  assert.equal((await send("events","GET")).status,404);
+  assert.equal(sent.length,0);
+  const response=await send("read");
+  assert.equal(response.headers.get("Cache-Control"),"no-store");
+  assert.equal(sent[0].url,"http://localhost/v1/read");
+  assert.equal(sent[0].opts.redirect,"manual");
+  assert.equal(sent[0].opts.headers.get("origin"),"https://pwa.example");
+  assert.equal(sent[0].opts.headers.get("cookie"),null);
+  assert.equal(sent[0].opts.headers.get("authorization"),null);
+});
+
+test("foreground public offices fail over on socket loss and recover without reapproval", async t => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sockets = [];
+  class Socket {
+    readyState = 1;
+    constructor(url, [protocol]) {
+      this.url = url;
+      this.protocol = protocol;
+      sockets.push(this);
+    }
+    close() { this.readyState = 3; }
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const pool = officeListener(() => {}, () => {});
+  t.after(() => pool.reset());
+  const routes = ["first", "second"].map(key => ({
+    office: { key, url: "https://" + key + ".example" },
+    url: "https://" + key + ".example",
+    scope: "owner", mailbox: "a", proof: async () => ({ mailbox: "a" }),
+  }));
+  const offices = routes.map(r => r.office);
+  pool.sync(routes, offices[0]);
+  await new Promise(resolve => setImmediate(resolve));
+  for (const socket of sockets) socket.onmessage({ data: "heartbeat-v1" });
+  pool.routeHint(offices[0], "a", true, Date.now() + 10000);
+  assert.equal(pool.rank(offices)[0], offices[0]);
+  const first = sockets.find(s => s.url.hostname === "first.example");
+  const late = first.onmessage;
+  first.onclose();
+  late({ data: "heartbeat-v1" });
+  assert.equal(pool.ready(offices[0]), false);
+  assert.equal(pool.rank(offices)[0], offices[1]);
+  assert.equal(pool.better(offices[1], offices[0]), true);
+  t.mock.timers.tick(1600);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 3);
+  sockets[2].onmessage({ data: "heartbeat-v1" });
+  assert.equal(pool.ready(offices[0]), true);
+  assert.equal(pool.ready(offices[1]), true);
+  pool.routeHint(offices[1], "a", true);
+  assert.equal(pool.rank(offices)[0], offices[1]);
+});
+
+test("office sampling reaches late approvals without dropping the sender or waking disabled routes", async t => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  // Keep heartbeat deadlines separate from unrelated HTTP timers. A
+  // stale cancellation must not clear the first connection's ping.
+  const timers = new Map();
+  let tick = 0;
+  t.mock.method(globalThis, "setTimeout", (run, delay) => {
+    const handle = {};
+    timers.set(handle, { run, due: tick + delay });
+    return handle;
+  });
+  t.mock.method(globalThis, "clearTimeout", handle => timers.delete(handle));
+  function advance(ms) {
+    const end = tick + ms;
+    for (;;) {
+      const next = [...timers].sort((a,b) => a[1].due - b[1].due)[0];
+      if (!next || next[1].due > end) break;
+      timers.delete(next[0]);
+      tick = next[1].due;
+      next[1].run();
+    }
+    tick = end;
+  }
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const sockets = [];
+  class Socket {
+    readyState = 1;
+    constructor(url, [protocol]) {
+      this.url = url;
+      this.protocol = protocol;
+      sockets.push(this);
+    }
+    send(frame) { assert.equal(frame, "ping"); }
+    close() { this.closed = true; }
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const seen = new Set();
+  const pool = officeListener((office, event) => {
+    if (event === "ready") seen.add(office.key);
+  }, () => {});
+  t.after(() => pool.reset());
+  const routes = Array.from({length: 26}, (_, i) => ({
+    office: {key: String(i), url: "https://office" + i + ".example"}, scope: "owner", mailbox: "a",
+    url: "https://office" + i + ".example", proof: async () => ({mailbox:"a"}),
+  }));
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  pool.sync(routes, routes[0].office);
+  pool.disconnectOffice("17");
+  const current = () => sockets.filter(s => !s.closed);
+  for (let pass = 0; pass < 26; pass++) {
+    await flush();
+    assert.equal(current().length, 4);
+    for (const socket of current()) {
+      if (socket.opened) continue;
+      socket.opened = true;
+      socket.onmessage({data:"heartbeat-v1"});
+    }
+    now += 30000;
+    advance(30000);
+    for (const socket of current().sort((a,b) => Number(b.url.hostname === "office24.example") - Number(a.url.hostname === "office24.example"))) {
+      now += socket.url.hostname === "office24.example" ? 1 : 100;
+      socket.onmessage({data:"pong"});
+    }
+    await flush();
+    assert.ok(pool.ready(routes[0].office), JSON.stringify({pass, seen:seen.size,hosts:current().map(s=>s.url.hostname)}));
+  }
+  assert.equal(seen.size, 25);
+  assert.ok(!seen.has("17"));
+  const choices = routes.map(r => r.office);
+  assert.equal(pool.rank(choices)[0].key, "24");
+  const fast = choices[24], relay = choices[0];
+  pool.routeHint(fast, "a", false);
+  pool.routeHint(relay, "a", true);
+  assert.equal(pool.rank(choices)[0], relay);
+  assert.equal(pool.better(relay, fast), true);
+  pool.routeHint(fast, "other", undefined, undefined, 10000);
+  pool.routeHint(fast, "a", undefined, undefined, 15001);
+  assert.equal(pool.rank(choices)[0], relay);
+  pool.routeHint(fast, "a", undefined, undefined, 5000);
+  assert.equal(pool.rank(choices)[0], fast);
+  assert.equal(pool.rank(choices,false)[0], relay);
+  assert.equal(pool.better(fast,relay), true);
+  now += 5001;
+  assert.equal(pool.rank(choices)[0], relay);
+  pool.routeHint(fast, "a", undefined, undefined, 10000);
+  pool.routeHint(fast, "", false, undefined, 0);
+  assert.equal(pool.rank(choices)[0], relay);
+  pool.routeHint(relay, "a", true, undefined, -10000);
+  assert.equal(pool.rank(choices)[0], relay);
+  pool.routeHint(relay, "a", true, undefined, 10000);
+  pool.routeHint(fast, "other", undefined, Date.now() + 10000);
+  assert.equal(pool.rank(choices)[0], relay);
+  pool.routeHint(fast, "a", undefined, Date.now() + 10000);
+  assert.equal(pool.rank(choices)[0], fast);
+  assert.equal(pool.rank(choices, false)[0], relay);
+  assert.equal(pool.better(fast, relay), true);
+  const wall = Date.now();
+  t.mock.method(Date, "now", () => wall + 16000);
+  now += 16000;
+  assert.equal(pool.rank(choices)[0], fast);
+  // Fast heartbeats alone should not win over slow custody receipts.
+  pool.result(choices[24], true, undefined, 3000);
+  assert.notEqual(pool.rank(choices)[0].key, "24");
+  for (let i = 0; i < 10; i++) pool.result(choices[24], true, undefined, 1);
+  assert.equal(pool.rank(choices)[0].key, "24");
+  pool.reset();
+  assert.equal(timers.size, 0);
+  advance(120000);
+  assert.equal(current().length, 0);
+});
+
 test("HTTPS-only suggestions yield slots, preferred offices can join, and reset retires queued routes", async (t) => {
   const { officeListener } = await import("../../pwa/src/office.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -4877,21 +5088,23 @@ test("HTTPS-only suggestions yield slots, preferred offices can join, and reset 
   const flush = () => new Promise(resolve => setImmediate(resolve));
   pool.sync(routes);
   await flush();
-  assert.equal(sockets.length, 6);
+  assert.equal(sockets.length, 4);
   for (const socket of sockets) socket.onmessage({data:"heartbeat-v1"});
-  assert.ok(pool.ready(routes[6].office));
+  assert.ok(pool.ready(routes[4].office));
   assert.ok(!pool.ready(routes[15].office));
   pool.sync(routes, routes[15].office);
   await flush();
   assert.equal(checks, 1);
-  assert.equal(sockets.length, 7);
-  assert.equal(sockets.filter(s => !s.closed).length, 6);
+  assert.equal(pool.nextHttpStandby(undefined), routes[0].office);
+  assert.equal(pool.nextHttpStandby(undefined), undefined);
+  assert.equal(sockets.length, 5);
+  assert.equal(sockets.filter(s => !s.closed).length, 4);
   assert.equal(sockets.at(-1).url.hostname, "office15.example");
   sockets.at(-1).onclose();
   t.mock.timers.tick(1600);
   await flush();
-  assert.equal(sockets.length, 8);
-  assert.equal(sockets.at(-1).url.hostname, "office6.example");
+  assert.equal(sockets.length, 6);
+  assert.equal(sockets.at(-1).url.hostname, "office4.example");
   assert.ok(!sockets.some(s => s.url.hostname === "office16.example"));
   pool.sync(routes, routes[15].office);
   assert.ok(!sockets.at(-1).closed);
@@ -4899,7 +5112,7 @@ test("HTTPS-only suggestions yield slots, preferred offices can join, and reset 
   pool.reset();
   t.mock.timers.tick(65000);
   await flush();
-  assert.equal(sockets.length, 8);
+  assert.equal(sockets.length, 6);
   assert.ok(sockets.every(s => s.closed));
 });
 
@@ -5019,6 +5232,14 @@ test("changing the visible conversation reuses account inboxes without granting 
   await sync(boxes[1]);
   await sync(boxes[1]);
   assert.equal(sockets.length, 4, "only the obsolete legacy proof needs replacement");
+  const offices = [0,1].map(i => ({key:String(i),url:"https://office"+i+".test"}));
+  const [first,second] = offices;
+  pool.routeHint(first, boxes[1], true);
+  pool.routeHint(second, boxes[1], false, undefined, 15000);
+  assert.equal(pool.rank(offices)[0],second);
+  await sync(boxes[2]);
+  pool.routeHint(second, boxes[1], undefined, undefined, 15000);
+  assert.equal(pool.rank(offices)[0],first,"a late hint must not follow the reused socket");
   for (const box of boxes.slice(2)) await sync(box);
   assert.equal(sockets.length, 3 + 20, "only the legacy scope reconnects");
   assert.deepEqual(sockets.slice(0, 3).map(s => s.readyState), [1,1,3]);
@@ -5277,6 +5498,19 @@ test("public announcements merge by device, expire at origin and survive loss of
   assert.deepEqual(read(), []);
 });
 
+test("compact federation accepts exact binary limits and rejects ambiguous frames", async () => {
+  const {decodePeerFrame} = await import("./office-peers.mjs");
+  const frame = (header, data) => Buffer.concat([Buffer.from(header+"\n"),data]);
+  const max = Buffer.alloc(65024, 10);
+  assert.equal(decodePeerFrame(frame("{}".padEnd(1024),max)).event,max.toString("hex"));
+  assert.throws(() => decodePeerFrame(frame("{}".padEnd(1025),max)));
+  assert.throws(() => decodePeerFrame(frame("{}",Buffer.alloc(65025))));
+  assert.throws(() => decodePeerFrame(frame("{}",Buffer.alloc(0))));
+  assert.throws(() => decodePeerFrame(frame('{"event":"1234"}',max)));
+  assert.throws(() => decodePeerFrame(frame("[]",max)));
+  assert.throws(() => decodePeerFrame(Buffer.from("{}")));
+});
+
 test("transit resolves both admission lists once without admitting relay principals or exceeding eight accounts", () => {
   const keys = Array.from({length: 10}, (_, n) => n.toString(16).repeat(64));
   const id = "4d544e31" + "10".repeat(28);
@@ -5486,6 +5720,211 @@ test("federated custody survives restart and fences prior policy and membership"
     const address = async (id, device) =>
       hex(await digest(join(text("mesh-talk-account-v1"), bytes(id, 32)))).slice(0, 32) + device;
     const to = await address(recipient.account, recipient.device);
+    await t.test("public peers forward only authorized new mail and recover a lost signed receipt", async t => {
+      const Account = accountClass(class {
+        constructor(ctx) { this.ctx = ctx; }
+      }, checks);
+      const keys = await Promise.all([generate(), generate()]);
+      const stores = [openOfficeStorage(":memory:"), openOfficeStorage(":memory:")];
+      t.after(() => stores.forEach(store => store.close()));
+      const envs = await Promise.all(keys.map(async (k,i) => ({
+        ...bindings,
+        NODE_SIGNING_PKCS8: hex(new Uint8Array(await crypto.subtle.exportKey("pkcs8",k.keys.privateKey))),
+        OFFICE_FEDERATION: JSON.stringify({self:k.device,peers:[{url:"https://office"+(1-i)+".test",key:keys[1-i].device}]}),
+        TRANSIT_NETWORK: [scope,relay.device].join(","),
+      })));
+      const clients = [phone,recipient];
+      const owners = stores.map((storage,i) =>
+        new Account({storage,getWebSockets:()=>[]},envs[i]));
+      const dispatch = i => async (action,body,expected=200) => {
+        const [code,result] = await owners[i].handle(action,body);
+        assert.equal(code,expected,action);
+        return result;
+      };
+      const enable = (i,enabled,revision=0) => request(clients[i],"directory",
+        {transit:1,network:scope,enabled,revision},200,{},dispatch(i));
+      for (const i of [0,1]) {
+        const own = clients[i].account ?? account;
+        envs[i].MAIL = {getByName: name => name===own ? owners[i] :
+          {transitChanged:async()=>{},handle:async()=>[403,{}]}};
+        await dispatch(i)("grant",{account:own,role:"account"});
+      }
+      let captured, lose = true, calls = 0, redirect = true, wrongOffice = true;
+      let challenges = 0, compact = 0, legacy = false;
+      const hint = async (device = phone) => {
+        const lease = JSON.stringify({account,device:device.device,mailbox,expires:Math.floor(Date.now()/1000)+14});
+        const signature = await device.sign(text("mesh-talk-office-presence-v1\n"+lease));
+        return (await request(device,"presence",{lease,signature},200,{},dispatch(0))).peerRouteMs;
+      };
+      const relayRequest = (body,headers={}) => office.fetch(new Request("https://office1.test/v1/federate",
+        {method:"POST",body:JSON.stringify(body),headers}),envs[1],checks);
+      t.mock.method(globalThis,"fetch",async (url,init) => {
+        assert.equal(init.redirect,"manual");
+        if (redirect) return Response.redirect("https://untrusted.test/",307);
+        if (wrongOffice && url.endsWith("/identity"))
+          return office.fetch(new Request(url,init),envs[0],checks);
+        if (url.endsWith("/identity")) {
+          challenges++;
+          // The same retained cursor can acquire an earlier deadline while
+          // the first peer identity check is in flight.
+          if (challenges === 1) {
+            const expires = Date.now() + 120000;
+            const replay = await request({...other,account},"deposit",wire,200,{expires},dispatch(0));
+            assert.equal(replay.expires,expires);
+            assert.equal(mail(0)[1].expires,expires);
+          }
+          if (legacy) init.body = JSON.stringify({client:JSON.parse(init.body).client});
+        }
+        if (legacy && url.endsWith("/federate") && typeof init.body !== "string")
+          return Response.json({}, {status:400});
+        const dest = new URL(url).hostname === "office1.test" ? 1 : 0;
+        const response = await office.fetch(new Request(url,init),envs[dest],checks);
+        if (url.endsWith("/federate")) {
+          calls++;
+          if (typeof init.body === "string") captured = JSON.parse(init.body);
+          else {
+            compact++;
+            assert.equal(init.headers["Content-Type"],"application/octet-stream");
+            const frame = Buffer.from(init.body);
+            const split = frame.indexOf(10);
+            captured = {...JSON.parse(frame.subarray(0,split)),event:frame.subarray(split+1).toString("hex")};
+            assert.equal(JSON.stringify(captured).length - frame.length, captured.event.length/2 + 10);
+          }
+          assert.ok(!JSON.stringify(captured).includes(phone.device) && !JSON.stringify(captured).includes(account));
+          if (lose) {
+            lose = false;
+            return Response.json({...await response.json(),signature:"00".repeat(64)});
+          }
+        }
+        return response;
+      });
+      const pending = i => stores[i].sql.exec("SELECT * FROM office_peer_queue").toArray();
+      const mail = i => stores[i].sql.exec("SELECT * FROM mail ORDER BY cursor").toArray();
+      await dispatch(0)("grant",{account,device:other.device,role:"account-bridge"});
+      const send = wire => request(phone,"deposit",wire,201,{to},dispatch(0));
+      const before = await envelope(other);
+      await send(before);
+      assert.equal(pending(0).length,0);
+      const consent = await enable(0,true);
+      const receiving = await enable(1,true);
+      await request(phone,"deposit",before,200,{to},dispatch(0));
+      assert.equal(pending(0).length,0);
+      const wire = await envelope(other);
+      await send(wire);
+      assert.equal(pending(0).length,1);
+      assert.ok(stores[0].getAlarm() !== null && stores[0].getAlarm() <= pending(0)[0].due,
+        "the durable wake is due by the time custody commits");
+      await owners[0].alarm();
+      assert.equal(mail(1).length,0);
+      assert.equal(pending(0)[0].attempts,1);
+      assert.equal(calls,0);
+      redirect = false;
+      stores[0].sql.exec("UPDATE office_peer_queue SET due=0");
+      await owners[0].alarm();
+      assert.equal(calls,0);
+      assert.equal(pending(0)[0].attempts,2);
+      wrongOffice = false;
+      // Shorten again while the proof is being signed. The first proof must
+      // never reach fetch, and a fresh attempt must still own the ticket.
+      const sign = crypto.subtle.sign.bind(crypto.subtle);
+      let revised;
+      const signing = t.mock.method(crypto.subtle,"sign",async (...args) => {
+        const proof = await sign(...args);
+        if (!revised && new TextDecoder().decode(args[2]).includes("until-v1:")) {
+          revised = Date.now() + 90000;
+          await request({...other,account},"deposit",wire,200,{expires:revised},dispatch(0));
+        }
+        return proof;
+      });
+      stores[0].sql.exec("UPDATE office_peer_queue SET due=0");
+      await owners[0].alarm();
+      signing.mock.restore();
+      assert.equal(mail(0)[1].expires,revised);
+      assert.equal(calls,0);
+      assert.equal(mail(1).length,0);
+      assert.equal(pending(0)[0].attempts,3);
+      stores[0].sql.exec("UPDATE office_peer_queue SET due=0");
+      await owners[0].alarm();
+      assert.equal(mail(1).length,1);
+      assert.equal(hex(new Uint8Array(mail(1)[0].wire)),hex(wire));
+      assert.equal(mail(1)[0].expires,mail(0)[1].expires);
+      assert.equal(pending(0)[0].attempts,4);
+      assert.equal(pending(1).length,0);
+      assert.ok(await hint() < 0);
+      assert.equal((await relayRequest({...captured,recipient:other.device})).status,403);
+      assert.equal((await relayRequest({...captured,expires:captured.expires+1})).status,403);
+      assert.equal((await relayRequest(captured,{Origin:"https://phone.test"})).status,403);
+      stores[0].sql.exec("UPDATE office_peer_queue SET due=0");
+      await owners[0].alarm();
+      assert.equal(pending(0).length,0);
+      assert.equal(mail(1).length,1);
+      assert.equal(calls,2);
+      assert.equal(compact,2);
+      assert.ok(await hint() > 0);
+      assert.equal(await hint(sibling),0);
+      const beforeBatch = challenges;
+      for (let i=0; i<4; i++) await send(await envelope(other));
+      await owners[0].alarm();
+      assert.equal(challenges,beforeBatch,"reuse confirmed identity on a warm page");
+      assert.equal(compact,6);
+      assert.equal(mail(1).length,5);
+      assert.equal(pending(0).length,0);
+      lose = true;
+      for (let i=0; i<2; i++) await send(await envelope(other));
+      await owners[0].alarm();
+      assert.equal(pending(0).length,1);
+      assert.equal(challenges,beforeBatch);
+      await send(await envelope(other));
+      await owners[0].alarm();
+      assert.equal(challenges,beforeBatch+1,"a successful sibling cannot mask a bad receipt");
+      assert.equal(pending(0).length,1);
+      stores[0].sql.exec("UPDATE office_peer_queue SET due=0");
+      await owners[0].alarm();
+      assert.equal(challenges,beforeBatch+2,"retry requires a fresh challenge");
+      assert.equal(pending(0).length,0);
+      legacy = true;
+      await send(await envelope(other));
+      await owners[0].alarm();
+      assert.equal(challenges,beforeBatch+2);
+      assert.equal(pending(0)[0].attempts,1,"retry a rejected warm frame after a downgrade");
+      assert.equal(mail(1).length,8);
+      stores[0].sql.exec("UPDATE office_peer_queue SET due=0");
+      await owners[0].alarm();
+      assert.equal(challenges,beforeBatch+3);
+      assert.equal(pending(0).length,0);
+      assert.equal(mail(1).length,9,"the retry negotiated legacy framing");
+      legacy = false;
+      await send(await envelope(other));
+      await owners[0].alarm();
+      assert.equal(challenges,beforeBatch+4,"legacy framing was not cached");
+      const wall = Date.now();
+      t.mock.method(Date,"now",()=>wall+61000);
+      legacy = true;
+      await send(await envelope(other));
+      await owners[0].alarm();
+      assert.equal(challenges,beforeBatch+5,"refresh the pin and capabilities after expiry");
+      assert.equal(calls,13);
+      assert.equal(compact,11);
+      assert.equal(mail(1).length,11);
+      assert.equal(pending(0).length,0);
+      legacy = false;
+      const paused = await enable(1,false,receiving.revision);
+      await send(await envelope(other));
+      await owners[0].alarm();
+      assert.equal(calls,14);
+      assert.ok(await hint() < 0);
+      assert.equal(mail(1).length,11);
+      assert.equal(pending(0).length,0);
+      await enable(1,true,paused.revision);
+      await send(await envelope(other));
+      await enable(0,false,consent.revision);
+      await owners[0].alarm();
+      assert.equal(calls,14);
+      assert.equal(await hint(),0);
+      assert.equal(pending(0).length,0);
+      await dispatch(1)("revoke",{role:"account",account:recipient.account});
+      assert.equal((await relayRequest(captured)).status,403);
+    });
     await t.test("a direct copy wakes only the subscribed recipient and a retry cannot rearm it", async () => {
       const Account = accountClass(class {
         constructor(ctx) { this.ctx = ctx; }

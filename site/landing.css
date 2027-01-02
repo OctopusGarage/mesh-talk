@@ -2747,3 +2747,17 @@ button:disabled {
 }
 .verification-steps li { padding: 8px 0 8px .5em; }
 .verification-steps li::marker { color:var(--signal); font: 500 .85em var(--mono); }
+
+.office-links {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 16px auto 26px;
+}
+.office-links a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: .25em;
+  padding: 10px 0;
+}

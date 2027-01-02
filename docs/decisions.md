@@ -170,6 +170,53 @@ has already confirmed. With one public upload in flight, use the remaining
 initial LAN slot for a fresh zero-hop introduction. Reuse existing limits
 and the [delivery owner](network-design-reference.md#delivery-clocks).
 
+## Give an approved native office a second address
+
+A loopback proxy can expose a restricted subset of the existing LAN office.
+Both paths use one leased index, signing identity, denial set and cursor.
+Keep the proxy allowlist separate. Require a current certified account and
+exclude enrollment, bridge operations and private gateway discovery. Treat
+alternate origins as paths to one office for automatic selection and
+revocation. Allow office setup from installation settings and chat
+settings. Verify the alternate against the existing key without changing
+the selected chat or expanding account access. Keep mailbox grants and
+manual transfers scoped to the open chat.
+See [proxy ingress](network/post-office-federation.md#offer-a-second-address-through-a-proxy).
+
+## Forward addressed custody directly between trusted public offices
+
+A phone can use a different public office from its contact even when every
+LAN connector is offline. Use one mutually pinned hop for new, addressed
+envelopes with effective forwarding permission at each endpoint. Preserve
+the original deadline and event ID. Keep imports out of both export paths.
+The source owns retries until signed peer custody, withdrawal or expiry.
+Arm the existing alarm immediately. Reuse a pinned peer's compact HTTPS
+capability for up to 60 seconds after a successful exchange to avoid an
+extra round trip on consecutive messages. Verify each signed receipt and
+renegotiate on failure. Rank signed custody below verified contact reachability.
+Keep forwarding evidence local to the sending device and mailbox.
+See [public peers](network/post-office-federation.md#connect-two-public-offices).
+
+## Trust each discovery office explicitly
+
+Two public offices can serve the same account through one LAN relay. Keep
+independent inventories and checkpoints, verify exclusions against the
+issuing pin and apply a verified exclusion across the local account. Keep
+the presence directory and transit network separate from personal grants.
+See [account discovery](network/post-office-federation.md#discover-account-mailboxes-from-a-native-office).
+
+## Separate approved offices from live connections
+
+A saved address needs verified access before account-wide use. Keep all
+approved choices available for selection, including those beyond one signed
+directory page. Limit concurrent network work, rotate waiting watches and
+retain the current sender during ambiguous custody. Keep pending delivery
+authority, signed directory sizes and per-office cursors independent of the
+live pool. Select each forwarding authority independently. Prefer verified
+recipient paths and live forwarding over latency alone. An active network
+watch does not prove delivery. See [phone routing](network/post-office-federation.md#foreground-phone-notifications)
+and [desktop routing](network/post-office-federation.md#connect-a-signed-in-desktop-to-a-public-mailbox).
+
 ## Address eligible mail within one public office
 
 Two certified clients on the same office can exchange opaque pairwise mail
@@ -2557,6 +2604,13 @@ outbox stores untouched. A retired hosted fixture
 requires an exact origin and key match. See
 [office management](help/topics/link-devices.md#manage-a-post-office-on-this-device).
 
+Office invitations carry only a canonical HTTPS origin and an office
+signing key. Scanning fills an editable form. Identity verification, account
+admission and recipient delivery each need separate evidence. A remote
+access check addresses one selected endpoint on the current network. It
+does not opt into routing. A local display name never changes the verified
+identity or leaves the encrypted office list.
+
 ## Separate account admission from encrypted mailbox addressing
 
 A phone pairs once with its computer. Offices can admit an account signing key
@@ -3570,16 +3624,20 @@ Keep the saved backup available for the next outage.
 The PWA stores text and quotes together under the installation key. Other windows
 observe revision changes without sharing draft bodies. A send with a configured
 backup starts as a durable desktop intent. Only before the first submission may it
-be sealed for that backup with the same logical ID. Once a route can have received
-the message, retries stay with that owner. Only verified custody permits a manual
-copy of the signed event to another office. See the [phone recovery rules](ai-coding-reliability.md).
+be sealed for that backup with the same logical ID. Keep ambiguous desktop sends
+and legacy single-office submissions pinned. Before custody, a multi-office retry
+can replay only the same sealed event through an office approved both at creation
+and now. After verified custody, copying to a different office requires an
+explicit user action. Crossed first sends can require a new envelope on the
+original route. Preserve the logical ID and verify one recipient message across
+recovery. See the [phone recovery rules](ai-coding-reliability.md).
 
 ## Test the mobile PWA on Cloudflare before opening its integration PR
 
 Run `make pwa-dev-deploy` from the implementation checkout with the project
 Cloudflare account authenticated in Wrangler. The command publishes and
-checks each served asset against the local build. It deploys the Pages build's
-`pwa/` directory at `/mesh-talk/pwa/` on a stable
+checks each served asset against the local build. It publishes `/mesh-talk/pwa/` with its sibling
+`self-host/` guide and Stable download adapter on a stable
 Cloudflare development origin. Keep that origin across revisions so physical
 devices can exercise updates, cached shells and persisted device keys. Use
 test accounts and configure each test gateway for the development origin.
@@ -5220,8 +5278,8 @@ account renewal deadline. Account bridges separate presence
 renewals from mail and reconcile both directions on reconnect. Only verified
 mail and signed custody receipts authorize cursor progress. Keep legacy HTTPS
 reconciliation available. Select alternatives from the conversation's
-consented routes, never the global picker or a suggestion alone. Pin before
-an ambiguous submission and preserve that owner on retry. An unchanged
+consented routes, never the global picker or a suggestion alone. Pin desktop submissions before dispatch. For browser mail, preserve the
+sealed event and its original approved set across retries, and honor revocations. An unchanged
 inbox head can suppress another fetch while a locally committed delivery
 receipt still needs submission to the same office. See
 [foreground notifications](network/post-office-federation.md#foreground-phone-notifications).

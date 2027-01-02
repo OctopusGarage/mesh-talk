@@ -35,6 +35,8 @@ use tokio::{
     time::{Instant, sleep_until, timeout},
 };
 use tokio_tungstenite::tungstenite::Message;
+// Two independent services, each with directory, account and transit scopes.
+pub(super) const MAX_UPSTREAMS: usize = 6;
 const DISCOVER: &str = r#"{"discover":true}"#;
 const SUBSCRIBE: &str = r#"{"subscribe":true}"#;
 
@@ -122,8 +124,8 @@ impl OfficeConnector {
         store: &IndexedPostOffice,
         local_office: Option<Arc<Office>>,
     ) -> io::Result<Vec<Self>> {
-        if paths.len() > 4 {
-            return Err(invalid("at most four office upstreams"));
+        if paths.len() > MAX_UPSTREAMS {
+            return Err(invalid("at most six office upstreams"));
         }
         let mut configs: Vec<(String, Settings)> = Vec::new();
         let own = hex::encode(
@@ -171,9 +173,14 @@ impl OfficeConnector {
                 {
                     return Err(invalid("duplicate upstream origin or key"));
                 }
-                if prior.account == settings.account && (prior.discover || settings.discover) {
+                // Inventory and checkpoints are keyed by (issuer, account).
+                // Each issuer still needs its own explicit LAN trust pin.
+                if prior.account == settings.account
+                    && (prior.discover != settings.discover
+                        || prior.network.is_some() != settings.network.is_some())
+                {
                     return Err(invalid(
-                        "account discovery requires one authoritative upstream",
+                        "cannot mix discovery, transit and fixed routes for one account",
                     ));
                 }
                 if prior.mailbox.is_some()
@@ -978,8 +985,8 @@ mod tests {
                 .to_string()
         };
         assert_eq!(
-            check(&vec![paths[0].clone(); 5]),
-            "at most four office upstreams"
+            check(&vec![paths[0].clone(); MAX_UPSTREAMS + 1]),
+            "at most six office upstreams"
         );
         let first = json!({
             "url": "https://a.example", "key": hex::encode([11; 32]),
@@ -1011,9 +1018,14 @@ mod tests {
         assert_eq!(check(&paths), "duplicate upstream origin or key");
         other["key"] = json!(hex::encode([13; 32]));
         fs::write(&paths[1], other.to_string()).unwrap();
+        assert_eq!(check(&paths), "account discovery requires a LAN office");
+        let mut fixed = other.clone();
+        fixed["discover"] = json!(false);
+        fixed["mailbox"] = json!(hex::encode([15; 32]));
+        fs::write(&paths[1], fixed.to_string()).unwrap();
         assert_eq!(
             check(&paths),
-            "account discovery requires one authoritative upstream"
+            "cannot mix discovery, transit and fixed routes for one account"
         );
         other["url"] = json!("https://A.example:443/");
         fs::write(&paths[1], other.to_string()).unwrap();

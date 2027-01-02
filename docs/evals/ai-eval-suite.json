@@ -211,8 +211,12 @@
         "crates/mesh-talk-protocol/src/discovery/announce.rs"
       ],
       "context_skip_test_modules": [
+        "crates/mesh-talk-core/src/node/file_consent_store.rs",
+        "crates/mesh-talk-core/src/node/file_consent.rs",
+        "crates/mesh-talk-core/src/node/file_completion.rs",
         "crates/mesh-talk-core/src/node/postbox.rs",
         "crates/mesh-talk-core/src/postoffice/mod.rs",
+        "crates/mesh-talk-core/src/postoffice/network.rs",
         "crates/mesh-talk-core/src/discovery/roster.rs"
       ]
     },

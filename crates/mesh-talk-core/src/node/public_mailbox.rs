@@ -28,10 +28,13 @@ struct Settings {
     peer_accounts: Vec<String>,
     #[serde(default)]
     prefer_direct: bool,
+    #[serde(default)]
+    enabled: Option<bool>,
     send: bool,
     receive: bool,
 }
 
+const WATCH_SLOTS: usize = 4;
 const UNLOADED: i64 = -1;
 
 #[derive(Default)]
@@ -143,6 +146,9 @@ impl Correspondent {
 pub(super) struct PublicMailboxes {
     routes: Vec<Arc<PublicMailbox>>,
     writer: Semaphore,
+    readers: Semaphore,
+    watches: Semaphore,
+    groups: usize,
 }
 
 struct PublicMailbox {
@@ -198,7 +204,7 @@ impl Node {
             return Err(invalid());
         }
         let configs: Vec<Settings> = serde_json::from_str(settings).map_err(|_| invalid())?;
-        if !(1..=4).contains(&configs.len()) {
+        if configs.is_empty() {
             return Err(invalid());
         }
         let me = self.identity.public();
@@ -207,7 +213,8 @@ impl Node {
         let mut keys = std::collections::HashSet::new();
         let mut origins = std::collections::HashSet::new();
         for mut config in configs {
-            if fixed_hex::<32>(&config.device)? != me.ed25519_pub
+            if config.enabled == Some(false)
+                || fixed_hex::<32>(&config.device)? != me.ed25519_pub
                 || fixed_hex::<32>(&config.account)? != self.account.public().ed25519_pub
             {
                 continue;
@@ -249,7 +256,6 @@ impl Node {
                 sockets += config.peers.len().div_ceil(3);
             }
             if !(1..=12).contains(&config.peers.len())
-                || sockets > 4
                 || !(config.send || config.receive)
                 || config.office.ed25519_pub == me.ed25519_pub
                 || !keys.insert(config.office.ed25519_pub)
@@ -287,6 +293,9 @@ impl Node {
             .set(PublicMailboxes {
                 routes,
                 writer: Semaphore::new(1),
+                readers: Semaphore::new(WATCH_SLOTS),
+                watches: Semaphore::new(WATCH_SLOTS),
+                groups: sockets,
             })
             .map_err(|_| io::ErrorKind::AlreadyExists)?;
         Ok(true)
@@ -360,11 +369,16 @@ impl Node {
             }
         }
         candidates.sort_by_key(|entry| entry.0);
+        // A long settings file must not reduce each attempted exchange to
+        // milliseconds. Reserve time for the next two choices, not every row.
         let mut remaining = candidates.len() as u32;
         for (_, route, source) in candidates {
             let start = Instant::now();
-            let budget =
-                super::route_timing::MAX_CONTROL_DEADLINE.saturating_sub(now.elapsed()) / remaining;
+            let budget = super::route_timing::MAX_CONTROL_DEADLINE.saturating_sub(now.elapsed())
+                / remaining.min(3);
+            if budget.is_zero() {
+                break;
+            }
             remaining -= 1;
             let result =
                 tokio::time::timeout(budget, self.deposit_at_office(route, d, generation)).await;
@@ -642,14 +656,37 @@ impl Node {
         }
     }
 
-    async fn watch_public_mail(&self, route: &PublicMailbox) {
+    async fn watch_public_mail(&self, route: &PublicMailbox, offices: &PublicMailboxes) {
         let mut network = self.network_changes.subscribe();
         loop {
             let sessions = route.peers.chunks(3).map(|group| async move {
                 let mut retry = 5u64;
                 loop {
+                    // FIFO admission keeps a large set of healthy permanent
+                    // watches from starving a later office. Drop the socket
+                    // before releasing the permit, including on policy change.
+                    let Ok(slot) = offices.watches.acquire().await else {
+                        return;
+                    };
                     let start = tokio::time::Instant::now();
-                    let failure = self.listen_public_group(route, group).await;
+                    let failure = if offices.groups > WATCH_SLOTS {
+                        let slice = 60 + u64::from(route.office.ed25519_pub[0] % 15);
+                        match tokio::time::timeout(
+                            Duration::from_secs(slice),
+                            self.listen_public_group(route, group),
+                        )
+                        .await
+                        {
+                            Ok(result) => result,
+                            Err(_) => {
+                                retry = 5;
+                                continue;
+                            }
+                        }
+                    } else {
+                        self.listen_public_group(route, group).await
+                    };
+                    drop(slot);
                     if failure.is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied) {
                         return std::future::pending::<()>().await;
                     }
@@ -679,23 +716,34 @@ impl Node {
         futures_util::future::join_all(offices.routes.iter().filter(|r| r.receive).map(
             |route| async move {
                 tokio::select! {
-                    _ = node.watch_public_mail(route) => {},
-                    _ = node.drain_public_mail(route) => {},
+                    _ = node.watch_public_mail(route, offices) => {},
+                    _ = node.drain_public_mail(route, offices) => {},
                 }
             },
         ))
         .await;
     }
-    async fn drain_public_mail(self: &Arc<Self>, route: &Arc<PublicMailbox>) {
+    async fn drain_public_mail(
+        self: &Arc<Self>,
+        route: &Arc<PublicMailbox>,
+        offices: &PublicMailboxes,
+    ) {
         let mut network = self.network_changes.subscribe();
         loop {
             if self.runtime_work.is_closed() {
                 return;
             }
             for source in &route.peers {
-                if source.pending.swap(false, Ordering::AcqRel)
-                    && self.fetch_public_page(route, source).await.unwrap_or(false)
-                {
+                if !source.pending.swap(false, Ordering::AcqRel) {
+                    continue;
+                }
+                let Ok(_reader) = offices.readers.acquire().await else {
+                    return;
+                };
+                if self.runtime_work.is_closed() {
+                    return;
+                }
+                if self.fetch_public_page(route, source).await.unwrap_or(false) {
                     source.pending.store(true, Ordering::Release);
                     route.refresh.notify_one();
                 }
@@ -740,10 +788,11 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn desktop_subscription_budget_and_mail_wakes_are_scoped_to_each_office() {
+    fn desktop_offices(
+        dir: &std::path::Path,
+        count: usize,
+    ) -> (Arc<Node>, DeviceIdentity, Vec<serde_json::Value>) {
         use serde_json::json;
-        let dir = tempfile::tempdir().unwrap();
         let device = DeviceIdentity::generate();
         let account = Account::generate();
         let peer = DeviceIdentity::generate();
@@ -757,26 +806,42 @@ mod tests {
                 "peers": [peer.public()], "send": false, "receive": true
             })
         };
-        let mut routes = (0..4).map(office).collect::<Vec<_>>();
-        let node =
-            super::super::test_support::node_with_files(dir.path(), device, account, &proof).0;
+        let routes = (0..count).map(office).collect();
+        let node = super::super::test_support::node_with_files(dir, device, account, &proof).0;
+        (node, peer, routes)
+    }
+
+    #[tokio::test]
+    async fn desktop_subscription_budget_and_mail_wakes_are_scoped_to_each_office() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let (node, peer, mut routes) = desktop_offices(dir.path(), 25);
+        routes[4]["enabled"] = json!(false);
         let configure = |routes: &[serde_json::Value]| {
             node.configure_public_mailboxes(&json!(routes).to_string(), None)
         };
-        let mut too_many = routes.clone();
-        too_many.push(routes[0].clone());
-        assert!(configure(&too_many).is_err());
+        let mut duplicate = routes.clone();
+        duplicate.push(routes[0].clone());
+        assert!(configure(&duplicate).is_err());
         for _ in 0..3 {
             routes[0]["peers"]
                 .as_array_mut()
                 .unwrap()
                 .push(json!(DeviceIdentity::generate().public()));
         }
-        assert!(configure(&routes).is_err());
-        routes[0]["peers"] = json!([peer.public()]);
         assert!(configure(&routes).unwrap());
+        let pool = node.public_mailbox.get().unwrap();
+        assert_eq!(pool.groups, 25);
+        assert_eq!(pool.watches.available_permits(), 4);
+        assert_eq!(pool.readers.available_permits(), 4);
+        assert!(
+            !pool
+                .routes
+                .iter()
+                .any(|route| route.origin == "https://office4.example")
+        );
         let offices = &node.public_mailbox.get().unwrap().routes;
-        assert_eq!(offices.len(), 4);
+        assert_eq!(offices.len(), 24);
         for route in offices {
             route.peers[0].pending.store(false, Ordering::Release);
         }
@@ -790,6 +855,68 @@ mod tests {
                 .iter()
                 .all(|route| route.peers[0].pending.load(Ordering::Acquire))
         );
+    }
+
+    #[tokio::test]
+    async fn queued_office_reads_preserve_wakes_and_release_slots_on_policy_denial_and_stop() {
+        use futures_util::poll;
+        use serde_json::json;
+        for count in [1, WATCH_SLOTS + 1] {
+            let dir = tempfile::tempdir().unwrap();
+            let (node, _, routes) = desktop_offices(dir.path(), count);
+            assert!(
+                node.configure_public_mailboxes(&json!(routes).to_string(), None)
+                    .unwrap()
+            );
+            // Suspend before admission so both the single and rotating watch paths
+            // must park without starting a network request or loading a cursor.
+            node.delivery_suspended.store(true, Ordering::Release);
+            let pool = node.public_mailbox.get().unwrap();
+            let pending = |expected| {
+                pool.routes
+                    .iter()
+                    .all(|r| r.peers[0].pending.load(Ordering::Acquire) == expected)
+            };
+            let watches = pool.watches.try_acquire_many(WATCH_SLOTS as u32).unwrap();
+            let readers = pool.readers.try_acquire_many(WATCH_SLOTS as u32).unwrap();
+            let mut work = std::pin::pin!(node.clone().run_public_mailbox());
+            assert!(poll!(&mut work).is_pending());
+            assert!(pending(false));
+            // Repeated wakes during admission coalesce, but the first one must
+            // survive until the queued read and its follow-up have both run.
+            node.public_mail_policy_changed();
+            node.request_public_mail(None);
+            assert!(poll!(&mut work).is_pending());
+            assert!(pending(true));
+            drop(watches);
+            drop(readers);
+            // A released permit can go straight to a queued reader whose
+            // future was already polled this turn. Drive the finite backlog
+            // without advancing a retry timer or assuming a scheduling order.
+            for _ in 0..=count {
+                assert!(poll!(&mut work).is_pending());
+                if pending(false) && pool.readers.available_permits() == WATCH_SLOTS {
+                    break;
+                }
+            }
+            assert!(pending(false));
+            assert_eq!(pool.watches.available_permits(), WATCH_SLOTS);
+            assert_eq!(pool.readers.available_permits(), WATCH_SLOTS);
+
+            let readers = pool.readers.try_acquire_many(WATCH_SLOTS as u32).unwrap();
+            node.request_public_mail(None);
+            assert!(poll!(&mut work).is_pending());
+            assert!(pending(false));
+            node.runtime_work.close();
+            drop(readers);
+            assert!(poll!(&mut work).is_ready());
+            assert_eq!(pool.readers.available_permits(), WATCH_SLOTS);
+            assert!(
+                pool.routes
+                    .iter()
+                    .all(|r| r.peers[0].after.load(Ordering::Acquire) == UNLOADED)
+            );
+        }
     }
 
     #[tokio::test]
@@ -818,6 +945,7 @@ mod tests {
             peers: vec![peer.public()],
             peer_accounts: vec![],
             prefer_direct: false,
+            enabled: None,
             send: false,
             receive: true,
         };

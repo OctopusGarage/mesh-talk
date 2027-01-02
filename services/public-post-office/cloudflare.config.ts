@@ -13,6 +13,9 @@ export default defineConfig({
     compatibilityDate: "2026-07-01",
     exports: { AccountMail: exports.durableObject({ storage: "sqlite" }) },
     env: {
+      OFFICE_FEDERATION: process.env.MESH_TALK_OFFICE_FEDERATION
+        ? bindings.text(process.env.MESH_TALK_OFFICE_FEDERATION)
+        : undefined,
       MAIL_OVERFLOW: process.env.MESH_TALK_MAIL_OVERFLOW === "oldest"
         ? bindings.text("oldest")
         : undefined,

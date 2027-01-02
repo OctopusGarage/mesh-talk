@@ -16,7 +16,7 @@ directory to mode `700` and its password file to owner-only mode `600`.
 
 ## Build, install, and update
 
-Preserve the [indexed office budget](post-office-federation.md#verify-the-indexed-office-budget)
+Preserve the [indexed office budget](../network/post-office-federation.md#verify-the-indexed-office-budget)
 on updates. For an existing 1 GiB office, export
 `MESH_TALK_INDEXED_RELAY_MIB=1024` before building. Run the linked
 `upgrade` check before replacing the executable, including direct swaps.
@@ -213,7 +213,13 @@ trust, retention, and deletion limits.
 ## Cross-machine delivery test
 
 From a Mac on the same LAN, build the CLI with `cargo build -p mesh-talk-core
---bin mesh-talk-node`, take the relay device ID from its startup line.
+--bin mesh-talk-node`.
+
+Managed startup logs report readiness and capacity. To find the relay ID,
+use `/peers` on an interactive node on the same trusted LAN after discovery.
+In `peer <id> <name> <address>`, take the first field after `peer` for the
+installed endpoint. Compare it with the previously recorded ID on updates.
+A display name alone does not authenticate the relay.
 
 Run the Python tests on a Unix host with the full 32-character relay
 device ID. The fixture uses a separate UDP port for disposable identities,
@@ -331,8 +337,9 @@ disposable processes. Use the system-service Rust procedure above for
 installed relay restart and recipient completion evidence.
 
 The multi-relay variant starts a disposable second post office on the test Mac,
-checks that both peers discover it and mac2015, and confirms that an offline DM
-is stored and drained through the automatically ordered eligible relay. This
+checks that both peers discover it and mac2015, observes a profile write on the
+elected relay and verifies offline recovery at the recipient. It does not
+identify the custodian with a signed receipt. This
 legacy mailbox-only variant removes its disposable relay and does not configure
 federation, so its result does not establish replicated custody. Current equal
 bridge relays use the shared trust manifest described in

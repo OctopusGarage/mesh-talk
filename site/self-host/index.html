@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; connect-src https://api.github.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Mesh Talk · Post office</title>
+  <link rel="stylesheet" href="setup.css">
+  <script defer src="../downloads.js"></script>
+  <script defer src="qrcode.js"></script>
+  <script defer src="setup.js"></script>
+</head>
+<body>
+  <header><a href="../pwa/"><img src="../pwa/icon-192.png" alt="" width="32" height="32">Mesh Talk</a>
+    <button id="language" type="button">中文</button></header>
+  <main>
+    <h1 data-zh="搭建自己的邮局">Host your own post office</h1>
+    <p class="lead" data-zh="手机在家可直接连电脑。想让电脑关机后也能收发文字，可以使用已授权的邮局，或在常开的设备上搭建一个。">At home your phone can use your computer. To text while it is off, join an authorized office or run one on an always-on device.</p>
+    <nav><a href="#install" data-zh="下载安装">Install</a><a href="#access" data-zh="设置访问">Access</a><a href="#invite" data-zh="生成邮局码">Invite</a><a href="#verify" data-zh="验证">Verify</a></nav>
+    <section id="install">
+      <h2><span>1</span><b data-zh="选择常开设备">Choose a host</b></h2>
+      <label><span data-zh="设备与芯片">Platform and processor</span>
+        <select id="office-platform">
+          <option value="macos_arm64">macOS · Apple silicon</option><option value="macos_x86_64">macOS · Intel</option>
+          <option value="windows_x86_64">Windows · x64</option><option value="windows_arm64">Windows · ARM64</option>
+          <option value="linux_x86_64">Linux · x64</option><option value="linux_aarch64">Linux · ARM64</option>
+          <option value="docker">Docker · Linux / NAS</option>
+          <option value="worker">Cloudflare Workers</option>
+        </select>
+      </label>
+      <p id="install-note"></p>
+      <a class="action" id="package" href="https://github.com/OctopusGarage/mesh-talk/releases/latest" data-zh="查看正式版发布包">Browse Stable releases</a>
+      <a id="compose" hidden download="compose.yaml" data-zh="下载 compose.yaml">Download compose.yaml</a>
+      <a id="instructions" href="../reference/post-office-release.html" data-zh="安装和校验说明">Installation and verification</a>
+      <p class="hint" data-zh="原生邮局与桌面客户端分开安装。升级请保留原数据目录、密码和密钥库。自建服务、域名和隧道可能产生费用。">The relay ships separately from the desktop app. Keep the data directory, password and keystore across upgrades. Hosting, domains and tunnels may cost money.</p>
+    </section>
+    <section id="access">
+      <h2><span>2</span><b data-zh="允许手机访问">Allow phone access</b></h2>
+      <div id="native">
+        <p data-zh="以下配置仅用于新建原生邮局。已有邮局请合并设置，保留原授权、站点和上游。">Generate a fresh native profile. For an existing office, merge changes and preserve existing grants, origins and upstreams.</p>
+        <form id="profile" autocomplete="off">
+          <label><span data-zh="局域网主机名">LAN hostname</span><input id="host" placeholder="mac-mini.local" required maxlength="69" spellcheck="false"></label>
+          <label><span data-zh="信任的 PWA 站点来源">Trusted PWA origin</span><input id="origin" type="url" required spellcheck="false"></label>
+          <label><span data-zh="批准的账号签名公钥（64 位十六进制）">Approved account signing key (64 hex digits)</span><input id="account" required pattern="[a-f0-9]{64}" maxlength="64" spellcheck="false"></label>
+          <small data-zh="从受信设备的「查看邮箱授权信息」取 account 字段，独立核对账号。账号授权涵盖其认证设备。请勿粘贴任何私钥、密码、令牌或完整授权。">Use only the account field from Show mailbox grant details on a trusted device. Verify the account separately. Access covers its certified devices. Never paste private keys, passwords, tokens or a full grant.</small>
+          <label class="check"><input type="checkbox" id="remote"><span data-zh="添加受限公网入口（需支持双地址的邮局版本）">Also prepare a restricted public endpoint (requires dual-address support)</span></label>
+          <p id="proxy" hidden data-zh="先确认所安装版本的指南包含 proxy.json。通过隧道或反向代理仅转发 HTTPS 和 WSS 到 127.0.0.1:18879。不要公开 8878、原生端口、管理接口或证书私钥。入口与内网共享同一邮箱，主机关机时两者都会离线。">Check that your installed version documents proxy.json. Point a tunnel or reverse proxy with HTTPS and WSS only at 127.0.0.1:18879. Keep 8878, native ports, management and TLS private keys private. Both addresses share one mailbox and go offline with the host.</p>
+          <button type="submit" data-zh="生成配置文件">Prepare profile files</button>
+          <div id="files" role="status"></div>
+        </form>
+        <p data-zh="将文件放入 identity.keystore 旁的 identity.lan-office 目录，仅服务账号可访问（Unix 目录 0700）。重启服务。核对证书指纹后，在手机上信任公开根证书。">Place the files in identity.lan-office beside identity.keystore, accessible only to the service account (Unix directory mode 0700). Restart the service. Verify the fingerprint before trusting the public root on your phone.</p>
+        <a href="../reference/post-office-federation.html#serve-a-local-office-over-https" data-zh="证书、代理和撤销步骤">Certificates, proxy and revocation</a>
+      </div>
+      <div id="cloud" hidden>
+        <p data-zh="为独立公网邮局生成自己的签名身份，设置准许的 PWA 来源、账号列表和管理员凭据。双方直投还需配置 DIRECT_ACCOUNTS 并分别批准账号。不要在此页输入密钥或管理员令牌。">Create a dedicated signing identity, set trusted PWA origins, admitted accounts and admin credentials. For two accounts to exchange messages, configure DIRECT_ACCOUNTS and grant each account access. Keep all secrets off this page.</p>
+        <a href="../reference/post-office-federation.html#provision-an-office" data-zh="查看 Worker 部署和授权指南">Worker deployment and grants</a>
+      </div>
+    </section>
+    <section id="invite">
+      <h2><span>3</span><b data-zh="生成邮局二维码">Create an office code</b></h2>
+      <p data-zh="仅在本机生成。只包含地址和邮局公钥，不会配对设备或授予权限。请通过可信渠道分享。">Generated locally. The code shares only the address and public signing key. It cannot pair a phone or grant access. Share through a trusted channel.</p>
+      <form id="code" autocomplete="off">
+        <label><span data-zh="邮局 HTTPS 地址（不含路径）">Office HTTPS origin</span><input id="address" type="url" required placeholder="https://office.example.org" maxlength="2048" spellcheck="false"></label>
+        <label><span data-zh="邮局签名公钥（与账号公钥不同）">Office signing public key (distinct from the account key)</span><input id="key" required pattern="[a-f0-9]{64}" maxlength="64" spellcheck="false"></label>
+        <small data-zh="使用管理员确认的邮局公钥。原生节点可从已验证 HTTPS 的 POST /v1/identity 响应获取 publicKey。">Use the operator-verified office key. On a native office, read publicKey from a verified HTTPS POST /v1/identity response.</small>
+        <button type="submit" data-zh="生成邮局码">Create office code</button>
+        <p id="code-error" role="alert"></p>
+        <figure hidden><img id="qr" alt="Office QR" width="300" height="300"><figcaption></figcaption><a id="save-qr" download="mesh-talk-office.png" hidden data-zh="保存邮局码图片">Save office code as PNG</a></figure>
+      </form>
+    </section>
+    <section id="verify">
+      <h2><span>4</span><b data-zh="验证内外网收发">Verify both paths</b></h2>
+      <ol>
+        <li data-zh="先在同一 Wi-Fi 上与电脑配对。打开手机「设置 → 连接与诊断 → 添加邮局」，扫描邮局码，核对地址和公钥后保存。">Pair with a computer on Wi-Fi. In Settings → Connection settings → Add post office, scan the code and compare the address and key before saving.</li>
+        <li data-zh="点「管理 → 验证权限并接入」。同一邮局有两个地址时，可在管理中添加备用地址。它们共用一个身份和存储。">Choose Manage → Verify access and connect. Add the other address under Manage for the same office. Both use the same identity and storage.</li>
+        <li data-zh="关闭 Wi-Fi，用移动数据检测公网地址。让联系人回复一条测试消息，核对送达回执。再回到 Wi-Fi 测试。">Turn off Wi-Fi. Check the public address on mobile data. Exchange a test message and reply, check delivery receipts, then return to Wi-Fi and repeat.</li>
+      </ol>
+      <p data-zh="身份验证失败请停止并核对公钥。403 请检查站点来源和授权。仅显示邮局保管时，检查收件方权限和跨邮局转运。">Stop on identity mismatch. For 403, check origin and grants. If mail stays held, check recipient access and inter-office forwarding.</p>
+      <a class="action" href="../pwa/" data-zh="打开手机版">Open the phone app</a>
+    </section>
+  </main>
+</body>
+</html>

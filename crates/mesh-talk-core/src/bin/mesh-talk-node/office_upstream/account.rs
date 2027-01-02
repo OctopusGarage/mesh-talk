@@ -614,7 +614,12 @@ impl AccountUpstream {
                     return Ok(HashSet::new());
                 }
                 office
-                    .record_denial(&denial.account, &denial.device, &denial.signature)
+                    .record_denial(
+                        &denial.account,
+                        &denial.device,
+                        &denial.signature,
+                        Some(&issuer),
+                    )
                     .map_err(|status| match status.as_u16() {
                         403 => io::Error::from(io::ErrorKind::PermissionDenied),
                         _ => io::Error::other("could not persist upstream device denial"),

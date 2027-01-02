@@ -516,6 +516,14 @@ export async function verifyNativeOffice({
       await bridge();
     }
     console.log("Passed native contact presence through the public office.");
+    // A missing live socket only means disconnected. After custody settles,
+    // explicitly check replies so the phone tries the stopped desktop before
+    // opening Connection settings suspends foreground reads.
+    await page.locator("#settings").click();
+    await page.locator("#refresh").click();
+    await page.waitForFunction(
+      () => !document.querySelector("#refresh").disabled && history.state?.view === "chat",
+    );
     await openChatConnections(page);
     // Check the failed desktop on the network that produced the failure.
     // The later synthetic online event clears observations for a fresh probe.
@@ -529,7 +537,7 @@ export async function verifyNativeOffice({
     for (const socket of localSockets) socket.destroy();
     // Select the native office directly. No bridge rounds or desktop HTTP
     // requests are needed for custody, replies, or recipient confirmation.
-    await page.locator("#manual-office summary").click();
+    await page.locator("#manual-office > summary").click();
     await page.locator("#office-url").fill(local);
     await page.locator("#office-key").fill(identity.publicKey);
     await page
@@ -540,6 +548,28 @@ export async function verifyNativeOffice({
       .waitFor();
     await page.locator("#office-picker").scrollIntoViewIfNeeded();
     await capturePhone(page, "office-picker");
+    // A saved signing key cannot stand in for access to this chat. Reject
+    // the signed read once and keep the previous route and picker available.
+    const prior = await page.locator("#nodes li.current bdi").textContent();
+    await page.evaluate((origin) => {
+      const send = window.fetch;
+      window.restoreOfficeRead = () => {
+        window.fetch = send;
+        delete window.restoreOfficeRead;
+      };
+      window.fetch = (input, init) =>
+        new URL(input, location.href).href === origin + "/v1/read"
+          ? Promise.resolve(Response.json({}, { status: 403 }))
+          : send.call(window, input, init);
+    }, local);
+    try {
+      await page.locator("#use-backup").click();
+      await page.locator("#office-status").filter({hasText: /403/}).waitFor();
+      assert.equal(await page.locator("#nodes li.current bdi").textContent(), prior);
+      assert.ok(await page.locator("#use-backup").isEnabled());
+    } finally {
+      await page.evaluate(() => window.restoreOfficeRead());
+    }
     await page.locator("#use-backup").click();
     await page.locator("#details").waitFor({ state: "hidden" });
     await page.waitForFunction(
@@ -596,11 +626,18 @@ export async function verifyNativeOffice({
       });
     assert.equal(loseDeposit, false);
     await openChatConnections(page);
-    await page.locator("#offices").selectOption(key);
-    await page.waitForFunction(
-      (key) => document.querySelector("#office-key").value === key,
-      key,
-    );
+    // The picker changes immediately. The transfer host updates only after
+    // the selection is saved. The add-office fields hold a separate draft.
+    const selectTransferOffice = async (key, url) => {
+      await page.locator("#offices").selectOption(key);
+      await page.waitForFunction(
+        ({ key, host }) =>
+          document.querySelector("#offices").value === key &&
+          document.querySelector("#transfer-host").textContent === host,
+        { key, host: new URL(url).host },
+      );
+    };
+    await selectTransferOffice(key, office);
     // Losing the LAN response must not silently post the same envelope
     // through the newly selected public office, even on a manual attempt.
     assert.deepEqual(
@@ -629,20 +666,12 @@ export async function verifyNativeOffice({
       .filter({ hasText: "Retry pending messages using their original route." })
       .waitFor();
     assert.equal(envelopes.length, 1);
-    await page.locator("#offices").selectOption(identity.publicKey);
-    await page.waitForFunction(
-      (key) => document.querySelector("#office-key").value === key,
-      identity.publicKey,
-    );
+    await selectTransferOffice(identity.publicKey, local);
     await page.locator("#deposit").click();
     await page
       .getByText("Post office confirmed custody of 1 message(s).")
       .waitFor();
-    await page.locator("#offices").selectOption(key);
-    await page.waitForFunction(
-      (key) => document.querySelector("#office-key").value === key,
-      key,
-    );
+    await selectTransferOffice(key, office);
     console.log("Passed original office pin after lost custody response.");
     await page.locator("#deposit").click();
     await page
@@ -665,11 +694,7 @@ export async function verifyNativeOffice({
     // Require actual native delivery before any bridge can replay the copy.
     await readMatch(peerLines, /(Direct native office delivery)/);
     await bridge();
-    await page.locator("#offices").selectOption(identity.publicKey);
-    await page.waitForFunction(
-      (key) => document.querySelector("#office-key").value === key,
-      identity.publicKey,
-    );
+    await selectTransferOffice(identity.publicKey, local);
     if (!process.env.PWA_TEST_WATCH) {
       await page.locator("#close").click();
       await page.locator("#return").click();

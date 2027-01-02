@@ -1,5 +1,4 @@
 import { sharedOffice } from "./install.js";
-import { officeCandidateLimit } from "./office.js";
 import { ConnectionProblem, element } from "./connection.js";
 
 import type { Office } from "./office-request.js";
@@ -10,6 +9,9 @@ type Health =
   | "unknown"
   | "reachable"
   | "failed"
+  | "limited"
+  | "disconnected"
+  | "degraded"
   | "invalid"
   | "denied"
   | "offline"
@@ -26,6 +28,7 @@ interface Row {
   requestFailed?: boolean;
   active?: boolean;
   paused?: boolean;
+  manual?: boolean;
   rtt?: number;
   time?: number;
   token?: object;
@@ -39,7 +42,7 @@ export function addressScope(url: string) {
   if (host.endsWith(".local") || /^\[(f[cd]|fe[89ab])/.test(host)) return "lan";
   if (/^\[[23][\da-f]{3}:/.test(host) && !host.startsWith("[2001:db8:"))
     return "public";
-  if (host.endsWith(".workers.dev")) return "public";
+  if (host.endsWith(".workers.dev") || host.endsWith(".hostless.app")) return "public";
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) return "unknown";
   const [a, b, c] = host.split(".").map(Number);
   if (a === 127) return "local";
@@ -78,13 +81,16 @@ export function routePanel(t: Translate, locale = navigator.language) {
       local: t("Loopback", "本机"),
       lan: t("LAN", "内网"),
       public: t("Public", "外网"),
-      unknown: t("Scope unknown", "范围未知"),
+      unknown: t("Custom address", "自定义地址"),
     };
     labels = {
       unknown: t("Not checked", "未检测"),
 
       reachable: t("Reachable", "可达"),
-      failed: t("Unreachable", "不可达"),
+      failed: t("Last request failed", "上次请求失败"),
+      limited: t("Rate limited", "请求过于频繁"),
+      disconnected: t("No live connection", "实时连接已断开"),
+      degraded: t("Connected · Last request failed", "已连接 · 上次请求失败"),
       invalid: t("Unverified", "验证失败"),
       denied: t("Access denied", "无权限"),
       offline: t("Phone offline", "手机离线"),
@@ -100,7 +106,7 @@ export function routePanel(t: Translate, locale = navigator.language) {
     entries = new Map<string, Row>();
   function live(office: Endpoint, ready: boolean, rtt?: number) {
     const row = entries.get(id(office));
-    if (!row) return;
+    if (!row || row.paused) return;
     const dropped = row.connected && !ready;
     row.connected = ready;
     row.rtt = ready && rtt !== undefined ? Math.round(rtt) : undefined;
@@ -108,9 +114,11 @@ export function routePanel(t: Translate, locale = navigator.language) {
     if (ready && !row.requestFailed) {
       row.state = "reachable";
       row.time = Date.now();
-    } else if (row.state === "unknown" || row.state === "stale") {
-      row.state = "failed";
-      row.time = Date.now();
+    } else if (!ready && !row.requestFailed && (dropped || row.state === "unknown")) {
+      // Idle standbys, replaced subscriptions and HTTPS-only routes may all
+      // lack a socket. None of these transitions is a failed request.
+      row.state = "disconnected";
+      row.time = undefined;
     }
     paint(row);
     return dropped;
@@ -123,10 +131,14 @@ export function routePanel(t: Translate, locale = navigator.language) {
     }
     const state = !navigator.onLine
       ? "offline"
-      : row.time && Date.now() - row.time > 60000
-        ? "stale"
-        : row.state;
-    const label = labels[state];
+      : row.connected && row.state === "failed"
+        ? "degraded"
+        : row.time && Date.now() - row.time > 60000 && !row.connected
+          ? "stale"
+          : row.state;
+    const label = state === "unknown" && row.manual
+      ? t("Saved only · Connect in Manage", "仅保存 · 点管理接入")
+      : labels[state];
     const detail =
       row.connected && state === "reachable"
         ? t("Connected", "已连接") +
@@ -183,6 +195,7 @@ export function routePanel(t: Translate, locale = navigator.language) {
     }[] = [],
     paused: readonly Office[] = [],
     manage?: (office: Office, anchor: HTMLButtonElement) => void,
+    names?: ReadonlyMap<string, string>,
   ) {
     bar.hidden = !peer;
     list.hidden = !binding;
@@ -222,13 +235,16 @@ export function routePanel(t: Translate, locale = navigator.language) {
       entries.set(key, row);
       row.active = active;
       row.paused = disabled;
+      row.manual = !!office && !office.presence && !active;
       if (disabled) {
+        row.requestFailed = false;
         row.token = {};
         row.connected = false;
         row.time = undefined;
         row.state = "unknown";
       }
-      const heading = element("strong", name + " · " + row.scope);
+      const label = office && names?.get(office.key);
+      const heading = element("strong", (label ? label + " · " : "") + name + " · " + row.scope);
       const host = element("bdi", new URL(url).host);
       const info = element("div", "");
       info.append(heading, host, row.status);
@@ -293,6 +309,7 @@ export function routePanel(t: Translate, locale = navigator.language) {
           ? error.status
           : 0;
       if (status === 403 || status === 401) record("denied");
+      else if (status === 429) record("limited");
       else if (status >= 400) record("error");
       else if (error instanceof ConnectionProblem && !error.status)
         record("failed");
@@ -324,11 +341,30 @@ export function orderedOffices<T extends Office>(
   const unique = new Map<string, T>();
   for (const office of [preferred, ...choices]) {
     if (office && !unique.has(office.key)) unique.set(office.key, office);
-    if (unique.size === officeCandidateLimit) break;
   }
   const rank = (o: T) =>
     o.key === preferred?.key
       ? -1
       : ({ local: 0, lan: 1, unknown: 2, public: 3 }[addressScope(o.url)] ?? 2);
   return [...unique.values()].sort((a, b) => rank(a) - rank(b));
+}
+
+
+// Rank only consented alternatives. A ready socket must never reintroduce
+// a disabled route, including while the primary is cooling down.
+export function submissionRoutes(
+  via: Office,
+  ranked: Office[],
+  allowed: (office: Office) => boolean,
+  delay: (office: Office) => number,
+  ready: (office: Office) => boolean,
+) {
+  const alternatives = ranked.filter(o =>
+    o.key !== via.key && allowed(o) && !delay(o)).slice(0, 2);
+  const routes = allowed(via) ? [via, ...alternatives] : alternatives;
+  if (delay(via)) {
+    const index = routes.findIndex(o => o.key !== via.key && ready(o));
+    if (index > 0) routes.unshift(...routes.splice(index, 1));
+  }
+  return routes;
 }

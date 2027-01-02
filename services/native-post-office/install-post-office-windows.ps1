@@ -95,7 +95,7 @@ function Assert-RelayAcls {
 Assert-RelayAcls
 
 if (-not (Test-Path -LiteralPath $passwordFile)) {
-    foreach ($existingState in @('identity.keystore', 'account.keystore', 'relay.log')) {
+    foreach ($existingState in @('identity.keystore', 'account.keystore', 'relay.log', 'profile.db', 'profile.db-wal', 'profile.db-shm', 'profile.db-journal')) {
         if (Test-Path -LiteralPath (Join-Path $data $existingState)) {
             throw "Existing relay data needs its original password file; recover it before installing: $existingState"
         }

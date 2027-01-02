@@ -3856,10 +3856,14 @@ second writer in `scripts/e2e/pwa-enrollment.mjs`. When a preview
 changes under an active search, verify both row visibility and the empty
 state after an external create, edit and deletion. Reconstruct
 retry eligibility from the durable queue including any explicit pause.
-Save the send intent before any route probe. Only an unattempted intent
-can switch to its authorized backup. Freeze the desktop route before sending,
+Save the send intent before any route probe. Only an unattempted desktop
+intent can switch to its authorized backup. Before custody, retry an existing
+multi-office envelope only within both its original and current approvals. Freeze the desktop route before sending,
 or atomically replace the pending entry with its office envelope and ratchet
 checkpoint. Exercise page loss during route selection as well as response loss.
+For restart before submission, intercept acquisition of the submission lock
+after enqueue and verify the pending row has no custody receipt. A live
+WebSocket can carry the deposit before the first HTTP challenge.
 A recent-message display window can evict pending rows. Test a hidden
 queued item, a denied submission and a forged response across reloads.
 
@@ -3924,6 +3928,11 @@ can still leave HTTPS usable. Require a failed request or a verified route
 improvement before switching, and preserve the submission owner after an
 ambiguous response. The [native office fixture](../scripts/validation/pwa-native-office-fixture.mjs)
 checks a lost custody response with notifications unavailable.
+Persist verified custody and narrow the eligible office set before starting
+a sibling history upload. In `scripts/validation/pwa-office-fixture.mjs`, check
+that the outbox transaction has completed when the first history checkpoint
+is written. A history completion must not recreate a row removed by a
+concurrent recipient receipt.
 Exercise failures both before and after custody. A verified contact receipt
 can wake the computer mailbox writer after commit. Replay only the matching
 checkpoint, without resending to the contact or acquiring the submission
@@ -5418,6 +5427,11 @@ retain the exact setup task and wake tokens for assertions, outside panic output
 
 ### Failure injection and observable outcomes
 
+When a test reads generated inputs, create them with the owning renderer in
+an isolated directory. Run the check from tracked files alone and verify it
+leaves existing previews untouched. The [offline evaluation inventory](../scripts/test-ai-eval.mjs)
+exercises release subjects and supporting files without a prior release build.
+
 For SQLite fault injection, check the driver's extended result code and
 the durable outcome. [LogError](../crates/mesh-talk-core/src/eventlog/mod.rs)
 removes SQL text from driver failures. Keep that conversion in isolated
@@ -5727,6 +5741,11 @@ startup from ordinary ambient startup. This does not prove the cause of a past
 send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
+
+Scope disclosure styles and browser locators to the owning `details > summary`.
+An error can insert nested help after the initial render. Exercise both
+controls in that state, as the [office fixture](../scripts/validation/pwa-office-fixture.mjs)
+does with certificate help inside the add-office form.
 
 Exercise the first populated row on the oldest supported native WebView.
 An empty list can leave a renderer unexecuted, and a successful Vite build
@@ -6832,6 +6851,24 @@ Timeout diagnostics retain pending/error results instead of unwrapping another
 history query and masking the primary failure.
 
 ### Connection state and fixture preconditions
+
+To assert a failed request, trigger it while foreground reads can run.
+A standby route can lack a live socket without a failed request. The
+[native office fixture](../scripts/validation/pwa-native-office-fixture.mjs)
+checks replies after custody settles and before opening connection settings.
+Verify a saved key with an authorized chat read before enabling a route. Exercise
+denial followed by a standby wake. A refusal must not raise network cost.
+For browser captures, bound the wait for live transitions. Replaced animations
+can leave a stale completion promise pending after the view has settled.
+
+A stable cursor does not freeze the lifetime of queued mail. In
+`services/public-post-office/custody.test.mjs`, shorten retention during peer
+verification and compare the remote deadline. Revalidate the deadline and
+consent immediately before dispatch, rebuilding stale proofs before retry.
+
+Repeated file references can share a retry policy. In `conversationIntake.test.ts`,
+interrupt the second occurrence and change the composer mode. Retire protection
+only after the final pending occurrence has been handed off.
 
 For a cached contact, establish fresh presence for the exact device before
 testing an outbound handshake. Keep offline and cold-start phases free of
