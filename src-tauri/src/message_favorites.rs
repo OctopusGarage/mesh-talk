@@ -6,6 +6,7 @@ use crate::{
 use mesh_talk_core::node::{
     FavoriteMetadata, FavoriteSource, MessageFavorite, MessageFavoriteList,
 };
+use tauri_plugin_dialog::DialogExt;
 
 #[tauri::command]
 pub async fn owner_list_message_favorites(
@@ -280,19 +281,11 @@ pub async fn owner_set_favorite_budget(
         .await
 }
 
-async fn choose<R: tauri::Runtime>(
-    handle: tauri::AppHandle<R>,
-    folder: bool,
+async fn choose(
+    pick: impl FnOnce() -> Option<tauri_plugin_dialog::FilePath> + Send + 'static,
 ) -> Result<Option<std::path::PathBuf>, CommandError> {
-    use tauri_plugin_dialog::DialogExt;
     tokio::task::spawn_blocking(move || {
-        let dialog = handle.dialog().file();
-        let choice = if folder {
-            dialog.blocking_pick_folder()
-        } else {
-            dialog.blocking_pick_file()
-        };
-        choice
+        pick()
             .map(|p| {
                 p.into_path()
                     .map_err(|_| CommandError::InvalidInput("select a local path".into()))
@@ -312,7 +305,7 @@ pub async fn owner_move_favorite_storage<R: tauri::Runtime>(
 ) -> Result<bool, CommandError> {
     let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
     let revision = app.app_lock().authorization_revision()?;
-    let Some(parent) = choose(handle, true).await? else {
+    let Some(parent) = choose(move || handle.dialog().file().blocking_pick_folder()).await? else {
         return Ok(false);
     };
     admission
@@ -339,7 +332,7 @@ pub async fn owner_retain_favorite_file<R: tauri::Runtime>(
     let revision = app.app_lock().authorization_revision()?;
     let id = crate::chat_commands::parse_channel_id(&file_conv)?;
     let path = if import_local {
-        choose(handle, false).await?
+        choose(move || handle.dialog().file().blocking_pick_file()).await?
     } else {
         None
     };
@@ -356,4 +349,20 @@ pub async fn owner_retain_favorite_file<R: tauri::Runtime>(
             a.checked_at_lock_revision(r, revision, || Ok(status))
         })
         .await
+}
+
+#[tokio::test]
+async fn favorite_picker_preserves_cancellation_and_the_selected_local_path() {
+    use tauri_plugin_dialog::FilePath;
+    assert!(choose(|| None).await.unwrap().is_none());
+    let path = std::env::temp_dir().join("selected file");
+    let selected = path.clone();
+    let result = choose(move || Some(FilePath::Path(selected)))
+        .await
+        .unwrap();
+    assert_eq!(result, Some(path));
+    assert!(matches!(
+        choose(|| Some(FilePath::Url("https://example.org/".parse().unwrap()))).await,
+        Err(CommandError::InvalidInput(_))
+    ));
 }

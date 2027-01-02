@@ -866,6 +866,16 @@ mod tests {
     }
 
     #[test]
+    fn signed_consent_requires_both_account_length_and_hex_encoding() {
+        let recipient = DeviceIdentity::generate();
+        for invalid in ["a".repeat(31), "g".repeat(32)] {
+            let mut decision = payload(&recipient);
+            decision.recipient_account = invalid;
+            assert!(Decision::open(&decision.event(&recipient, 1).unwrap()).is_none());
+        }
+    }
+
+    #[test]
     fn signed_consent_rejects_another_author_or_scope_and_allows_revocation_to_pending() {
         let recipient = DeviceIdentity::generate();
         let mut payload = payload(&recipient);

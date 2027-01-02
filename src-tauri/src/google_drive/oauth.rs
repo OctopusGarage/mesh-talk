@@ -16,8 +16,10 @@ pub(super) fn random_id() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
 pub(super) fn configured() -> bool {
-    option_env!("MESH_TALK_GOOGLE_CLIENT_ID")
-        .is_some_and(|id| id.ends_with(".apps.googleusercontent.com"))
+    has_client_id(option_env!("MESH_TALK_GOOGLE_CLIENT_ID"))
+}
+fn has_client_id(id: Option<&str>) -> bool {
+    id.is_some_and(|id| id.ends_with(".apps.googleusercontent.com"))
 }
 fn auth_error() -> CommandError {
     CommandError::Authentication(
@@ -283,6 +285,19 @@ mod flow_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn google_drive_build_requires_the_client_id_suffix() {
+        assert!(!has_client_id(None));
+        assert!(!has_client_id(Some(
+            "client.apps.googleusercontent.com.invalid"
+        )));
+        assert!(has_client_id(Some("client.apps.googleusercontent.com")));
+        assert_eq!(
+            configured(),
+            has_client_id(option_env!("MESH_TALK_GOOGLE_CLIENT_ID"))
+        );
+    }
 
     #[test]
     fn callback_requires_exact_path_and_state_and_one_code() {

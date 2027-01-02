@@ -476,6 +476,12 @@ pub(crate) struct FileDestination {
     pub(crate) active: bool,
 }
 
+impl FileDestination {
+    pub(super) fn retains_progress(&self, destination: EventId) -> bool {
+        self.active && self.binding.event_id == destination
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CompletedReceipt {
     logical_id: EventId,

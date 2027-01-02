@@ -1757,6 +1757,13 @@ mod batch_tests {
                 .is_err()
         );
         assert!(!store.path("owner").exists());
+        let oversized = vec![rows[0].clone(); 2049];
+        assert!(
+            store
+                .update_batch_unlocked("owner", &oversized, Some(&own), None)
+                .is_err()
+        );
+        assert!(!store.path("owner").exists());
         let result = store
             .update_batch_unlocked("owner", &rows[..1], Some(&own), None)
             .unwrap();

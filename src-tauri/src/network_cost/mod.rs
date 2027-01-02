@@ -9,6 +9,11 @@ mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 
+#[cfg(any(test, target_os = "macos"))]
+fn macos_allows_relay_load(saving: bool, thermal: isize) -> bool {
+    !saving && thermal < 2
+}
+
 /// Sample only for an opted-in distributed meeting with other participants.
 pub(crate) fn relay_power_ok() -> bool {
     #[cfg(target_os = "macos")]
@@ -80,6 +85,13 @@ fn classify(available: bool, restricted: bool) -> NetworkCost {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn macos_relay_respects_low_power_and_thermal_pressure_independently() {
+        assert!(macos_allows_relay_load(false, 1));
+        assert!(!macos_allows_relay_load(true, 0));
+        assert!(!macos_allows_relay_load(false, 2));
+    }
 
     #[derive(Default)]
     struct Queries {

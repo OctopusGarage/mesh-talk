@@ -34,8 +34,7 @@ pub(super) fn relay_power_ok() -> bool {
         let saving: bool = supported && msg_send![&info, isLowPowerModeEnabled];
         let thermal: isize = msg_send![&info, thermalState];
         let seconds = IOPSGetTimeRemainingEstimate();
-        !saving
-            && thermal < 2
+        macos_allows_relay_load(saving, thermal)
             && IOPSGetBatteryWarningLevel() == 1
             && (seconds == -2.0 || seconds >= 1800.0)
     }

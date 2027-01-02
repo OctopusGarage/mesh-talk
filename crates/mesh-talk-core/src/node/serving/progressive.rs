@@ -333,6 +333,25 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_image_offer_is_ineligible_for_progressive_reads() {
+        let mut image = crate::file::FileManifestV2 {
+            name: "preview.png".into(),
+            size: 0,
+            mime: "image/png".into(),
+            checksum: [0; 32],
+            file_key: [1; 32],
+            file_nonce: [3; 8],
+            file_conv: ConversationId::new([2; 32]),
+            chunk_size: CHUNK_SIZE as u32,
+            chunk_count: 1,
+            chunk_hashes: vec![[0; 32]],
+        };
+        assert!(!eligible(&AnyManifest::V2(image.clone())));
+        image.size = 1;
+        assert!(eligible(&AnyManifest::V2(image)));
+    }
     use crate::{
         discovery::Announce,
         file::{CHUNK_SIZE, FileKind},

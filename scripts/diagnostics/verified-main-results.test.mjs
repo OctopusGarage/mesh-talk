@@ -310,3 +310,9 @@ test("imported parent results must resolve to a full same-tree PR, never a chain
   f.gate.steps = [];
   await assert.rejects(resolve(), /missing full candidate receipt/);
 });
+
+test("a Windows producer workflow change requires fresh main evidence", async () => {
+  const f = fixture("ci");
+  f.responses.get(`compare/${before}...${after}`).files = [{ filename: ".github/workflows/windows-build.yml" }];
+  await assert.rejects(f.resolve(), /CI implementation changed/u);
+});

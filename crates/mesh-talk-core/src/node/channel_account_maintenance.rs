@@ -1301,12 +1301,7 @@ impl Node {
                 Err(error) => return Err(error.into()),
             }
             let next = self.account_group_projection(channel)?;
-            if next.authority.current_event() != Some(authority)
-                || !next
-                    .authority
-                    .grants()
-                    .iter()
-                    .any(|candidate| candidate.id() == Some(grant))
+            if !grant_still_current(&next.authority, authority, grant)
                 || !next.state.as_ref().is_some_and(|current| {
                     current.epoch() == state.epoch()
                         && current.is_accepted_member(&recipient.user_id())
@@ -1331,6 +1326,18 @@ impl Node {
         Ok(changed)
     }
 }
+fn grant_still_current(
+    authority: &super::channel_account_authority::AccountAuthority,
+    event: crate::eventlog::EventId,
+    grant: super::channel_account_authority::AccountGrantId,
+) -> bool {
+    authority.current_event() == Some(event)
+        && authority
+            .grants()
+            .iter()
+            .any(|candidate| candidate.id() == Some(grant))
+}
+
 fn snapshot_needed(
     value: &ReceiveDistribution,
     recipient: &PublicIdentity,
@@ -2463,6 +2470,17 @@ mod tests {
             .repository()
             .unwrap()
             .body_read_counts();
+        let authority = &projection.authority;
+        let current = authority.current_event().unwrap();
+        let mut grant = authority.grants()[0].id().unwrap();
+        assert!(grant_still_current(authority, current, grant));
+        assert!(!grant_still_current(
+            authority,
+            crate::eventlog::EventId::new([0; 32]),
+            grant
+        ));
+        grant.incarnation[0] ^= 1;
+        assert!(!grant_still_current(authority, current, grant));
         for _ in 0..3 {
             assert!(
                 !source

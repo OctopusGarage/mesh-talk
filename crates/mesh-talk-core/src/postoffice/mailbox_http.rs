@@ -82,8 +82,31 @@ pub fn action_status(action: &str, status: u16) -> io::Result<()> {
 pub fn reply_status(status: u16) -> io::Result<()> {
     match status {
         200..=299 => Ok(()),
-        403 => Err(io::ErrorKind::PermissionDenied.into()),
-        _ => Err(io::ErrorKind::ConnectionRefused.into()),
+        _ => Err(rejected_response(status)),
+    }
+}
+
+// A failed WebSocket upgrade can carry even a 2xx HTTP response.
+fn rejected_response(status: u16) -> io::Error {
+    match status {
+        403 => io::ErrorKind::PermissionDenied.into(),
+        _ => io::ErrorKind::ConnectionRefused.into(),
+    }
+}
+
+#[test]
+fn only_a_forbidden_response_is_an_office_permission_denial() {
+    assert!(reply_status(200).is_ok());
+    for status in [200, 401, 403, 429, 503] {
+        let expected = if status == 403 {
+            io::ErrorKind::PermissionDenied
+        } else {
+            io::ErrorKind::ConnectionRefused
+        };
+        assert_eq!(rejected_response(status).kind(), expected);
+        if status != 200 {
+            assert_eq!(reply_status(status).unwrap_err().kind(), expected);
+        }
     }
 }
 
@@ -273,11 +296,7 @@ impl MailboxHttp {
             tokio_tungstenite::tungstenite::Error::Http(response) => {
                 let status = response.status().as_u16();
                 self.observe_unavailable(status, response.headers());
-                if status == 403 {
-                    io::ErrorKind::PermissionDenied.into()
-                } else {
-                    io::ErrorKind::ConnectionRefused.into()
-                }
+                rejected_response(status)
             }
             _ => io::Error::from(io::ErrorKind::ConnectionRefused),
         })?;

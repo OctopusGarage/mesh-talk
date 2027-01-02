@@ -907,6 +907,64 @@ mod tests {
     use super::*;
     use mesh_talk_core::{eventlog::EventKind, storage::profile::ProfileStorageLease};
 
+    #[tokio::test]
+    async fn account_upstream_starts_and_retires_during_stalled_proxy_handshake() {
+        let root = tempfile::tempdir().unwrap();
+        let relay = DeviceIdentity::generate();
+        let (ed, x) = relay.secret_bytes();
+        let store = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(root.path()).unwrap(),
+            &root.path().join("relay.log"),
+            "loopback-test",
+            relay,
+        )
+        .unwrap();
+        let grants = root.path().join("grants.json");
+        fs::write(
+            &grants,
+            json!([{"role":"account","account":hex::encode([12;32])}]).to_string(),
+        )
+        .unwrap();
+        let (_, office) = super::super::office_http::router(
+            store.clone(),
+            DeviceIdentity::from_secret_bytes(ed, x),
+            &grants,
+            None,
+            "https://example.org".parse().unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = root.path().join("network.json");
+        fs::write(
+            &config,
+            json!({
+                "url":"https://office.invalid", "key":hex::encode([11;32]),
+                "network":format!("4d544e31{}", "00".repeat(28)), "discover":true, "publish":true,
+                "loopback_proxy_port":proxy.local_addr().unwrap().port(),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let connector = OfficeConnector::open_all(&[config], ed, x, &store, Some(office))
+            .unwrap()
+            .pop()
+            .unwrap();
+        let (stop, receiver) = watch::channel(false);
+        let run = connector.run(receiver);
+        tokio::pin!(run);
+        let _held = tokio::select! {
+            result = proxy.accept() => result.unwrap(),
+            _ = &mut run => panic!("upstream returned before attempting discovery"),
+            _ = tokio::time::sleep(Duration::from_secs(10)) => panic!("missing discovery connection"),
+        };
+        stop.send(true).unwrap();
+        timeout(Duration::from_secs(5), run)
+            .await
+            .expect("shutdown must cancel the pending handshake");
+    }
+
     #[test]
     fn rejects_conflicting_upstream_authorities_before_startup() {
         let root = tempfile::tempdir().unwrap();

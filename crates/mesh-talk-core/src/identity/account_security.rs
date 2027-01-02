@@ -686,6 +686,14 @@ mod persisted_tests {
                 3030,
             )
             .unwrap();
+        // The confirmation code for the new secret has already been consumed.
+        assert_eq!(
+            manager
+                .export_account_security("alice", "password")
+                .unwrap()
+                .last_step,
+            Some(101)
+        );
         manager
             .replace_account_totp(
                 "alice",

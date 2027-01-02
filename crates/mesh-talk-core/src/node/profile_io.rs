@@ -1918,6 +1918,19 @@ mod compaction_lease_tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn active_compaction_lease_defers_an_idle_profile_turn_for_the_repair_interval() {
+        let directory = tempfile::tempdir().unwrap();
+        let node = owner_node(directory.path());
+        let mut sweep = ProfileRetrySweep::default();
+        let _lease = node.acquire_profile_compaction_lease().unwrap();
+        let now = tokio::time::Instant::now();
+        assert!(matches!(
+            node.profile_maintenance_turn(&mut sweep).unwrap(),
+            ProfileTurn::Blocked(at) if at == now + PROFILE_REPAIR_INTERVAL
+        ));
+    }
+
     #[tokio::test]
     async fn quiet_profile_turn_checks_cleanup_and_empty_retry_cut_once() {
         use crate::eventlog::repository::selection::CLEANUP_PROBES;

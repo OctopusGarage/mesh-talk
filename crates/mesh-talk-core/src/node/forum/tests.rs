@@ -941,3 +941,9 @@ fn moments_visible_pages_evictions_and_submission_receipts() {
     );
     assert_eq!(node.moment_page(0, Some("me")).unwrap().0.len(), 1);
 }
+
+#[test]
+fn forum_request_budget_covers_both_status_collections() {
+    let requests = 3 + (0..2048).step_by(PAGE_SIZE).count() + (0..256).step_by(PAGE_SIZE).count();
+    assert_eq!(MAX_REQUESTS, requests);
+}

@@ -125,8 +125,11 @@ test("draft transitions start fresh candidates and never emit skipped required c
     }
   }
   assert.equal(condition(job("ci", "frontend")), "!(" + draft + ")");
-  for (const [file, id] of [["ci", "checks"], ["ci", "windows"], ["e2e-backend", "native-core"]])
+  for (const [file, id] of [["ci", "checks"], ["ci", "windows-build"], ["e2e-backend", "native-core"]])
     assert.equal(condition(job(file, id)), admitted);
+  assert.equal(condition(job("ci", "windows")),
+    "!cancelled() && needs.windows-build.result == 'success' && needs.checks.result == 'success' && !(" + draft + ")");
+  assert.doesNotMatch(job("ci", "windows-build"), /secrets:/);
   assert.match(job("ci", "windows"), /secrets:\n      CODECOV_TOKEN: \x24\{\{ secrets.CODECOV_TOKEN \}\}/);
   assert.doesNotMatch(job("e2e-ui", "health"), /secrets|\.draft/);
   assert.doesNotMatch(job("e2e-ui", "scope").split("    steps:")[0], /    if:/);

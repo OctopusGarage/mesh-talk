@@ -569,6 +569,23 @@ enum GrantRead {
     Invalid,
 }
 
+fn evaluate_projection(
+    message: LanReviewText,
+    preview: &str,
+    now_ms: impl FnOnce() -> u64,
+) -> GrantRead {
+    if message.text == preview
+        && message.expires_at_ms.is_none_or(|end| end > now_ms())
+        && message
+            .recipient_expires_at
+            .is_none_or(|end| Instant::now() < Instant::from_std(end))
+    {
+        GrantRead::Allowed(message.text)
+    } else {
+        GrantRead::Invalid
+    }
+}
+
 impl Grant {
     fn stopped(&self) -> bool {
         *self.stopping.borrow() || Instant::now() >= self.deadline
@@ -657,18 +674,10 @@ impl Grant {
                                 return GrantRead::Invalid;
                             }
                             match projected {
-                                Ok(message)
-                                    if message.text == grant.preview
-                                        && message
-                                            .expires_at_ms
-                                            .is_none_or(|end| end > core.expiry_now())
-                                        && message.recipient_expires_at.is_none_or(|end| {
-                                            Instant::now() < Instant::from_std(end)
-                                        }) =>
-                                {
-                                    GrantRead::Allowed(message.text)
-                                }
-                                _ => GrantRead::Invalid,
+                                Ok(message) => evaluate_projection(message, &grant.preview, || {
+                                    core.expiry_now()
+                                }),
+                                Err(_) => GrantRead::Invalid,
                             }
                         })
                         .unwrap_or(GrantRead::Busy))
@@ -705,6 +714,33 @@ pub fn owner_revoke_lan_review(
 mod tests {
     use super::*;
     use crate::{services::user::User, state::SessionState};
+
+    #[test]
+    fn lan_review_only_discloses_the_approved_text_before_both_expiries() {
+        let project = |preview, end, received| {
+            evaluate_projection(
+                LanReviewText {
+                    text: "approved".into(),
+                    expires_at_ms: end,
+                    recipient_expires_at: received,
+                },
+                preview,
+                || 100,
+            )
+        };
+        assert!(
+            matches!(project("approved", Some(101), None), GrantRead::Allowed(text) if text == "approved")
+        );
+        assert!(matches!(project("changed", None, None), GrantRead::Invalid));
+        assert!(matches!(
+            project("approved", Some(100), None),
+            GrantRead::Invalid
+        ));
+        assert!(matches!(
+            project("approved", None, Some(std::time::Instant::now())),
+            GrantRead::Invalid
+        ));
+    }
 
     fn fixture_user() -> User {
         User {
