@@ -91,7 +91,19 @@ async function execution(get, path, run, file) {
     result.modelStep = step("Real model-backed AI eval", "Run real AI eval when provider is configured");
   }
   if (file === "release.yml") {
+    result.nightlyPinStep = step("pin-nightly", "Pin immutable Nightly tag to the verified main source");
     result.nightlyPublicationStep = step("verify-release", "Recheck source and publish the verified Nightly draft");
+  }
+  if (file === "fuzz.yml") result.fuzzStep = step("fuzz", "Fuzz every target");
+  if (file === "mutants.yml") {
+    result.mutationPlanStep = step("Plan complete rotating mutation sample", "Select mutation sample");
+    result.mutationBaselineStep = step("Complete unmutated workspace baseline", "Execute and seal complete baseline");
+    // A failed-only rerun may contain a subset. Keep actual indices and missing
+    // step evidence visible. The sealed plan owns the expected inventory.
+    result.mutationWorkerSteps = jobs.flatMap(job => {
+      const match = /^Workspace mutation sample \((0|[1-9]\d{0,2})\)$/u.exec(job.name);
+      return match ? [{ worker: Number(match[1]), outcome: step(job.name, "Mutants (workspace sample)") }] : [];
+    }).sort((a, b) => a.worker - b.worker);
   }
   return result;
 }

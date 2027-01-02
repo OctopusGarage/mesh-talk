@@ -319,12 +319,19 @@ export function formatReport(report) {
 
 async function main(args) {
   const [repo, sha, ...flags] = args;
-  if (sha === "--compare-trial") {
-    assert.equal(flags.length, 1, "Usage: timing-report.mjs OWNER/REPO --compare-trial FILE");
+  if (sha === "--compare-trial" || sha === "--compare-cohorts") {
+    assert.equal(flags.length, 1, "Usage: timing-report.mjs OWNER/REPO " + sha + " FILE");
     const file = statSync(flags[0]);
     assert.ok(file.isFile() && file.size <= 64 * 1024 * 1024, "Expected a trial JSON file of at most 64 MiB");
-    const { compareTrial } = await import("./timing-trial.mjs");
-    console.log(JSON.stringify(compareTrial(repo, JSON.parse(readFileSync(flags[0], "utf8"))), null, 2));
+    const { compareTrial, compareCohorts } = await import("./timing-trial.mjs");
+    const compare = sha === "--compare-trial" ? compareTrial : compareCohorts;
+    console.log(JSON.stringify(compare(repo, JSON.parse(readFileSync(flags[0], "utf8"))), null, 2));
+    return;
+  }
+  if (sha === "--main-window") {
+    assert.equal(flags.length, 2, "Usage: timing-report.mjs OWNER/REPO --main-window FROM TO");
+    const { collectMainWindow } = await import("./timing-window.mjs");
+    console.log(JSON.stringify(await collectMainWindow(repo, flags[0], flags[1], githubGet), null, 2));
     return;
   }
   if (["--window", "--pr-cost"].includes(sha)) {

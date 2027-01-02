@@ -2327,12 +2327,38 @@ For a merged PR into main, run
 `node scripts/ci/timing-report.mjs OWNER/REPO --pr-cost NUMBER`. The report
 looks up pull-request runs created between opening and merge on the source
 branch. It checks the source repository and PR number, requiring a commit
-in the final PR history if the provider omitted the PR number. A missing
-fork, ambiguous source, truncated history or changing run inventory prevents
+in the final PR history if the provider omitted the PR number. Above GitHub's
+250-commit PR limit, the collector pages through the exact base-to-head
+comparison and checks the base, total count, unique commits and final SHA.
+A missing fork, ambiguous source, truncated history or changing run inventory prevents
 a reliable sample. `jobs.runnerMinutes` counts known intervals across attempts.
 Use `prCost.runnerMinutes` for comparisons only when available. Report the
 number of incomplete PRs alongside comparable samples, including scope and
 cache conditions. Match the merge commit to its main push separately.
+
+For changes spanning multiple optimizations, use
+`node scripts/ci/timing-report.mjs OWNER/REPO --compare-cohorts FILE` offline.
+Supply a JSON object with `baseline` and `trial`. Each holds `prCosts`, an array
+of complete `--pr-cost` reports with `null` for unavailable reports, and
+`window`, a separate `--window` observation covering the relevant main pushes
+and merge groups. Keep the periods disjoint. Use the same selection rule in
+both periods and report exclusions. The final head must have cross-platform
+scope. The charge includes drafts, superseded heads and retries, while the
+feedback distributions cover only cross-platform heads. Check missing values
+and the window boundaries. Each distinct merge commit contributes at most
+one observed main charge and one maximum dispatch delay. Queue costs cover
+the observed window separately. A missing push or group supplies no timing.
+If runs changed during collection and were omitted, collect the window again
+before using its main or queue totals.
+This comparison describes the observed change in mean lifetime cost. Keep
+causal claims and acceptance decisions with the controlled trial below.
+
+For older main pushes beyond the latest 100 workflows, supply the output of
+`node scripts/ci/timing-report.mjs OWNER/REPO --main-window FROM TO` as
+`window`. Use UTC timestamps such as `2026-12-29T00:00:00Z` and include all
+workflows for each merge. The collector rejects changing membership and
+intervals with more than 100 runs. This query covers main pushes only.
+It provides no merge group or cache observations.
 
 For a single first-pass ASan archive with all eight successful shards,
 `candidates[].asan` reports the first and last shard starts and the final
@@ -2415,6 +2441,12 @@ pruning. Check first and latest conclusions, job outcomes, AI Eval product
 and model steps and the Nightly publication step. It inspects at most 300
 jobs per relevant run. A missing, pending, incomplete, earlier or unrelated
 run leaves a gap. A descendant includes the change along with later work.
+Inspect the Nightly tag and publication steps separately. For Fuzz, confirm
+the execution step and check the actual target list and duration in its log.
+For mutations, compare the reported plan, baseline and indexed worker steps
+with the sealed plan and raw reports across attempts. A skipped baseline,
+an empty selection or a different rotating sample cannot demonstrate that
+a previous survivor was caught.
 A manual success cannot replace a scheduled run. Release and protected
 checks still require their own exact-source evidence.
 

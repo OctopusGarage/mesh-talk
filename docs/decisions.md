@@ -455,6 +455,11 @@ compiler and verify its identity. [Nightly preflight](updates.md#publish-nightly
 preserves active recovery without starting another four-hour wait for a stale
 failed push. Each gate still requires its original evidence.
 
+Pin the verified Nightly source while it is still the main tip, before
+long platform builds can outlive a workflow change. Isolate tag creation
+from read-only preflight. Keep the [draft and publication checks](updates.md#publish-nightly-builds)
+independent of the tag. A failed build may leave a technical ref only.
+
 ## Select private routing candidates by device
 
 A cached device can have eight IPs. Merge it once, only when the captured

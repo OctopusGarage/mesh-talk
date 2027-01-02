@@ -102,18 +102,58 @@ test("Nightly snapshots require explicit mode and retain prerelease metadata", (
 test("technical Nightly tags are pinned to the exact source and never force moved", async () => {
   const { prepareNightly } = await import("../release/prepare-nightly.mjs");
   const sha = "a".repeat(40);
+  const tag = "v0.1.6-nightly.123.1";
+  const main = JSON.stringify({ ref: "refs/heads/main", object: { type: "commit", sha } });
   const calls = [];
-  prepareNightly("owner/repo", "v0.1.6-nightly.123.1", sha, (args) => { calls.push(args); return "{}"; });
-  assert.ok(calls[0].includes(`sha=${sha}`));
-  assert.ok(calls[0].includes("ref=refs/tags/v0.1.6-nightly.123.1"));
+  prepareNightly("owner/repo", tag, sha, (args) => {
+    calls.push(args);
+    return args.includes("POST") ? JSON.stringify({ ref: "refs/tags/" + tag, object: { type: "commit", sha } }) : main;
+  });
+  assert.deepEqual(calls, [
+    ["repos/owner/repo/git/ref/heads/main"],
+    ["--method", "POST", "repos/owner/repo/git/refs", "-f", "ref=refs/tags/" + tag, "-f", "sha=" + sha],
+  ]);
   const existing = (object) => (args) => {
+    if (args[0].endsWith("/heads/main")) return main;
     if (args.includes("POST")) throw new Error("already exists");
-    assert.equal(args.length, 1, "existing refs must only be read, never updated");
-    return JSON.stringify({ object });
+    assert.deepEqual(args, ["repos/owner/repo/git/ref/tags/" + tag]);
+    return JSON.stringify({ ref: "refs/tags/" + tag, object });
   };
   prepareNightly("owner/repo", "v0.1.6-nightly.123.1", sha, existing({ type: "commit", sha }));
   assert.throws(() => prepareNightly("owner/repo", "v0.1.6-nightly.123.1", sha, existing({ type: "commit", sha: "b".repeat(40) })), /immutable/);
   assert.throws(() => prepareNightly("owner/repo", "v0.1.6-nightly.123.1", sha, existing({ type: "tag", sha })), /directly/);
+});
+
+test("Nightly refuses stale main before writing and preserves a denied create when readback fails", async () => {
+  const { prepareNightly } = await import("../release/prepare-nightly.mjs");
+  const sha = "a".repeat(40), tag = "v0.1.6-nightly.123.1";
+  const main = { ref: "refs/heads/main", object: { type: "commit", sha } };
+  for (const stale of [{ ...main, ref: "refs/heads/fork" }, { ...main, object: { type: "commit", sha: "b".repeat(40) } }]) {
+    const calls = [];
+    assert.throws(() => prepareNightly("owner/repo", tag, sha, args => {
+      calls.push(args);
+      return JSON.stringify(stale);
+    }), /main/);
+    assert.deepEqual(calls, [["repos/owner/repo/git/ref/heads/main"]]);
+  }
+  const denied = new Error("HTTP 403");
+  assert.throws(() => prepareNightly("owner/repo", tag, sha, args => {
+    if (args[0].endsWith("/heads/main")) return JSON.stringify(main);
+    if (args.includes("POST")) throw denied;
+    throw new Error("HTTP 404");
+  }), error => error === denied);
+  assert.throws(() => prepareNightly("owner/repo", tag, sha, () => JSON.stringify(main)), /tag/);
+});
+
+test("Nightly pin CLI rejects another ref or attempt before contacting GitHub", () => {
+  const env = { PATH: "", RELEASE_NIGHTLY: "true", GITHUB_REF: "refs/heads/main",
+    GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2", ARTIFACT_TAG: "v0.1.6-nightly.123.1" };
+  for (const [ref, expected] of [["refs/heads/feature", /requires main/], ["refs/heads/main", /run and attempt/]]) {
+    const result = spawnSync(process.execPath, [resolve("scripts/release/prepare-nightly.mjs")],
+      { env: { ...env, GITHUB_REF: ref }, encoding: "utf8" });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, expected);
+  }
 });
 
 test("Nightly CLI publishes only the verified pinned prerelease and never changes latest", { skip: process.platform === "win32" }, (t) => {
@@ -126,10 +166,14 @@ test("Nightly CLI publishes only the verified pinned prerelease and never change
   const current = { ...release, tag_name: tag, prerelease: true, target_commitish: sha, assets: [{ ...release.assets[0], size: Buffer.byteLength(bytes), digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}` }] };
   const api = join(root, "release.json");
   writeFileSync(api, JSON.stringify(current));
-  writeFileSync(join(root, "bin", "gh"), `#!${process.execPath}\nconst fs = require('node:fs'); const args = process.argv.slice(2); if (args.includes('PATCH')) fs.writeFileSync(process.env.PATCH_LOG, JSON.stringify(args)); else if (args.some(arg => arg.includes('/git/ref/'))) process.stdout.write(JSON.stringify({object:{type:'commit',sha:process.env.TAG_SHA}})); else process.stdout.write(require('node:child_process').execFileSync('jq', ['-cr', args[args.indexOf('--jq') + 1]], {input:JSON.stringify([JSON.parse(fs.readFileSync(process.env.RELEASE_API))]),encoding:'utf8'}));\n`, { mode: 0o755 });
+  writeFileSync(join(root, "bin", "gh"), `#!${process.execPath}\nconst fs = require('node:fs'); const args = process.argv.slice(2); if (args.includes('PATCH')) fs.writeFileSync(process.env.PATCH_LOG, JSON.stringify(args)); else if (args.some(arg => arg.includes('/git/ref/'))) process.stdout.write(JSON.stringify({ref:'refs/tags/${tag}',object:{type:'commit',sha:process.env.TAG_SHA}})); else process.stdout.write(require('node:child_process').execFileSync('jq', ['-cr', args[args.indexOf('--jq') + 1]], {input:JSON.stringify([JSON.parse(fs.readFileSync(process.env.RELEASE_API))]),encoding:'utf8'}));\n`, { mode: 0o755 });
   for (const folder of ["draft", "workflow"]) writeFileSync(join(root, folder, "package.zip"), bytes);
   const env = { ...process.env, PATH: `${join(root, "bin")}${delimiter}${process.env.PATH}`, SOURCE_REPO: "owner/repo", SOURCE_SHA: sha, RELEASE_API: api, PATCH_LOG: join(root, "patch.json"), TAG_SHA: sha, RELEASE_NIGHTLY: "true" };
   const run = (mode, extra = {}) => spawnSync(process.execPath, [resolve("scripts/release/release-state.mjs"), mode, tag, join(root, "draft"), join(root, "workflow")], { cwd: root, env: { ...env, ...extra }, encoding: "utf8" });
+  writeFileSync(api, JSON.stringify({ ...current, tag_name: "other" }));
+  assert.equal(run("guard").status, 0);
+  assert.notEqual(run("guard", { TAG_SHA: "b".repeat(40) }).status, 0, "a changed tag must block even the first draft upload");
+  writeFileSync(api, JSON.stringify(current));
   assert.notEqual(run("record", { RELEASE_NIGHTLY: "false" }).status, 0);
   assert.equal(run("record").status, 0);
   assert.notEqual(run("publish", { TAG_SHA: "b".repeat(40) }).status, 0);

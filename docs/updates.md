@@ -533,9 +533,18 @@ verifiers. Stable and Nightly reuse the same platform matrix and verification ow
   or PR runs outside the selected main suite.
   Final publication rechecks immediately and never accepts pending checks. Required checks and
   bounded waiting are owned by `scripts/release/check-source-checks.mjs`.
-- CI generates `v<workspace-version>-nightly.<run-id>.<attempt>` and binds that technical tag to
-  the exact source SHA. There is no manual version bump or official Stable tag. Never reuse or
-  move a published Nightly tag, and never replace its uploaded assets.
+- After read-only preflight passes, a dedicated Ubuntu job checks that the selected
+  commit is still the tip of `main` and creates the lightweight tag
+  `v<workspace-version>-nightly.<run-id>.<attempt>` before platform builds.
+  If main advanced during preflight, request a fresh run on main. The tag always
+  names the checked SHA, even if main advances during compilation. An ambiguous
+  write requires an exact readback. A permission denial with a missing ref
+  remains a failure. Inspect the original write error and tag rules before retrying.
+  Never move a Nightly tag or replace published assets.
+- A build failure can leave an immutable technical tag without a draft. Leave
+  that tag in place. Only a published prerelease establishes availability.
+  The upload guard checks the tag again even when creating the first draft.
+  A missing, annotated or retargeted tag blocks upload and publication.
 - All desktop packages and post-office archives are built, signed and source-attested.
   The workflow verifies the downloaded workflow assets, creates a prerelease draft, uploads the
   complete set, re-downloads and verifies the draft, records asset IDs/digests, and publishes
