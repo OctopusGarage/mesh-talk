@@ -274,7 +274,7 @@
     <string name="share_from">使用 %1$s 发送</string>
     <string name="share_sign_in">登录后选择分享对象。</string>
     <string name="share_file_only">仅发送文件，不包含其他应用附带的文字。</string>
-    <string name="share_unavailable">无法打开分享内容。请尝试分享单个文件或一段简短的纯文本。</string>
+    <string name="share_unavailable">无法打开分享内容。请分享不超过 16 个文件或一段简短的纯文本。</string>
     <string name="share_rejected">消息未发送。</string>
     <string name="share_uncertain">无法确认是否已发送。再次分享前，请先查看聊天记录。</string>
     <string name="discovery_after_unlock">登录后自动发现附近设备</string>

@@ -277,7 +277,9 @@ internal class AttachmentController(
     fun receiveShare(target: AttachmentTarget, input: ShareInput.Document): Boolean {
         val me = identity() ?: return false
         if (!availableForShare || session() == null || target.message != null || !target.matches(me)) return false
-        pending = FilePickerRequest(target, input.photo, input.uri, me.displayName)
+        val sources = input.sources
+        pending = FilePickerRequest(target, input.photo, sources.first(), me.displayName,
+            documents = if (sources.size > 1) sources else emptyList())
         resumePicker()
         return true
     }
@@ -323,7 +325,12 @@ internal class AttachmentController(
                     waiting.copy(folder = plan, name = plan.root.name, bytes = plan.bytes)
                 } else if (request.documents.isNotEmpty()) {
                     val entries = withContext(Dispatchers.IO) {
-                        request.documents.map { ensureActive(); describe(it) }
+                        if (request.sharingAs != null) check(request.documents.all { hasReadGrant(app, it) })
+                        request.documents.map {
+                            ensureActive()
+                            if (request.sharingAs != null) check(hasReadGrant(app, it))
+                            describe(it)
+                        }
                     }
                     waiting.copy(batch = FileBatch(entries))
                 } else {
@@ -421,7 +428,10 @@ internal class AttachmentController(
             copied = 0
             val uri = sources[slot]
             // Metadata and a transient grant can change while paused.
-            check(withContext(Dispatchers.IO) { describe(uri) } == info)
+            check(withContext(Dispatchers.IO) {
+                if (page.sharingAs != null) check(hasReadGrant(app, uri))
+                describe(uri)
+            } == info)
             val item = page.copy(batch = null, name = info.name, bytes = info.bytes)
             checkNotNull(transferOne(owner, item, uri, null).result)
         }

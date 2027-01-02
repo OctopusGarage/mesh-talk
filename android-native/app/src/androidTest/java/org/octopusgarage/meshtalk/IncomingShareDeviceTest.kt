@@ -28,7 +28,7 @@ class IncomingShareDeviceTest {
         assertNull(readShare(stream))
         stream.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         val selection = readShare(stream) as ShareInput.Document
-        assertEquals(file, selection.uri)
+        assertEquals(listOf(file), selection.sources)
         assertTrue(selection.photo)
         assertFalse(hasReadGrant(InstrumentationRegistry.getInstrumentation().targetContext, file))
         assertNull(readShare(Intent(stream).putExtra(Intent.EXTRA_STREAM, Uri.parse("file:///tmp/one"))))

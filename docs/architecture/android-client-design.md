@@ -1049,9 +1049,9 @@ on a physical phone before release.
 ### Receive a share from another app
 
 Choose Mesh Talk in the [Android Sharesheet](https://developer.android.com/training/sharing/receive)
-to send plain text, a photo or one file. An incoming share enters the one
+to send plain text, a photo or up to 16 files. An incoming share enters the one
 phone task. It cannot sign in, choose a contact or supply an operation ID.
-Keep one pending item in memory. The signed-out screen shows only an
+Keep one pending selection in memory. The signed-out screen shows only an
 invitation to sign in and a cancel action. Discard the item on lock,
 process death or cancellation. Rotation uses the current view model.
 An activity restored from history cannot replay the intent.
@@ -1067,10 +1067,16 @@ cannot submit twice. On an uncertain outcome check the destination
 before sharing again. Group execution can remain pending after admission.
 
 Accept one nonblank `text/plain` body within the 8 KiB composer limit or
-one explicitly granted `content` stream. Reject multiple items, conflicting
-stream and clip URIs, file paths and malformed extras. If a file includes
-text, show that only the file will be sent. Check the [explicit read grant](https://developer.android.com/privacy-and-security/risks/content-resolver)
-before asking the provider for metadata and again before copying bytes.
+one explicitly granted `content` stream with `ACTION_SEND`. For
+`ACTION_SEND_MULTIPLE`, accept up to 16 distinct streams in sender order.
+Require matching clip URIs in that order when a clip accompanies the list.
+Reject file paths, conflicting metadata and malformed extras. Ignore captions.
+Review multiple streams as files, even if the source declares them all images.
+A single shared photo retains its protection options. Check every
+[explicit read grant](https://developer.android.com/privacy-and-security/risks/content-resolver)
+before requesting any metadata and recheck each grant before reading its
+metadata or bytes. Use the same per-item review, pause and results as a local
+selection. A revoked grant cannot silently skip a file or repeat a send.
 Use the [attachment pipeline](#send-and-save-attachments) for naming,
 size limits, cancellation, encryption and final authority. Request no
 persistable permission. Idle and signed-out sessions perform no provider

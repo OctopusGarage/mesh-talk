@@ -125,7 +125,7 @@ class MainActivity : ComponentActivity() {
             if (source.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) phone.alerts.tap(action)
             return
         }
-        if (action != Intent.ACTION_SEND) return
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
         // The next rotation must use only the in-memory, unconfirmed selection.
         setIntent(Intent(this, MainActivity::class.java))
         if (source.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return

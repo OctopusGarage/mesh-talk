@@ -19,23 +19,34 @@ import uniffi.mesh_talk_mobile.PhoneIdentity
 // Never save an incoming payload, URI, caller-provided destination or operation ID.
 internal sealed interface ShareInput {
     class Text(val body: String) : ShareInput
-    class Document(val uri: Uri, val photo: Boolean) : ShareInput
+    class Document(val sources: List<Uri>, val photo: Boolean) : ShareInput
 }
 
 internal fun readShare(intent: Intent): ShareInput? {
-    if (intent.action != Intent.ACTION_SEND || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+    val multiple = intent.action == Intent.ACTION_SEND_MULTIPLE
+    if (!multiple && intent.action != Intent.ACTION_SEND) return null
     return try {
         val clip = intent.clipData
-        if (clip != null && clip.itemCount != 1) return null
-        val attached = clip?.getItemAt(0)?.uri
-        if (intent.hasExtra(Intent.EXTRA_STREAM)) {
-            val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: return null
-            if (attached != null && attached != uri || intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0 ||
-                uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority.isNullOrBlank() ||
-                uri.toString().length > 8192) return null
-            ShareInput.Document(uri, intent.type?.startsWith("image/") == true)
+        if (multiple || intent.hasExtra(Intent.EXTRA_STREAM)) {
+            if (intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0) return null
+            val sources = if (multiple) {
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: return null
+            } else {
+                listOf(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: return null)
+            }
+            if (!validSelection(sources) { uri ->
+                    uri.scheme == ContentResolver.SCHEME_CONTENT && !uri.authority.isNullOrBlank() &&
+                        uri.toString().length <= 8192
+                }) return null
+            if (clip != null && (clip.itemCount != sources.size ||
+                    sources.indices.any { clip.getItemAt(it).uri != sources[it] })) return null
+            // Keep a batch in file mode. A broad caller MIME type cannot
+            // turn every stream into a photo or enable media processing.
+            ShareInput.Document(sources.toList(), sources.size == 1 && intent.type?.startsWith("image/") == true)
         } else {
-            if (attached != null || intent.type != "text/plain") return null
+            if (intent.type != "text/plain" || clip != null &&
+                (clip.itemCount != 1 || clip.getItemAt(0).uri != null)) return null
             val body = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: return null
             if (body.length > Composer.MAX_BYTES || !Composer(body).valid) return null
             ShareInput.Text(body)

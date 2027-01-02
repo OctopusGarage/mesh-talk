@@ -273,8 +273,8 @@
     <string name="share_to">Enviar a</string>
     <string name="share_from">Desde %1$s</string>
     <string name="share_sign_in">Inicia sesión para elegir a quién enviar el contenido.</string>
-    <string name="share_file_only">Solo se enviará el archivo, sin el texto de la otra aplicación.</string>
-    <string name="share_unavailable">No se pudo abrir el contenido. Comparte un archivo o un texto breve sin formato.</string>
+    <string name="share_file_only">Solo se enviarán archivos, sin el texto de la otra aplicación.</string>
+    <string name="share_unavailable">No se pudo abrir el contenido. Comparte hasta 16 archivos o un texto breve sin formato.</string>
     <string name="share_rejected">No se envió el mensaje.</string>
     <string name="share_uncertain">No se pudo confirmar el envío. Revisa el chat antes de volver a compartir.</string>
     <string name="discovery_after_unlock">Activar Cerca al iniciar sesión</string>

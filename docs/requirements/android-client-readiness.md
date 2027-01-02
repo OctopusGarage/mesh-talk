@@ -430,6 +430,11 @@ recipient, a pending invitation, a joined group and a temporary chat.
    caption. Remove the grant after metadata lookup, repeat with inconsistent
    clip data and try a local path. No failed request may read a private
    file, submit a replacement payload or overwrite another picker result.
+4. Share multiple files through the system chooser. Check their order,
+   recipient and individual results. Reject a duplicate URI, reordered
+   clip, partial grant and 17 streams. Revoke a later grant while paused:
+   the earlier receipt survives, the failed file is identified and a later
+   slot requires explicit continuation.
 
 ### Attachment transfer
 

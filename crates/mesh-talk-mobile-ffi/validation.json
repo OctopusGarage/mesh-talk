@@ -25,7 +25,7 @@
             "reference": "docs/architecture/android-client-design.md#build-the-rust-library-into-the-apk"
           },
           {
-            "name": "An Android share cannot choose a recipient or alter an outstanding send or draft. Confirm the account and destination, recheck file grants and reject stale confirmations.",
+            "name": "An Android share cannot choose a recipient or alter an outstanding send or draft. Confirm the account and destination, bind up to 16 distinct streams in order, recheck all applicable grants and reject stale confirmations.",
             "reference": "docs/architecture/android-client-design.md#receive-a-share-from-another-app"
           },
           {

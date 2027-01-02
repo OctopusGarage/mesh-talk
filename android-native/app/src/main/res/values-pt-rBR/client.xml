@@ -273,8 +273,8 @@
     <string name="share_to">Enviar para</string>
     <string name="share_from">De %1$s</string>
     <string name="share_sign_in">Entre para escolher a quem enviar o conteúdo.</string>
-    <string name="share_file_only">Só o arquivo será enviado, sem o texto do outro app.</string>
-    <string name="share_unavailable">Não foi possível abrir o conteúdo. Compartilhe um arquivo ou um texto curto sem formatação.</string>
+    <string name="share_file_only">Só os arquivos serão enviados, sem o texto do outro app.</string>
+    <string name="share_unavailable">Não foi possível abrir o conteúdo. Compartilhe até 16 arquivos ou um texto curto sem formatação.</string>
     <string name="share_rejected">Mensagem não enviada.</string>
     <string name="share_uncertain">Não foi possível confirmar o envio. Confira a conversa antes de compartilhar de novo.</string>
     <string name="discovery_after_unlock">Ativar Por perto ao entrar</string>
