@@ -1210,6 +1210,57 @@ async fn queued_setup_requires_both_startup_routes_on_the_shared_requester() {
     assert!(Arc::ptr_eq(&restored, &incumbent));
 }
 
+#[tokio::test]
+async fn queued_setup_wake_waits_for_both_directions_after_startup_acknowledgements() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let requester = node(&dir.path().join("requester"), &account);
+    let source = node(&dir.path().join("source"), &account);
+    let other = node(&dir.path().join("other"), &account);
+    let route = ColdReferencePair::install(&requester, &source);
+    let emit = |sender: &Node, peer: &Node, phase: &str| {
+        sender.trace_account_client(&peer.identity.public(), || phase.to_owned());
+    };
+    emit(&requester, &source, "wake_send_ack revision=1");
+    assert!(!route.ready_for_setup());
+    emit(&source, &requester, "wake_send_ack revision=1");
+    assert!(route.ready_for_setup());
+
+    emit(
+        &source,
+        &requester,
+        "page_begin scope=Directory pending=false",
+    );
+    emit(
+        &requester,
+        &source,
+        "page_begin scope=Optional pending=false",
+    );
+    emit(&source, &requester, "page_end scope=Directory pending=true");
+    emit(&requester, &source, "page_end scope=Optional pending=false");
+    emit(&requester, &source, "page_end scope=Control pending=false");
+    emit(&source, &other, "page_end scope=Directory pending=false");
+    assert!(route.ready(), "the startup receipts are still valid");
+    assert!(!route.ready_for_setup(), "the source still owes a page");
+    emit(
+        &requester,
+        &source,
+        "page_begin scope=Optional pending=false",
+    );
+    emit(
+        &source,
+        &requester,
+        "page_end scope=Directory pending=false",
+    );
+    assert!(!route.ready_for_setup(), "the requester still owns a page");
+    emit(
+        &requester,
+        &source,
+        "page_end scope=Optional pending=false deferred=true",
+    );
+    assert!(route.ready_for_setup(), "a future retry owns no socket");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn selected_queued_source_dispatches_while_unrelated_local_maintenance_is_held() {
     Box::pin(run_queued_source(false, true)).await;
@@ -2340,8 +2391,8 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
     b.publish_account_group_access(&mut None);
     super::cold_account_control_setup(
         super::observe_account_fixture_condition(|| {
-            route_a.ready()
-                && route_b.ready()
+            route_a.ready_for_setup()
+                && route_b.ready_for_setup()
                 && [
                     (&reference, &a),
                     (&a, &reference),
@@ -2384,9 +2435,6 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         },
     )
     .await;
-    // Both traces chain the requester's incumbent hook. Unwind in reverse.
-    drop(route_b);
-    drop(route_a);
     assert_eq!(
         reference.account_group_access(group_b).unwrap().role,
         AccountGroupRole::Owner
@@ -2395,6 +2443,9 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
 
     let mut queued_a_sender = Box::pin(send_boundary_wake(&a, &reference));
     let (first_task, first_task_lifetime) = super::cold_account_setup(async {
+        // The explicit role pulls can overlap new Directory or Optional
+        // passes in either direction. Recheck before publishing each Wake.
+        super::observe_account_fixture_condition(|| route_a.ready_for_setup()).await;
         // A real setup Wake may replace an active natural comparison. Let
         // that exact signed comparison and its pair finish while the hold is
         // unarmed, then open the original through receiver-owned demand only.
@@ -2425,7 +2476,8 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         loop {
             let a_ready = a_settled();
             let b_ready = queued_input_ready(&b, &reference, &padding_key, &b_readiness, None);
-            if a_ready && b_ready && reference.account_document_meta(&key) == a.account_document_meta(&key) {
+            if a_ready && b_ready && route_b.ready_for_setup()
+                && reference.account_document_meta(&key) == a.account_document_meta(&key) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -2447,8 +2499,12 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             let received = b_setup_wake_observed.lock().unwrap().receipt(b_setup_epoch, b_setup_revision);
             received.is_some_and(|(_, at)| queued_input_ready(&b, &reference, &padding_key, &b_readiness, Some(at)))
                 && a_settled()
+                && route_a.ready_for_setup() && route_b.ready_for_setup()
                 && reference.account_document_meta(&key) == a.account_document_meta(&key)
         }).await;
+        // Unwind the shared requester's hooks in reverse before any hold.
+        drop(route_b);
+        drop(route_a);
         record_b_trace(&causal_trace, clock, "B_setup_receiver_retired", format!("requested_revision={b_setup_revision} accepted={:?} task={:?}", b_setup_wake_observed.lock().unwrap().receipt(b_setup_epoch, b_setup_revision), b_readiness.lock().unwrap().task));
         // Do not start the protected B turn while cold setup still occupies
         // every socket to B. Admission itself remains with the real scheduler.

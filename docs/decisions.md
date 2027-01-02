@@ -726,9 +726,11 @@ nonce-matched response before releasing the source intent.
 Its [Wake hold](ai-coding-reliability.md#failure-injection-and-observable-outcomes)
 belongs at the shared receiver. A recent session rejection can route a
 certified sibling's next Wake directly over a fresh authenticated socket.
-The selected executor fixture lets both directions finish unrelated setup
-pages before the Wake and the natural read. Both spend the same peer socket
-budget, even when only one direction owns the Control comparison.
+The selected executor and queued-source fixtures let both directions finish
+unrelated setup pages before the Wake and the natural read. Both directions
+spend the same peer socket budget, even when only one owns the Control
+comparison. Recheck after signed role pulls because the startup acknowledgement
+remains valid while new pages occupy those sockets.
 The pair-retirement and paid-pair controls use the [normal Wake publisher](testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress)
 for replacement. A direct duplicate can finish while that publisher still
 owes the same revision. The late receive-key control waits for the worker

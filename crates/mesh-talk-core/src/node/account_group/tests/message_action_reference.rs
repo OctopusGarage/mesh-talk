@@ -1,4 +1,5 @@
 //! Explicit account actions work through Noise while optional public history is off.
+use super::selected_same_source_control_latency::{ColdControlScope, executor_setup_lanes_idle};
 use super::*;
 use crate::node::{AccountGroupTextInput, NodeError};
 
@@ -386,6 +387,12 @@ impl<'a> ColdReferencePair<'a> {
     pub(in crate::node) fn ready(&self) -> bool {
         self.acknowledgements() == [true, true]
     }
+
+    // The startup acknowledgements remain valid when later document pages
+    // occupy the same peer sockets. Only explicit setup traffic needs both.
+    pub(super) fn ready_for_setup(&self) -> bool {
+        self.ready() && executor_setup_lanes_idle(&self.requester.setup, &self.executor.setup)
+    }
 }
 
 struct ColdReferenceTrace<'a> {
@@ -394,12 +401,14 @@ struct ColdReferenceTrace<'a> {
     installed: Arc<crate::node::account_session::AccountClientTestHook>,
     events: Arc<Mutex<std::collections::VecDeque<String>>>,
     control: Arc<Mutex<std::collections::VecDeque<String>>>,
+    setup: Arc<Mutex<ColdControlScope>>,
     wake_acknowledged: Arc<std::sync::atomic::AtomicBool>,
 }
 impl<'a> ColdReferenceTrace<'a> {
     fn install(target: &'a Node, source: &Node) -> Self {
         let events = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let control = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+        let setup = Arc::new(Mutex::new(ColdControlScope::default()));
         let wake_acknowledged = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut owner = target.account_client_test_hook.lock().unwrap();
         let previous = owner.clone();
@@ -408,6 +417,7 @@ impl<'a> ColdReferenceTrace<'a> {
             let previous = previous.clone();
             let events = events.clone();
             let control = control.clone();
+            let setup = setup.clone();
             let wake_acknowledged = wake_acknowledged.clone();
             move |peer, event| {
                 // The sender emits this only after checking the echoed epoch
@@ -420,12 +430,16 @@ impl<'a> ColdReferenceTrace<'a> {
                 {
                     wake_acknowledged.store(true, std::sync::atomic::Ordering::Release);
                 }
-                if peer == exact && event.starts_with("page_") && event.contains("scope=Control") {
-                    let mut pages = control.lock().unwrap();
-                    if pages.len() == 16 {
-                        pages.pop_front();
+                if peer == exact && event.starts_with("page_") {
+                    if event.contains("scope=Control") {
+                        let mut pages = control.lock().unwrap();
+                        if pages.len() == 16 {
+                            pages.pop_front();
+                        }
+                        pages.push_back(event.chars().take(256).collect());
+                    } else {
+                        setup.lock().unwrap().observe(&event, false);
                     }
-                    pages.push_back(event.chars().take(256).collect());
                 }
                 if peer == exact
                     && (event.starts_with("negotiation_")
@@ -454,6 +468,7 @@ impl<'a> ColdReferenceTrace<'a> {
             installed,
             events,
             control,
+            setup,
             wake_acknowledged,
         }
     }

@@ -6390,7 +6390,13 @@ deadline. The requester's acknowledgement alone cannot prove the result path.
 For two sources sharing a requester, verify both routes and restore the
 requester's original observer in reverse installation order. The
 `queued_setup_requires_both_startup_routes_on_the_shared_requester` test
-checks peer isolation and observer cleanup.
+checks peer isolation and observer cleanup. Keep observing both directions
+through queued-source setup. Acknowledged startup can overlap later Directory
+and Optional work on the same peer sockets. Before explicit role pulls and
+setup Wakes, let active pages and immediate continuations finish inside the
+existing setup budget. Release observers before the protected hold. Exercise
+this distinction in
+`queued_setup_wake_waits_for_both_directions_after_startup_acknowledgements`.
 For idle publication tests, admit the real startup Wake before the sibling's
 cold History work can compete for its socket. Keep the acknowledgement and
 initial convergence inside one setup budget. Verify the subsequent publication
