@@ -784,6 +784,29 @@ Verify audible two-way audio, remote video, cleared privacy indicators,
 bounded recovery and return to idle. Check that no candidate, SDP, media
 or account secret appears in application logs or exports.
 
+### Manual chat translation
+
+Run the shared and mobile `translation::tests::` and desktop `translation::`
+cases. Run `TranslationSourceTest`, `TranslationTransferTest`,
+`NativeProfileTest.translationConfirmsTheVisibleRowAndFailsAfterClearOrAccountChange`
+and `ChatEditorDeviceTest` with the isolated editor fixture. Check independent
+service confirmation and draft replacement, expired, hidden and missing
+sources, a switch while posting, a changed draft, missing language packs,
+redirects, malformed and oversized replies. Use synthetic text only.
+Confirm that the selected service receives no identifiers or extra lines.
+
+For an explicit network check, run only
+`NativeProfileTest.googleTranslatesOnlyTheSyntheticSampleWhenRequested`
+with `-e googleSample synthetic`. It sends only “Hello world” to Google.
+Keep the flag absent during ordinary device runs.
+
+On a phone with installed text pairs, translate in airplane mode. Verify
+the chosen language, stale result dismissal, no network fallback and
+return to idle. Check a regular group, a direct chat, a narrow display and
+large text. Separately check a single authorized online request including
+cancellation, failure and retry. A test provider can verify the interface
+without validating a live third-party service or model availability.
+
 ### Group voice meetings
 
 Run `desktop_voice_envelopes_have_one_audio_track_and_a_bounded_unique_roster`,

@@ -342,6 +342,17 @@
     <string name="discovery_read_error">无法读取设置，自动发现已关闭。</string>
     <string name="discovery_reset">恢复手动发现</string>
     <string name="discovery_save_error">无法保存附近发现设置。请在下次登录前检查。</string>
+    <string name="translate">翻译</string>
+    <string name="translate_draft">翻译草稿</string>
+    <string name="translate_device">本机翻译</string>
+    <string name="translate_google">Google</string>
+    <string name="translate_disclosure">本次请求会将上方的完整原文发送给 Google，内容可能包含私人信息。</string>
+    <string name="translate_unavailable">这台设备没有可用的本机翻译语言包。</string>
+    <string name="translate_from">原文语言 %1$s</string>
+    <string name="translate_to">译为 %1$s</string>
+    <string name="translate_error">无法翻译，请检查原文、服务和网络。</string>
+    <string name="translate_confirm">用 Google 翻译</string>
+    <string name="translate_replace">替换草稿</string>
     <string name="copy_messages">复制文本</string>
     <string name="copy_selected">复制 (%1$d)</string>
     <string name="copy_detail">其他应用可能读取系统剪贴板。消息将按聊天顺序复制。</string>

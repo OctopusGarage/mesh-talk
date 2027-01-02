@@ -2,29 +2,7 @@
 use super::online::{bounded, target};
 use std::{sync::OnceLock, time::Duration};
 
-const ENDPOINT: &str = "https://translate.google.com/translate_a/single";
-
-#[derive(serde::Deserialize)]
-struct Translation {
-    sentences: Vec<Sentence>,
-}
-#[derive(serde::Deserialize)]
-struct Sentence {
-    trans: String,
-}
-
-fn parse(bytes: &[u8], original: &str) -> Option<(i32, String)> {
-    let reply: Translation = serde_json::from_slice(bytes).ok()?;
-    let text: String = reply.sentences.into_iter().map(|s| s.trans).collect();
-    if text.trim().is_empty() || text.contains('\0') || text.len() > 64000 {
-        return None;
-    }
-    Some(if original.trim() == text.trim() {
-        (1, String::new())
-    } else {
-        (0, text)
-    })
-}
+use mesh_talk_app::translation::{GOOGLE_ENDPOINT, google_fields, google_result as parse};
 
 async fn request(text: &str, code: &str) -> Option<(i32, String)> {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -39,16 +17,8 @@ async fn request(text: &str, code: &str) -> Option<(i32, String)> {
     }
     let response = CLIENT
         .get()?
-        .post(ENDPOINT)
-        .form(&[
-            ("q", text),
-            ("sl", "auto"),
-            ("tl", code),
-            ("dt", "t"),
-            ("dj", "1"),
-            ("ie", "UTF-8"),
-            ("client", "gtx"),
-        ])
+        .post(GOOGLE_ENDPOINT)
+        .form(&google_fields(text, code))
         .send()
         .await
         .ok()?;

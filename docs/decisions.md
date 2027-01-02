@@ -5276,6 +5276,10 @@ can restore the opener without overriding a newer control.
 ## Require explicit selection for online chat translation
 
 Use Apple on supported Macs and leave translation off elsewhere by default.
+[Android manual translation](architecture/android-client-design.md#translate-a-message-or-draft)
+offers installed system language pairs first. The desktop and phone share
+language mapping, Google request fields and response validation. Android
+requires separate actions to disclose text and to replace a draft.
 Never silently fall back to another service. Switching services clears automatic
 translation and draft previews. Check the effective device policy before
 dispatching online text, including the peer, target and purpose. Keep online

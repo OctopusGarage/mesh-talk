@@ -342,6 +342,17 @@
     <string name="discovery_read_error">Couldn’t read the saved setting. Automatic discovery is off.</string>
     <string name="discovery_reset">Reset to manual discovery</string>
     <string name="discovery_save_error">Couldn’t save the Nearby setting. Check it before signing in again.</string>
+    <string name="translate">Translate</string>
+    <string name="translate_draft">Translate draft</string>
+    <string name="translate_device">On device</string>
+    <string name="translate_google">Google</string>
+    <string name="translate_disclosure">Google receives the full text shown above for this request. It may contain private information.</string>
+    <string name="translate_unavailable">No installed language pairs are available on this device.</string>
+    <string name="translate_from">From %1$s</string>
+    <string name="translate_to">To %1$s</string>
+    <string name="translate_error">Translation unavailable. Check the text, service and connection.</string>
+    <string name="translate_confirm">Translate with Google</string>
+    <string name="translate_replace">Replace draft</string>
     <string name="copy_messages">Copy text</string>
     <string name="copy_selected">Copy (%1$d)</string>
     <string name="copy_detail">Other apps may read the system clipboard. Messages will be copied in chat order.</string>

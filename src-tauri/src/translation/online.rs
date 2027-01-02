@@ -1,15 +1,6 @@
 use super::{Direction, Policy, Provider};
-const TARGETS: &str = "af am ar az be bg bn bs ca ceb co cs cy da de el en eo es et eu fa fi fil fr fy ga gd gl gu ha haw he hi hmn hr ht hu hy id ig is it ja jv ka kk km kn ko ku ky la lb lo lt lv mg mi mk ml mn mr ms mt my ne nl no ny pa pl ps pt ro ru sd si sk sl sm sn so sq sr st su sv sw ta te tg th tk tr uk ur uz vi xh yi yo zh-CN zh-TW zu";
-
-pub(super) fn target(code: &str) -> Option<&str> {
-    let code = match code {
-        "zh" | "zh-Hans" => "zh-CN",
-        "zh-Hant" => "zh-TW",
-        "pt-BR" | "pt-PT" => "pt",
-        other => other,
-    };
-    TARGETS.split_ascii_whitespace().find(|&item| item == code)
-}
+pub(super) use mesh_talk_app::translation::target;
+use mesh_talk_app::translation::{MAX_RESPONSE_BYTES, TARGETS};
 
 pub(super) fn inventory() -> String {
     let languages: std::collections::BTreeMap<_, _> = TARGETS
@@ -94,13 +85,15 @@ pub(super) async fn bounded(response: reqwest::Response) -> Option<Vec<u8>> {
 }
 
 pub(super) async fn bounded_body(mut response: reqwest::Response) -> Option<Vec<u8>> {
-    const LIMIT: usize = 256 * 1024;
-    if response.content_length().is_some_and(|n| n > LIMIT as u64) {
+    if response
+        .content_length()
+        .is_some_and(|n| n > MAX_RESPONSE_BYTES as u64)
+    {
         return None;
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.ok()? {
-        if chunk.len() > LIMIT - bytes.len() {
+        if chunk.len() > MAX_RESPONSE_BYTES - bytes.len() {
             return None;
         }
         bytes.extend_from_slice(&chunk);

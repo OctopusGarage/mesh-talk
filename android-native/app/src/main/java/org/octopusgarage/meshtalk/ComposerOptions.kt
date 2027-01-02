@@ -20,6 +20,7 @@ internal fun ComposerOptions(
     timer: TextTimerState?,
     enabled: Boolean,
     edit: (Composer) -> Unit,
+    translate: (() -> TranslationSource?)? = null,
 ) {
     var choosing by remember { mutableStateOf(false) }
     val protection = composer.protection
@@ -28,6 +29,15 @@ internal fun ComposerOptions(
             if (composer.requestId == null || !timer.ready) TextTimerControl(timer, enabled)
             else Text(stringResource(if (composer.expiresAtMs != null) R.string.timer_frozen else R.string.timer_kept),
                 color = LocalMeshColors.current.muted_foreground, style = MaterialTheme.typography.bodySmall)
+        }
+        if (translate != null && composer.translatable() &&
+            (timer == null || timer.ready && timer.choice == TextLifetime.Keep)) {
+            var request by remember(composer) { mutableStateOf<TranslationSource?>(null) }
+            TextButton(onClick = { request = translate() }, enabled = enabled,
+                modifier = if (timer != null) Modifier.weight(1f) else Modifier) {
+                Text(stringResource(R.string.translate))
+            }
+            request?.let { TranslationDialog(it, { request = null }) }
         }
         TextButton(onClick = { choosing = true }, enabled = enabled,
             modifier = if (timer != null) Modifier.weight(1f) else Modifier) {

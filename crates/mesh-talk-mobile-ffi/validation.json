@@ -41,6 +41,10 @@
             "reference": "docs/architecture/android-client-design.md#choose-a-call-audio-output"
           },
           {
+            "name": "Re-read the exact visible message or untimed draft. Authorize each online translation separately and leave the original unchanged until review.",
+            "reference": "docs/architecture/android-client-design.md#translate-a-message-or-draft"
+          },
+          {
             "name": "Keep directory call invitations and TURN consent independent. Only the current call may consume a setup reply from its selected offices.",
             "reference": "docs/architecture/android-client-design.md#set-up-calls-through-a-post-office"
           },

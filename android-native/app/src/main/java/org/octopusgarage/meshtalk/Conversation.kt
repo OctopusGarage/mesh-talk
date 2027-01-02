@@ -204,7 +204,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
                     openRecord = { record = row.id },
                     openFile = { phone.files.open(peer.accountId, title, row) },
                     loadSticker = { phone.files.stickerPreview(peer.accountId, row.id) },
-                    followUps = phone.followUps, source = peer.accountId,
+                    followUps = phone.followUps, source = peer.accountId, translate = phone.translations,
                     copy = { copying = row.id },
                     react = { emoji, remove -> phone.react(peer.accountId, row.id, emoji, remove) },
                     recall = { recalling = row.id }, favorite = {
@@ -238,6 +238,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
         ChatEditor(ui.composer, messages, ui.editable, !active && !notes, page.busy, sending, canSend,
             phone::jumpTo, phone::edit, phone::send,
             attach = { phone.files.open(peer.accountId, title, imageProtection = ui.composer.protection) },
+            translate = { phone.translations.draft(peer.accountId, ui.composer, phone::edit) },
             timer = if (notes) null else TimerTarget(peer.accountId, phone.timers))
     }
     if (detail) ContactDetails(peer, phone, notes, ui.network == NetworkState.Active,
@@ -265,6 +266,7 @@ internal fun ChatEditor(
     paging: Boolean, sending: Boolean, canSend: Boolean, jump: (String) -> Unit,
     edit: (Composer) -> Unit, send: (ULong?) -> Unit, attach: (() -> Unit)?,
     members: (suspend () -> List<GroupMember>?)? = null, timer: TimerTarget? = null,
+    translate: (() -> TranslationSource?)? = null,
 ) {
     val colors = LocalMeshColors.current
     val lifetime = rememberTextTimer(timer)
@@ -276,7 +278,7 @@ internal fun ChatEditor(
             if (expired) {
                 Text(stringResource(R.string.timer_edit), color = colors.destructive,
                     style = MaterialTheme.typography.bodySmall)
-            } else ComposerOptions(composer, lifetime, editable && !sending, edit)
+            } else ComposerOptions(composer, lifetime, editable && !sending, edit, translate)
             if (offline) Text(stringResource(R.string.offline_send),
                 style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground,
                 modifier = Modifier.padding(bottom = 8.dp))
@@ -374,7 +376,7 @@ internal fun MessageBubble(
     jumpTo: (String) -> Unit, saving: Boolean, reactions: ReactionBatch = ReactionBatch(), react: ((String, Boolean) -> Unit)? = null,
     reveal: () -> Unit, openRecord: () -> Unit,
     openFile: () -> Unit, loadSticker: suspend () -> android.graphics.Bitmap?,
-    followUps: FollowUpController?, source: String,
+    followUps: FollowUpController?, source: String, translate: ChatTranslations? = null,
     copy: (() -> Unit)? = null,
     recall: (() -> Unit)? = null, favorite: (() -> Unit)? = null, pick: (() -> Unit)? = null,
     forward: (() -> Unit)? = null, erase: (() -> Unit)? = null, group: Boolean = false, reply: (() -> Unit)?,
@@ -384,6 +386,8 @@ internal fun MessageBubble(
     val time = remember(message.sentAtMs) { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(message.sentAtMs.toLong())) }
     val mine = message.mine
     var showActions by remember { mutableStateOf(false) }
+    var translating by remember(source, message.id, message.text) { mutableStateOf<TranslationSource?>(null) }
+    translating?.let { input -> TranslationDialog(input, { translating = null }) }
     val canFlag = followUps != null && message.protection == null && !message.recalled &&
         (!message.unavailable || message.attachment != null || message.forwardedCount > 0u)
     val counts = if (reactions.complete) reactions.byMessage[message.id].orEmpty() else emptyList()
@@ -495,6 +499,10 @@ internal fun MessageBubble(
                     showActions = false
                 }
             }
+            if (translate != null && message.translatable()) DropdownMenuItem(
+                text = { Text(stringResource(R.string.translate)) }, enabled = !saving,
+                onClick = { showActions = false; translating = translate.message(source, message) },
+            )
             if (copy != null && message.copyable()) DropdownMenuItem(
                 text = { Text(stringResource(R.string.copy_messages)) }, enabled = !saving,
                 onClick = { showActions = false; copy() },

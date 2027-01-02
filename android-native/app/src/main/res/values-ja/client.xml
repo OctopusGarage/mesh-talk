@@ -342,6 +342,17 @@
     <string name="discovery_read_error">設定を読み取れないため、自動検出はオフです。</string>
     <string name="discovery_reset">手動検出に戻す</string>
     <string name="discovery_save_error">周辺の端末の検出設定を保存できませんでした。次のログイン前に確認してください。</string>
+    <string name="translate">翻訳</string>
+    <string name="translate_draft">下書きを翻訳</string>
+    <string name="translate_device">端末上</string>
+    <string name="translate_google">Google</string>
+    <string name="translate_disclosure">この操作で上記の原文全体が Google に送信されます。個人情報が含まれている可能性があります。</string>
+    <string name="translate_unavailable">端末に使用できる翻訳言語ペアがありません。</string>
+    <string name="translate_from">翻訳元 %1$s</string>
+    <string name="translate_to">翻訳先 %1$s</string>
+    <string name="translate_error">翻訳できません。原文、サービス、接続を確認してください。</string>
+    <string name="translate_confirm">Google で翻訳</string>
+    <string name="translate_replace">下書きを置換</string>
     <string name="copy_messages">テキストをコピー</string>
     <string name="copy_selected">コピー (%1$d)</string>
     <string name="copy_detail">他のアプリがクリップボードを読み取る可能性があります。メッセージはチャット順にコピーされます。</string>

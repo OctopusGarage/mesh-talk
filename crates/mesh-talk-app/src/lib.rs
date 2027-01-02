@@ -7,6 +7,7 @@ mod mentions;
 mod profile;
 pub mod recovery;
 mod security;
+pub mod translation;
 pub mod trust;
 pub use call_history::recent_direct_calls;
 pub use contact::ContactPreference;

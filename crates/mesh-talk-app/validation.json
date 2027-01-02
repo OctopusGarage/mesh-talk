@@ -6,13 +6,17 @@
       "paths": ["crates/mesh-talk-app/"],
       "rust": [
         { "package": "mesh-talk-app", "filters": ["tests::"] },
-        { "package": "mesh-talk", "filters": ["call_ice_config_scopes_", "device_enrollment::tests::", "shared_account_login::tests::", "settings::appearance::tests::", "avatars::tests::", "account_security::tests::", "favorites::batch_tests::", "trust::tests::", "recovery::tests::offline_restore_publishes_verified_auth_and_new_device_together"] },
-        { "package": "mesh-talk-mobile-ffi", "filters": ["tests::linking::", "tests::appearance::", "tests::edit_profile::", "tests::security::", "tests::contacts::", "tests::offices::", "tests::recovery::"] }
+        { "package": "mesh-talk", "filters": ["translation::", "call_ice_config_scopes_", "device_enrollment::tests::", "shared_account_login::tests::", "settings::appearance::tests::", "avatars::tests::", "account_security::tests::", "favorites::batch_tests::", "trust::tests::", "recovery::tests::offline_restore_publishes_verified_auth_and_new_device_together"] },
+        { "package": "mesh-talk-mobile-ffi", "filters": ["translation::tests::", "tests::linking::", "tests::appearance::", "tests::edit_profile::", "tests::security::", "tests::contacts::", "tests::offices::", "tests::recovery::"] }
       ],
       "capability": {
         "summary": "Share native account enrollment and portable profile formats while keeping storage and device identities separate.",
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
+          {
+            "name": "Use the same target codes, request fields and bounded response parser for manual Google translation on Android and desktop.",
+            "reference": "docs/architecture/android-client-design.md#translate-a-message-or-draft"
+          },
           {
             "name": "Validate site-managed ICE servers within a shared byte and URL budget. Preserve a usable second issuer when the first one fails.",
             "reference": "docs/architecture/android-client-design.md#set-up-calls-through-a-post-office"

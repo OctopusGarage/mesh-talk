@@ -1076,6 +1076,13 @@ The translation host covers both paths in
 `translation::relay::tests::optional_model_is_resolved_only_during_setup`,
 with the blank-field flow in `frontend/e2e/minimum-window.spec.ts`.
 
+Include implicit platform headers and redirects when reviewing an outbound
+request. A shared form encoder cannot control the device information that a
+host adds or the next destination. Assert an app-only user agent and refusal
+of redirects in `TranslationTransferTest`. Use the [explicit synthetic
+probe](requirements/android-client-readiness.md#manual-chat-translation)
+to check the Android HTTP stack without real conversation text.
+
 **Failure pattern:** each route or phase has a timeout, but queueing, admission,
 serial alternatives or retries make the complete user operation effectively
 unbounded. A generic timeout error also triggers the wrong retry/recovery path.

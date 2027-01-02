@@ -342,6 +342,17 @@
     <string name="discovery_read_error">讀唔到設定，已關閉自動搜尋。</string>
     <string name="discovery_reset">恢復手動搜尋</string>
     <string name="discovery_save_error">儲存唔到附近搜尋設定。請喺下次登入前檢查。</string>
+    <string name="translate">翻譯</string>
+    <string name="translate_draft">翻譯草稿</string>
+    <string name="translate_device">本機翻譯</string>
+    <string name="translate_google">Google</string>
+    <string name="translate_disclosure">今次請求會將上面嘅完整原文傳送畀 Google，內容可能有私人資料。</string>
+    <string name="translate_unavailable">呢部裝置冇可用嘅本機翻譯語言包。</string>
+    <string name="translate_from">原文語言 %1$s</string>
+    <string name="translate_to">譯做 %1$s</string>
+    <string name="translate_error">翻譯唔到，請檢查原文、服務同網絡。</string>
+    <string name="translate_confirm">用 Google 翻譯</string>
+    <string name="translate_replace">取代草稿</string>
     <string name="copy_messages">複製文字</string>
     <string name="copy_selected">複製 (%1$d)</string>
     <string name="copy_detail">其他應用程式可能讀到系統剪貼簿。訊息會按聊天次序複製。</string>

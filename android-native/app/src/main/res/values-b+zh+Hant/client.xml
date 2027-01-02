@@ -342,6 +342,17 @@
     <string name="discovery_read_error">無法讀取設定，自動探索已關閉。</string>
     <string name="discovery_reset">恢復手動探索</string>
     <string name="discovery_save_error">無法儲存附近探索設定。請在下次登入前檢查。</string>
+    <string name="translate">翻譯</string>
+    <string name="translate_draft">翻譯草稿</string>
+    <string name="translate_device">本機翻譯</string>
+    <string name="translate_google">Google</string>
+    <string name="translate_disclosure">本次請求會將上方的完整原文傳送給 Google，內容可能包含私人資訊。</string>
+    <string name="translate_unavailable">這台裝置沒有可用的本機翻譯語言套件。</string>
+    <string name="translate_from">原文語言 %1$s</string>
+    <string name="translate_to">翻譯為 %1$s</string>
+    <string name="translate_error">無法翻譯，請檢查原文、服務和網路。</string>
+    <string name="translate_confirm">用 Google 翻譯</string>
+    <string name="translate_replace">取代草稿</string>
     <string name="copy_messages">複製文字</string>
     <string name="copy_selected">複製 (%1$d)</string>
     <string name="copy_detail">其他應用程式可能讀取系統剪貼簿。訊息將依聊天順序複製。</string>

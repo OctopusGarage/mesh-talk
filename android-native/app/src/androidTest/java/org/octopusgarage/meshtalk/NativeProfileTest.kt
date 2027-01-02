@@ -17,6 +17,65 @@ import uniffi.mesh_talk_mobile.TemporaryRule
 import uniffi.mesh_talk_mobile.localProfiles
 
 class NativeProfileTest {
+    @Test fun googleTranslatesOnlyTheSyntheticSampleWhenRequested() {
+        org.junit.Assume.assumeTrue(
+            InstrumentationRegistry.getArguments().getString("googleSample") == "synthetic",
+        )
+        val service = PhoneTranslationService(InstrumentationRegistry.getInstrumentation().targetContext)
+        val sample = "Hello world"
+        val source = TranslationSource(sample, { true }, { sample })
+        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.Main) {
+            val pair = service.languages(TranslationMethod.Google).single { it.target == "zh-CN" }
+            val text = service.translate(source, TranslationMethod.Google, pair)
+            assertTrue(text?.contains("世界") == true)
+        }
+    }
+
+    @Test fun translationConfirmsTheVisibleRowAndFailsAfterClearOrAccountChange() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = Files.createTempDirectory(context.noBackupFilesDir.toPath(), "translate-").toFile()
+        try {
+            MobileSession.open(root.absolutePath, UUID.randomUUID().toString(), "Private").use { phone ->
+                val own = phone.identity().accountId
+                phone.send(own, "Hello & goodbye", null, "7f".repeat(32))
+                val page = phone.messageWindow(own, null)
+                val row = page.messages.single()
+                val timeline = Timeline(window = page)
+                val access = MessageAccess(kotlinx.coroutines.Dispatchers.IO, { phone }, {})
+                var generation = 1L
+                val draft = Composer("Original", row.id)
+                val translation = ChatTranslations(access, { timeline }, { draft }, { generation })
+                val source = checkNotNull(translation.message(own, row))
+                val editing = checkNotNull(translation.draft(own, draft) { fail("automatic edit") })
+                assertFalse(row.copy(recalled = true).translatable())
+                assertFalse(row.copy(protection = Protection.CLICK).translatable())
+                assertFalse(row.copy(expiresInMs = 1000uL).translatable())
+                assertFalse(draft.protect(Protection.CLICK).translatable())
+                assertFalse(draft.submit().translatable())
+                val request = uniffi.mesh_talk_mobile.googleTranslationPost(source.text, "zh-Hant")
+                assertTrue(request.body.decodeToString().contains("q=Hello+%26+goodbye"))
+                assertTrue(request.body.decodeToString().contains("tl=zh-TW"))
+                val reply = """{"sentences":[{"trans":"Hola "},{"trans":"y adiós"}]}"""
+                assertEquals("Hola y adiós", uniffi.mesh_talk_mobile.googleTranslationText(reply.toByteArray(), row.text))
+                kotlinx.coroutines.runBlocking {
+                    assertTrue(source.confirm())
+                    assertTrue(editing.confirm())
+                    phone.clearLocalHistory(own, page.historyRevision, row.id)
+                    // Keep the stale visible timeline to exercise the Rust re-read.
+                    assertFalse(source.confirm())
+                    generation++
+                    assertFalse(editing.confirm())
+                    val device = PhoneTranslationService(context)
+                    val pairs = device.languages(TranslationMethod.Device)
+                    assertTrue(pairs.all { it.source.isNotBlank() && it.target.isNotBlank() })
+                }
+                phone.lock()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun protectedDraftReopensAndSendsOnceWithoutAnOrdinaryPreview() {
         val base = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
         val root = Files.createTempDirectory(base.toPath(), "protected-").toFile()
@@ -43,6 +102,7 @@ class NativeProfileTest {
                 val row = phone.history(own, 4u).single()
                 assertEquals("", row.text)
                 assertEquals(mode, row.protection)
+                assertFalse(row.translatable())
                 assertThrows(MobileException.Profile::class.java) { phone.revealMessage(own, id, null) }
                 assertEquals("On my phone", phone.revealMessage(own, id, password).body.decodeToString())
                 val png = android.util.Base64.decode(

@@ -342,6 +342,17 @@
     <string name="discovery_read_error">설정을 읽을 수 없어 자동 검색을 껐습니다.</string>
     <string name="discovery_reset">수동 검색으로 초기화</string>
     <string name="discovery_save_error">주변 기기 검색 설정을 저장할 수 없습니다. 다음 로그인 전에 확인하세요.</string>
+    <string name="translate">번역</string>
+    <string name="translate_draft">초안 번역</string>
+    <string name="translate_device">기기에서</string>
+    <string name="translate_google">Google</string>
+    <string name="translate_disclosure">이번 요청을 위해 위의 원문 전체가 Google에 전송됩니다. 개인 정보가 포함될 수 있습니다.</string>
+    <string name="translate_unavailable">기기에 설치된 번역 언어 쌍이 없습니다.</string>
+    <string name="translate_from">원문 %1$s</string>
+    <string name="translate_to">번역 %1$s</string>
+    <string name="translate_error">번역할 수 없습니다. 원문, 서비스 및 연결을 확인하세요.</string>
+    <string name="translate_confirm">Google로 번역</string>
+    <string name="translate_replace">초안 바꾸기</string>
     <string name="copy_messages">텍스트 복사</string>
     <string name="copy_selected">복사 (%1$d)</string>
     <string name="copy_detail">다른 앱이 클립보드를 읽을 수 있습니다. 메시지는 대화 순서대로 복사됩니다.</string>

@@ -60,7 +60,7 @@ internal fun GroupChat(
     ui: GroupView, groups: GroupController, forwarding: ForwardController,
     files: AttachmentController, clipboard: MessageClipboard, timers: TextTimers,
     reveals: ProtectedMessages, history: LocalHistory, followUps: FollowUpController,
-    meetings: GroupMeetings, online: Boolean, chooseGroupPhoto: () -> Unit,
+    meetings: GroupMeetings, translations: ChatTranslations, online: Boolean, chooseGroupPhoto: () -> Unit,
 ) {
     val colors = LocalMeshColors.current
     val info = ui.info
@@ -287,6 +287,7 @@ internal fun GroupChat(
                         openFile = { files.open(info.id, info.name, row) },
                         loadSticker = { files.stickerPreview(info.id, row.id) },
                         followUps = followUps.takeIf { info.temporary == null }, source = info.id,
+                        translate = translations.takeIf { info.role.active && info.temporary == null },
                         react = if (info.role.active) ({ emoji, remove -> groups.react(row.id, emoji, remove) }) else null,
                         recall = if (info.role.active) ({ recalling = row.id }) else null,
                         pick = if (info.role.active && info.temporary == null) ({ picking = row.id }) else null,
@@ -320,6 +321,8 @@ internal fun GroupChat(
                     attach = if (info.temporary == null && info.route != GroupRoute.UPGRADE)
                         ({ files.open(info.id, info.name, imageProtection = editor.protection) }) else null,
                     members = if (info.route == GroupRoute.UPGRADE) null else ({ groups.members(info.id) }),
+                    translate = if (info.temporary == null && info.route != GroupRoute.UPGRADE)
+                        ({ translations.draft(info.id, editor, groups::edit) }) else null,
                     timer = if (info.temporary == null && info.route != GroupRoute.UPGRADE)
                         TimerTarget(info.id, timers) else null)
             }

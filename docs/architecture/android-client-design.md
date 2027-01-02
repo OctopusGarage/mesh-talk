@@ -928,6 +928,44 @@ regular files directly inside the profile directory. Omit the estimate
 on error or above 4,096 entries. Exclude subdirectories and symlinks.
 Deleting messages need not shrink database files immediately.
 
+### Translate a message or draft
+
+Open **Translate** from the actions on a visible text message or next
+to the draft controls. The phone starts with on-device translation.
+On Android 12 or later, list installed text pairs only when the dialog
+opens. Choose the source and target. If no pair is ready, explain this
+without downloading a model. The OS translator belongs to this request.
+Release it on cancellation and completion.
+
+Google is an explicit choice for a single request. Show the original
+and a disclosure, then require **Translate with Google**. Choosing a
+provider or language by itself sends no text. Google receives the full
+selected text even if the preview scrolls. Only the text and language
+options leave the phone. Do not include chat or account identifiers,
+reply context or earlier messages. Use the [shared language and response
+contract](../../crates/mesh-talk-app/src/translation.rs) and the fixed
+desktop HTTPS POST. Identify the app as `MeshTalk` without disclosing the
+device model or Android build. Keep platform TLS in the Android host. Disable redirects
+and caching. Allow one operation at a time, a 5-second connect timeout,
+a 15-second request deadline and at most 256 KiB in a response. A failed
+request leaves the original intact. Never fall back to another provider.
+
+[Check the current source](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/ChatTranslations.kt)
+before a request and again before using the result. Re-read the selected
+message via the existing session dispatcher. Confirm account generation,
+chat, window anchor, ID and text, or the exact unsent draft and its timer.
+Reject a temporary chat, an unavailable, recalled, protected or timed
+message, an attachment, a forwarded record and a pending send. Limit
+inputs to 4,000 Unicode characters and 16,000 UTF-8 bytes. Recheck before
+writing the request body when network setup takes time.
+
+Use **Copy text** for an explicit sensitive clipboard handoff. **Replace
+draft** edits only the same draft, preserving its reply. The composer
+continues to own saving and sending. Discard the dialog and its result
+on dismissal, navigation or loss of foreground access. No persisted
+translation, automatic upload, idle worker, history scan or provider
+credential is needed for this path.
+
 ### React to a message and recall a sent text
 
 Use the [same account controls](communication-channels.md) as desktop.

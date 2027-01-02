@@ -342,6 +342,17 @@
     <string name="discovery_read_error">Não foi possível ler a configuração. A descoberta automática está desativada.</string>
     <string name="discovery_reset">Voltar à descoberta manual</string>
     <string name="discovery_save_error">Não foi possível salvar a configuração de descoberta. Confira antes de entrar novamente.</string>
+    <string name="translate">Traduzir</string>
+    <string name="translate_draft">Traduzir rascunho</string>
+    <string name="translate_device">No dispositivo</string>
+    <string name="translate_google">Google</string>
+    <string name="translate_disclosure">O texto completo acima será enviado ao Google nesta solicitação. Ele pode conter informações privadas.</string>
+    <string name="translate_unavailable">Não há pares de idiomas disponíveis neste dispositivo.</string>
+    <string name="translate_from">De %1$s</string>
+    <string name="translate_to">Para %1$s</string>
+    <string name="translate_error">Não foi possível traduzir. Verifique o texto, o serviço e a conexão.</string>
+    <string name="translate_confirm">Traduzir com o Google</string>
+    <string name="translate_replace">Substituir rascunho</string>
     <string name="copy_messages">Copiar texto</string>
     <string name="copy_selected">Copiar (%1$d)</string>
     <string name="copy_detail">Outros apps podem ler a área de transferência. As mensagens serão copiadas na ordem da conversa.</string>

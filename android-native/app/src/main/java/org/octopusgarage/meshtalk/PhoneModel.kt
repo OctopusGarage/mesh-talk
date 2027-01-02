@@ -160,9 +160,9 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             ui = ui.copy(timeline = Timeline(), openingMatch = null)
         }
     }
-    val clipboard = MessageClipboard(app, messageAccess) { source ->
+    private fun selectedPage(source: String): Timeline? {
         val group = groups.view
-        when {
+        return when {
             !readable() || switching.busy -> null
             group != null -> group.timeline.takeIf {
                 group.id == source && group.info?.role?.active == true && group.info.temporary == null
@@ -171,6 +171,16 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             else -> null
         }
     }
+    val clipboard = MessageClipboard(app, messageAccess, ::selectedPage)
+    val translations = ChatTranslations(messageAccess, ::selectedPage, editor = { source ->
+        val group = groups.view
+        when {
+            selectedPage(source) == null -> null
+            group != null -> group.editor.takeUnless { group.saving || group.loading }
+            ui.editable && !ui.sending -> ui.composer
+            else -> null
+        }
+    }, generation = { ui.lockGeneration })
     val linking = LinkingController(app, viewModelScope, io, { session }, { refreshes.trySend(it) }) { alias ->
         val ticket = ++generation
         ui = PhoneState(lockGeneration = ticket)

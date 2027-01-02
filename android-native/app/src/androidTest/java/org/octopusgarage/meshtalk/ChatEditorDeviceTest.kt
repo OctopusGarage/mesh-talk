@@ -211,6 +211,64 @@ class ChatEditorDeviceTest {
         }
     }
 
+    @Test fun translatingOnlySendsAfterConfirmationAndNeverReplacesADraftByItself() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("editorFixture") == "isolated")
+        assumeTrue(Build.VERSION.SDK_INT >= 33)
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val activity = runner.startActivitySync(
+            Intent(runner.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val count = AtomicInteger()
+        val submitted = AtomicReference("Hello")
+        val original = TranslationSource("Hello", { true }, { submitted.get() }, submitted::set)
+        val service = object : TranslationService {
+            override suspend fun languages(method: TranslationMethod) =
+                if (method == TranslationMethod.Google) listOf(LanguagePair("auto", "es")) else emptyList()
+
+            override suspend fun translate(
+                input: TranslationSource, method: TranslationMethod, pair: LanguagePair,
+            ): String {
+                assertSame(original, input)
+                assertEquals(TranslationMethod.Google, method)
+                assertEquals("es", pair.target)
+                count.incrementAndGet()
+                return "Hola"
+            }
+        }
+        try {
+            runner.runOnMainSync {
+                activity.setContent {
+                    MaterialTheme {
+                        var opened by remember { mutableStateOf(true) }
+                        if (opened) TranslationDialog(original, { opened = false }, service)
+                        else Text("Reviewed", Modifier.safeDrawingPadding())
+                    }
+                }
+            }
+            val ui = runner.uiAutomation
+            fun find(label: Int) = node(ui) { it.text?.toString() == activity.getString(label) }
+            fun click(label: Int) {
+                val button = generateSequence(find(label)) { it.parent }.first { it.isClickable && it.isEnabled }
+                assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            }
+            find(R.string.translate_unavailable)
+            assertEquals(0, count.get())
+            click(R.string.translate_google)
+            find(R.string.translate_disclosure)
+            assertEquals(0, count.get())
+            click(R.string.translate_confirm)
+            node(ui) { it.text?.toString() == "Hola" }
+            assertEquals(1, count.get())
+            assertEquals("Hello", submitted.get())
+            click(R.string.translate_replace)
+            node(ui) { it.text?.toString() == "Reviewed" }
+            assertEquals("Hola", submitted.get())
+            assertEquals(1, count.get())
+        } finally {
+            runner.runOnMainSync { activity.finish() }
+        }
+    }
+
     private fun type(ui: UiAutomation, value: String) {
         val input = node(ui) { it.isEditable }
         val args = Bundle().apply {

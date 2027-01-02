@@ -236,7 +236,8 @@ internal fun Home(
     if (groups?.id != null) {
         key(ui.lockGeneration, groups.id) {
             GroupChat(groups, phone.groups, phone.forwarding, phone.files, phone.clipboard, phone.timers,
-                phone.reveals, phone.localHistory, phone.followUps, phone.calls.meetings, ui.network == NetworkState.Active, chooseGroupPhoto)
+                phone.reveals, phone.localHistory, phone.followUps, phone.calls.meetings, phone.translations,
+                ui.network == NetworkState.Active, chooseGroupPhoto)
         }
         return
     }

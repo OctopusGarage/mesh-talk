@@ -23,6 +23,10 @@ mod rebinding;
 mod recovery;
 pub use recovery::{ArchiveSummary, MobileArchive, new_archive_key};
 mod routed;
+mod translation;
+pub use translation::{
+    TranslationPost, google_translation_post, google_translation_text, translation_targets,
+};
 mod trust;
 pub use rebinding::MobileAccountSwitch;
 pub use trust::ContactVerification;
