@@ -76,6 +76,7 @@ internal class GroupController(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
     private val session: () -> MobileSession?,
+    private val canRead: () -> Boolean,
     private val wake: (MobileSession) -> Unit,
 ) {
     var view by mutableStateOf<GroupView?>(null)
@@ -224,6 +225,7 @@ internal class GroupController(
     }
 
     suspend fun markVisible(group: String, ids: List<String>) {
+        if (!canRead()) return
         val here = view ?: return
         if (here.id != group || here.loading || here.saving || here.info?.role?.readable != true) return
         val observed = here.timeline.messages.filter { it.unread && !it.mine && !it.unavailable && it.id in ids }.map { it.id }

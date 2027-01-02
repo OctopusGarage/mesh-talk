@@ -585,13 +585,27 @@ fn alerts_start_at_consent_and_do_not_replay_unread_or_local_messages() {
     assert!(backlog.more);
     assert!(backlog.new_alerts.is_empty());
     assert_eq!(backlog.selected.unwrap().unread, 1);
-    let live = page();
+    let live = phone.notification_inbox().unwrap();
+    assert!(phone.notification_target(own.clone()).is_err());
+    assert_eq!(
+        phone
+            .notification_target(chat.clone())
+            .unwrap()
+            .unwrap()
+            .account_id,
+        chat
+    );
+    assert!(
+        live.people.is_empty() && live.selected.is_none(),
+        "a covered screen must not read contact or draft previews"
+    );
     assert_eq!(live.new_alerts, std::slice::from_ref(&chat));
-    assert_eq!(live.selected.unwrap().unread, 2);
     let later = page();
+    assert_eq!(later.selected.unwrap().unread, 2);
     assert!(later.new_alerts.is_empty());
     assert_eq!(later.active_alerts, std::slice::from_ref(&chat));
     phone.mark_visible(chat.clone(), vec![second]).unwrap();
+    assert!(phone.notification_target(chat.clone()).is_err());
     let read = page();
     assert!(read.active_alerts.is_empty());
     assert_eq!(read.selected.unwrap().unread, 1);
@@ -606,6 +620,8 @@ fn alerts_start_at_consent_and_do_not_replay_unread_or_local_messages() {
     send(4);
     assert_eq!(page().new_alerts, std::slice::from_ref(&chat));
     phone.disconnect().unwrap();
+    assert!(phone.notification_inbox().is_err());
+    assert!(phone.notification_target(chat.clone()).is_err());
     assert!(page().active_alerts.is_empty());
     phone.lock().unwrap();
     let recovered = MobileSession::open(root(&a), PASSWORD.into(), None).unwrap();

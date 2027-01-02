@@ -212,7 +212,12 @@
     <string name="verify_offline">No device is available for comparison. Reconnect both devices and try again.</string>
     <string name="message_alerts">Message notifications</string>
     <string name="message_alert_body">You have a new message.</string>
-    <string name="message_alert_detail">While Mesh-Talk is open, get a private notification for new messages in other chats. Names and content stay hidden. Notifications stop when you lock the app or change networks.</string>
+    <string name="message_alert_detail">Message alerts hide names and content. By default, they stop when you leave the app or change networks.</string>
+    <string name="live_title">Stay online in the background</string>
+    <string name="live_off">Stop background messaging</string>
+    <string name="live_detail">Keep this profile active across Wi-Fi changes for messages and incoming calls. You’ll need to sign in again to view chats. Uses more battery.</string>
+    <string name="live_status">Background messaging is on</string>
+    <string name="live_stop_lock">Stop and lock</string>
     <string name="message_alert_blocked">Notifications are off. Check notification access in Android settings. Chat is still available.</string>
     <string name="message_alert_on">Turn on for this connection</string>
     <string name="message_alert_off">Turn off notifications</string>

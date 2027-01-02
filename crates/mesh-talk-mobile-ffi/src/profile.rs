@@ -357,9 +357,7 @@ impl State {
     // remains pending and cannot be accidentally acknowledged by this turn.
     pub fn refresh(
         &mut self,
-        nearby: bool,
-        first: Option<String>,
-        selected: Option<String>,
+        project: impl FnOnce(&mut Self) -> Result<super::chat::Inbox>,
     ) -> Result<super::chat::Inbox> {
         self.apply_login()?;
         if let Some(name) = self
@@ -394,7 +392,7 @@ impl State {
                 full = true;
             }
         }
-        let mut inbox = self.people(nearby, first, selected)?;
+        let mut inbox = project(self)?;
         inbox.unread_full = full;
         if self.lan.is_some() {
             self.observe_devices(

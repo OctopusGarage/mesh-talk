@@ -607,9 +607,20 @@ the direct LAN path. Keep unsupported content intact and label it accurately.
   blocked channel, permission denial and a stale grant after switching
   users. Rotate, disconnect, lock, kill the process and relaunch. Confirm
   the old summary clears and no old alert is replayed. Check a fresh
-  connection starts with alerts off. For future wake support, test duplicate
-  opaque hints and revoked access. Record screen-off delays and battery
-  cost by device and OS.
+  connection starts with alerts off.
+- **[Background messaging](../architecture/android-client-design.md#stay-online-in-the-background).**
+  Run `LiveMessagingTest`, `MessageNotificationTest` and
+  `live_session_return_rechecks_credentials_and_never_reopens_a_retired_session`.
+  Check default lock first. Enable alerts and independently start the service.
+  Verify a single stoppable ongoing notice, then leave via Home and screen off.
+  Send to the open chat and another group, check unread counts and answer a
+  call on another device. Require no media before foreground acceptance.
+  Exercise single, multiple, read, replaced and expired alerts. Fail a password,
+  retry with a factor, interrupt verification and switch accounts. Disconnect
+  Wi-Fi and reconnect, checking the multicast lease, a fresh reception cut
+  and disabled routed and office access. Revoke access, stop from the notice,
+  remove the task and kill the process. Require no restart or stale navigation.
+  Record screen-off delays, battery cost and return to idle by device and OS.
 - **Groups.** Join on one device and continue on the other. Verify one member
   per account, the same role and enforcement of membership loss during catch-up.
 - **Files.** Share a test APK or log to Message Yourself in each direction.

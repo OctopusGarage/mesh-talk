@@ -147,6 +147,32 @@ fn local_rekey_requires_the_right_editor_and_current_factor_then_retires_the_old
 }
 
 #[test]
+fn live_session_return_rechecks_credentials_and_never_reopens_a_retired_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = user(&dir);
+    let unlock = |password: &str, proof: Option<String>| {
+        phone.verify_messaging_return(password.into(), proof)
+    };
+    unlock(PASSWORD, None).unwrap();
+    let flow = editor(&phone);
+    let setup = phone
+        .begin_authenticator(flow.clone(), PASSWORD.into())
+        .unwrap();
+    let proof = flow.test_code();
+    phone.confirm_authenticator(flow, proof).unwrap();
+    let recovery = || Some(setup.recovery_codes[0].clone());
+    assert!(unlock("wrong", recovery()).is_err());
+    assert!(matches!(
+        unlock(PASSWORD, None),
+        Err(MobileError::SecondFactor)
+    ));
+    unlock(PASSWORD, recovery()).unwrap();
+    assert!(unlock(PASSWORD, recovery()).is_err());
+    phone.lock().unwrap();
+    assert!(matches!(unlock(PASSWORD, None), Err(MobileError::Locked)));
+}
+
+#[test]
 fn device_unlock_rechecks_the_local_login_and_never_replaces_a_second_factor() {
     let dir = tempfile::tempdir().unwrap();
     let phone = user(&dir);

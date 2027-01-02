@@ -50,6 +50,19 @@ impl MessageAlerts {
 }
 
 impl State {
+    pub(super) fn current_alert(&self, chat: &str) -> bool {
+        self.alerts.as_ref().is_some_and(|alerts| {
+            alerts.hints.iter().any(|hint| {
+                !hint.fresh
+                    && hint.chat == chat
+                    && self
+                        .unread(chat)
+                        .and_then(|ids| ids.get(&hint.id))
+                        .is_some_and(|arrival| !self.group_muted(chat) || arrival.mentioned)
+            })
+        })
+    }
+
     pub(crate) fn project_alerts(&mut self, inbox: &mut Inbox) {
         let Some(mut alerts) = self.alerts.take() else {
             return;

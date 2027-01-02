@@ -255,6 +255,21 @@ impl MobileSession {
         })
     }
 
+    /// Authenticate the existing device without opening a second participant.
+    /// Reconcile linked changes before spending a one-use recovery code.
+    pub fn verify_messaging_return(&self, password: String, proof: Option<String>) -> Result<()> {
+        let password = Zeroizing::new(password);
+        let proof = proof.map(Zeroizing::new);
+        self.access(|s, _| {
+            s.apply_login()?;
+            s.verify_local_password(&password)?;
+            if s.login.is_some() {
+                s.verify_factor(proof.as_ref().map(|value| value.as_str()))?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn identity(&self) -> Result<PhoneIdentity> {
         self.access(|s, _| Ok(s.identity()))
     }

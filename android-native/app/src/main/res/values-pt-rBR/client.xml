@@ -212,7 +212,12 @@
     <string name="verify_offline">Nenhum dispositivo para comparar. Reconecte os dois e tente novamente.</string>
     <string name="message_alerts">Notificações de mensagens</string>
     <string name="message_alert_body">Você tem uma nova mensagem.</string>
-    <string name="message_alert_detail">Com o Mesh-Talk aberto, receba avisos de outras conversas sem nomes nem conteúdo. Os avisos param ao bloquear o aplicativo, desconectar ou trocar de rede.</string>
+    <string name="message_alert_detail">Os avisos ocultam os nomes e o conteúdo. Por padrão, param ao sair do app ou trocar de rede.</string>
+    <string name="live_title">Ficar online em segundo plano</string>
+    <string name="live_off">Desativar segundo plano</string>
+    <string name="live_detail">Este perfil continuará conectado ao trocar de Wi-Fi para receber mensagens e avisos de chamadas. Para ver as conversas, confirme sua identidade novamente. Consome mais bateria.</string>
+    <string name="live_status">Mensagens em segundo plano ativadas</string>
+    <string name="live_stop_lock">Parar e bloquear</string>
     <string name="message_alert_blocked">As notificações estão desativadas. Confira as permissões nas configurações do Android. Você pode continuar conversando.</string>
     <string name="message_alert_on">Ativar nesta conexão</string>
     <string name="message_alert_off">Desativar avisos</string>

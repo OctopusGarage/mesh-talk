@@ -9,7 +9,7 @@
         "Run the Android build, language resource checks and phone checks in docs/requirements/android-client-readiness.md. Loopback does not establish multicast reachability, permission behavior or Android process recovery."
       ],
       "capability": {
-        "summary": "Run a foreground LAN participant with independent or shared account sign-in in an ARM64 Android APK.",
+        "summary": "Run an ARM64 Android LAN participant with independent or shared account sign-in and optional background messaging.",
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
@@ -37,7 +37,7 @@
             "reference": "docs/architecture/android-client-design.md#show-private-call-history"
           },
           {
-            "name": "Accept foreground call signaling only from the verified peer device. Select one answering sibling before media, reject stale work and release capture on retirement.",
+            "name": "Accept call signaling only from the verified peer device. Select one answering sibling before media, reject stale work and release capture on retirement.",
             "reference": "docs/architecture/android-client-design.md#make-and-answer-direct-calls"
           },
           {
@@ -83,6 +83,10 @@
           {
             "name": "Announce only fresh eligible unread arrivals after the opt-in cursor and durable commit. Retire notification consent on disconnect without advancing read state or exposing content.",
             "reference": "docs/architecture/android-client-design.md#private-message-notifications"
+          },
+          {
+            "name": "Only a user-started foreground service can keep the same participant online behind a covered screen. Recheck current credentials before revealing content and retire the lease on lock or explicit stop. A notification tap cannot start media or mark read.",
+            "reference": "docs/architecture/android-client-design.md#stay-online-in-the-background"
           },
           {
             "name": "Require independent office permissions and an exact manually verified sender device for automatic private recovery. Custody never confirms delivery.",

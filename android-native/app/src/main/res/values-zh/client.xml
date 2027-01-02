@@ -212,7 +212,12 @@
     <string name="verify_offline">暂无可比对的设备。请让双方设备重新上线后再试。</string>
     <string name="message_alerts">新消息通知</string>
     <string name="message_alert_body">你有新消息。</string>
-    <string name="message_alert_detail">应用在前台时，其他会话的新消息会触发通知。通知隐藏姓名和内容。锁定应用、断开或切换网络后自动关闭。</string>
+    <string name="message_alert_detail">消息通知隐藏姓名和内容。默认情况下，离开应用或切换网络后停止通知。</string>
+    <string name="live_title">保持后台在线</string>
+    <string name="live_off">关闭后台在线</string>
+    <string name="live_detail">切换 Wi-Fi 后仍保持此账号在线，接收消息和来电提醒。返回聊天时需重新验证身份。开启后会增加耗电。</string>
+    <string name="live_status">正在后台接收消息</string>
+    <string name="live_stop_lock">停止并锁定</string>
     <string name="message_alert_blocked">通知未开启。请在 Android 设置中检查通知权限。聊天不受影响。</string>
     <string name="message_alert_on">本次连接开启</string>
     <string name="message_alert_off">关闭通知</string>

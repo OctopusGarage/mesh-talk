@@ -212,7 +212,12 @@
     <string name="verify_offline">照合できる端末がありません。両方の端末を接続してからもう一度お試しください。</string>
     <string name="message_alerts">メッセージ通知</string>
     <string name="message_alert_body">新しいメッセージがあります。</string>
-    <string name="message_alert_detail">アプリを開いている間、他のチャットの新着を名前や内容を伏せて通知します。アプリをロックしたり、ネットワークを切断または変更したりするとオフになります。</string>
+    <string name="message_alert_detail">通知には名前や内容は表示されません。通常はアプリを離れるかネットワークを切り替えると通知が止まります。</string>
+    <string name="live_title">バックグラウンド接続を有効にする</string>
+    <string name="live_off">バックグラウンド接続を停止</string>
+    <string name="live_detail">Wi-Fi を切り替えても、このアカウントでメッセージと着信通知を受信します。チャットを開くには再認証が必要です。電池の消費が増えます。</string>
+    <string name="live_status">バックグラウンドで受信中</string>
+    <string name="live_stop_lock">停止してロック</string>
     <string name="message_alert_blocked">通知がオフです。Android の設定で通知の権限を確認してください。チャットは引き続き利用できます。</string>
     <string name="message_alert_on">この接続で有効にする</string>
     <string name="message_alert_off">通知をオフにする</string>

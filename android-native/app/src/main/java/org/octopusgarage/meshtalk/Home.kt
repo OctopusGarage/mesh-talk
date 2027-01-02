@@ -278,7 +278,7 @@ internal fun Home(
     if (storage) HistorySettings(phone.history) { storage = false }
     var showAlerts by remember { mutableStateOf(false) }
     if (ui.network == NetworkState.Active && showAlerts) {
-        MessageAlertDialog(phone.alerts) { showAlerts = false }
+        MessageAlertDialog(phone) { showAlerts = false }
     }
     LaunchedEffect(ui.network) { if (ui.network != NetworkState.Active) showAlerts = false }
     var language by remember { mutableStateOf(false) }

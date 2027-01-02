@@ -111,7 +111,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receiveShare(source: Intent) {
-        if (source.action != Intent.ACTION_SEND) return
+        val action = source.action.orEmpty()
+        if (action.startsWith(ALERT_TAP)) {
+            setIntent(Intent(this, MainActivity::class.java))
+            if (source.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) phone.alerts.tap(action)
+            return
+        }
+        if (action != Intent.ACTION_SEND) return
         // The next rotation must use only the in-memory, unconfirmed selection.
         setIntent(Intent(this, MainActivity::class.java))
         if (source.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
@@ -160,6 +166,10 @@ class MainActivity : ComponentActivity() {
                 )) {
                     CompositionLocalProvider(LocalMeshColors provides colors, LocalPermissionTransition provides prompt) {
                         Surface(modifier = Modifier.fillMaxSize(), color = colors.conversation_surface) {
+                            if (phone.live.covered) {
+                                key(phone.live.coverGeneration) { LiveUnlock(phone) }
+                                return@Surface
+                            }
                             if (!phone.canDisplay(state)) return@Surface
                             Column(Modifier.safeDrawingPadding().imePadding()) {
                                 state.problem?.let { problem ->
@@ -227,8 +237,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        phone.foregroundAccess(!needsPermission())
         phone.alerts.recheck()
+        phone.foregroundAccess(!needsPermission())
     }
 
     override fun onUserLeaveHint() {

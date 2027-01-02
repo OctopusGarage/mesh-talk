@@ -1274,8 +1274,9 @@ One serial worker owns native peer creation and release. A lost connection
 gets eight seconds to recover. End capture and release tracks, audio focus,
 routing and graphics on hangup, denial, failure, lock or a session change.
 Retire stale permission and media callbacks. No call timer, worker job or
-capture runs at idle. There is no background ringing, group conference,
-screen sharing, whiteboard or TURN fallback in this direct path.
+capture runs at idle. [Background messaging](#stay-online-in-the-background)
+may surface an incoming offer without starting media. Group conferences,
+screen sharing, whiteboard and TURN remain outside this direct path.
 
 ### Show private call history
 
@@ -1690,14 +1691,47 @@ rows, a recovered cut or a read on another device.
 Post one replaceable, local-only
 [notification](https://developer.android.com/develop/ui/views/notifications/build-notification)
 with generic text, secret lock-screen visibility and a one-minute OS
-timeout. Its immutable intent opens the normal activity without passing
-an account, message, address or navigation target. Never treat a tap as
-read evidence. Clear the summary when its last contributing chat is read,
-on opt-out, disconnect, network change, profile retirement or cold launch.
-Rotation alone retains consent. The existing inbox wake and read review
-drive updates. No separate poll, service, durable queue or wake lock runs.
-The app still suspends reception on background lock. Test vendor-specific
-notification surfaces, revocation and energy use on physical devices.
+timeout. Each replacement gets one random, single-use tap token with the
+same lifetime. Resolve it in memory only after unlocking the same session.
+Open a single contributing chat only if its hint is still unread, the contact
+is visible or group membership is active, and the current screen can safely
+change. Ambiguous, stale and expired tokens cannot select a chat. Preserve
+an active operation or unsaved group draft. Tapping alone never marks read.
+Clear the summary on the last contributing read, opt-out, disconnect, network
+change, profile retirement or cold launch. Rotation alone retains consent.
+
+### Stay online in the background
+
+Normal notifications end with the foreground connection. While connected,
+turn on message notifications and separately choose **Stay online in the
+background**. Explain the battery cost, retained unlocked participant and
+network scope before the user opts in. The resumed activity starts one
+private [remote messaging service](https://developer.android.com/develop/background-work/services/fgs/service-types#remote-messaging).
+Only a matching request promoted with a visible ongoing notification can keep
+the session active. **Stop and lock** retires the participant. Turning off
+background messaging while using the app restores the normal lock policy.
+No service starts on boot or from an alert. A process restart requires sign-in.
+
+Home and screen off cover ordinary conversations. Keep the same Rust session,
+encrypted store lease, participant and Wi-Fi observer. A covered screen consumes
+the usual conflated reception signal, acknowledges bounded pages through the
+same unread ledger and projects eligible alerts and call signals. Skip contact
+and draft previews, open timelines, appearance reads and visible-read actions.
+No second cursor, periodic scan, separate inbox queue or wake lock is added.
+An incoming offer can post a local, private, 30-second call notice. Retire it
+on selection elsewhere, cancellation, hangup, timeout, network loss, unlock
+or lock. Keep microphone, camera and media startup behind foreground acceptance.
+Sensitive editors, pickers and an active media session still lock on leave.
+
+Reconcile account access and check the current password before any required
+authenticator or recovery code. Discard results after another departure,
+service loss, lock or profile change. Neither notification grants nor taps
+unlock a session. Never store credentials for background use. A Wi-Fi loss
+releases multicast and disconnects. With continuing explicit consent, a new
+eligible Wi-Fi link can reconnect locally with a fresh alert cut. Drop old
+destinations, routed discovery and office access on each link change. Stopping
+Nearby, losing required grants, removing the task or retiring the session ends
+the lease. Test device-specific delivery and energy use separately.
 
 ## LAN discovery and delivery
 
@@ -1852,7 +1886,8 @@ writer before reopening offline. Lock also drops the in-memory credential.
 The desktop and phone share Core's encrypted `NameDirectory` implementation.
 Record verified device names while nearby. Use the last known account name
 offline without granting a route or indicating current presence.
-The default is immediate lock. The optional
+The default is immediate lock. Only [background messaging](#stay-online-in-the-background)
+can retain a covered online session. The optional
 [quick return](#return-to-a-chat-before-lock) suspends LAN activity too.
 [Resuming discovery](#start-nearby-after-sign-in) requires device consent
 and current OS permission.
@@ -1883,13 +1918,9 @@ Measure startup, active use and return to idle against the
 [performance checklist](../performance-requirements.md#apply-to-every-feature).
 
 Android [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby)
-can suspend network access. A later notification design may use a consented
-office to send an opaque wake hint. Recheck authority before fetching mail or
-opening a conversation. Preserve foreground operation if notifications are
-denied. A user-enabled live mode needs a qualifying
-[foreground service type](https://developer.android.com/develop/background-work/services/fgs/service-types),
-a visible stop action and measured battery cost. Continuous locked-screen
-delivery remains unverified.
+can suspend network access even with background messaging. Preserve ordinary
+foreground use if notification access is denied. Check delivery delay, power
+cost and return to idle on physical phones before claiming screen-off reachability.
 
 ### Return to a chat before lock
 

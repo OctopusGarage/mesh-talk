@@ -8,7 +8,7 @@ pub(super) mod visibility;
 
 const PAGE: usize = 48;
 
-#[derive(uniffi::Record)]
+#[derive(Default, uniffi::Record)]
 pub struct Inbox {
     pub people: Vec<Person>,
     pub selected: Option<Person>,
@@ -463,12 +463,51 @@ impl MobileSession {
         self.access(|s, _| s.search_targets(first, true))
     }
 
+    /// Keep a single reception cursor even while the activity is covered.
+    pub fn notification_inbox(&self) -> Result<Inbox> {
+        self.access(|s, _| {
+            if s.lan.is_none() || s.alerts.is_none() {
+                return Err(MobileError::Unavailable);
+            }
+            s.refresh(|s| {
+                s.load_visibility()?;
+                Ok(Inbox::default())
+            })
+        })
+    }
+
+    /// A still-unread hint can resolve to a person or an active group (None).
+    /// All unavailable, stale or unrecognized destinations fail closed.
+    pub fn notification_target(&self, chat: String) -> Result<Option<Person>> {
+        self.access(|s, _| {
+            if s.lan.is_none() || !s.current_alert(&chat) {
+                return Err(MobileError::Unavailable);
+            }
+            if chat.len() == 64 {
+                s.active_group(&chat)?;
+                return Ok(None);
+            }
+            if chat.len() != 32 || s.contact_excluded(&chat)? {
+                return Err(MobileError::Unavailable);
+            }
+            s.contacts.labels.refresh(&s.node);
+            s.person(
+                &chat,
+                &s.node.account_id(),
+                &s.nearby()?,
+                &BTreeSet::new(),
+                true,
+            )
+            .map(Some)
+        })
+    }
+
     pub fn inbox_page(
         &self,
         nearby: bool,
         first: Option<String>,
         selected: Option<String>,
     ) -> Result<Inbox> {
-        self.access(|s, _| s.refresh(nearby, first, selected))
+        self.access(|s, _| s.refresh(|s| s.people(nearby, first, selected)))
     }
 }

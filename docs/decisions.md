@@ -85,8 +85,11 @@ by exact incoming message ID before the UI acknowledges the reception page.
 Publish a private read only with history sync enabled.
 Keep [message notifications](architecture/android-client-design.md#private-message-notifications)
 local to the current phone connection. Use the existing reception cut and
-committed unread evidence. Require fresh consent after disconnect and
-keep identity and message data out of the system notification and intent.
+committed unread evidence. Keep identity and message data out of notifications
+and intents. Only explicit [background messaging](architecture/android-client-design.md#stay-online-in-the-background)
+keeps the same participant across Home, screen off and Wi-Fi changes.
+Require credential verification to uncover chats. Lock or stopping Nearby
+ends consent. Never restart the participant on a wake, tap or process start.
 [Clearing a chat](architecture/android-client-design.md#clear-one-chat-on-this-phone)
 affects this profile on this phone. Recheck the last message and the
 history revision together because local sends can leave the revision unchanged.

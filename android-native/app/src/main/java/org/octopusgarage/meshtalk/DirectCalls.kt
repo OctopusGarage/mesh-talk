@@ -29,6 +29,7 @@ internal class DirectCalls(
     private val io: CoroutineDispatcher,
     private val online: () -> MobileSession?,
     private val report: (MobileSession, Exception) -> Unit,
+    private val onIncoming: (Boolean) -> Unit,
     private val available: () -> Boolean,
 ) {
     private class Attempt(
@@ -45,8 +46,15 @@ internal class DirectCalls(
         val sends = mutableMapOf<CallDispatch, String>()
     }
 
-    var view by mutableStateOf<CallView?>(null)
-        private set
+    private var shown by mutableStateOf<CallView?>(null)
+    var view: CallView?
+        get() = shown
+        private set(value) {
+            val wasIncoming = shown?.phase == CallPhase.Incoming
+            shown = value
+            val incoming = value?.phase == CallPhase.Incoming
+            if (wasIncoming != incoming) onIncoming(incoming)
+        }
     val media get() = current?.media
     private var current: Attempt? = null
     private val retired = RecentCalls()

@@ -740,12 +740,17 @@ fn muting_preserves_group_unread_and_only_alerts_for_explicit_mentions() {
             )
             .unwrap();
         wait_for(|| {
-            alerts.extend(phone.inbox().unwrap().new_alerts);
+            alerts.extend(phone.notification_inbox().unwrap().new_alerts);
             phone.group_info(group.clone()).unwrap().unread == (index + 1) as u32
         });
         let row = phone.group_info(group.clone()).unwrap();
         assert_eq!(row.attention, u32::from(index == 2));
         assert_eq!(alerts.len(), usize::from(index == 2));
+        if index == 2 {
+            assert!(phone.notification_target(group.clone()).unwrap().is_none());
+        } else {
+            assert!(phone.notification_target(group.clone()).is_err());
+        }
     }
     assert_eq!(alerts, std::slice::from_ref(&group));
     let original = phone
@@ -759,6 +764,7 @@ fn muting_preserves_group_unread_and_only_alerts_for_explicit_mentions() {
     phone.set_group_muted(group.clone(), true).unwrap();
     phone.lock().unwrap();
     let phone = MobileSession::open(root(&b), PASSWORD.into(), None).unwrap();
+    assert!(phone.notification_target(group.clone()).is_err());
     let row = phone.group_info(group.clone()).unwrap();
     assert!(row.muted);
     assert_eq!((row.unread, row.attention), (3, 1));

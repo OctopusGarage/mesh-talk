@@ -79,10 +79,13 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     private val refreshes = Channel<MobileSession>(Channel.CONFLATED)
     private var session: MobileSession? = null
-    val alerts = MessageAlerts(app, viewModelScope, io) {
+    val live = LiveMessaging(app, ::lock)
+    val alerts = MessageAlerts(app, viewModelScope, io, {
+        if (live.covered) lock() else live.clear()
+    }) {
         session?.takeIf { ui.network == NetworkState.Active }
     }
-    val groups = GroupController(viewModelScope, io, { session }) { refreshes.trySend(it) }
+    val groups = GroupController(viewModelScope, io, { session }, { readable() }) { refreshes.trySend(it) }
     private var generation = 0L
     val archives = ArchiveController(
         app, viewModelScope, io, { session == null && !ui.unlocking && linking.joinView == null },
@@ -101,6 +104,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     private var wifi: WifiDiscovery? = null
     private var foregroundLan: Boolean? = null
     private val away = QuickReturn(app, viewModelScope, ::lock)
+    private fun readable() = foregroundLan != null && !away.covered && !live.covered
     private var resumeNearby = false
     private var save: Job? = null
     private val messageAccess = MessageAccess(io, { session }) { refreshes.trySend(it) }
@@ -120,7 +124,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         alias, reason -> finishSession(alias, reason)
     }
     val contactDirectory = ContactDirectory(messageAccess, active = {
-        foregroundLan != null && !away.covered && !switching.busy && ui.me != null
+        readable() && !switching.busy && ui.me != null
     }, selection = { id ->
         val me = ui.me
         if (me == null || ui.peer?.accountId != id || ui.loading || ui.sending || ui.pendingSend != null ||
@@ -128,15 +132,15 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         else ui.timeline.contactSelection(ui.lockGeneration, me.accountId, me.deviceId, id)
     })
     val personalPermissions = PersonalPermissions(messageAccess) {
-        foregroundLan != null && !away.covered && !switching.busy && ui.me != null
+        readable() && !switching.busy && ui.me != null
     }
     val history = HistoryMaintenance(viewModelScope, messageAccess, {
-        session?.takeIf { foregroundLan != null && !away.covered && !switching.busy }
+        session?.takeIf { readable() && !switching.busy }
     }) { refreshes.trySend(it) }
     val localHistory = LocalHistory(messageAccess, selection = { target ->
         val group = groups.view
         val page = when {
-            foregroundLan == null || away.covered || switching.busy || ui.me == null -> null
+            !readable() || switching.busy || ui.me == null -> null
             group != null -> group.timeline.takeIf {
                 group.id == target && group.info?.role?.readable == true && group.info.temporary == null &&
                     !group.loading && !group.saving && group.pending.isEmpty()
@@ -155,7 +159,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     val clipboard = MessageClipboard(app, messageAccess) { source ->
         val group = groups.view
         when {
-            foregroundLan == null || switching.busy -> null
+            !readable() || switching.busy -> null
             group != null -> group.timeline.takeIf {
                 group.id == source && group.info?.role?.active == true && group.info.temporary == null
             }
@@ -176,7 +180,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         session?.takeIf { ui.network == NetworkState.Active && !switching.busy }
     }, { owner, error ->
         report(owner, error, R.string.call_history_error)
-    }) {
+    }, live::incoming) {
         files.view == null && security.view == null && switching.view == null &&
             profile.view == null && linking.devicesView == null && linking.joinView == null
     }
@@ -189,6 +193,20 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                 if (session !== owner || switching.busy || away.covered) continue
                 val selection = screen
                 val revision = networkRevision
+                if (live.covered) {
+                    if (ui.network != NetworkState.Active) continue
+                    try {
+                        val inbox = withContext(io) { owner.notificationInbox() }
+                        if (session !== owner || revision != networkRevision || switching.busy) continue
+                        calls.receive(owner, inbox.callSignals)
+                        alerts.receive(inbox, null)
+                        if (inbox.more) refreshes.trySend(owner)
+                    } catch (error: Exception) {
+                        if (error is CancellationException) throw error
+                        if (session === owner && revision == networkRevision && live.covered) lock()
+                    }
+                    continue
+                }
                 val peer = ui.peer
                 val directory = ui.directory
                 val page = ui.timeline.takeUnless { ui.loading || it.busy }
@@ -216,7 +234,11 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                     }
                     if (session !== owner || revision != networkRevision || switching.busy) continue
                     calls.receive(owner, inbox.callSignals)
-                    alerts.receive(inbox, ui.peer?.accountId ?: groups.view?.id)
+                    alerts.receive(inbox, if (readable()) ui.peer?.accountId ?: groups.view?.id else null)
+                    if (live.covered || away.covered || session !== owner) {
+                        if (inbox.more) refreshes.trySend(owner)
+                        continue
+                    }
                     ui = if (directory === ui.directory) ui.copy(
                         people = inbox.people, me = identity, unreadFull = inbox.unreadFull,
                         favoriteRevision = inbox.favoriteRevision,
@@ -391,7 +413,11 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     // must never restart a connection the user explicitly stopped.
     fun foregroundAccess(allowed: Boolean?) {
         foregroundLan = allowed
-        reveals.foreground(allowed != null)
+        if (allowed == null && live.covered) {
+            if (!live.cover(calls.view?.phase == CallPhase.Incoming)) return lock()
+        }
+        if (allowed != null && live.enabled && (!allowed || !live.allowed())) return lock()
+        reveals.foreground(allowed != null && !live.covered)
         if (allowed != null && away.covered) {
             val entry = away.finish() ?: return lock()
             resumeNearby = entry.nearby && ui.discoveryMode == DiscoveryMode.AfterUnlock
@@ -399,34 +425,102 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         }
         history.reschedule()
         resumeDiscovery()
+        if (allowed == true && readable()) routeNotification()
+    }
+
+    fun toggleLive() {
+        if (live.enabled) {
+            if (live.covered) lock() else live.clear()
+        } else if (readable() && foregroundLan == true && ui.network == NetworkState.Active &&
+            alerts.mode == AlertMode.Enabled && !live.start()
+        ) {
+            ui = ui.copy(problem = R.string.message_alert_blocked)
+        }
+    }
+
+    fun verifyReturn(password: String, proof: String?) {
+        val owner = session ?: return
+        if (foregroundLan != true || !live.allowed()) return lock()
+        val ticket = live.verify() ?: return
+        viewModelScope.launch {
+            val valid = try {
+                withContext(io) { owner.verifyMessagingReturn(password, proof) }
+                true
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                false
+            }
+            if (owner !== session || foregroundLan != true) return@launch
+            if (!live.allowed()) return@launch lock()
+            if (!live.complete(ticket, valid)) return@launch
+            reveals.foreground(true)
+            history.reschedule()
+            refreshes.trySend(owner)
+            routeNotification()
+        }
+    }
+
+    private fun routeNotification() {
+        val destination = alerts.destination() ?: return
+        val owner = session ?: return
+        val revision = networkRevision
+        val selection = screen
+        val group = groups.view
+        fun eligible() = readable() && foregroundLan == true && owner === session && selection == screen &&
+            revision == networkRevision && alerts.mode == AlertMode.Enabled && ui.network == NetworkState.Active &&
+            group === groups.view && group?.unsaved == null && ui.pendingSend == null && ordinaryChat() &&
+            calls.view == null && ui.peer?.accountId != destination && group?.id != destination
+        if (!eligible()) return
+        viewModelScope.launch {
+            val target = try { withContext(io) { owner.notificationTarget(destination) } }
+            catch (error: Exception) {
+                if (error is CancellationException) throw error
+                return@launch
+            }
+            if (!eligible()) return@launch
+            if (ui.peer != null) back()
+            if (group != null) groups.reset()
+            if (target == null) groups.open(destination) else open(target)
+        }
     }
 
     // A lifecycle-aware collector may still have the last foreground state
     // when the deadline fired during onStop. Never draw a retired generation.
-    fun canDisplay(state: PhoneState) = !away.covered && state.lockGeneration == ui.lockGeneration
+    fun canDisplay(state: PhoneState) = !away.covered && !live.covered && state.lockGeneration == ui.lockGeneration
+
+    private fun ordinaryChat() = session != null && !ui.savingLockDelay &&
+        !ui.savingDiscovery && !ui.sending && !ui.loading && !ui.timeline.busy &&
+        files.view == null && security.view == null && switching.view == null && profile.view == null &&
+        linking.devicesView == null && linking.joinView == null &&
+        archives.view == null && shares.review == null && groups.view?.let {
+            !it.saving && !it.creating && !groups.photos.picking && it.info?.temporary == null
+        } != false
 
     fun leaveApp() {
         reveals.foreground(false)
         foregroundLan = null
         history.reschedule()
-        val ordinaryChat = session != null && ui.lockDelay == LockDelay.Short && !ui.savingLockDelay &&
-            !ui.savingDiscovery && !ui.sending && !ui.loading && !ui.timeline.busy &&
-            files.view == null && security.view == null && switching.view == null && profile.view == null &&
-            linking.devicesView == null && linking.joinView == null && calls.view == null &&
-            archives.view == null && shares.review == null && groups.view?.let {
-                !it.saving && !it.creating && !groups.photos.picking && it.info?.temporary == null
-            } != false
-        if (!ordinaryChat || !away.begin(ui.network == NetworkState.Active)) return lock()
+        if (!ordinaryChat()) return lock()
+        if (live.enabled) {
+            val incoming = calls.view?.phase == CallPhase.Incoming
+            if ((calls.view != null && !incoming) || alerts.mode != AlertMode.Enabled ||
+                !live.cover(incoming)) return lock()
+            return
+        }
+        if (calls.view != null || ui.lockDelay != LockDelay.Short ||
+            !away.begin(ui.network == NetworkState.Active)) return lock()
         stopDiscovery()
     }
 
     fun stopped() {
+        if (live.covered) return
+        if (live.enabled) return leaveApp()
         // A stop alone cannot start or extend a return window.
         if (!away.valid()) lock()
     }
 
     fun incomingShare() {
-        if (away.covered) lock()
+        if (away.covered || live.covered) lock()
     }
 
     fun delayLock(enabled: Boolean) {
@@ -473,7 +567,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     fun startDiscovery() {
         val owner = session ?: return
-        if (away.covered) return
+        if (away.covered || live.covered) return
         resumeNearby = false
         if (wifi != null) {
             if (ui.network == NetworkState.Active) viewModelScope.launch {
@@ -495,7 +589,11 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     private fun networkChanged(owner: MobileSession, ready: Boolean) {
         calls.reset()
         if (switching.busy) return lock()
-        if (alerts.mode != AlertMode.Off) alerts.disable()
+        val keepAlerts = live.ready && alerts.mode == AlertMode.Enabled
+        if (keepAlerts) {
+            if (!live.allowed()) return lock()
+            alerts.changeNetwork()
+        } else if (alerts.mode != AlertMode.Off) alerts.disable()
         switching.reset()
         val revision = ++networkRevision
         if (ready) {
@@ -523,6 +621,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                             if (local.routed) owner.setRoutedDiscovery(false) else local
                         }.also {
                             check(it.connected)
+                            if (keepAlerts) owner.setMessageAlerts(true)
                             owner.rescan()
                         }
                     }
@@ -540,6 +639,8 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopDiscovery(next: NetworkState = NetworkState.Off) {
+        if (live.covered) return lock()
+        live.clear()
         resumeNearby = false
         calls.reset()
         val owner = session ?: return
@@ -808,6 +909,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun markVisible(account: String, ids: List<String>) {
+        if (!readable()) return
         val owner = session ?: return
         val selection = screen
         if (ui.peer?.accountId != account || ui.loading || ui.timeline.busy) return
@@ -997,6 +1099,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     private fun finishSession(alias: String?, reason: Int?, rekeyed: Boolean = false) {
         reveals.current?.let(reveals::close)
         away.clear()
+        live.clear()
         resumeNearby = false
         shares.close()
         calls.reset()

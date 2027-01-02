@@ -212,7 +212,12 @@
     <string name="verify_offline">暫時冇裝置可以核對。請等雙方裝置上線後再試。</string>
     <string name="message_alerts">新訊息通知</string>
     <string name="message_alert_body">你有新訊息。</string>
-    <string name="message_alert_detail">開住 Mesh-Talk 嗰陣，其他對話有新訊息就會通知你，唔會顯示姓名同內容。鎖定程式、斷線或者轉網絡就會自動關閉。</string>
+    <string name="message_alert_detail">訊息通知會隱藏名同內容。預設離開應用程式或者轉網絡就會停止通知。</string>
+    <string name="live_title">喺背景保持連線</string>
+    <string name="live_off">停止背景連線</string>
+    <string name="live_detail">轉 Wi-Fi 後呢個帳戶都會保持連線，接收訊息同來電提示。返嚟睇對話要重新驗證身份。開啟後會用多啲電。</string>
+    <string name="live_status">喺背景接收緊訊息</string>
+    <string name="live_stop_lock">停止並鎖定</string>
     <string name="message_alert_blocked">通知未開。請喺 Android 設定檢查通知權限。你仍然可以傾偈。</string>
     <string name="message_alert_on">今次連線開啟</string>
     <string name="message_alert_off">關閉通知</string>
