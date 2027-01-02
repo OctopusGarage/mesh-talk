@@ -30,6 +30,17 @@ internal fun documentName(raw: String?): String {
         ?: "attachment"
 }
 
+internal fun ContentResolver.describeDocument(uri: Uri): DocumentInfo {
+    val fields = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+    return query(uri, fields, null, null, null)?.use { data ->
+        if (!data.moveToFirst()) return@use null
+        val title = data.getColumnIndex(fields[0])
+        val length = data.getColumnIndex(fields[1])
+        DocumentInfo(documentName(if (title >= 0) data.getString(title) else null),
+            if (length < 0 || data.isNull(length)) null else data.getLong(length))
+    } ?: DocumentInfo("attachment", null)
+}
+
 internal data class AttachmentTarget(
     val account: String, val device: String, val conversation: String, val label: String,
     val message: String? = null, val card: FileCard? = null,
@@ -62,6 +73,7 @@ internal data class AttachmentView(
     val photoText: String? = null,
     val voiceText: String? = null,
     val savedFavorite: Boolean = false,
+    val savedToDrive: Boolean = false,
     val stickerSaved: Boolean = false,
     val sharingAs: String? = null,
     val protection: Protection? = target.imageProtection,
@@ -284,6 +296,12 @@ internal class AttachmentController(
         status.state == OperationState.REJECTED || status.state == OperationState.CANCELLED ->
             R.string.file_not_sent
         else -> R.string.file_group_pending
+    }
+
+    fun saveToDrive() = perform { owner, page ->
+        check(page.receiving && !page.selected && page.target.favorite == null && page.status?.ready == true)
+        withContext(io) { owner.saveAttachmentToDrive(page.target.conversation, checkNotNull(page.target.message)) }
+        page.copy(savedToDrive = true)
     }
 
     fun saveFavorite() = perform { owner, page ->
@@ -545,14 +563,14 @@ internal class AttachmentController(
                         request.documents.map {
                             ensureActive()
                             if (request.sharingAs != null) check(hasReadGrant(app, it))
-                            describe(it)
+                            app.contentResolver.describeDocument(it)
                         }
                     }
                     waiting.copy(batch = FileBatch(entries))
                 } else {
                     val info = withContext(Dispatchers.IO) {
                         if (request.sharingAs != null) check(hasReadGrant(app, uri))
-                        describe(uri)
+                        app.contentResolver.describeDocument(uri)
                     }
                     waiting.copy(name = info.name, bytes = info.bytes)
                 }
@@ -566,17 +584,6 @@ internal class AttachmentController(
                     error = if (request.tree) R.string.folder_unavailable else R.string.file_provider_error)
             }
         }
-    }
-
-    private fun describe(uri: Uri): DocumentInfo {
-        val fields = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
-        return app.contentResolver.query(uri, fields, null, null, null)?.use { data ->
-            if (!data.moveToFirst()) return@use null
-            val title = data.getColumnIndex(fields[0])
-            val length = data.getColumnIndex(fields[1])
-            DocumentInfo(documentName(if (title >= 0) data.getString(title) else null),
-                if (length < 0 || data.isNull(length)) null else data.getLong(length))
-        } ?: DocumentInfo("attachment", null)
     }
 
     fun receiveAction(action: ReceiveAction) = perform { owner, page ->
@@ -717,7 +724,7 @@ internal class AttachmentController(
             // Metadata and a transient grant can change while paused.
             check(withContext(Dispatchers.IO) {
                 if (page.sharingAs != null) check(hasReadGrant(app, uri))
-                describe(uri)
+                app.contentResolver.describeDocument(uri)
             } == info)
             val item = page.copy(batch = null, name = info.name, bytes = info.bytes)
             checkNotNull(transferOne(owner, item, uri, null).result)

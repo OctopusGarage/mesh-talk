@@ -113,6 +113,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     val favorites = FavoriteController(messageAccess)
     val followUps = FollowUpController(messageAccess)
     val forwarding = ForwardController(messageAccess)
+    val drive = DriveController(app, viewModelScope, io, { session }, { ui.me })
     val files = AttachmentController(app, viewModelScope, io, { session }, { ui.me }) { refreshes.trySend(it) }
     val transfers = TransferBrowser(MessageAccess(io, {
         session?.takeIf { readable() && ui.peer == null && groups.view == null && !switching.busy }
@@ -195,7 +196,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }, { owner, error ->
         report(owner, error, R.string.call_history_error)
     }, live::incoming) {
-        files.view == null && security.view == null && switching.view == null &&
+        drive.view == null && files.view == null && security.view == null && switching.view == null &&
             profile.view == null && linking.devicesView == null && linking.joinView == null
     }
 
@@ -398,6 +399,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                 groups.photos.resume(me)
                 security.resumeDestination()
                 files.resumePicker()
+                drive.resumePicker()
                 refreshes.trySend(owner)
                 history.reschedule()
                 resumeDiscovery()
@@ -509,7 +511,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     private fun ordinaryChat() = session != null && !ui.savingLockDelay &&
         !ui.savingDiscovery && !ui.sending && !ui.loading && !ui.timeline.busy &&
-        files.view == null && security.view == null && switching.view == null && profile.view == null &&
+        drive.view == null && files.view == null && security.view == null && switching.view == null && profile.view == null &&
         linking.devicesView == null && linking.joinView == null &&
         archives.view == null && shares.review == null && groups.view?.let {
             !it.saving && !it.creating && !groups.photos.picking && it.info?.temporary == null
@@ -1130,6 +1132,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         val groupDraft = groups.reset()
         transfers.close()
         favorites.close()
+        drive.close()
         files.close()
         profile.close()
         security.close()
@@ -1174,6 +1177,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         calls.reset()
         archives.close()
         shares.close()
+        drive.close(forgetPicker = true)
         files.clear()
         profile.clear()
         security.clear()

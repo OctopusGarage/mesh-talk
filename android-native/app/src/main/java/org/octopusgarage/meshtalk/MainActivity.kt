@@ -88,6 +88,16 @@ class MainActivity : ComponentActivity() {
         phone.files.captured(CaptureKind.Video, it)
     }
 
+    private val driveFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+        phone.drive.receive(DrivePicker.File, it)
+    }
+    private val driveFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
+        phone.drive.receive(DrivePicker.Folder, it)
+    }
+    private val driveSave = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
+        phone.drive.receive(DrivePicker.Export, it)
+    }
+
     private val chooseDocuments = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         phone.files.receiveDocuments(it)
     }
@@ -195,12 +205,13 @@ class MainActivity : ComponentActivity() {
                                 val devices = phone.linking.devicesView
                                 val profile = phone.profile.view
                                 val security = phone.security.view
+                                val drive = phone.drive.view
                                 val attachment = phone.files.view
                                 val identity = state.me
                                 val archive = phone.archives.view
                                 val call = phone.calls.view
                                 val meeting = phone.calls.meetings.view
-                                if (identity != null && meeting == null && attachment == null && (call == null ||
+                                if (identity != null && meeting == null && drive == null && attachment == null && (call == null ||
                                     call.phase == CallPhase.Incoming || call.phase == CallPhase.Ended)) {
                                     phone.calls.sketch?.let { sketch ->
                                         key(sketch) { PreviousSketch(sketch, phone.calls, phone.files) }
@@ -221,6 +232,11 @@ class MainActivity : ComponentActivity() {
                                             ::scanForDevices, phone::selectForm, phone::retryAccounts, ::chooseArchive,
                                             if (share == null) null else phone.shares::close)
                                     }
+                                } else if (drive != null) {
+                                    DriveScreen(drive, phone.drive,
+                                        pickFile = { driveFile.launch(arrayOf("*/*")) },
+                                        pickFolder = { driveFolder.launch(null) },
+                                        export = { driveSave.launch(it) })
                                 } else if (attachment != null) {
                                     AttachmentScreen(attachment, phone.files, phone.forwarding,
                                         choose = { media ->

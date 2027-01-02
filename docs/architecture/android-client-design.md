@@ -41,7 +41,8 @@ or server. Features scheduled for later remain in scope. See the
 | Attachments and calls | Send and receive images, files and voice messages. Support audio and video calls. Use Android pickers, sharing, permissions and audio routing. Sending an APK or log to yourself is a normal file transfer. |
 | Connectivity | Discover peers and chat directly without internet or a desktop. Support authorized routed connections and the post-office client, including explicit custody choices. |
 | Personalization and continuity | Preserve language, themes, contact remarks, visibility, notifications, backup and recovery. Use local controls for device unlock, notification privacy and download locations. |
-| Other desktop features | Evaluate the mobile workflows for Notes, Drive, Forum, Moments and remote control individually. Retain compatible records while a viewer or editor is pending. |
+| Personal files | Open My drive on demand, import files and folder trees, save ordinary attachments and export verified copies. |
+| Other desktop features | Evaluate the mobile workflows for Notes, Forum, Moments and remote control individually. Retain compatible records while a viewer or editor is pending. |
 | Desktop integration | Use Android installation, updates and system notifications in place of the desktop installer, updater and tray. |
 | Service hosting | Leave the CLI, MCP, local automation endpoints, browser gateway and post-office server to hosts configured for those roles. A suspended phone cannot provide a continuously available service. |
 
@@ -1294,6 +1295,44 @@ play. Pause releases audio focus. Stop on focus loss, close, lock, loss of
 availability or surface destruction. Release the decoder off the main
 thread before disposing of its texture and returning the transfer lease.
 An unsupported codec leaves the ordinary save action available.
+
+### Manage personal files on the phone
+
+Open **My drive** in the conversation list menu. The unlocked account on
+this device owns the [Mesh Drive catalog and encrypted objects](../features/mesh-drive.md#personal-files).
+Opening the page does not authorize network readers. Keep files independent
+of chat cleanup and WebView storage. A chat recovery archive excludes them.
+Closing Drive or locking releases its in-memory page, search, selection and
+review. Do not load, refresh or scan the catalog at startup or while idle.
+
+Read one page of at most 100 entries from Core. Use explicit page changes,
+name searches and refreshes. Navigate by catalog folder ID. Pass the exact
+ID and revision on rename, move, export, trash, restore and permanent deletion.
+Require separate confirmation for deletion including old versions. Let Core
+reject cycles, name conflicts, stale selections and nonempty folders. Keep
+a successful write distinct from a failed subsequent listing.
+
+Use the system document picker. Bind each outstanding choice to its original
+account, device, catalog location and action. A matching sign-in can continue
+a picker return after lock. A different device or account retires the grant.
+Review the file or folder tree before importing it. Recheck the provider
+metadata and read through the [attachment stream](#send-and-save-attachments).
+The Rust adapter distinguishes chat and Drive targets, shares one staging
+slot, rejects cross-session handles and uses Core's atomic import. Count
+the root in the 256-entry catalog limit. Keep the existing Android depth
+limit of 16, 128 MiB total and at most 256 KiB per write. Apply the same
+preparation overhead reservation as for a folder attachment. No filesystem
+path is accepted from a document provider. Drop the staged copy on close
+and remove abandoned staging on the next profile open.
+
+Use **Save to My drive** on an available chat attachment to capture a
+separate copy in the root. Re-read its current source and enforce the
+same Core restrictions as desktop. Never convert protected, recalled,
+timed or incomplete content to a personal file. To save a file outside
+the app, choose a new empty document and confirm the destination. Verify
+the complete object with Core before writing. A nonempty destination is
+refused and leaves the page ready for another choice. Android document
+providers can retain an empty or partial destination after cancellation.
 
 ### Send and save attachments
 

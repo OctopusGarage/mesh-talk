@@ -2934,6 +2934,9 @@ The sidebar rotates retries across the visible files while the native node
 owns in-flight uploads and durable receipts. A receipt confirms an earlier write and does not establish current durability.
 Repair verifies each segment independently so two partially damaged replicas
 can supply complementary ranges. Publication still requires the ordered file digest.
+[Android personal files](architecture/android-client-design.md#manage-personal-files-on-the-phone)
+use the same catalog and a typed destination on the single document stream.
+A rejected picker result must leave the catalog usable for another choice.
 See [Mesh Drive](features/mesh-drive.md).
 
 ## Keep release presentation independent of editorial assistance

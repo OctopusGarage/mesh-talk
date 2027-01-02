@@ -18,6 +18,8 @@ use std::{
     },
 };
 
+mod drive;
+pub use drive::{DriveEdit, DriveFolder, DriveItem, DriveRevision, PersonalDrive};
 mod folders;
 mod overview;
 mod sticker_library;
@@ -176,8 +178,16 @@ pub(crate) fn clear_staging(dir: &Path) -> Result<()> {
     }
 }
 
+enum UploadTarget {
+    Conversation(String),
+    Drive {
+        parent: String,
+        expected: Option<u64>,
+    },
+}
+
 struct Upload {
-    target: String,
+    target: UploadTarget,
     path: std::path::PathBuf,
     media: bool,
     protection: Option<MessageProtection>,
@@ -251,6 +261,7 @@ impl MobileTransfer {
             || bytes.is_empty()
             || bytes.len() > CHUNK
             || next > limit
+            || matches!(upload.target, UploadTarget::Drive { expected: Some(len), .. } if next > len)
             || upload
                 .folder
                 .as_ref()
@@ -454,6 +465,29 @@ impl State {
         Ok(bytes)
     }
 
+    fn take_upload(&self, transfer: &Arc<MobileTransfer>) -> Result<(Upload, tempfile::TempDir)> {
+        if !self.transfer.ptr_eq(&Arc::downgrade(transfer)) {
+            return Err(MobileError::Locked);
+        }
+        transfer.active()?;
+        let stream = transfer
+            .stream
+            .try_lock()
+            .map_err(|_| MobileError::Busy)?
+            .take()
+            .ok_or(MobileError::Locked)?;
+        let upload = stream.upload.ok_or(MobileError::InvalidInput)?;
+        if upload
+            .folder
+            .as_ref()
+            .is_some_and(|folder| !folder.complete())
+        {
+            return Err(MobileError::InvalidInput);
+        }
+        drop(stream.file);
+        Ok((upload, stream._dir))
+    }
+
     fn stage_dir(&self) -> Result<tempfile::TempDir> {
         if self.transfer.upgrade().is_some() {
             return Err(MobileError::Busy);
@@ -513,7 +547,7 @@ impl MobileSession {
                 Some(Upload {
                     folder: None,
                     saved: None,
-                    target: destination,
+                    target: UploadTarget::Conversation(destination),
                     path,
                     sticker,
                     media,
@@ -596,29 +630,17 @@ impl MobileSession {
         transfer: Arc<MobileTransfer>,
     ) -> Result<Option<groups::GroupStatus>> {
         self.access(|s, runtime| {
-            if !s.transfer.ptr_eq(&Arc::downgrade(&transfer)) {
-                return Err(MobileError::Locked);
-            }
-            transfer.active()?;
-            let stream = transfer
-                .stream
-                .try_lock()
-                .map_err(|_| MobileError::Busy)?
-                .take()
-                .ok_or(MobileError::Locked)?;
-            let upload = stream.upload.ok_or(MobileError::InvalidInput)?;
-            if upload
-                .folder
-                .as_ref()
-                .map_or(upload.written == 0, |folder| !folder.complete())
-            {
+            let (upload, _dir) = s.take_upload(&transfer)?;
+            if upload.folder.is_none() && upload.written == 0 {
                 return Err(MobileError::InvalidInput);
             }
-            drop(stream.file);
             if let Some(item) = &upload.saved {
                 item.current(s)?;
             }
-            let target = s.forward_target(upload.target)?;
+            let UploadTarget::Conversation(destination) = upload.target else {
+                return Err(MobileError::InvalidInput);
+            };
+            let target = s.forward_target(destination)?;
             let kind = if upload.media {
                 FileKind::Media
             } else {

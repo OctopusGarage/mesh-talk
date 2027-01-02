@@ -318,6 +318,10 @@ internal fun Home(
                     menu = false
                     phone.lock()
                 })
+                DropdownMenuItem(text = { Text(stringResource(R.string.drive_title)) }, onClick = {
+                    menu = false
+                    phone.drive.open()
+                })
                 DropdownMenuItem(text = { Text(stringResource(R.string.transfers)) }, onClick = {
                     menu = false
                     phone.transfers.open()

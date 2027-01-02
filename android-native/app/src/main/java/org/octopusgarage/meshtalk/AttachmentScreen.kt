@@ -214,6 +214,12 @@ private fun ReceiveFile(
                         if (page.stickerSaved) Text(stringResource(R.string.sticker_saved))
                         else OutlinedButton(onClick = files::saveSticker) { Text(stringResource(R.string.sticker_save)) }
                     }
+                    if (card.sticker == null && card.mime != "application/x-mesh-talk-directory-tar") {
+                        if (page.savedToDrive) Text(stringResource(R.string.drive_saved))
+                        else OutlinedButton(onClick = files::saveToDrive, enabled = files.voice.stage == VoiceStage.Idle) {
+                            Text(stringResource(R.string.drive_save))
+                        }
+                    }
                     if (page.savedFavorite) Text(stringResource(R.string.favorite_saved))
                     else OutlinedButton(onClick = files::saveFavorite, enabled = files.voice.stage == VoiceStage.Idle) {
                         Text(stringResource(R.string.favorite_add))

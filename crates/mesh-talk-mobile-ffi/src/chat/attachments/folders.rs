@@ -54,11 +54,24 @@ impl MobileSession {
         name: String,
         count: u32,
     ) -> Result<Arc<MobileTransfer>> {
+        self.begin_folder_for(UploadTarget::Conversation(destination), name, count)
+    }
+}
+
+impl MobileSession {
+    pub(super) fn begin_folder_for(
+        &self,
+        target: UploadTarget,
+        name: String,
+        count: u32,
+    ) -> Result<Arc<MobileTransfer>> {
         if !valid_component(&name) || count > MAX_ENTRIES {
             return Err(MobileError::InvalidInput);
         }
         self.access(|s, _| {
-            s.forward_target(destination.clone())?;
+            if let UploadTarget::Conversation(destination) = &target {
+                s.forward_target(destination.clone())?;
+            }
             let dir = s.stage_dir()?;
             let path = dir.path().join(name);
             fs::create_dir(&path).map_err(unavailable)?;
@@ -72,7 +85,7 @@ impl MobileSession {
                 dir,
                 None,
                 Some(Upload {
-                    target: destination,
+                    target,
                     path,
                     media: false,
                     protection: None,

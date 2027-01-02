@@ -193,6 +193,10 @@
             "reference": "docs/architecture/android-client-design.md#send-and-display-stickers"
           },
           {
+            "name": "Use the device catalog for My drive. Bind picker results and stream targets to the authorized account and revision, and never turn a Drive import into a chat send.",
+            "reference": "docs/architecture/android-client-design.md#manage-personal-files-on-the-phone"
+          },
+          {
             "name": "Keep bounded voice messages on the encrypted media path. Revalidate the selected source before playback and preserve the unrelated chat draft.",
             "reference": "docs/architecture/android-client-design.md#record-and-play-voice-messages"
           },

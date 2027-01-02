@@ -438,6 +438,25 @@ recipient, a pending invitation, a joined group and a temporary chat.
    the earlier receipt survives, the failed file is identified and a later
    slot requires explicit continuation.
 
+### Personal files
+
+Run the mobile Rust `tests::drive::` filter and the Android
+`DriveDeviceTest`, `FolderDeviceTest`, `FileBatchDeviceTest` and
+`FavoriteAttachmentDeviceTest`. Require a reviewed import that spans two
+chunks, rejects a changed length, survives reopening and exports identical
+bytes. Reject a second stream, a different session, a mismatched chat or
+Drive destination and a stale revision. Reject a nonempty output, keep
+its contents and complete a second export without reopening the page.
+Drop a delayed picker result on another device. Discard incomplete trees
+without creating their root. Keep a saved chat copy after history cleanup.
+
+On hardware, test a local and a cloud document provider. Interrupt
+reading, refuse partial or changing metadata and simulate low disk space.
+Check 255 descendants, entry 256, depth 17 and the 128 MiB limit. Confirm
+paging across 100 entries, search, moving into folders, restoring after
+a conflict and confirmed permanent deletion. Measure provider latency,
+return to idle and peak staging space independently of APK size.
+
 ### Attachment transfer
 
 Run `transfer_pages_keep_exact_boundaries_and_exclude_protected_material`,
