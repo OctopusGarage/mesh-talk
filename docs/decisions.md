@@ -1884,6 +1884,9 @@ One signed record per note and writing device retains divergent offline edits.
 Resolve only versions observed by the editor, including deletion markers.
 Verify to view applies per note. Reuse the desktop identity check on every
 open and keep unverified document reads free of protected text.
+Batch export includes only unprotected, unambiguous active notes. It never
+reuses a prior identity check. Show the record budget per writing device
+and note, including deletion markers, rather than a count of visible titles.
 Explicit sharing submits a text snapshot to a selected account. See
 [private notes](architecture/multi-device-sync-design.md#desktop-private-notes).
 

@@ -130,6 +130,21 @@ uncommitted text. There is no independent background timer.
 Imports use the same serialized UTF-8 size check as writes, including title,
 metadata and JSON escaping. If an accepted file exceeds the record budget,
 the editor keeps its text available for shortening or export before saving.
+The list counts all stored note/writer records, including superseded
+versions and deletion markers. The byte total uses their signed payload
+lengths, not disk space. At 90% of the record or individual payload limit
+the notebook warns the writer. A full collection can still replace a local
+writer's existing record. A first edit on another device needs a new slot.
+The editor measures the encoded write with the observed sibling clock.
+An oversized draft remains editable and exportable without an autosave loop.
+
+The unfiltered active list offers an unencrypted ZIP of saved Markdown
+bodies. Only single, unprotected active heads qualify. Exclude every version
+of an unresolved conflict, trash, deletion markers and unsaved drafts.
+Confirm the count and recheck the account's metadata before downloading.
+Cancel on a stale or failed read or a retired view. Use numbered filenames
+so duplicate titles remain distinct. Export changes no sync state.
+
 Markdown preview disables raw HTML, images and link navigation. Export writes
 the body as plain Markdown. A shared snapshot is a normal account text
 message with the title and body, subject to ordinary send limits and retention.

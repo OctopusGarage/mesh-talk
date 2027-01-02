@@ -2110,16 +2110,19 @@
       "name": "Write, recover and share a private Markdown note",
       "subject_file": "frontend/src/features/chat/notes/Editor.tsx",
       "min_score": 0.85,
-      "scenario": "Open desktop Notes from chat, write offline, preview and search. Recover from a rejected write, resolve two versions, share a snapshot, then trash, restore and delete.",
+      "scenario": "Open desktop Notes from chat, write offline, preview and search. Check remaining space, recover from a rejected write, export Markdown, resolve two versions, share a snapshot, then trash, restore and delete.",
       "rubric": [
         "Trace keyboard entry, focus, dismissal and return. Keep long notes and actions reachable in a short window.",
         "Distinguish local save from sync. Keep newer edits across pending writes, leave failed text recoverable and prevent accidental loss.",
+        "Distinguish note/writer records from encoded bytes. Preserve oversized drafts and allow existing local records to be edited at capacity.",
         "Keep concurrent revisions explicit. Require deliberate deletion and recipient selection. Explain the lifetime of static copies.",
         "Keep Markdown inert and scope document reads and writes to the active account."
       ],
       "context_files": [
         "frontend/src/features/chat/notes/NotesDialog.tsx",
         "frontend/src/features/chat/notes/NotesContents.tsx",
+        "frontend/src/features/chat/notes/NotebookStorage.tsx",
+        "frontend/src/features/chat/notes/noteExport.ts",
         "frontend/src/features/chat/notes/notebook.ts",
         "frontend/src/features/chat/notes/notebook.test.ts",
         "frontend/e2e/private-notes.spec.ts",
@@ -2144,12 +2147,15 @@
       "scenario": "Protect one of two desktop notes. Search, cancel or fail verification, reopen, edit, trash and restore. Consider draft recovery, conflicts and app lock during a pending identity check.",
       "rubric": [
         "Ordinary notes remain accessible. Protected titles and text must stay out of generic IPC reads, search, list and trash previews.",
+        "Confirm the unencrypted ZIP scope. Exclude protected and conflicting notes and cancel the download on stale versions.",
         "Require a fresh identity check per protected open and reject stale results. Keep proof scoped to the session, note and requested versions.",
         "Retain protection across edits and recovery. Explain verification and give keyboard users a way to retry or leave without revealing content."
       ],
       "context_files": [
         "frontend/src/features/chat/notes/NotesDialog.tsx",
         "frontend/src/features/chat/notes/Editor.tsx",
+        "frontend/src/features/chat/notes/NotebookStorage.tsx",
+        "frontend/src/features/chat/notes/noteExport.ts",
         "frontend/src/features/chat/notes/notebook.ts",
         "frontend/src/features/chat/notes/notebook.test.ts",
         "frontend/src/features/chat/Sidebar.tsx",

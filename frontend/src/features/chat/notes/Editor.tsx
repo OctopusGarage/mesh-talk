@@ -8,6 +8,10 @@ import { Input } from "@/components/ui/input";
 import { sameDocumentVersion } from "@/lib/api/accountDocuments";
 import { chat } from "@/lib/api/chat";
 import {
+  NOTE_BYTE_LIMIT,
+  NOTE_RECORD_LIMIT,
+  needsNewRecord,
+  remainingBytes,
   oversizedImport,
   stageDraft,
   unfinished,
@@ -18,6 +22,7 @@ import {
   type Draft,
   type Note,
 } from "./notebook";
+import { downloadNote } from "./noteExport";
 import type { Props } from "./NotesContents";
 
 const markdown = new MarkdownIt({ html: false, breaks: true }).disable([
@@ -89,6 +94,13 @@ export function Editor(
   const [exists, setExists] = useState(initial.some((n) => n.id === id));
   const [leaving, setLeaving] = useState(false);
   const dirty = saved !== draft;
+  const full = props.initial.length >= NOTE_RECORD_LIMIT;
+  const blocked = full && needsNewRecord(rows, device, id);
+  const left = useMemo(
+    () => remainingBytes(rows, device, id, draft),
+    [rows, device, id, draft],
+  );
+  const nearLimit = left <= NOTE_BYTE_LIMIT * 0.1;
   const [enabling, setEnabling] = useState(false);
   // Opening the saved revision must not displace a parked recovery draft.
   const [editKey] = useState(() =>
@@ -315,6 +327,8 @@ export function Editor(
   useEffect(() => {
     if (
       !dirty ||
+      blocked ||
+      left < 0 ||
       incoming ||
       busy ||
       error ||
@@ -329,6 +343,8 @@ export function Editor(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     dirty,
+    blocked,
+    left,
     enabling,
     incoming,
     busy,
@@ -356,17 +372,6 @@ export function Editor(
     } finally {
       working(false);
     }
-  }
-  function download() {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(
-      new Blob([draft.body], { type: "text/markdown;charset=utf-8" }),
-    );
-    a.download =
-      (draft.title.replace(/[^\p{L}\p{N} _-]/gu, "_").slice(0, 80) || "note") +
-      ".md";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   return (
     <>
@@ -406,7 +411,7 @@ export function Editor(
             <Button
               size="sm"
               variant="outline"
-              disabled={busy || sharing || incoming || discarding}
+              disabled={busy || blocked || sharing || incoming || discarding}
               onClick={() =>
                 void save({ ...draft, protected: !draft.protected }, true)
               }
@@ -415,7 +420,7 @@ export function Editor(
               {t(draft.protected ? "notes.unprotect" : "notes.protect")}
             </Button>
           )}
-        <Button size="sm" variant="ghost" onClick={download}>
+        <Button size="sm" variant="ghost" onClick={() => downloadNote(draft)}>
           {t("notes.export")}
         </Button>
         {!inactive && (
@@ -466,7 +471,7 @@ export function Editor(
             {t("common.cancel")}
           </Button>
           <Button
-            disabled={busy || (confirm && incoming)}
+            disabled={busy || (confirm && (incoming || blocked))}
             variant="destructive"
             onClick={() => {
               if (confirm) {
@@ -626,6 +631,11 @@ export function Editor(
           onChange={(e) => edit({ body: e.target.value })}
         />
       )}
+      {blocked && (
+        <p role="alert" className="text-sm text-destructive">
+          {t("notes.full")}
+        </p>
+      )}
       {enabling && exists && !busy && (
         <p role="status" className="text-sm text-destructive">
           {t("notes.unconfirmed")}
@@ -638,6 +648,21 @@ export function Editor(
       )}
       {!sharing && (
         <div className="flex flex-wrap items-center justify-end gap-2">
+          {!inactive && !conflict && (
+            <span
+              className={
+                "me-auto text-xs tabular-nums " +
+                (nearLimit
+                  ? "font-medium text-destructive"
+                  : "text-muted-foreground")
+              }
+            >
+              {left >= 0 && nearLimit && t("notes.near") + " · "}
+              {t(left < 0 ? "notes.bytesOver" : "notes.bytesLeft", {
+                bytes: Math.abs(left).toLocaleString(),
+              })}
+            </span>
+          )}
           {dirty && (
             <Button
               disabled={busy || discarding}
@@ -651,7 +676,7 @@ export function Editor(
           {draft.state !== "deleted" &&
           (conflict || error === "saveError" || (incoming && dirty)) ? (
             <Button
-              disabled={busy || props.readFailed}
+              disabled={busy || full || props.readFailed}
               variant="outline"
               onClick={() =>
                 void save({ ...draft, state: "active" }, true, true)
@@ -663,7 +688,7 @@ export function Editor(
           {inactive && (!conflict || draft.state === "deleted") && (
             <Button
               ref={deleteButton}
-              disabled={busy || incoming}
+              disabled={busy || incoming || blocked}
               aria-expanded={confirm}
               variant="destructive"
               onClick={() =>
@@ -676,7 +701,7 @@ export function Editor(
           {conflict ? (
             draft.state !== "deleted" && (
               <Button
-                disabled={busy || incoming}
+                disabled={busy || incoming || blocked}
                 onClick={() => void save(draft, true)}
               >
                 {t(draft.state === "trash" ? "notes.keepTrash" : "notes.keep")}
@@ -685,7 +710,7 @@ export function Editor(
           ) : inactive ? (
             <>
               <Button
-                disabled={busy || incoming}
+                disabled={busy || incoming || blocked}
                 onClick={() => void save({ ...draft, state: "active" }, true)}
               >
                 {t("notes.restore")}
@@ -695,7 +720,7 @@ export function Editor(
             <>
               {exists && (
                 <Button
-                  disabled={dirty || busy || sharing || incoming}
+                  disabled={dirty || busy || sharing || incoming || blocked}
                   variant="outline"
                   onClick={() => void save({ ...draft, state: "trash" }, true)}
                 >
@@ -703,7 +728,9 @@ export function Editor(
                 </Button>
               )}
               <Button
-                disabled={busy || incoming || !dirty || error === "large"}
+                disabled={
+                  busy || incoming || blocked || !dirty || error === "large"
+                }
                 ref={saveButton}
                 onClick={() => {
                   manualSave.current = true;

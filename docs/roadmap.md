@@ -528,6 +528,8 @@ acceptance scenarios](requirements/music-player-requirements.md).
 **Status:** [Desktop implementation](architecture/multi-device-sync-design.md#desktop-private-notes)
 with offline Markdown editing, search, preview, pinning, trash, import and
 export, linked-device conflict handling and explicit text snapshots.
+The desktop shows record and encoded size limits and exports eligible
+saved notes as a Markdown ZIP.
 Validate native file downloads, restart and recovery on physical desktops.
 Mobile editing, larger collections and marker reclamation remain open.
 Live sharing would require separate recipient access and revocation rules.
